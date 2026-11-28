@@ -70,6 +70,9 @@ type itemUseFlow struct {
 	view     int32 // 客户端上报的线缆视图号（回帧原样用）
 	slot     int32
 	done     [][]byte // 读条结束补发的尾段帧（受理时备好）
+	// hintSeq 受理时发过帮助窗推进帧（m435 [9]）的话，当时的提示序号；0＝没发。
+	// 读条结束提示序号没变（没有别的提示顶过帮助窗）才再推进一格。
+	hintSeq uint64
 }
 
 // itemUsePlan 一次使用的效果预检产物。
@@ -169,8 +172,26 @@ func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
 	s.trace("item use: %s（%s）读条 %dms 学会 %d 件/入账 %d client=%d", item.ConfigID, def.Str("Name"),
 		funcPack.PrepareTimeMS, len(plan.learn), plan.capital, pl.Conn1)
 
+	// 帮助窗正指向这件物品（玩家照着「右键点击…」的提示用了它）：推进一格
+	// 关窗。现行客户端技能书右键走预览窗分支，开完窗不推进，书用掉后箭头
+	// 一直留着（官服靠下一条 m371 顶掉；taskhint.go）。
+	var advance []byte
+	var flowHintSeq uint64
+	if seq, ok := s.takeItemHint(pl, item.ConfigID); ok {
+		if frame, err := entergen.TaskHelperNextFrame(); err != nil {
+			s.trace("item use: 帮助窗推进帧编码失败: %v", err)
+		} else {
+			advance, flowHintSeq = frame, seq
+			s.trace("npc task hint: %s 照提示使用，推进帮助窗 client=%d", item.ConfigID, pl.Conn1)
+		}
+	}
+
 	if funcPack.PrepareTimeMS <= 0 {
-		// 瞬时使用（功能包无 PrepareTime）：无读条流，效果帧即发。
+		// 瞬时使用（功能包无 PrepareTime）：无读条流，效果帧即发。推进帧排在
+		// 最前——要先于同批的学会提示起跑，才推进的是旧帮助窗。
+		if advance != nil {
+			tail.frames = append([][]byte{advance}, tail.frames...)
+		}
 		s.sendFrames(pl, tail.frames)
 		return
 	}
@@ -188,9 +209,12 @@ func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
 	if funcPack.PrepareAction != "" {
 		b.prop("State", entergen.StringValue(funcPack.PrepareAction))
 	}
+	if advance != nil {
+		b.frames = append(b.frames, advance)
+	}
 	s.sendFrames(pl, b.frames)
 
-	flow := &itemUseFlow{configID: item.ConfigID, view: view, slot: slot}
+	flow := &itemUseFlow{configID: item.ConfigID, view: view, slot: slot, hintSeq: flowHintSeq}
 	// 读条结束帧序（官服）：m26 → State="" → 行解锁 → 效果 → 冷却 → 扣件。
 	done := newFrameBuilder(pl)
 	done.custom(26)
@@ -219,7 +243,16 @@ func (s *Server) finishItemUse(pl *Player, flow *itemUseFlow) {
 	if pl.State != PlOnline {
 		return // 离线：帧经 entry 丢弃；状态已在受理时落定并存档
 	}
-	s.sendFrames(pl, flow.done)
+	frames := flow.done
+	if flow.hintSeq != 0 && s.hintSeqOf(pl) == flow.hintSeq {
+		// 读条期间没有别的提示顶过帮助窗：再推进一格，兜住「用的时候帮助窗
+		// 还停在第一格」（第一格→第二格→关窗）。正常情况帮助窗已关，客户端
+		// 什么都不做。排在尾段最前，先于同批的学会提示起跑。
+		if frame, err := entergen.TaskHelperNextFrame(); err == nil {
+			frames = append([][]byte{frame}, frames...)
+		}
+	}
+	s.sendFrames(pl, frames)
 }
 
 // planItemUse 效果预检：按模板行数据给出读条结束时落定的效果。

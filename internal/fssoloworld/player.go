@@ -120,6 +120,12 @@ type Player struct {
 	// 的 msg31 读条；读条期间再按静默（官服连点零应答）。
 	itemUseMu sync.Mutex
 	itemUse   *itemUseFlow
+	// itemHint 当前帮助窗正指向的物品（taskhint.go；itemHintMu 保护；连接
+	// 生命周期，不落库）：空＝没有。hintSeq 每发一条引导提示加一，用来判断
+	// 「自某时刻起有没有别的提示顶掉过帮助窗」。
+	itemHintMu sync.Mutex
+	itemHint   string
+	hintSeq    uint64
 }
 
 // WorldPlayers 复刻 CWorldPlayers（0x48）：数组 + 空闲槽 + PERSISTID 索引。

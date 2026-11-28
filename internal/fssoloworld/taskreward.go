@@ -97,7 +97,7 @@ func (s *Server) npcTaskTakeItems(pl *Player, out *taskFrames, items []taskdata.
 // 早于 m1 9645，#5080/#5081）。调用方持 taskMu。
 func (s *Server) npcTaskStepReward(pl *Player, out *taskFrames, step taskdata.Step, guide bool) []taskdata.PrizeItem {
 	if guide && taskHintsEnabled() {
-		addTaskHint(out, hintOf(taskHintStepPre[step.Scene], ""))
+		s.npcTaskHintEmit(pl, out, hintOf(taskHintStepPre[step.Scene], ""), "发放前")
 	}
 	var granted []taskdata.PrizeItem
 	if items := taskdata.ParseItemSpec(step.GetItems); len(items) > 0 {

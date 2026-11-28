@@ -37,7 +37,12 @@ package fssoloworld
 //	          → [anqi_help_jq01_5, hw_normal_fb]（#5427）；轻功 qinggong_4 →
 //	          [qinggong_help]（#7631）；内功 ng_jh_001 → [gong_help] 在 m141
 //	          之前（#8154；再战江湖跳过簇同形，见 guide.go）
-//	接取 1343  m371 [anqi_help_jq01_4] 在簇首（#5602，早于全部记录行）
+//	接取 1343  m371 [anqi_help_jq01_4] 在簇首（#5602，早于全部记录行）→
+//	          m344 [normal_anqi_attack, skill]（#5603）→ m1 [2, Borninfo_1343_11]
+//	          （#5604）→ NPC 标记
+//	步骤 561   记录格×4 → m344 ["", 5]（#2737）→ m371 [voice_xushijia_help]
+//	接取横幅  m1 [2, Borninfo_<任务>_11]：1341 #2848、1342 #4422、1343 #5604、
+//	          1344 #7232——接取簇的记录行之后、NPC 标记之前
 //
 // 未接（官服触发条件不在任务数据里）：voice_zhaojia_help（#3878，1341 木桩
 // 练习中）、voice_neigongtiao_help（#6289）/ voice_pofang_help（#6506，1343
@@ -100,6 +105,45 @@ var taskHintAccept = map[int]string{
 	1343: "anqi_help_jq01_4",
 }
 
+// taskHintAcceptAnim 接取簇首的教学动画窗 m344，在接取提示 m371 之后（官服
+// 1343 接取：m371 anqi_help_jq01_4 → m344 [normal_anqi_attack, skill] → 横幅，
+// #5602..#5604）。
+var taskHintAcceptAnim = map[int]string{
+	1343: "normal_anqi_attack",
+}
+
+// taskHintStepAnim 对话步记满时的教学动画窗 m344，在步骤提示 m371 之前（官服
+// 1347 步骤 561：记录格×4 → m344 ["", 5] → m371 voice_xushijia_help，
+// #2733..#2738）。
+var taskHintStepAnim = map[string]taskPlayAnimation{
+	"DialogID_561": {animation: "", autoStop: 5},
+}
+
+type taskPlayAnimation struct {
+	animation string
+	autoStop  int32
+}
+
+// taskHintBorninfo 引导链任务接取时的屏幕横幅 m1 [2, 键]：告诉玩家下一程去
+// 哪、做什么（文案在客户端 systeminfo.idres，如 Borninfo_1342_11＝「去村门口
+// (128,-86)和赵子亟会合」）。官服四个样本都在接取簇的记录行之后、NPC 标记
+// 之前（完整引导-女 #2848 1341、#4422 1342、#5604 1343、#7232 1344）；1345／
+// 1346 的 _11 行抓包没走到，按键名同规则收（文案在表里）。其余 _1N／_2N 行
+// （村民逃出、头目出现、火势变小…）属于战斗场景脚本的事件，本服没有那些
+// 场景，不发。
+//
+// 没有横幅时玩家的体感是「学完技能后没后续」：1341 的两个杀怪步占位即过、
+// 1342 已接取并给 NPC 3032 打了标记，但没有任何一帧告诉玩家要去村门口找
+// 赵子亟（2026-11-28 真机会话 59210）。
+var taskHintBorninfo = map[int]string{
+	1341: "Borninfo_1341_11",
+	1342: "Borninfo_1342_11",
+	1343: "Borninfo_1343_11",
+	1344: "Borninfo_1344_11",
+	1345: "Borninfo_1345_11",
+	1346: "Borninfo_1346_11",
+}
+
 // taskHintLearned 学会武学后的提示（按武学 ID）。
 var taskHintLearned = map[string]taskHint{
 	"CS_jh_cqgf03":  hintOf("skill_help", "CS_jh_cqgf03"),
@@ -134,20 +178,83 @@ func addTaskHint(out *taskFrames, hint taskHint) {
 	out.add(hint.frame())
 }
 
+// noteHint 记下一条提示对帮助窗的影响：物品提示（帮助类型与定位参数都在
+// taskHintItemHints 里）把帮助窗指向那件物品；别的提示顶掉帮助窗，物品指向
+// 清空。每条提示 hintSeq 加一。
+func (s *Server) noteHint(pl *Player, hint taskHint) {
+	item := ""
+	if hint.helper != "" && taskHintItemHints[hint.param] == hint.helper {
+		item = hint.param
+	}
+	pl.itemHintMu.Lock()
+	pl.hintSeq++
+	pl.itemHint = item
+	pl.itemHintMu.Unlock()
+}
+
+// takeItemHint 用掉一件物品时取走「帮助窗正指向它」的记账：是指向的物品才
+// 返回 true（并清空），同时给出当时的 hintSeq——之后没有别的提示顶过帮助窗
+// （hintSeqOf 相等）才适合再推进一格。
+func (s *Server) takeItemHint(pl *Player, configID string) (seq uint64, ok bool) {
+	pl.itemHintMu.Lock()
+	defer pl.itemHintMu.Unlock()
+	if pl.itemHint == "" || pl.itemHint != configID {
+		return 0, false
+	}
+	pl.itemHint = ""
+	return pl.hintSeq, true
+}
+
+// hintSeqOf 当前提示序号。
+func (s *Server) hintSeqOf(pl *Player) uint64 {
+	pl.itemHintMu.Lock()
+	defer pl.itemHintMu.Unlock()
+	return pl.hintSeq
+}
+
 // npcTaskHintEmit 发一条引导提示并留痕（零值不发）。
 func (s *Server) npcTaskHintEmit(pl *Player, out *taskFrames, hint taskHint, what string) {
 	if hint.helper == "" {
 		return
 	}
 	addTaskHint(out, hint)
+	s.noteHint(pl, hint)
 	s.trace("npc task hint: %s提示 %s（%s）client=%d", what, hint.helper, hint.param, pl.Conn1)
 }
 
+// npcTaskAcceptAnim 接取簇首的教学动画窗 m344（引导链任务、有表项才发）。调用
+// 方持 taskMu。
+func (s *Server) npcTaskAcceptAnim(pl *Player, out *taskFrames, task taskdata.Task) {
+	if !task.IsGuide || !taskHintsEnabled() {
+		return
+	}
+	if animation, ok := taskHintAcceptAnim[task.ID]; ok {
+		out.add(entergen.TaskPlaySkillAnimationFrame(animation))
+		s.trace("npc task hint: 接取动画 %s（任务 %d）client=%d", animation, task.ID, pl.Conn1)
+	}
+}
+
+// npcTaskBorninfo 接取簇的屏幕横幅（引导链任务、有表项才发）。调用方持 taskMu。
+func (s *Server) npcTaskBorninfo(pl *Player, out *taskFrames, task taskdata.Task) {
+	if !task.IsGuide || !taskHintsEnabled() {
+		return
+	}
+	if key, ok := taskHintBorninfo[task.ID]; ok {
+		out.add(entergen.TaskBorninfoFrame(key))
+		s.trace("npc task hint: 接取横幅 %s client=%d", key, pl.Conn1)
+	}
+}
+
 // npcTaskStepHint 步骤记满后的引导提示：记录格之后、NPC 标记之前（官服
-// #2367/#2738）；非引导链任务不发。调用方持 taskMu。
+// #2367/#2738）；有表项时先开教学动画窗（官服 #2737 的 m344 在 m371 之前）。
+// 非引导链任务不发。调用方持 taskMu。
 func (s *Server) npcTaskStepHint(pl *Player, out *taskFrames, taskID int, step taskdata.Step, granted []taskdata.PrizeItem) {
 	if !taskHintsEnabled() {
 		return
+	}
+	if anim, ok := taskHintStepAnim[step.Scene]; ok {
+		out.add(entergen.TaskPlayAnimationFrame(anim.animation, anim.autoStop))
+		s.trace("npc task hint: 步骤动画 %q/%d（任务 %d 步骤 %s）client=%d", anim.animation, anim.autoStop, taskID, step.Scene, pl.Conn1)
 	}
 	hint := taskHintForStep(step, granted)
 	if hint.helper == "" {

@@ -343,6 +343,7 @@ func (s *Server) npcTaskAcceptFrames(pl *Player, out *taskFrames, taskID int) bo
 	// m371 anqi_help_jq01_4 → …，完整引导-女 #5602；taskhint.go）。
 	if task.IsGuide && taskHintsEnabled() {
 		s.npcTaskHintEmit(pl, out, hintOf(taskHintAccept[taskID], ""), "接取")
+		s.npcTaskAcceptAnim(pl, out, task)
 	}
 	// 新接任务的目标行是零进度行（官服加行 flags/curnum 皆 0，「杀怪步成为
 	// 当前步」的 flags=1 随后由逐格写置位）；重登簇才按进度回填。
@@ -350,6 +351,9 @@ func (s *Server) npcTaskAcceptFrames(pl *Player, out *taskFrames, taskID int) bo
 		out.add(entergen.TaskRecordRowFrame(id.ObjectID, id.OwnerID, start+uint16(i), tid, step,
 			entergen.TaskRecordView{}, stamp+int64(i)*1024))
 	}
+	// 接取横幅：记录行之后、NPC 标记之前（官服 1341 #2848、1342 #4422——记录
+	// 行／记录批之后；taskhint.go taskHintBorninfo）。
+	s.npcTaskBorninfo(pl, out, task)
 	rowA, _ := npcTaskAcceptedRow(pl, tid)
 	if present {
 		out.add(entergen.TaskAcceptedGridFrame(id.ObjectID, id.OwnerID, rowA, entergen.GridInt(entergen.TaskColTrack, 1)))

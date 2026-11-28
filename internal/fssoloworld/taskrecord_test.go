@@ -522,6 +522,7 @@ func TestTaskSyncOfficialOrder(t *testing.T) {
 		`m1 1 "9631" "title_1347"`,
 		recordRow(0, 1341, 1, 522, 1, 0, 1, "NpcBorn003011", "<null>", "hunterinfo_522", 0, ""),
 		recordRow(1, 1341, 1, 518, 2, 0, 1, "bossborn003001", "<null>", "hunterinfo_518", 0, ""),
+		`m1 2 "Borninfo_1341_11"`, // 接取横幅：记录行之后、NPC 标记之前（官服 #2848）
 		`11 Accepted row=0 id=1341 status=0 track=1 step=0 accept="funnpcborn003036" submit="funnpcborn003036"`,
 		"13 Accepted row=0 c8=1",
 		"13 Record row=0 c9=1",
@@ -569,6 +570,7 @@ func TestTaskSyncOfficialOrder(t *testing.T) {
 		recordRow(2, 1342, 6, 484, 3, 0, 1, "funnpcborn003032", `""`, "storyinfo_484", 0, "1342_6_funnpcborn003032"),
 		recordRow(3, 1342, 3, 570, 4, 0, 1, "funnpcborn003032", `"DialogID_570"`, "interactinfo_570", 0, "1342_3_funnpcborn003032"),
 		recordRow(4, 1342, 3, 139, 5, 0, 1, "funnpcborn003032", `"DialogID_139"`, "interactinfo_139", 0, "1342_3_funnpcborn003032"),
+		`m1 2 "Borninfo_1342_11"`, // 官服 #4422：去村门口和赵子亟会合
 		`11 Accepted row=0 id=1342 status=0 track=1 step=0 accept="funnpcborn003032" submit="funnpcborn003032"`,
 		"13 Accepted row=0 c8=1",
 		"m209 9 1342",
@@ -805,6 +807,7 @@ func TestTaskSyncGuideChainToEnd(t *testing.T) {
 		recordRow(2, 1344, 3, 576, 3, 0, 1, "GatherBorn003001", `"DialogID_576"`, "interactinfo_576", 0, "1344_3_GatherBorn003001"),
 		recordRow(3, 1344, 3, 566, 4, 0, 1, "funnpcborn003033", `"DialogID_566"`, "interactinfo_566", 0, "1344_3_funnpcborn003033"),
 		recordRow(4, 1344, 3, 567, 5, 0, 1, "funnpcborn003033", `"DialogID_567"`, "interactinfo_567", 0, "1344_3_funnpcborn003033"),
+		`m1 2 "Borninfo_1344_11"`, // 官服 #7232
 		fmt.Sprintf("13 Accepted row=%d c7=1", row1344),
 		fmt.Sprintf("13 Accepted row=%d c9=T", row1344),
 		fmt.Sprintf("13 Accepted row=%d c8=1", row1344),
