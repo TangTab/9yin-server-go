@@ -37,8 +37,9 @@ func vitalsText(hpRatio, hp, mpRatio, mp int) string {
 		"} | P[1/1]{MPRatio=" + strconv.Itoa(mpRatio) + "} | P[1/1]{MP=" + strconv.Itoa(mp) + "}"
 }
 
-// fixtureDerived 经脉夹具（五维 0、MP 55）体魄加成 staAdd 时的推导位：体魄的
-// ×7 / ×0.5 进 MaxHP / VaDef 的 X 位（四舍五入），不进 Add 位。
+// fixtureDerived 经脉夹具（五维 0、MP 55）体魄加成 staAdd 时的全部推导位：体魄
+// 的 ×7 / ×0.5 进 MaxHP / VaDef 的 X 位（四舍五入），不进 Add 位。运行时重推改
+// 成只推变化的位之后（paneldelta.go），登录整推的断言仍用它。
 func fixtureDerived(staAdd int) string {
 	return derivedText(7*staAdd, 55, 0, 0, 0, 0, 0, 0, 0, 0, int(math.Round(0.5*float64(staAdd))), 0)
 }
@@ -107,21 +108,29 @@ func TestSitcrossAfterMeridianRaisesMax(t *testing.T) {
 	st.HP, st.MP = 70, 40
 	st.NeiGong = []rolestate.NeiGongBook{sitZuoWangGong}
 	st.CurNeiGong = sitZuoWangGong.ConfigID
-	// 进场链同口径建生存态（enter.go storeLoadEnter）：满血 162 / 满蓝 75。
+	// 进场链同口径建生存态（enter.go storeLoadEnter）：满血 162 / 满蓝 75；客户端
+	// 认定的面板＝这一份（登录整推之后）。
 	pl.combat.mu.Lock()
 	s.ensureVitalsLocked(&pl.combat, pl)
 	pl.combat.mu.Unlock()
+	s.markPanelSynced(pl)
 	jingMaiGM(t, s, pl, "open", "jm_a")
 	f.take()
 
 	// 激活 jm_a（1 级：StaAdd 2、MaxHPAdd 10）：MaxHP 122 → 136（体魄 8 的 ×7 推导
-	// 在 X 位）、MaxHPAdd 40 → 50，总上限 186；当前血保留 162（87%）。
+	// 在 X 位）、VaDef 3 → 4、StaAdd 3 → 5、MaxHPAdd 40 → 50，总上限 186；当前血
+	// 保留 162（87%）。只推这四个变化的位——没变的推导位（MaxMP、威力、命中…）
+	// 与加成位不再重推（官服运行内功后只推变化的位，取证文档 §7.2）。
 	s.dispatchCustom(pl, activeMessage(1, "jm_a"))
 	got := strings.Join(jmText(t, f.take()), " | ")
 	assertContains(t, "激活帧序", got,
-		"P[1/1]{MaxHP=136}", "P[1/1]{MaxMP=65}", "P[1/1]{MeleePower=5}", "P[1/1]{VaDef=4}", "P[1/1]{MinMagicDef=1}",
-		"P[1/1]{StaAdd=5} | P[1/1]{MaxHPAdd=50}",
+		"P[1/1]{MaxHP=136} | P[1/1]{VaDef=4} | P[1/1]{StaAdd=5} | P[1/1]{MaxHPAdd=50}",
 		vitalsText(87, 162, 100, 75))
+	for _, unchanged := range []string{"MaxMP=", "MeleePower=", "MinMagicDef=", "StrAdd=", "MaxMPAdd=", "MaxParryAdd="} {
+		if strings.Contains(got, unchanged) {
+			t.Errorf("激活帧序不该重推没变的位 %q:\n got: %s", unchanged, got)
+		}
+	}
 	pl.combat.mu.Lock()
 	hp, maxHP := pl.combat.live.hp, pl.combat.live.maxHP
 	pl.combat.mu.Unlock()

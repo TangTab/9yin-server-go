@@ -68,6 +68,7 @@ type HitResult struct {
 type Engine struct {
 	vm          *VM
 	calc        *Func
+	eval        *Func
 	installed   int
 	unsupported int
 	broken      atomic.Bool
@@ -142,6 +143,9 @@ func NewEngine(vm *VM, specs []FormulaSpec) *Engine {
 		if calc, ok := module.RawGetString("calc_hit").(*lua.LFunction); ok {
 			e.calc = &Func{vm: vm, key: engineKey, id: sourceID(globalEnv, engineKey), fn: calc}
 		}
+		if eval, ok := module.RawGetString("eval_formula").(*lua.LFunction); ok {
+			e.eval = &Func{vm: vm, key: engineKey, id: sourceID(globalEnv, engineKey), fn: eval}
+		}
 	}
 	return e
 }
@@ -168,6 +172,44 @@ func (e *Engine) CalcHit(ctx HitContext) HitResult {
 		return HitResult{Fallback: true}
 	}
 	return out
+}
+
+// EvalFormula 只算公式的原值——属性包 mode 2 行求值（damage_calculate 的公式行
+// 以玩家属性为输入，设计书 §2.2、裁决 Q2）；防御 / 未命中 / 取整 / 暴击 / 招架 /
+// 保底都不介入。公式缺席、不可转译或闭包抛错返回 false，不禁用引擎（与 CalcHit
+// 对待公式自身错误同策略）；Lua 层出错才禁用。ctx.Rand 为空时 R[a,b] 取 0.5
+// （间中值）——属性求值要确定性。
+func (e *Engine) EvalFormula(ctx HitContext) (float64, bool) {
+	if e == nil || e.eval == nil || e.broken.Load() {
+		return 0, false
+	}
+	if len(ctx.Rand) == 0 {
+		ctx.Rand = []float64{0.5}
+	}
+	ev := e.eval
+	ev.vm.lock()
+	defer ev.vm.unlock()
+	out, ok, err := ev.vm.callNumber(ev, hitTable(ev.vm.l, ctx))
+	if err != nil {
+		if !e.broken.Swap(true) {
+			e.vm.trace("script: 伤害公式引擎运行期出错，引擎已禁用: %v", err)
+		}
+		return 0, false
+	}
+	return out, ok
+}
+
+// callNumber 调函数（首参为上下文表），取返回的 number；无返回值或非 number
+// 时 ok=false。
+func (vm *VM) callNumber(f *Func, table *lua.LTable) (out float64, ok bool, err error) {
+	err = f.callUnlocked(func(L *lua.LState) {
+		L.Push(table)
+	}, 1, func(L *lua.LState, v lua.LValue) {
+		if n, is := v.(lua.LNumber); is {
+			out, ok = float64(n), true
+		}
+	})
+	return out, ok, err
 }
 
 // Settle 只走结算管线（未命中 → 取整 → 暴击 → 招架 → 保底）：原值来自

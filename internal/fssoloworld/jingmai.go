@@ -151,24 +151,16 @@ func unionNames(a, b []string) []string {
 }
 
 // jingMaiBonusChanged 经脉加成变化后的收尾（激活 / 取消 / 升层 / 珍宝）：面板
-// 缓存作废 → 生存态上限对齐新值（当前血蓝保留不回满，215 换书同口径）→ 推导位
-// 单帧族（MaxHP / MaxMP、威力…随五维总量变）→ 加成位单帧族（names 要带上加成
-// 归零的属性）→ 资源当前值帧。names 为空＝没有任何加成位变化（内功回调没开出
-// 带加成的穴位之类）：只对齐生存态，不出帧。
+// 缓存作废 → 生存态上限对齐新值（当前血蓝保留不回满，215 换书同口径）→ 相对
+// 客户端认定面板变化的位（推导位段在前、加成位段在后；加成归零的位也在
+// diff 里——paneldelta.go）→ 资源当前值帧。names 为空＝经脉加成没有任何变化
+// （内功回调没开出带加成的穴位之类）：只对齐生存态，不出帧。
 func (s *Server) jingMaiBonusChanged(pl *Player, names []string) {
-	st := &pl.roleState
-	book := jingMaiBook(st)
-	id := pl.entergenIdentity()
 	vitals := s.syncVitals(pl)
 	if len(names) == 0 {
 		return
 	}
-	s.sendFrames(pl, derivedPanelFrames(pl))
-	frames, err := entergen.AddFrames(id, *st, book, names)
-	if err != nil {
-		s.trace("jingmai: 加成位帧编码失败: %v", err)
-	}
-	s.sendFrames(pl, frames)
+	s.sendFrames(pl, s.panelDeltaFrames(pl, true))
 	// 当前血蓝随新上限重推：上限抬了当前值不变，客户端血条比例才会跟着变
 	//（此前生存态没建过就不推，之后打坐按满值建——「调息没有效果」）。
 	s.sendFrames(pl, vitals)

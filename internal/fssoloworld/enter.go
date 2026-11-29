@@ -258,6 +258,9 @@ func (s *Server) storeLoadEnter(id1 uint32, p []byte) bool {
 		for _, frame := range frames {
 			s.sendToClient(pl, frame)
 		}
+		// 客户端认定的面板＝进场帧发出去的这一份（此后换书 / 升级 / 经脉激活只
+		// 推相对它的变化位，paneldelta.go）。
+		s.markPanelSynced(pl)
 		// 开图位图回写（玩家级累积）：生效位（存档/基线 + 当前场景位）落
 		// roleState.OpenMaps，随位置节流/下线存档持久化——重登/切图后
 		// 走过的场景保持点亮（2433 线无此持久化，每次重派生基线）。

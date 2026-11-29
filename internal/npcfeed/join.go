@@ -47,22 +47,10 @@ type Stats struct {
 	Samples    []string // 未解析/被闸样本（≤12 条）
 }
 
-// IdentScheme NPC wire ident 分配方言（场景目录装载时选定）。
-type IdentScheme int
-
-const (
-	// IdentFixed 固定段（fork 客户端真机验证形态，缺省）：obj=0x0E000100+
-	// (idx+2)、own=0x1000+低 16 位。0x0E 是姑苏（scenes.ini [14]）的场景号
-	// ——fork 0x11 段在外服版客户端只建视觉层，交互管线按 0x0E 段路由
-	// （npc.pcapng 实证官方 NPC obj=0x0E001CB7/0x0E00147A）。0x0E000000/1 保留。
-	IdentFixed IdentScheme = iota
-	// IdentScene 官服形态（四抓包实证，2026-11-24；见
-	// docs/fork-era/id-system-analysis.md 文首「官服规则」）：obj 高 8 位=
-	// 场景 ID 低字节（scenes.ini 节号——玩家与同场景全部对象共用）、低
-	// 24 位=场景内序号；own=场景内序列号。静态 NPC 序号自 2 起每个占 5 个
-	// 单位，序列号滞后 5。
-	IdentScene
-)
+// 固定段（场景不在 scenes.ini 时的回落，及 BuildCatalogDir 工具形态）：
+// obj=0x0E000100+(idx+2)、own=0x1000+低 16 位。0x0E 是姑苏（scenes.ini [14]）
+// 的场景号——fork 0x11 段在外服版客户端只建视觉层，交互管线按 0x0E 段路由
+// （npc.pcapng 实证官方 NPC obj=0x0E001CB7/0x0E00147A）。0x0E000000/1 保留。
 
 // ObjectIDAt 固定段 obj（目录下标 idx 0 起）。
 func ObjectIDAt(index int) uint32 { return 0x0E000100 + uint32(index+2) }
@@ -126,15 +114,6 @@ func (a *SceneIdent) Alloc(units int) (objectID, ownerID uint32, ok bool) {
 	return objectID, ownerID, true
 }
 
-// SkipStatic 空推 count 个静态 NPC：NPC 目录走固定段方言、只有动态对象
-// （进场玩家）走官服形态时，把续分起点挪到静态目录之后。
-func (a *SceneIdent) SkipStatic(count int) {
-	for ; count > 0 && a.index < sceneIndexLimit; count-- {
-		a.index += sceneIdentNPCUnits
-		a.serial += sceneIdentNPCUnits
-	}
-}
-
 // eligible 注册闸门（2433 npcSpawnEligible 同款，判据取摆放行原始属性
 // 与模板类名）。
 func eligible(p Placement, scriptClass string) bool {
@@ -167,18 +146,20 @@ func BuildCatalog(root, scene string) ([]Spawn, Stats, error) {
 	return BuildCatalogDir(root, sceneDir)
 }
 
-// BuildCatalogDir 场景目录（精确目录形态，固定段 ident）：dir=ini/Scene 下
-// 确切目录名（roleState.Scene 末段等权威来源；大小写不敏感匹配实际目录名）。
+// BuildCatalogDir 场景目录（精确目录形态，固定段 ident——工具/测试面，
+// 不依赖 scenes.ini；服务端下发走 BuildCatalogDirScene 官服形态）：dir=
+// ini/Scene 下确切目录名（roleState.Scene 末段等权威来源；大小写不敏感
+// 匹配实际目录名）。
 func BuildCatalogDir(root, dir string) ([]Spawn, Stats, error) {
-	spawns, stats, _, err := BuildCatalogDirAs(root, dir, IdentFixed, 0)
+	spawns, stats, _, err := BuildCatalogDirScene(root, dir, -1)
 	return spawns, stats, err
 }
 
-// BuildCatalogDirAs 指定 ident 方言的场景目录。sceneID 仅 IdentScene 使用
-// （scenes.ini 节号；<0 = 场景 ID 未知，回落固定段）。返回的分配器为官服
-// 形态下静态 NPC 之后的续分起点（进场玩家共用同场景计数器；固定段/场景
-// ID 未知为 nil）。
-func BuildCatalogDirAs(root, dir string, scheme IdentScheme, sceneID int) ([]Spawn, Stats, *SceneIdent, error) {
+// BuildCatalogDirScene 官服形态场景目录（2026-11-30 起无条件唯一形态，
+// NINEYIN_NPC_IDENT 开关已移除）。sceneID=scenes.ini 节号（<0 = 场景 ID
+// 未知，静态 NPC 回落固定段、无分配器）。返回的分配器为静态 NPC 之后的
+// 续分起点（进场玩家与运行时动态对象共用同场景计数器）。
+func BuildCatalogDirScene(root, dir string, sceneID int) ([]Spawn, Stats, *SceneIdent, error) {
 	stats := Stats{}
 	if root == "" {
 		return nil, stats, nil, fmt.Errorf("npcfeed: 数据根缺席")
@@ -231,7 +212,7 @@ func BuildCatalogDirAs(root, dir string, scheme IdentScheme, sceneID int) ([]Spa
 	// ident 按目录序分配（联查命中集）：官服形态每个 NPC 占 5 个序号单位，
 	// 分配器原样返回供动态对象续分。
 	var alloc *SceneIdent
-	if scheme == IdentScene && sceneID >= 0 {
+	if sceneID >= 0 {
 		alloc = NewSceneIdent(sceneID)
 	}
 	for i := range spawns {

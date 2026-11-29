@@ -7,6 +7,7 @@ package fssoloworld
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
@@ -199,6 +200,7 @@ func TestUseNeiGongRefreshesCombatAuthority(t *testing.T) {
 	combat.mp, combat.mpReady = 30, true
 	combat.mu.Unlock()
 	pl.panel = map[string]float64{"Str": 1} // 旧面板缓存
+	s.markPanelSynced(pl)                   // 客户端认定的面板＝登录整推后的（运行 ng_wd_001）
 	frames := captureFrames(t)
 
 	s.dispatchCustom(pl, customMsg(215, customStr("ng_wd_003")))
@@ -224,11 +226,15 @@ func TestUseNeiGongRefreshesCombatAuthority(t *testing.T) {
 		t.Fatal("换书后面板缓存应作废重建")
 	}
 	// 当前血蓝怒重推帧：HPRatio/HP/MPRatio/MP/SP 五单属性（MaxSP 专帧之后）；
-	// 其后资源批、面板加成位 8、推导位 12、m169。
+	// 其后资源批、相对客户端认定面板变化的面板位（目标书无五维、无资源分量：
+	// 只有 MaxHPAdd 1630→0、MaxMPAdd 490→0 两个加成位，推导位随五维不变、不出
+	// 帧——paneldelta.go）、m169。
 	got := *frames
-	if len(got) != 1+5+1+9+12+1 {
-		t.Fatalf("换书帧数=%d, want 29（MaxSP+资源5+资源批+面板9+推导位12+m169）: ops=% x", len(got), opOf(got))
+	if len(got) != 1+5+1+2+1 {
+		t.Fatalf("换书帧数=%d, want 10（MaxSP+资源5+资源批+面板2+m169）: ops=% x\n面板帧: %s",
+			len(got), opOf(got), strings.Join(jmText(t, got[7:]), " | "))
 	}
+	assertJM(t, got[7:9], "P[1/1]{MaxHPAdd=0} | P[1/1]{MaxMPAdd=0}")
 	for i := 1; i <= 5; i++ {
 		if got[i][0] != 0x10 {
 			t.Fatalf("资源重推第 %d 帧非 0x10: % x", i, got[i])

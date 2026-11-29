@@ -587,7 +587,7 @@ func TestUniteClientLoginRoleFlow(t *testing.T) {
 	writeActivity()
 	// NPC 物化族（npcfeed 链，真档在仓根 testdata，cwd 探测命中）：进场段
 	// 尾部 NPC 0x28 mode=0x46 物化 ×84（新号出生在新手副本 born_single_01：
-	// 摆放 156 联查 84，闸拦 48；官方 0x0E 段 obj）。m229 已退役。
+	// 摆放 156 联查 84，闸拦 48；obj 官服形态 0x2C 段）。m229 已退役。
 	isNpcM229 := func(f []byte) bool {
 		return len(f) > 12 && f[0] == 0x1E && f[3] == 2 &&
 			binary.LittleEndian.Uint32(f[4:]) == 229 &&
@@ -626,8 +626,13 @@ func TestUniteClientLoginRoleFlow(t *testing.T) {
 			mark229++
 			continue
 		}
-		if f[0] == 0x28 && f[1] == 0x46 && len(f) > 60 && f[13] == 0x0E {
-			npc0D++ // NPC 0x28 物化（全量一次物化——PreReady 尾）
+		if f[0] == 0x28 && f[1] == 0x46 && len(f) > 60 {
+			// NPC 0x28 物化（全量一次物化——PreReady 尾）。ident 官服形态按
+			// 场景分段（born_single_01 首现节 300 → 0x2C 段）；玩家化身帧同
+			// 形态，按序号窗区分——静态目录占 [2, 2+5N)，玩家取其后第一个。
+			if idx := binary.LittleEndian.Uint32(f[10:14]) & 0xFFFFFF; idx < 2+5*guideSceneNpcCount {
+				npc0D++
+			}
 			continue
 		}
 	}

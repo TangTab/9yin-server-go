@@ -51,7 +51,7 @@ func (s *Server) neiGongCatalogOf() *neigongdata.Catalog {
 	}
 	// 运行内功的直接资源加成改由目录现算（entergen/panel.go）；目录缺席则回退
 	// 书档里的存档值。
-	setNeiGongResourceSource(neiGongCatalogCached)
+	setNeiGongResourceSource(s, neiGongCatalogCached)
 	return neiGongCatalogCached
 }
 
@@ -61,6 +61,7 @@ func resetNeiGongCatalog() {
 	neiGongCatalogTried, neiGongCatalogCached = "", nil
 	neiGongCatalogMu.Unlock()
 	entergen.SetNeiGongResources(nil)
+	registerAttrSources(nil, nil)
 }
 
 // setNeiGongResourceSource 给统一面板登记「运行内功直接资源加成」的取值面：按书
@@ -71,11 +72,13 @@ func resetNeiGongCatalog() {
 // 不存档、每次现算：坐忘功每层的气血 / 内力直接加成写在它的属性包里（L1 40/10、
 // L6 130/20），此前只读书档快照而快照仅在为 0 时补一次，升到 6 级仍发 1 级的 40
 // （2026-11-29 真机）。
-func setNeiGongResourceSource(catalog *neigongdata.Catalog) {
+func setNeiGongResourceSource(s *Server, catalog *neigongdata.Catalog) {
 	if catalog == nil {
 		entergen.SetNeiGongResources(nil)
+		registerAttrSources(nil, nil)
 		return
 	}
+	registerAttrSources(s, catalog)
 	entergen.SetNeiGongResources(func(book rolestate.NeiGongBook) (entergen.ResourceAdds, bool) {
 		row, ok := catalog.VarPropRow(int32(book.StaticData), int32(book.Level))
 		if !ok && book.StaticData == 0 {
@@ -279,15 +282,10 @@ func (s *Server) handleUseNeiGong(pl *Player, message entergen.CustomInbound) {
 		s.trace("neigong use: 资源批编码失败: %v", err)
 	}
 
-	// 3. 战斗面板单属性逐帧：加成位（五维 / 资源 Add 随新书）＋推导位（MaxHP /
-	// MaxMP、威力…随五维总量变；官服运行内功后同拍重推 MaxHP=122 等）。
-	for _, spec := range entergen.CombatAttributeValues(*st) {
-		if frame, err := playerPropertyFrame(pl,
-			entergen.NamedProperty(spec.Name, entergen.Int32Value(spec.Value))); err == nil {
-			s.sendToClient(pl, frame)
-		}
-	}
-	s.sendFrames(pl, derivedPanelFrames(pl))
+	// 3. 战斗面板单属性逐帧：只推相对客户端认定面板变化的位（加成位段在前、
+	// 推导位段在后——官服运行内功后推的就是变化的位：StrAdd=2、MaxHP=122 等，
+	// 取证文档 §7.2；paneldelta.go）。
+	s.sendFrames(pl, s.panelDeltaFrames(pl, false))
 
 	// 4. m169 两值帧：登记新书可见 buff（图标只由此帧驱动）。
 	if book.BuffID != "" {

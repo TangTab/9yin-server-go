@@ -122,7 +122,8 @@ func TestRunningBookResourceAddsFollowLevel(t *testing.T) {
 		t.Fatalf("刷新后总血上限 = %d，要 297", hp)
 	}
 
-	// 215 换书：加成位单帧带现算值（资源四件齐全，含 MinMagicDefAdd）。
+	// 215 换书：加成位单帧带现算值（资源四件齐全，含 MinMagicDefAdd）。这个会话
+	// 没经过登录整推（客户端一无所知），非 0 的位全推。
 	frames := captureFrames(t)
 	s.dispatchCustom(pl, customMsg(215, customStr("ng_res_001")))
 	got := *frames
@@ -138,13 +139,18 @@ func TestRunningBookResourceAddsFollowLevel(t *testing.T) {
 	st.NeiGong = []rolestate.NeiGongBook{low}
 	st.Faculty, st.FacultyName, st.FacultyState, st.FacultyStyle = 1000, low.ConfigID, facultyStateConvert, facultyStyleNormal
 	st.FacultyFillSpeed, st.FacultyLastAdvance = normalFacultyFillPerMinute, time.Now().Add(-time.Minute)
+	s.markPanelSynced(pl) // 客户端认定的面板＝5 级这一份（MaxHPAdd 110）
 	*frames = nil
 	s.facultyTick()
 	if b := &st.NeiGong[0]; b.Level != 6 || b.MaxHPAdd != 130 {
 		t.Fatalf("升层后书 = L%d MaxHPAdd=%d，要 L6 / 130", b.Level, b.MaxHPAdd)
 	}
+	// 升级只推变化的位：MaxHPAdd 110 → 130（MaxMPAdd 20 不变，不推）。
 	if v, ok := propFrameValue(*frames, "MaxHPAdd"); !ok || v != 130 {
 		t.Fatalf("升级面板 MaxHPAdd = %v（发了 %v），要 130", v, ok)
+	}
+	if v, ok := propFrameValue(*frames, "MaxMPAdd"); ok {
+		t.Fatalf("升级不该重推没变的 MaxMPAdd（发了 %v）", v)
 	}
 
 	// 目录缺席（取值面撤销）：回退存档值——刷新过就是现算值。

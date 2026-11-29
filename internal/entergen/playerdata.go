@@ -48,9 +48,9 @@ func wuXingWithBookFallback(catalogValue int32, bookWuXing int) int32 {
 	return int32(bookWuXing)
 }
 
-// PlayerVitalBatchFrame 登录全量人物数据批（单帧 0x10，n≈150+）。
-// 官方发送位：0x0D 物化 → 0x1F 位置 → 本批 → 物理流单帧族。
-func PlayerVitalBatchFrame(ctx Context) ([]byte, error) {
+// playerVitalBatchProps 登录全量人物数据批的属性表（n≈150+）。帧编码与宿主
+// 的面板视图（NumericPanel）共用这一张表。
+func playerVitalBatchProps(ctx Context) []IndexedProperty {
 	state := ctx.State
 	book := vitalBook(ctx)
 	bookCurNeiGong := state.CurNeiGong
@@ -64,6 +64,9 @@ func PlayerVitalBatchFrame(ctx Context) ([]byte, error) {
 	panel := PanelOf(state, book)
 	x := func(name string) IndexedProperty { return ap(name, Int32Value(panel.X(name))) }
 	xadd := func(name string) IndexedProperty { return ap(name, Int32Value(panel.Add(name))) }
+	// 加成位按快照取值、按协议线型编码（速度类的 Add 是 f32 槽；内功常驻 buff 层
+	// 的移速落在这里，没有来源贡献时为 0）。
+	panelSlot := func(name string) PropertyValue { return ChangeProperty(name, panel.Snapshot().Slot(name)) }
 	_, sta, _, _, spi := EffectiveFive(state, book)
 	maxHP := panel.X("MaxHP") + panel.Add("MaxHPAdd")
 	maxMP := panel.X("MaxMP") + panel.Add("MaxMPAdd")
@@ -155,22 +158,22 @@ func PlayerVitalBatchFrame(ctx Context) ([]byte, error) {
 	// ---- motion 三件（物理流随后覆盖同名——官方同构）----
 	props = append(props,
 		ap("Gravity", Float32Value(9.8)),
-		ap("GravityAdd", Float32Value(0)),
+		ap("GravityAdd", panelSlot("GravityAdd")),
 		ap("DropHeightPub", Float32Value(100000)),
 	)
 
 	// ---- 轻功/冲刺参数 28 条（qinggongMotionProperties 同值）----
 	props = append(props,
-		ap("RunSpeedAdd", Float32Value(0)), ap("JumpSpeedAdd", Float32Value(0)),
-		ap("DriftSpeed", Float32Value(7.5)), ap("DriftSpeedAdd", Float32Value(0)),
-		ap("DriftJumpSpeed", Float32Value(6.0)), ap("DriftJumpSpeedAdd", Float32Value(0)),
-		ap("SndJumpSpeed", Float32Value(6.0)), ap("SndJumpSpeedAdd", Float32Value(0)),
-		ap("ThdJumpSpeed", Float32Value(6.0)), ap("ThdJumpSpeedAdd", Float32Value(0)),
-		ap("AirRushSpeed", Float32Value(15)), ap("AirRushSpeedAdd", Float32Value(0)),
-		ap("AirRushDist", Float32Value(12)), ap("AirRushDistAdd", Float32Value(0)),
-		ap("LandRushSpeed", Float32Value(25)), ap("LandRushSpeedAdd", Float32Value(0)),
-		ap("LandRushDist", Float32Value(6.5)), ap("LandRushDistAdd", Float32Value(0)),
-		ap("ClimbSpeed", Float32Value(7.5)), ap("ClimbSpeedAdd", Float32Value(0)),
+		ap("RunSpeedAdd", panelSlot("RunSpeedAdd")), ap("JumpSpeedAdd", panelSlot("JumpSpeedAdd")),
+		ap("DriftSpeed", Float32Value(7.5)), ap("DriftSpeedAdd", panelSlot("DriftSpeedAdd")),
+		ap("DriftJumpSpeed", Float32Value(6.0)), ap("DriftJumpSpeedAdd", panelSlot("DriftJumpSpeedAdd")),
+		ap("SndJumpSpeed", Float32Value(6.0)), ap("SndJumpSpeedAdd", panelSlot("SndJumpSpeedAdd")),
+		ap("ThdJumpSpeed", Float32Value(6.0)), ap("ThdJumpSpeedAdd", panelSlot("ThdJumpSpeedAdd")),
+		ap("AirRushSpeed", Float32Value(15)), ap("AirRushSpeedAdd", panelSlot("AirRushSpeedAdd")),
+		ap("AirRushDist", Float32Value(12)), ap("AirRushDistAdd", panelSlot("AirRushDistAdd")),
+		ap("LandRushSpeed", Float32Value(25)), ap("LandRushSpeedAdd", panelSlot("LandRushSpeedAdd")),
+		ap("LandRushDist", Float32Value(6.5)), ap("LandRushDistAdd", panelSlot("LandRushDistAdd")),
+		ap("ClimbSpeed", Float32Value(7.5)), ap("ClimbSpeedAdd", panelSlot("ClimbSpeedAdd")),
 		ap("GRushRange", Float32Value(5.0)), ap("GRushRangeAdd", Float32Value(1.5)),
 		ap("ARushRange", Float32Value(8.0)), ap("ARushRangeAdd", Float32Value(6.5)),
 		ap("WRushRange", Float32Value(8.0)), ap("WRushRangeAdd", Float32Value(6.5)),
@@ -262,7 +265,7 @@ func PlayerVitalBatchFrame(ctx Context) ([]byte, error) {
 	// 固定加成位之外的经脉加成属性（四系内防 Add 等；五维加成位已在上面按
 	// 总量给过，不重发）----
 	props = append(props, jingMaiStateProps(state)...)
-	props = append(props, bonusExtraProps(panel.bonus)...)
+	props = append(props, extraPanelProps(panel, sentNames(props))...)
 	// ---- 内功点数四件（PhaseNeiGongLevel / YinLevel / YangLevel /
 	// TaijiLevel；登录簇白名单 §11.1-11）----
 	props = append(props, neiGongPointProps(ctx.NeiGongPoints)...)
@@ -270,7 +273,13 @@ func PlayerVitalBatchFrame(ctx Context) ([]byte, error) {
 	// ---- 尾追：MaxSP 全量批一次声明（官方全程零下发 MaxSPAdd）----
 	props = append(props, ap("MaxSP", Int32Value(RageCap(ctx))))
 
-	return ObjectPropertyFrame(ctx.Identity.ObjectID, ctx.Identity.OwnerID, 0, props)
+	return props
+}
+
+// PlayerVitalBatchFrame 登录全量人物数据批（单帧 0x10，n≈150+）。
+// 官方发送位：0x0D 物化 → 0x1F 位置 → 本批 → 物理流单帧族。
+func PlayerVitalBatchFrame(ctx Context) ([]byte, error) {
+	return ObjectPropertyFrame(ctx.Identity.ObjectID, ctx.Identity.OwnerID, 0, playerVitalBatchProps(ctx))
 }
 
 // sitcrossRecovery 恢复基础位：ceil(总上限/10)（10s 回满）。

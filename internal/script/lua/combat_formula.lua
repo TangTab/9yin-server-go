@@ -168,14 +168,17 @@ function M.settle_hit(ctx, raw)
   return { damage = damage, miss = false, crit = crit, parried = parried }
 end
 
-function M.calc_hit(ctx)
+-- eval_raw 只算公式的原值：按 BINDINGS 解析 P1..Pn → 调公式闭包。公式缺席、
+-- 闭包抛错、结果非有限数时返回 nil。R(a,b) 消费宿主预掷序列（序列耗尽复用
+-- 末位——宿主给单值 0.5 即区间中值，属性求值要确定性）。
+local function eval_raw(ctx)
   if not FORMULAS or not BINDINGS then
-    return { fallback = true }
+    return nil
   end
   local fn = FORMULAS[ctx.formula_id]
   local bind = BINDINGS[ctx.formula_id]
   if not fn or not bind then
-    return { fallback = true }
+    return nil
   end
 
   -- 参数解析：P1..Pmax（位缺即 nil → 按字面量兜底）
@@ -196,6 +199,21 @@ function M.calc_hit(ctx)
   end
   local ok, raw = pcall(fn, pv, roll, function(name) return lookup(ctx, name) end, math.min, math.max)
   if not ok or type(raw) ~= "number" or raw ~= raw or raw == math.huge or raw == -math.huge then
+    return nil
+  end
+  return raw
+end
+
+-- M.eval_formula(ctx)：只要公式的原值（属性包 mode 2 行求值——damage_calculate
+-- 的公式行以玩家属性为输入；结算管线不介入）。返回数值，公式缺席或不可求值
+-- 返回 nil。ctx 与 calc_hit 同构，只用 formula_id / params / props / rand。
+function M.eval_formula(ctx)
+  return eval_raw(ctx)
+end
+
+function M.calc_hit(ctx)
+  local raw = eval_raw(ctx)
+  if raw == nil then
     return { fallback = true }
   end
 

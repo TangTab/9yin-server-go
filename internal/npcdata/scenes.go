@@ -62,7 +62,7 @@ func SceneGlobalIndex(root, resource string) (uint32, bool) {
 
 // SceneIndexOfDir 取摆放目录名（ini\Scene 下目录，= scenes.ini 节 Config
 // 基名，大小写不敏感）的场景号——官服形态 ident 的 obj 高字节来源
-// （npcfeed.IdentScene）。精确基名优先；scenes.ini 未收录的变体目录
+// （npcfeed.SceneIdent）。精确基名优先；scenes.ini 未收录的变体目录
 // （school01_fangong、scene08 _2_ 族）回落 resource 键的首现段号。
 func SceneIndexOfDir(root, dir string) (uint32, bool) {
 	key := strings.ToLower(strings.TrimSpace(dir))

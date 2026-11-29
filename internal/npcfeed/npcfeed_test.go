@@ -104,12 +104,12 @@ func TestSceneIdentFormula(t *testing.T) {
 	}
 }
 
-// TestBuildCatalogDirAsScene 真档 born03（scenes.ini [3]）官服形态：全部
+// TestBuildCatalogDirScene 真档 born03（scenes.ini [3]）官服形态：全部
 // 落 0x03 段（与项目早先 golden 样本 obj 0x03002091… 同段），own=序号+5；
 // 返回的分配器从静态目录之后续分。
-func TestBuildCatalogDirAsScene(t *testing.T) {
+func TestBuildCatalogDirScene(t *testing.T) {
 	root := testRoot(t)
-	spawns, _, alloc, err := BuildCatalogDirAs(root, "born03_yanyuzhuang", IdentScene, 3)
+	spawns, _, alloc, err := BuildCatalogDirScene(root, "born03_yanyuzhuang", 3)
 	if err != nil {
 		t.Fatalf("BuildCatalogDirAs: %v", err)
 	}
@@ -131,7 +131,7 @@ func TestBuildCatalogDirAsScene(t *testing.T) {
 	if !ok || objectID>>24 != 0x03 || objectID&0xFFFFFF != uint32(2+5*len(spawns)) || ownerID != uint32(7+5*len(spawns)) {
 		t.Fatalf("续分 ident=%x/%x,%v（n=%d）", objectID, ownerID, ok, len(spawns))
 	}
-	// 缺省方言不受影响：同目录仍是固定段，且无分配器。
+	// 固定段工具形态（BuildCatalogDir）与场景条数一致、无分配器。
 	fixed, _, err := BuildCatalogDir(root, "born03_yanyuzhuang")
 	if err != nil {
 		t.Fatalf("BuildCatalogDir: %v", err)
@@ -139,8 +139,8 @@ func TestBuildCatalogDirAsScene(t *testing.T) {
 	if len(fixed) != len(spawns) || fixed[0].ObjectID != ObjectIDAt(0) {
 		t.Fatalf("固定段目录首条 ident=%x", fixed[0].ObjectID)
 	}
-	// 场景 ID 未知：回落固定段。
-	unknown, _, unknownAlloc, err := BuildCatalogDirAs(root, "born03_yanyuzhuang", IdentScene, -1)
+	// 场景 ID 未知（不在 scenes.ini）：回落固定段、无分配器。
+	unknown, _, unknownAlloc, err := BuildCatalogDirScene(root, "born03_yanyuzhuang", -1)
 	if err != nil || unknownAlloc != nil || len(unknown) == 0 || unknown[0].ObjectID != ObjectIDAt(0) {
 		t.Fatalf("未知场景应回落固定段：err=%v alloc=%v first=%x", err, unknownAlloc, unknown[0].ObjectID)
 	}

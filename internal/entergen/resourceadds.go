@@ -1,7 +1,8 @@
 package entergen
 
 import (
-	"github.com/lizhanyin/9yin-server-go/internal/fivedim"
+	"math"
+
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 )
 
@@ -39,14 +40,15 @@ type ResourceAdds struct {
 	MinMagicDefAdd int32
 }
 
-// EffectiveFive 线上五维总值（基础数值 + 装备占位 + 运行书 + 已激活经脉——
-// internal/fivedim 模型，FiveDim 的总量；登录帧、战斗生存态、站立回复速率的
-// 同一取值面）。
+// EffectiveFive 线上五维总值：面板快照的五维总量（X 位＋加成位）——基础数值 ＋
+// 运行书档行直写 ＋ 内功常驻 buff 层落在五维上的行（气桩功罡气 +5）＋ 已激活
+// 经脉。登录帧、战斗生存态、站立回复速率的同一取值面。
 func EffectiveFive(state rolestate.RoleState, book rolestate.NeiGongBook) (str, sta, dex, ing, spi int32) {
-	total := FiveDim(state, book).Total()
-	return total.Int32(fivedim.Str), total.Int32(fivedim.Sta), total.Int32(fivedim.Dex),
-		total.Int32(fivedim.Ing), total.Int32(fivedim.Spi)
+	five := PanelOf(state, book).Snapshot().Five()
+	return fiveInt(five.Str), fiveInt(five.Sta), fiveInt(five.Dex), fiveInt(five.Ing), fiveInt(five.Spi)
 }
+
+func fiveInt(v float64) int32 { return int32(math.Round(v)) }
 
 // DerivedResourceAdds 资源四件的 XAdd 位（vitalBook 同口径选书；零书包分量为 0）。
 func DerivedResourceAdds(state rolestate.RoleState, book rolestate.NeiGongBook) ResourceAdds {

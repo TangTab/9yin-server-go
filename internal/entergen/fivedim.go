@@ -43,16 +43,16 @@ func FiveDim(state rolestate.RoleState, book rolestate.NeiGongBook) fivedim.Brea
 	return fivedim.Compute(&state, &book)
 }
 
-// BaseFive 五维基础位：0x0D 物化帧与基础属性批的五维 X 位（Str 等）。
+// BaseFive 五维基础位：0x0D 物化帧与基础属性批的五维 X 位（Str 等）——面板快照
+// 的读数，与 0x10 推的加成位（AddFive）同源。
 func BaseFive(state rolestate.RoleState, book rolestate.NeiGongBook) (str, sta, dex, ing, spi int32) {
-	return fiveInt32(FiveDim(state, book).Of(fivedim.Base))
+	sn := PanelOf(state, book).Snapshot()
+	return int32(sn.X("Str")), int32(sn.X("Sta")), int32(sn.X("Dex")), int32(sn.X("Ing")), int32(sn.X("Spi"))
 }
 
-// AddFive 五维加成位：0x10 推的五维 XAdd 位（StrAdd 等）——总量 − 基础位。
+// AddFive 五维加成位：0x10 推的五维 XAdd 位（StrAdd 等）——运行书档行直写、内功
+// 常驻 buff 层落在五维上的行、已激活经脉；面板快照的读数。
 func AddFive(state rolestate.RoleState, book rolestate.NeiGongBook) (str, sta, dex, ing, spi int32) {
-	return fiveInt32(FiveDim(state, book).Add())
-}
-
-func fiveInt32(v fivedim.Values) (str, sta, dex, ing, spi int32) {
-	return v.Int32(fivedim.Str), v.Int32(fivedim.Sta), v.Int32(fivedim.Dex), v.Int32(fivedim.Ing), v.Int32(fivedim.Spi)
+	sn := PanelOf(state, book).Snapshot()
+	return int32(sn.Add("Str")), int32(sn.Add("Sta")), int32(sn.Add("Dex")), int32(sn.Add("Ing")), int32(sn.Add("Spi"))
 }

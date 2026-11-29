@@ -1,10 +1,10 @@
 package fssoloworld
 
-// ident_test.go 玩家 wire ident 单一来源与进场分配（官服形态开关）+ 会话
-// serial 对齐。官服锚点（四抓包，2026-11-24；详见
-// docs/fork-era/id-system-analysis.md 文首「官服规则」）：obj 高 8 位=场景
-// ID 低字节、低 24 位=场景内序号，own=场景内序列号；0x0B 的 [1:5]=0x04 的
-// serial@0x21=登录会话 serial。构建产物在仓根 testdata/ini（场景目录与
+// ident_test.go 玩家 wire ident 单一来源与进场分配（官服形态无条件唯一，
+// 2026-11-30 起开关已移除）+ 会话 serial 对齐。官服锚点（四抓包，2026-11-24；
+// 详见 docs/fork-era/id-system-analysis.md 文首「官服规则」）：obj 高 8 位=
+// 场景 ID 低字节、低 24 位=场景内序号，own=场景内序列号；0x0B 的 [1:5]=0x04
+// 的 serial@0x21=登录会话 serial。构建产物在仓根 testdata/ini（场景目录与
 // scenes.ini），缺数据根时场景相关用例跳过。
 
 import (
@@ -85,15 +85,13 @@ func assertIdentChain(t *testing.T, frames [][]byte, want wireIdent, serial uint
 	return sawEntry
 }
 
-// TestPlayerIdentFixedDefault 缺省方言：未分配的会话回落 fork 固定身份
-// 1-1（assignPlayerIdent 空转），enterContext/属性帧同源，Sequence 取登录
-// 会话 serial。
-func TestPlayerIdentFixedDefault(t *testing.T) {
+// TestPlayerIdentZeroFallback 未分配的会话（未进场/分配失败保持零值）回落
+// 兜底固定身份 1-1，enterContext/属性帧同源，Sequence 取登录会话 serial。
+func TestPlayerIdentZeroFallback(t *testing.T) {
 	s, pl := newCustomTestServer(t)
 	pl.Conn2 = 0x94B
-	s.assignPlayerIdent(pl)
 	if got := pl.wireIdent(); got != (wireIdent{forkPlayerObjectID, forkPlayerOwnerID}) {
-		t.Fatalf("fixed ident=%+x", got)
+		t.Fatalf("未分配 ident=%+x", got)
 	}
 	ctx := s.enterContext(pl, false)
 	want := entergen.Identity{ObjectID: 1, OwnerID: 1, Sequence: 0x94B}
@@ -115,56 +113,39 @@ func TestPlayerIdentFixedDefault(t *testing.T) {
 }
 
 // TestEnterChainIdentConsistency 进场链全链同源：0x0B 宣告的 ident 与其
-// 后 0x0D/0x10/0x11/0x1F 等玩家域帧逐帧一致。fixed=恒 1-1；scene=官服形态
-// （born03=scenes.ini [3] → 0x03 段，序号=静态目录之后）。
+// 后 0x0D/0x10/0x11/0x1F 等玩家域帧逐帧一致（born03=scenes.ini [3] →
+// 0x03 段，序号=静态目录之后）。
 func TestEnterChainIdentConsistency(t *testing.T) {
-	for _, tc := range []struct {
-		name, env string
-		scene     bool
-	}{
-		{name: "fixed"},
-		{name: "scene", env: "scene", scene: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			resetNpcCatalog(t)
-			t.Setenv("NINEYIN_PLAYER_IDENT", tc.env)
-			s, pl := newCustomTestServer(t)
-			pinSceneBorn03(t, pl) // 用例按 born03=scenes.ini [3] 推 ident
-			n := s.sceneSpawnCount("born03")
-			if tc.scene && n == 0 {
-				t.Skip("数据根缺席（testdata/ini）")
-			}
-			want := wireIdent{forkPlayerObjectID, forkPlayerOwnerID}
-			if tc.scene {
-				want = sceneIdent(3, n)
-			}
-			frames := captureFrames(t)
-			p := make([]byte, 12)
-			binary.LittleEndian.PutUint32(p[0:], 7)
-			binary.LittleEndian.PutUint32(p[4:], 1)
-			binary.LittleEndian.PutUint32(p[8:], 1)
-			if !s.storeLoadEnter(0, p) {
-				t.Fatal("storeLoadEnter rejected")
-			}
-			if got := pl.wireIdent(); got != want {
-				t.Fatalf("进场后 ident=%08X/%08X want %08X/%08X（静态 NPC %d 条）",
-					got.objectID, got.ownerID, want.objectID, want.ownerID, n)
-			}
-			if !assertIdentChain(t, *frames, want, pl.Conn2, "登录进场") {
-				t.Fatalf("登录进场缺 0x0B（前 40 帧 ops=% x）", opOf((*frames)[:min(40, len(*frames))]))
-			}
-			// 同场景第二个玩家：序号/序列号续分（fixed 恒 1-1）。
-			pl2 := s.Players().AddPlayer(8, 2, "acct2")
-			pl2.roleState, pl2.haveRoleState = pl.roleState, true
-			s.assignPlayerIdent(pl2)
-			want2 := want
-			if tc.scene {
-				want2 = wireIdent{want.objectID + 1, want.ownerID + 1}
-			}
-			if got := pl2.wireIdent(); got != want2 {
-				t.Fatalf("第二个玩家 ident=%08X/%08X want %08X/%08X", got.objectID, got.ownerID, want2.objectID, want2.ownerID)
-			}
-		})
+	resetNpcCatalog(t)
+	s, pl := newCustomTestServer(t)
+	pinSceneBorn03(t, pl) // 用例按 born03=scenes.ini [3] 推 ident
+	n := s.sceneSpawnCount("born03")
+	if n == 0 {
+		t.Skip("数据根缺席（testdata/ini）")
+	}
+	want := sceneIdent(3, n)
+	frames := captureFrames(t)
+	p := make([]byte, 12)
+	binary.LittleEndian.PutUint32(p[0:], 7)
+	binary.LittleEndian.PutUint32(p[4:], 1)
+	binary.LittleEndian.PutUint32(p[8:], 1)
+	if !s.storeLoadEnter(0, p) {
+		t.Fatal("storeLoadEnter rejected")
+	}
+	if got := pl.wireIdent(); got != want {
+		t.Fatalf("进场后 ident=%08X/%08X want %08X/%08X（静态 NPC %d 条）",
+			got.objectID, got.ownerID, want.objectID, want.ownerID, n)
+	}
+	if !assertIdentChain(t, *frames, want, pl.Conn2, "登录进场") {
+		t.Fatalf("登录进场缺 0x0B（前 40 帧 ops=% x）", opOf((*frames)[:min(40, len(*frames))]))
+	}
+	// 同场景第二个玩家：序号/序列号续分（官服计数器共用）。
+	pl2 := s.Players().AddPlayer(8, 2, "acct2")
+	pl2.roleState, pl2.haveRoleState = pl.roleState, true
+	s.assignPlayerIdent(pl2)
+	want2 := wireIdent{want.objectID + 1, want.ownerID + 1}
+	if got := pl2.wireIdent(); got != want2 {
+		t.Fatalf("第二个玩家 ident=%08X/%08X want %08X/%08X", got.objectID, got.ownerID, want2.objectID, want2.ownerID)
 	}
 }
 
@@ -173,7 +154,6 @@ func TestEnterChainIdentConsistency(t *testing.T) {
 // 之后的实时帧全部改挂新 ident。
 func TestSceneSwitchReassignsIdent(t *testing.T) {
 	resetNpcCatalog(t)
-	t.Setenv("NINEYIN_PLAYER_IDENT", "scene")
 	s, pl := newCustomTestServer(t)
 	if s.sceneSpawnCount("born03") == 0 {
 		t.Skip("数据根缺席（testdata/ini）")
@@ -235,7 +215,6 @@ func TestSceneSwitchReassignsIdent(t *testing.T) {
 // 不变（不发出半套官服形态）。
 func TestSceneIdentUnknownScene(t *testing.T) {
 	resetNpcCatalog(t)
-	t.Setenv("NINEYIN_PLAYER_IDENT", "scene")
 	s, pl := newCustomTestServer(t)
 	pl.roleState.Scene, pl.roleState.Resource = "ini\\scene\\no_such_scene_xyz", "no_such_scene_xyz"
 	before := pl.wireIdent()
@@ -245,31 +224,19 @@ func TestSceneIdentUnknownScene(t *testing.T) {
 	}
 }
 
-// TestNpcCatalogSceneIdent NINEYIN_NPC_IDENT=scene：NPC 目录走官服形态
-// （姑苏 city02=scenes.ini [14] → 0x0E 段，与 npc.pcapng 官方 NPC 同段；
-// own=序号+5），与同场景进场玩家共用高字节；缺省仍是固定段。场景号与
-// 方言无关照常解析（供玩家进场分配）。
+// TestNpcCatalogSceneIdent NPC 目录走官服形态（姑苏 city02=scenes.ini [14]
+// → 0x0E 段，与 npc.pcapng 官方 NPC 同段；own=序号+5），与同场景进场玩家
+// 共用高字节。2026-11-30 起无条件唯一形态（开关已移除）。
 func TestNpcCatalogSceneIdent(t *testing.T) {
 	resetNpcCatalog(t)
-	s := newNpcTestServer(t)
-	fixed := s.sceneNPCCatalog("city02_SuZhou")
-	if len(fixed.spawns) == 0 {
-		t.Skip("数据根缺席（testdata/ini）")
-	}
-	if fixed.sceneID != 14 || fixed.ident != nil {
-		t.Fatalf("缺省目录 sceneID=%d ident=%v want 14/nil", fixed.sceneID, fixed.ident)
-	}
-	if got := fixed.spawns[0].ObjectID; got != npcfeed.ObjectIDAt(0) {
-		t.Fatalf("缺省方言首条 ident=%x（应保持固定段）", got)
-	}
-
-	resetNpcCatalog(t)
-	t.Setenv("NINEYIN_NPC_IDENT", "scene")
 	scene := newNpcTestServer(t).sceneNPCCatalog("city02_SuZhou")
 	n := len(scene.spawns)
+	if n == 0 {
+		t.Skip("数据根缺席（testdata/ini）")
+	}
 	first, last := scene.spawns[0], scene.spawns[n-1]
 	if scene.sceneID != 14 || scene.ident == nil {
-		t.Fatalf("官服形态目录 sceneID=%d ident=%v", scene.sceneID, scene.ident)
+		t.Fatalf("目录 sceneID=%d ident=%v want 14/非nil", scene.sceneID, scene.ident)
 	}
 	if first.ObjectID != 0x0E000002 || first.OwnerID != 7 ||
 		last.ObjectID != npcfeed.SceneObjectIDAt(14, 2+5*(n-1)) || last.OwnerID != uint32(7+5*(n-1)) {
@@ -292,7 +259,6 @@ func TestNpcCatalogSceneIdent(t *testing.T) {
 		}
 	}
 	// 同场景进场玩家：共用 0x0E 高字节，序号在静态目录之后（不与任何 NPC 撞号）。
-	t.Setenv("NINEYIN_PLAYER_IDENT", "scene")
 	player := newNpcTestServer(t)
 	pl := player.Players().AddPlayer(21, 1, "acct")
 	pl.roleState.Scene, pl.roleState.Resource = `ini\scene\city02_SuZhou`, "city02"

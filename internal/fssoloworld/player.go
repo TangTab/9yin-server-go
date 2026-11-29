@@ -1,10 +1,11 @@
 package fssoloworld
 
 import (
-	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
-
 	"sync"
 	"time"
+
+	"github.com/lizhanyin/9yin-server-go/internal/attrspace"
+	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 )
 
 // PlayerState 玩家状态机 14 态（SoloWorldPlayerState.obj rdata 顺序定案）。
@@ -113,6 +114,9 @@ type Player struct {
 	// panel 登录面板数值属性视图（combatcore.go playerPanel 懒建；公式与
 	// 脚本按属性名取值）。
 	panel map[string]float64
+	// panelSynced 客户端当前认定的面板快照：上次整推或上次按 diff 推送之后
+	//（paneldelta.go）。nil＝客户端一无所知（没经过整推的会话）。
+	panelSynced *attrspace.Snapshot
 	// gmMotion GM 调试移动参数（gmdebug.go；连接生命周期，不落库）：gm move
 	// 的会话覆写，零值 = 进场缺省。
 	gmMotion gmMotionState

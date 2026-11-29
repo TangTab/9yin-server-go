@@ -38,18 +38,18 @@ obj 型值原样 8 字节。
 - 仍成立：`[5:9]/[9:13]` 是玩家 ident，且必须与其后所有帧一致；数据库 RoleID 不参与线上身份链。
 - 未验证：「owner=1 被客户端解析为 1 号玩家化身」——官服流量里场景对象的 own 最小只见到 `0x141`。
 
-**本仓实现与开关**
+**本仓实现（2026-11-30 起官服形态无条件唯一，`NINEYIN_PLAYER_IDENT` / `NINEYIN_NPC_IDENT` 开关已移除）**
 
-- 缺省行为不变：`NINEYIN_PLAYER_IDENT` / `NINEYIN_NPC_IDENT` 未设时玩家恒 1-1、NPC 固定段
-  `0x0E000100+idx`（fork 客户端真机验证形态）。
-- `NINEYIN_PLAYER_IDENT=scene`：玩家进场分配（登录进场、跨场景切图各一次）——obj = 场景 ID
-  低字节 `<<24` | 静态目录之后的序号，own = 场景序列号；生成失败即撤销、场景不在 scenes.ini
-  时保持原 ident。
-- `NINEYIN_NPC_IDENT=scene`：NPC 目录走官服形态（born03 → `0x03` 段，own = 序号 + 5），并与
-  同场景玩家共用序号/序列号计数器。
-- 会话 serial 对齐缺省生效：`0x04 serial@0x21` 与 `0x0B [1:5]` 均取网关连接 serial（`pl.Conn2`），
+- 玩家进场分配（登录进场、跨场景切图各一次）——obj = 场景 ID 低字节 `<<24` | 静态目录之后
+  的序号，own = 场景序列号；生成失败即撤销、场景不在 scenes.ini 时保持原 ident（零值回落
+  固定身份 1-1，见 ident.go orFixed）。
+- NPC 目录走官服形态（born03 → `0x03` 段，own = 序号 + 5），并与同场景玩家共用序号/序列号
+  计数器；场景不在 scenes.ini 时静态 NPC 回落固定段 `0x0E000100+idx`、无分配器。
+- 开关沿革：两开关为真机 A/B 闸，A/B 验证通过后于 2026-11-30 移除（固定段/固定身份仅存
+  回落与兜底用途，`BuildCatalogDir` 固定段形态保留作工具/测试面）。
+- 会话 serial 对齐：`0x04 serial@0x21` 与 `0x0B [1:5]` 均取网关连接 serial（`pl.Conn2`），
   原进程级自增 `enterSeq` 已移除。
-- **两项官服形态未经真机验证**。多节同名的场景（born_single_01 每 member 一节）本仓取首现节号
+- 多节同名的场景（born_single_01 每 member 一节）本仓取首现节号
   （`[300]`→`0x2C` 段），官服抓包落在 member=16 那份（`[317]`→`0x3D` 段），形态一致、数值不同。
 
 ---

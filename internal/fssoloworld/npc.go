@@ -78,9 +78,9 @@ type npcCatalog struct {
 	// sceneID scenes.ini 场景号（-1=未收录）：官服形态 ident 的 obj 高字节
 	// 来源，玩家进场分配与 NPC 共用。
 	sceneID int
-	// ident 官服形态分配器（静态 NPC 之后的续分起点，玩家进场取号用）：
-	// NPC 走官服形态时必有；固定段下仅玩家走官服形态时存在（空推过静态
-	// 目录），否则 nil。
+	// ident 官服形态分配器（静态 NPC 之后的续分起点，玩家进场与运行时
+	// 动态对象取号共用）：场景号已知（scenes.ini）时必有；不在 scenes.ini
+	// 的场景为 nil（静态 NPC 落固定段、动态对象回落固定动态段）。
 	ident *npcfeed.SceneIdent
 	// owners obj → own（0x0E 移除帧取 own：官服形态 own 是独立序列号，
 	// 不可由 obj 反推）。
@@ -274,20 +274,13 @@ func (s *Server) sceneNPCCatalog(key string) *npcCatalog {
 		dir = prefix
 	}
 	catalog.dir = dir
-	scheme := npcIdentScheme()
 	if id, ok := npcdata.SceneIndexOfDir(root, dir); ok {
 		catalog.sceneID = int(id)
-	} else if playerIdentScene() || scheme == npcfeed.IdentScene {
+	} else {
 		s.trace("npc catalog: 场景 %s 不在 scenes.ini，ident 回落固定段", dir)
 	}
-	spawns, stats, alloc, err := npcfeed.BuildCatalogDirAs(root, dir, scheme, catalog.sceneID)
+	spawns, stats, alloc, err := npcfeed.BuildCatalogDirScene(root, dir, catalog.sceneID)
 	catalog.ident = alloc
-	if catalog.ident == nil && playerIdentScene() && catalog.sceneID >= 0 {
-		// NPC 走固定段（或本场景无摆放目录）而玩家走官服形态：动态对象
-		// 仍从静态目录之后起算（2+5N 与固定段 [0x102, 0x102+N) 不相交）。
-		catalog.ident = npcfeed.NewSceneIdent(catalog.sceneID)
-		catalog.ident.SkipStatic(len(spawns))
-	}
 	if err != nil {
 		s.trace("npc catalog: %v", err)
 		npcCatalogCache[strings.ToLower(key)] = catalog

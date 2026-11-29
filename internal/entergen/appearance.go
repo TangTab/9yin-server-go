@@ -110,9 +110,10 @@ func withKeybindArchiveProps(props, keybind []IndexedProperty) []IndexedProperty
 	return props
 }
 
-// AppearanceFrame 0x0D 玩家物化帧（进场首帧 0x0B 之后、位置帧之前——
-// 52626 实证序 0x0B→0x0D→0x1F）。属性序全按 #25 真机序。
-func AppearanceFrame(ctx Context) ([]byte, error) {
+// appearanceProps 0x0D 物化帧的属性区（属性序全按 #25 真机序）。帧编码与
+// 宿主的面板视图（NumericPanel）共用这一张表——宿主直接取表，不再解码自己
+// 发出的帧。
+func appearanceProps(ctx Context) []IndexedProperty {
 	state := ctx.State
 	female := state.Sex == 2
 	photoDefault := appearancePhotoB
@@ -175,6 +176,8 @@ func AppearanceFrame(ctx Context) ([]byte, error) {
 	// 面板两位的属性项（X 位 / XAdd 位）。
 	x := func(name string) IndexedProperty { return ap(name, Int32Value(panel.X(name))) }
 	xadd := func(name string) IndexedProperty { return ap(name, Int32Value(panel.Add(name))) }
+	// 加成位按快照取值、按协议线型编码（速度类的 Add 是 f32 槽；没有来源贡献时为 0）。
+	panelSlot := func(name string) PropertyValue { return ChangeProperty(name, panel.Snapshot().Slot(name)) }
 
 	objHex := fmt.Sprintf("%X", ctx.Identity.ObjectID)
 	ownHex := fmt.Sprintf("%X", ctx.Identity.OwnerID)
@@ -241,28 +244,28 @@ func AppearanceFrame(ctx Context) ([]byte, error) {
 		ap("ModifySkillLockTime", Int32Value(200)),
 		ap("BufferListStr", StringValue(bufferListString(ctx))),
 		ap("Gravity", Float32Value(9.8)),
-		ap("GravityAdd", Float32Value(0)),
+		ap("GravityAdd", panelSlot("GravityAdd")),
 		ap("DropHeightPub", Float32Value(100000)),
-		ap("RunSpeedAdd", Float32Value(0)),
-		ap("JumpSpeedAdd", Float32Value(0)),
+		ap("RunSpeedAdd", panelSlot("RunSpeedAdd")),
+		ap("JumpSpeedAdd", panelSlot("JumpSpeedAdd")),
 		ap("DriftSpeed", Float32Value(7.5)),
-		ap("DriftSpeedAdd", Float32Value(0)),
+		ap("DriftSpeedAdd", panelSlot("DriftSpeedAdd")),
 		ap("DriftJumpSpeed", Float32Value(6.0)),
-		ap("DriftJumpSpeedAdd", Float32Value(0)),
+		ap("DriftJumpSpeedAdd", panelSlot("DriftJumpSpeedAdd")),
 		ap("SndJumpSpeed", Float32Value(6.0)),
-		ap("SndJumpSpeedAdd", Float32Value(0)),
+		ap("SndJumpSpeedAdd", panelSlot("SndJumpSpeedAdd")),
 		ap("ThdJumpSpeed", Float32Value(6.0)),
-		ap("ThdJumpSpeedAdd", Float32Value(0)),
+		ap("ThdJumpSpeedAdd", panelSlot("ThdJumpSpeedAdd")),
 		ap("AirRushSpeed", Float32Value(15.0)),
-		ap("AirRushSpeedAdd", Float32Value(0)),
+		ap("AirRushSpeedAdd", panelSlot("AirRushSpeedAdd")),
 		ap("AirRushDist", Float32Value(12.0)),
-		ap("AirRushDistAdd", Float32Value(0)),
+		ap("AirRushDistAdd", panelSlot("AirRushDistAdd")),
 		ap("LandRushSpeed", Float32Value(25.0)),
-		ap("LandRushSpeedAdd", Float32Value(0)),
+		ap("LandRushSpeedAdd", panelSlot("LandRushSpeedAdd")),
 		ap("LandRushDist", Float32Value(6.5)),
-		ap("LandRushDistAdd", Float32Value(0)),
+		ap("LandRushDistAdd", panelSlot("LandRushDistAdd")),
 		ap("ClimbSpeed", Float32Value(7.5)),
-		ap("ClimbSpeedAdd", Float32Value(0)),
+		ap("ClimbSpeedAdd", panelSlot("ClimbSpeedAdd")),
 		ap("GRushRange", Float32Value(5.0)),
 		ap("GRushRangeAdd", Float32Value(1.5)),
 		ap("ARushRange", Float32Value(8.0)),
@@ -376,7 +379,7 @@ func AppearanceFrame(ctx Context) ([]byte, error) {
 	}
 	// 固定加成位之外有经脉加成的属性（四系内防 Add 等；官服重进 0x0D 带
 	// StiDefAdd=13）。五维加成位在上面已按总量给过，这里不重发。
-	props = append(props, bonusExtraProps(panel.bonus)...)
+	props = append(props, extraPanelProps(panel, sentNames(props))...)
 	// 键位域其余两属性紧跟 ShortcutKey 内嵌（参考端 player_actor.go 同位）：
 	// 引擎建对象时即读整个键位域，只给方案不给操作模式，客户端的
 	// operate_control_mode 会被方案默认模式顶掉——2026-11-24 我方 61 会话
@@ -391,7 +394,14 @@ func AppearanceFrame(ctx Context) ([]byte, error) {
 	// 实力点数 / 称号两件（PowerLevel / LevelTitle；powerlevel.go）：官服 0x0D
 	// 带（重进形态 PowerLevel=2/8/131、登录形态 LevelTitle=title001），同理必带。
 	props = append(props, powerLevelProps(ctx.PowerLevel)...)
-	props = withKeybindArchiveProps(props, keybindArchiveProps(state))
+	return withKeybindArchiveProps(props, keybindArchiveProps(state))
+}
+
+// AppearanceFrame 0x0D 玩家物化帧（进场首帧 0x0B 之后、位置帧之前——
+// 52626 实证序 0x0B→0x0D→0x1F）：头部（对象 / 位置 / 保留区）＋ appearanceProps。
+func AppearanceFrame(ctx Context) ([]byte, error) {
+	state := ctx.State
+	props := appearanceProps(ctx)
 
 	msg := make([]byte, 63, 63+len(props)*10)
 	msg[0] = 0x0D

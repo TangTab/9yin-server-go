@@ -12,7 +12,7 @@ package entergen
 //
 // 例：运行 1 级坐忘功的新号（五维 臂5/体6/身5/息5/罡5）——MaxHP=122（黄字）、
 // MaxHPAdd=40（绿字）、总量 162；MeleePower=5、MeleePowerAdd=0；外防 PhyDef=18
-//（三件布衣）；四系内防 X 位 0；VaDef=3、MinMagicDef=1。客户端人物面板的黄字读
+// （件布衣）；四系内防 X 位 0；VaDef=3、MinMagicDef=1。客户端人物面板的黄字读
 // X 位、绿字读 XAdd 位（四系内防的黄字统一读 MinMagicDef，form_rp_arm.lua）。
 //
 // 旧口径已删：b-line 建号表那层「白板」（威力 80 / 命中 50 / 闪避 35 / 暴击值 16、
@@ -20,35 +20,28 @@ package entergen
 
 import (
 	"math"
+	"sort"
+	"strings"
 	"sync/atomic"
 
 	"github.com/lizhanyin/9yin-server-go/internal/attrdef"
+	"github.com/lizhanyin/9yin-server-go/internal/attrspace"
 	"github.com/lizhanyin/9yin-server-go/internal/fivedim"
 	"github.com/lizhanyin/9yin-server-go/internal/jingmai"
+	"github.com/lizhanyin/9yin-server-go/internal/modifypack"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 )
 
-// Panel 玩家战斗面板的两位取值（纯读数）。
-type Panel struct {
-	state    rolestate.RoleState
-	book     rolestate.NeiGongBook
-	five     fivedim.Values // 五维总量（推导的输入）
-	add      fivedim.Values // 五维加成位（内功 + 装备 + 已激活经脉）
-	bonus    *jingmai.Bonus // 已激活经脉的属性加成
-	bookAdds ResourceAdds   // 运行内功的直接资源加成（按当前层现算）
-}
+// PanelSnapshot 面板背后的容器快照（宿主缓存「客户端认定的面板」、按 diff 推
+// 送用；见 PanelDelta）。
+type PanelSnapshot = attrspace.Snapshot
 
-// PanelOf 取面板。book 传运行书（RunningBook；没有书＝零书）。
-func PanelOf(state rolestate.RoleState, book rolestate.NeiGongBook) Panel {
-	fd := FiveDim(state, book)
-	return Panel{
-		state:    state,
-		book:     book,
-		five:     fd.Total(),
-		add:      fd.Add(),
-		bonus:    jingmai.BonusOf(&state),
-		bookAdds: bookResourceAdds(book),
-	}
+// Panel 玩家战斗面板的两位取值（纯读数）：属性容器（internal/attrspace）的
+// 一次聚合。登录帧、运行时重推与宿主的战斗面板都从这里取，战斗侧不再解码
+// 自己发出的帧。
+type Panel struct {
+	snapshot *attrspace.Snapshot // 容器快照：X 位 / XAdd 位 / 总量
+	bonus    *jingmai.Bonus      // 已激活经脉的属性加成（登录帧补「固定加成位之外」的项用）
 }
 
 // NeiGongResourceFunc 运行内功书直接资源加成的取值面：宿主登记内功目录，按书的
@@ -67,13 +60,43 @@ func SetNeiGongResources(fn NeiGongResourceFunc) {
 	neiGongResources.Store(&fn)
 }
 
+// NeiGongPacksFunc 运行书当前层的属性包取面（内功三层来源的第二、三层，设计书
+// §4.1）：row 是档行自己的 @PropModifyPackRec，buff 是档行 BufferID × BufferLevel
+// 指向的常驻 buff 档上的包（ID 列表，源表序）。ok=false＝目录里没有这本书这一
+// 层——面板回退到资源四件（bookResourceAdds）。
+type NeiGongPacksFunc func(book rolestate.NeiGongBook) (row, buff []string, ok bool)
+
+// FormulaEvalFunc 属性包公式行（mode 2，值位＝share/skill/damage_calculate.ini 的
+// 行号）的求值：宿主接公式引擎（裁决 Q2）。self 按属性名取自身属性（延后行求值
+// 前的面板值）。ok=false＝公式缺席或不可求值，该行不计入、计 Deferred。
+type FormulaEvalFunc func(damageCalcID string, self func(name string) float64) (float64, bool)
+
+var (
+	neiGongPacks atomic.Pointer[NeiGongPacksFunc]
+	formulaEval  atomic.Pointer[FormulaEvalFunc]
+)
+
+// SetNeiGongPacks 登记运行书属性包取值面（nil＝撤销：面板回退到资源四件）。
+func SetNeiGongPacks(fn NeiGongPacksFunc) {
+	if fn == nil {
+		neiGongPacks.Store(nil)
+		return
+	}
+	neiGongPacks.Store(&fn)
+}
+
+// SetFormulaEval 登记属性包公式行的求值回调（nil＝撤销：公式行不计入）。
+func SetFormulaEval(fn FormulaEvalFunc) {
+	if fn == nil {
+		formulaEval.Store(nil)
+		return
+	}
+	formulaEval.Store(&fn)
+}
+
 // bookResourceAdds 运行内功的直接资源加成（气血 / 内力 / 招架耐力 / 内功防御上限，
-// 不是五维衍生）。
-//
-// 来源是数据不是存档：书每一层的直接加成写在它的属性包里（坐忘功 L1 气血 40、
-// L6 130、L36 1900），按当前层现算。此前只读书档里的快照，而快照只在为 0 时补
-// 一次——升到 6 级的坐忘功仍发 1 级的 40（2026-11-29 真机）。存档字段现在只是
-// 目录缺席 / 查不到时的回落值（宿主刷新书档时也把它同步成现算值）。
+// 不是五维衍生）——运行书属性包取面缺席时的回退面：目录按当前层现算，再回退书档
+// 存档。取值面就位时这四件与档行包的 mode 0 行同值（同一目录）。
 func bookResourceAdds(book rolestate.NeiGongBook) ResourceAdds {
 	if fn := neiGongResources.Load(); fn != nil {
 		if adds, ok := (*fn)(book); ok {
@@ -88,72 +111,182 @@ func bookResourceAdds(book rolestate.NeiGongBook) ResourceAdds {
 	}
 }
 
-// X 某属性的 X 位（整型槽；没有推导也没有直写行的属性为 0）。五维自己的 X 位
-// 另走 BaseFive（0x0D 发基础位，裁决 Q9）。
-func (p Panel) X(name string) int32 {
-	switch name {
-	case "MaxHP":
-		return p.derived(name, int32(p.state.HP))
-	case "MaxMP":
-		return p.derived(name, int32(p.state.MP))
-	case "PhyDef":
-		return EquipPhyDef(&p.state)
-	case "MaxParry":
-		// 招架上限：官服帧值 72 / 140 / 160 … 的推导规则没从样本里看出来（设计书
-		// K20），仍是存档白板。
-		return int32(p.state.Parry)
+// PanelOf 取面板。book 传运行书（RunningBook；没有书＝零书）。
+//
+// 来源划分：
+//
+//	白板   五维、HP / MP（资源上限的白板）、招架上限、装备外防（panelBase）
+//	内功   三层（设计书 §4.1）：档行五维直写（fivedim 的内功分量）＋档行属性包
+//	       ＋常驻 buff 档的属性包——后两层把修改行直接交给容器（givePackRows：
+//	       mode 0 / 1 归集，公式行 / 值表达式行延后求值）
+//	装备   fivedim 的装备分量（占位，装备属性未建模时恒 0）
+//	经脉   fivedim 的经脉五维分量＋经脉加成里落在五维以外的槽（jingmai.Bonus）
+//
+// 经脉落在五维上的那一份只从五维模型取——它已经在经脉来源的五维分量里，
+// 再按经脉加成取一遍会双计。运行书属性包取面缺席时内功回退到资源四件
+// （ookResourceAdds）：常规内功的两条路径逐值相同，只少 mode 1 的百分比行。
+func PanelOf(state rolestate.RoleState, book rolestate.NeiGongBook) Panel {
+	fd := FiveDim(state, book)
+	bonus := jingmai.BonusOf(&state)
+	bookAdds := bookResourceAdds(book)
+	neiGong := fd.Of(fivedim.NeiGong)
+	equip := fd.Of(fivedim.Equip)
+	jingMai := fd.Of(fivedim.JingMai)
+	eval := &attrspace.EvalContext{Expr: true}
+	if fn := formulaEval.Load(); fn != nil {
+		eval.Formula = *fn
 	}
-	return p.derived(name, 0)
+	sn := attrspace.Compute(panelBase(&state), eval,
+		attrspace.NewFuncSource(attrspace.SourceID{Kind: attrspace.KindNeiGong, Key: book.ConfigID}, func(out *attrspace.Mutations) {
+			giveFive(out, neiGong)
+			if givePackRows(out, book) {
+				return
+			}
+			out.AddNamed("MaxHPAdd", float64(bookAdds.MaxHPAdd))
+			out.AddNamed("MaxMPAdd", float64(bookAdds.MaxMPAdd))
+			out.AddNamed("MaxParryAdd", float64(bookAdds.MaxParryAdd))
+			out.AddNamed("MinMagicDefAdd", float64(bookAdds.MinMagicDefAdd))
+		}),
+		attrspace.NewFuncSource(attrspace.SourceID{Kind: attrspace.KindEquip, Key: "equips"}, func(out *attrspace.Mutations) {
+			giveFive(out, equip)
+		}),
+		attrspace.NewFuncSource(attrspace.SourceID{Kind: attrspace.KindJingMai, Key: "active"}, func(out *attrspace.Mutations) {
+			giveFive(out, jingMai)
+			bonus.Each(func(def *attrdef.Def, value float64) {
+				if _, five := fiveSlotNames[def.Slot]; !five {
+					out.Add(def.Slot, value)
+				}
+			})
+		}))
+	return Panel{snapshot: sn, bonus: bonus}
 }
 
-// derived 按官服推导公式（attrdef.Derived，四舍五入）算 X 位的推导分量，加白板
-// white。公式自带的 Const 换成 white——HP / MP 的白板 70 / 40 取存档
-// rolestate.HP / MP。
-func (p Panel) derived(name string, white int32) int32 {
-	d, ok := attrdef.DerivationOf(name)
+// givePackRows 内功三层来源的第二、三层：运行书当前层的档行包与常驻 buff 档包的
+// 全部修改行交给容器（容器按行语义归集：直加 / 百分比，公式行与值表达式行延后）。
+// 档行包里落在五维上的行不给——书档五维（fivedim 的内功分量）按 neigongdata 的
+// 装载口径已经含了档行包的五维行；常驻 buff 档的包不在书档里，五维行照给
+// （桩功的罡气 +5 就在这一层）。
+//
+// 取值面没登记、包集没登记、目录里查不到这本书这一层时返回 false——调用方回退
+// 到资源四件。包集里查不到的包 ID 跳过。
+func givePackRows(out *attrspace.Mutations, book rolestate.NeiGongBook) bool {
+	fn := neiGongPacks.Load()
+	packs := modifypack.Default()
+	if fn == nil || packs == nil {
+		return false
+	}
+	rowPacks, buffPacks, ok := (*fn)(book)
 	if !ok {
-		return white
+		return false
 	}
-	return white + int32(math.Round(d.Eval(attrFive(p.five))-d.Const))
+	for _, pid := range rowPacks {
+		if pack, found := packs.Prop(pid); found {
+			for _, row := range pack.Rows {
+				if !isFiveProp(row.Prop) {
+					out.Row(row)
+				}
+			}
+		}
+	}
+	for _, pid := range buffPacks {
+		if pack, found := packs.Prop(pid); found {
+			for _, row := range pack.Rows {
+				out.Row(row)
+			}
+		}
+	}
+	return true
 }
 
-// attrFive 五维总量 → attrdef.Five（推导公式的输入型）。
-func attrFive(v fivedim.Values) attrdef.Five {
-	return attrdef.Five{Str: v[fivedim.Str], Ing: v[fivedim.Ing], Dex: v[fivedim.Dex], Spi: v[fivedim.Spi], Sta: v[fivedim.Sta]}
+// isFiveProp 属性名是否落在五维的十个槽上（别名与大小写变体照 attrdef.Resolve）。
+func isFiveProp(name string) bool {
+	ref, ok := attrdef.Resolve(name)
+	return ok && fiveSlotNames[ref.Def.Slot]
 }
 
-// Add 某属性的 XAdd 位（包分量，多个来源相加）：五维加成位＝内功 + 装备 + 已激活
-// 经脉；资源四件（气血 / 内力 / 招架耐力 / 内功防御上限）＝运行内功的直接加成
-// （按当前层现算，bookResourceAdds）+ 已激活经脉（属性包与珍宝）；其余＝已激活
-// 经脉的加成。宝物一类来源还没建模，接入时加在资源四件这一支。经脉落在五维上
-// 的那一份只从五维模型取（它已经在 add 里），不再从经脉加成里取——两边取会
-// 双计，只取经脉加成则会把内功那一份盖掉。
+// X 某属性的 X 位（整型槽；没有推导也没有直写行的属性为 0）。五维自己的 X
+// 位另走 BaseFive（0x0D 发基础位，裁决 Q9）——与这里的值相同。
+func (p Panel) X(name string) int32 { return int32(p.snapshot.X(name)) }
+
+// Add 某属性加成位的值：传 X 名给它的加成位（"MaxHP" → MaxHPAdd），传位名
+// （StrAdd、MaxHPAdd、StiDefAdd…）给该位。包分量，多个来源相加——五维加成
+// 位＝内功＋装备＋已激活经脉；资源四件＝运行内功的直接加成＋已激活经脉；
+// 其余＝已激活经脉。宝物一类来源还没建模，接入时加一个来源即可。
 func (p Panel) Add(name string) int32 {
-	switch name {
-	case "StrAdd":
-		return p.add.Int32(fivedim.Str)
-	case "StaAdd":
-		return p.add.Int32(fivedim.Sta)
-	case "DexAdd":
-		return p.add.Int32(fivedim.Dex)
-	case "IngAdd":
-		return p.add.Int32(fivedim.Ing)
-	case "SpiAdd":
-		return p.add.Int32(fivedim.Spi)
-	case "MaxHPAdd":
-		return p.bookAdds.MaxHPAdd + p.meridian(name)
-	case "MaxMPAdd":
-		return p.bookAdds.MaxMPAdd + p.meridian(name)
-	case "MaxParryAdd":
-		return p.bookAdds.MaxParryAdd + p.meridian(name)
-	case "MinMagicDefAdd":
-		return p.bookAdds.MinMagicDefAdd + p.meridian(name)
+	if isAddSlotName(name) {
+		return int32(p.snapshot.Slot(name))
 	}
-	return p.meridian(name)
+	return int32(p.snapshot.Add(name))
 }
 
-// meridian 已激活经脉对该属性的加成（四舍五入到整数）。
-func (p Panel) meridian(name string) int32 { return bonusInt(p.bonus.Get(name)) }
+// isAddSlotName 名字本身是不是某个 X 位的加成位（MaxHPAdd 是，StiDamageAdd
+// 这种没有 X 位的名字不是——它是独立的点数槽）。
+func isAddSlotName(name string) bool {
+	if !strings.HasSuffix(name, "Add") {
+		return false
+	}
+	_, ok := attrdef.Default().ByName(strings.TrimSuffix(name, "Add"))
+	return ok
+}
+
+// Total 某属性的总量＝X 位＋加成位（战斗消费读这个）。
+func (p Panel) Total(name string) int32 { return int32(p.snapshot.Total(name)) }
+
+// Snapshot 面板背后的容器快照（宿主缓存、diff 推送用）。
+func (p Panel) Snapshot() *attrspace.Snapshot { return p.snapshot }
+
+// panelBase 白板：建号数值与装备直写。只有白板、没有来源贡献的槽也在快照
+// 里（纯新号的 PhyDef、MaxParry）。
+func panelBase(state *rolestate.RoleState) attrspace.Base {
+	return func(visit func(string, float64)) {
+		visit("Str", float64(state.Str))
+		visit("Ing", float64(state.Ing))
+		visit("Dex", float64(state.Dex))
+		visit("Spi", float64(state.Spi))
+		visit("Sta", float64(state.Sta))
+		visit("MaxHP", float64(state.HP))
+		visit("MaxMP", float64(state.MP))
+		visit("MaxParry", float64(state.Parry)) // 招架上限：官服帧值 72 / 140 / 160 … 的推导规则没从样本里看出来（设计书 K20），仍是存档白板
+		visit("PhyDef", float64(EquipPhyDef(state)))
+		for _, name := range ratioSlotNames {
+			visit(name, 1) // 倍率槽基值 1.0（官服登录段帧值：五系 DamageMul、回复族 ResumeMul）；内功常驻 buff 的「伤害提升 x%」叠在这上面
+		}
+	}
+}
+
+// ratioSlotNames 协议表里的倍率槽（*Mul 族，值是比例小数、1 = 100%）。
+var ratioSlotNames = func() (names []string) {
+	attrdef.Default().Each(func(def *attrdef.Def) {
+		if !def.Internal && def.Unit == attrdef.UnitRatio {
+			names = append(names, def.Name)
+		}
+	})
+	return names
+}()
+
+// giveFive 把一组五维加成分量交给容器（落在五维的加成位上）。
+func giveFive(out *attrspace.Mutations, v fivedim.Values) {
+	out.AddNamed("StrAdd", v[fivedim.Str])
+	out.AddNamed("IngAdd", v[fivedim.Ing])
+	out.AddNamed("DexAdd", v[fivedim.Dex])
+	out.AddNamed("SpiAdd", v[fivedim.Spi])
+	out.AddNamed("StaAdd", v[fivedim.Sta])
+}
+
+// fiveSlotNames 五维十个槽（X 与 XAdd）——经脉加成落在这些槽上的那一份不从
+// jingmai.Bonus 取，见 PanelOf。
+var fiveSlotNames = func() map[attrdef.Slot]bool {
+	out := map[attrdef.Slot]bool{}
+	for _, name := range fiveAddProps {
+		if x, ok := attrdef.Default().ByName(strings.TrimSuffix(name, "Add")); ok {
+			out[x.Slot] = true
+		}
+		if a, ok := attrdef.Default().ByName(name); ok {
+			out[a.Slot] = true
+		}
+	}
+	return out
+}()
 
 // fiveAddProps 五维加成位的属性名（下发帧里恒发，值见 Panel.Add）。
 var fiveAddProps = [5]string{"StrAdd", "StaAdd", "DexAdd", "IngAdd", "SpiAdd"}
@@ -168,7 +301,8 @@ func isFiveAdd(name string) bool {
 	return false
 }
 
-// fixedAddNames 登录帧固定下发的加成位（其余有经脉加成的属性另补）。
+// fixedAddNames 登录帧固定下发的加成位（来源贡献到的其余属性另补，见
+// extraPanelProps）。
 var fixedAddNames = []string{
 	"MeleePowerAdd", "ShotPowerAdd", "MagicPowerAdd", "PhyHitAdd", "MagicHitAdd", "DodgeAdd", "PhyVaAdd", "MagicVaAdd",
 	"VaDefAdd", "MaxHPAdd", "MaxMPAdd", "MaxParryAdd", "MinMagicDefAdd",
@@ -190,4 +324,148 @@ func containsName(names []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// isFixedPanelName 登录整推固定下发的面板位：五维基础位与加成位、推导位、固定加成位。
+func isFixedPanelName(name string) bool {
+	return isFiveAdd(name) || containsName(fiveBaseNames, name) ||
+		containsName(fixedAddNames, name) || containsName(derivedNames, name)
+}
+
+// fiveBaseNames 五维基础位的属性名。
+var fiveBaseNames = []string{"Str", "Sta", "Dex", "Ing", "Spi"}
+
+// contributedNames 快照里各来源贡献到的协议位（协议表序去重）——内功常驻 buff 层
+// 的移速 / 暴击伤害 / 伤害倍率、经脉加成到的四系防御 Add、装备直写……凡是不在
+// 登录帧固定位里的，下发时另补（extraPanelProps / PanelDelta）。
+func contributedNames(sn *attrspace.Snapshot) []string {
+	if sn == nil {
+		return nil
+	}
+	set := map[string]bool{}
+	for _, id := range sn.Sources() {
+		sn.EachPart(id, func(def *attrdef.Def, _ float64) { set[def.Name] = true })
+	}
+	names := make([]string, 0, len(set))
+	for name := range set {
+		if isFixedPanelName(name) {
+			continue
+		}
+		names = append(names, name)
+	}
+	sort.Slice(names, func(i, j int) bool { return slotIndex(names[i]) < slotIndex(names[j]) })
+	return names
+}
+
+// slotIndex 属性在官服协议表里的下标（解析不了排最后）。
+func slotIndex(name string) int {
+	def, ok := attrdef.Default().ByName(name)
+	if !ok {
+		return 1 << 30
+	}
+	return int(def.Slot)
+}
+
+// extraPanelProps 登录整推的补充位：来源贡献到、但本帧没有固定下发的面板位（内功
+// 常驻 buff 层的移速 / 暴击伤害 / 伤害倍率、经脉加成到的四系防御 Add…），协议表
+// 序。只推官服 0x10 推过的属性（attrdef.Pushable，裁决 #3）；其余只入快照。skip
+// 是本帧已经发过的属性名（0x0D 有一串写死的速度加成位，那里已按快照取值）。
+func extraPanelProps(p Panel, skip map[string]bool) []IndexedProperty {
+	var props []IndexedProperty
+	for _, name := range contributedNames(p.snapshot) {
+		if skip[name] || !attrdef.Pushable(name) {
+			continue
+		}
+		props = append(props, NamedProperty(name, ChangeProperty(name, p.snapshot.Slot(name))))
+	}
+	return props
+}
+
+// sentNames 一帧已发的属性名集合。
+func sentNames(props []IndexedProperty) map[string]bool {
+	set := make(map[string]bool, len(props))
+	for _, prop := range props {
+		set[prop.Name] = true
+	}
+	return set
+}
+
+// PanelChange 一个面板位的新值（运行时按 diff 推送用）。值按协议线型编码
+// （hangeProperty）——移速、伤害倍率这些槽是 f32。
+type PanelChange struct {
+	Name  string
+	Value float64
+}
+
+// ChangeProperty 按官服协议线型把一位的值包成属性项：byte / word / int32 / int64 /
+// f32 / f64；线型不认识的按 int32。整型槽四舍五入。
+func ChangeProperty(name string, v float64) PropertyValue {
+	def, ok := attrdef.Default().ByName(name)
+	if !ok {
+		return Int32Value(int32(math.Round(v)))
+	}
+	switch def.TypeCode {
+	case 1:
+		return ByteValue(byte(math.Round(v)))
+	case 2:
+		return WordValue(uint16(math.Round(v)))
+	case 4:
+		return Int64Value(int64(math.Round(v)))
+	case 5:
+		return Float32Value(float32(v))
+	case 6:
+		return Float64Value(v)
+	}
+	return Int32Value(int32(math.Round(v)))
+}
+
+// PanelDelta 两次快照之间变化的面板位，按登录整推的次序分两段：
+//
+//	adds     加成位——五维 Add、固定加成位（威力 / 命中 / 闪避 / 暴击值 / 封劲的
+//	         Add、资源四件），以及来源贡献到的其余属性（前后两份快照里各来源的
+//	         分量名取并集：内功常驻 buff 层、经脉、装备；加成归零的位也在这里）
+//	derived  推导位——随五维总量变的 MaxHP / MaxMP、威力 / 命中 / 闪避 / 暴击值、
+//	         VaDef / MinMagicDef（derivedNames）
+//
+// 只推官服 0x10 推过的属性（attrdef.Pushable）。prev 为 nil＝客户端一无所知（没经
+// 过整推的会话），非 0 的位全推。官服就是这么推的：运行内功后只推变化的位（取证
+// 文档 §7.2）。
+func PanelDelta(prev, cur *attrspace.Snapshot) (adds, derived []PanelChange) {
+	if cur == nil {
+		return nil, nil
+	}
+	changed := func(name string) (PanelChange, bool) {
+		after := cur.Slot(name)
+		if prev == nil {
+			return PanelChange{name, after}, after != 0 // 客户端一无所知：非 0 的位全推
+		}
+		return PanelChange{name, after}, prev.Slot(name) != after
+	}
+	seen := map[string]bool{}
+	emit := func(name string) {
+		if seen[name] || !attrdef.Pushable(name) {
+			return
+		}
+		seen[name] = true
+		if v, ok := changed(name); ok {
+			adds = append(adds, v)
+		}
+	}
+	for _, name := range fiveAddProps[:] { // 五维加成位在前（与登录整推的加成位单帧族同序）
+		emit(name)
+	}
+	for _, name := range fixedAddNames {
+		emit(name)
+	}
+	union := append(contributedNames(prev), contributedNames(cur)...)
+	sort.Slice(union, func(i, j int) bool { return slotIndex(union[i]) < slotIndex(union[j]) })
+	for _, name := range union {
+		emit(name)
+	}
+	for _, name := range derivedNames {
+		if v, ok := changed(name); ok {
+			derived = append(derived, v)
+		}
+	}
+	return adds, derived
 }

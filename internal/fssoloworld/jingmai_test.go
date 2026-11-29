@@ -85,6 +85,9 @@ func withJingMaiHost(t *testing.T) *skillFixture {
 	if jingmai.Default() == nil || fivedim.Meridian() == nil || fivedim.Default() == nil || fivedim.Default().Count() != 10 {
 		t.Fatal("经脉系统没登记为缺省（经脉本体 / 五维经脉来源 / 档目录）")
 	}
+	// 客户端认定的面板＝登录整推后的这一份（paneldelta.go）：此后的经脉重推只
+	// 推相对它的变化位。
+	f.s.markPanelSynced(f.pl)
 	return f
 }
 
@@ -245,20 +248,21 @@ func TestJingMaiHostCultivate(t *testing.T) {
 	assertJM(t, f.take(), "")
 
 	// 设修炼：CurJingMai / LastJingMai → m1「开始修炼」→ 首次自动激活（表行 →
-	// m1「经脉已激活」→ 推导位 → 加成位 → 当前血蓝）。jm_a 1 级：StaAdd 2（体魄
-	// 的 ×7 进 MaxHP 的 X 位）、MaxHPAdd = 直写 10；生存态就地建：满血 24、蓝 55。
+	// m1「经脉已激活」→ 相对客户端认定面板变化的位 → 当前血蓝）。jm_a 1 级：
+	// StaAdd 2（体魄的 ×7 进 MaxHP 的 X 位：0 → 14，VaDef 0 → 1）、MaxHPAdd = 直写
+	// 10（0 → 10）；没变的推导位（MaxMP 55）不再推。生存态就地建：满血 24、蓝 55。
 	s.dispatchCustom(pl, cultivateMessage(1, "jm_a"))
 	assertJM(t, f.take(), "P[1/1]{CurJingMai=jm_a} | P[1/1]{LastJingMai=jm_a} | m1(i:1,s:8203,s:jm_a) | "+
-		"rec+[1/1 162 行0] | m1(i:1,s:8207,s:jm_a) | "+fixtureDerived(2)+
+		"rec+[1/1 162 行0] | m1(i:1,s:8207,s:jm_a) | P[1/1]{MaxHP=14} | P[1/1]{VaDef=1}"+
 		" | P[1/1]{StaAdd=2} | P[1/1]{MaxHPAdd=10} | "+vitalsText(100, 24, 100, 55))
 
-	// 取消激活：推导位与加成位回到无经脉的值 → 当前血蓝 → 删表行。
+	// 取消激活：变化的位回到无经脉的值（归 0 的照推）→ 当前血蓝 → 删表行。
 	s.dispatchCustom(pl, activeMessage(2, "jm_a"))
-	assertJM(t, f.take(), fixtureDerived(0)+" | P[1/1]{StaAdd=0} | P[1/1]{MaxHPAdd=0} | "+
+	assertJM(t, f.take(), "P[1/1]{MaxHP=0} | P[1/1]{VaDef=0} | P[1/1]{StaAdd=0} | P[1/1]{MaxHPAdd=0} | "+
 		vitalsText(100, 24, 100, 55)+" | rec-[1/1 162 行0]")
-	// 再激活：推导位 → 加成位 → 当前血蓝 → 表行 → 提示。
+	// 再激活：变化的位 → 当前血蓝 → 表行 → 提示。
 	s.dispatchCustom(pl, activeMessage(1, "jm_a"))
-	assertJM(t, f.take(), fixtureDerived(2)+" | P[1/1]{StaAdd=2} | P[1/1]{MaxHPAdd=10} | "+
+	assertJM(t, f.take(), "P[1/1]{MaxHP=14} | P[1/1]{VaDef=1} | P[1/1]{StaAdd=2} | P[1/1]{MaxHPAdd=10} | "+
 		vitalsText(100, 24, 100, 55)+" | rec+[1/1 162 行0] | m1(i:1,s:8207,s:jm_a)")
 	// 未开通的经脉：零应答。
 	s.dispatchCustom(pl, activeMessage(1, "jm_ghost"))
@@ -322,10 +326,11 @@ func TestJingMaiHostTick(t *testing.T) {
 		t.Fatalf("9 批后行 = %+v", *row)
 	}
 	// 第 10 批攒满 100 升层。
-	// 升层：StaAdd 4、MaxHPAdd 20 → 总上限 48，当前血保留 24（50%）。
+	// 升层：StaAdd 2 → 4、MaxHPAdd 10 → 20（MaxHP 14 → 28、VaDef 1 → 2）→ 总上限
+	// 48，当前血保留 24（50%）。只推这四个变化的位。
 	assertJM(t, flush(), "V45/1{CurFillValue=0,Level=2,TotalFillValue=200} | P[1/1]{JingMaiTotalLevel=2} | "+
 		"m1(i:2,s:8065,s:jm_a,i:10) | P[1/1]{ZhenQiDayValue=100,ZhenQiDayLast=99900} | m435(i:2) | "+
-		fixtureDerived(4)+" | P[1/1]{StaAdd=4} | P[1/1]{MaxHPAdd=20} | "+vitalsText(50, 24, 100, 55))
+		"P[1/1]{MaxHP=28} | P[1/1]{VaDef=2} | P[1/1]{StaAdd=4} | P[1/1]{MaxHPAdd=20} | "+vitalsText(50, 24, 100, 55))
 	if row := jingmai.Row(&pl.roleState, "jm_a"); row.Level != 2 || row.Fill != 0 || row.VarPropNo != 101002 {
 		t.Fatalf("升层后行 = %+v", *row)
 	}
@@ -375,10 +380,11 @@ func TestJingMaiHostTonic(t *testing.T) {
 	// 同路的整簇（官服 t=640.680 序：背包扣件 → 扣钱 → plug_record → m1 ×2 →
 	// m434 → m24 特效原名 → 加成位）。
 	const givePrefix = "bag- | row2/1 | bag- | P[1/1]{CapitalType1=20000} | "
-	// 珍宝 StaAdd 1 → 体魄加成 3：MaxHP 21、VaDef 2；总上限 31，当前血保留 24（77%）。
+	// 珍宝 StaAdd +1 → 体魄加成 2 → 3：MaxHP 14 → 21、VaDef 1 → 2；总上限 31，当前
+	// 血保留 24（77%）。只推这三个变化的位。
 	useCluster := "bag- | row2/1 | bag- | bag- | bag- | P[1/1]{CapitalType1=0} | rec+[45/1 419 行0] | " +
 		"m1(i:1,s:8214,i:20000) | m1(i:1,s:82145,s:StaAdd,i:1) | m434() | m24(o:1/1,i:40,s:qizhen_t1) | " +
-		fixtureDerived(3) + " | P[1/1]{StaAdd=3} | " + vitalsText(77, 24, 100, 55)
+		"P[1/1]{MaxHP=21} | P[1/1]{VaDef=2} | P[1/1]{StaAdd=3} | " + vitalsText(77, 24, 100, 55)
 	if text != givePrefix+useCluster {
 		t.Fatalf("give＋服用帧序 = %s", text)
 	}
@@ -446,9 +452,10 @@ func TestJingMaiHostGM(t *testing.T) {
 	if got := jingMaiGM(t, s, pl, "level", "jm_a", "5"); !strings.Contains(got, "jm_a 周天 5（层上限 9）") {
 		t.Fatalf("level = %q", got)
 	}
-	// 周天 5：StaAdd 10、MaxHPAdd 50 → MaxHP 70、总上限 120，当前血保留 24（20%）。
+	// 周天 5：StaAdd 2 → 10、MaxHPAdd 10 → 50（MaxHP 14 → 70、VaDef 1 → 5）→ 总上限
+	// 120，当前血保留 24（20%）。
 	assertJM(t, f.take(), "V45/1{CurFillValue=0,Level=5,TotalFillValue=500} | P[1/1]{JingMaiTotalLevel=6} | "+
-		fixtureDerived(10)+" | P[1/1]{StaAdd=10} | P[1/1]{MaxHPAdd=50} | "+vitalsText(20, 24, 100, 55))
+		"P[1/1]{MaxHP=70} | P[1/1]{VaDef=5} | P[1/1]{StaAdd=10} | P[1/1]{MaxHPAdd=50} | "+vitalsText(20, 24, 100, 55))
 	// 实力等级 → 配额档（zhenqi.ini：1 级 89040）：钉住实力点数后实力 / 称号
 	// 两帧 ＋ 配额与今日剩余（powerlevel.go；单属性帧，不再推八件套）。
 	if got := jingMaiGM(t, s, pl, "power", "1"); !strings.Contains(got, "实力 1 级 → 每日真气配额 89040") {
@@ -468,7 +475,9 @@ func TestJingMaiHostGM(t *testing.T) {
 	if got := jingMaiGM(t, s, pl, "actlimit", "1"); !strings.Contains(got, "active=[jm_a]") {
 		t.Fatalf("actlimit = %q", got)
 	}
-	assertJM(t, f.take(), fixtureDerived(10)+" | P[1/1]{MaxParryAdd=0} | P[1/1]{StaAdd=10} | P[1/1]{MaxHPAdd=50} | "+
+	// 摘掉 jm_b（MaxHPAdd 30、MaxParryAdd 5）：两个加成位归到只剩 jm_a 的值；推导
+	// 位没变（jm_b 不给五维），不出帧。
+	assertJM(t, f.take(), "P[1/1]{MaxHPAdd=50} | P[1/1]{MaxParryAdd=0} | "+
 		vitalsText(20, 24, 100, 55)+
 		" | rec-[1/1 162 行1] | rec-[1/1 162 行0] | rec+[1/1 162 行0] | P[1/1]{jmActCount=1}")
 	// 开穴：每穴一条 View44 行；穴位冲开的奖励＝武技点两帧（MaxWuJiPoint →

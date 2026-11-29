@@ -51,17 +51,12 @@ func (s *Server) syncVitals(pl *Player) [][]byte {
 }
 
 // pushLevelUpPanel 书升级后的面板重推（书的五维 Add 随档行变，运行书升级则
-// 上限与推导位跟着变）：当前血蓝帧（当前值保留不回满）→ 加成位单帧族 → 推导位
-// 单帧族。演武选卡与普通内修两条升级路径共用。
+// 上限与推导位跟着变）：当前血蓝帧（当前值保留不回满）→ 相对客户端认定面板
+// 变化的位（加成位段在前、推导位段在后，paneldelta.go）。演武选卡与普通内修
+// 两条升级路径共用。
 func (s *Server) pushLevelUpPanel(pl *Player) {
 	s.sendFrames(pl, s.syncVitals(pl))
-	for _, spec := range entergen.CombatAttributeValues(pl.roleState) {
-		if frame, err := playerPropertyFrame(pl,
-			entergen.NamedProperty(spec.Name, entergen.Int32Value(spec.Value))); err == nil {
-			s.sendToClient(pl, frame)
-		}
-	}
-	s.sendFrames(pl, derivedPanelFrames(pl))
+	s.sendFrames(pl, s.panelDeltaFrames(pl, false))
 }
 
 // vitalsFrames 当前血蓝帧：HPRatio → HP → MPRatio → MP（HP / MP 各自的比例按
@@ -74,16 +69,4 @@ func vitalsFrames(pl *Player, hp, maxHP, mp int) [][]byte {
 	b.prop("MPRatio", entergen.Int32Value(mpRatio(mp, maxMP)))
 	b.prop("MP", entergen.Int32Value(int32(mp)))
 	return b.frames
-}
-
-// derivedPanelFrames 战斗面板推导位（X）单帧族：随五维总量变的 MaxHP / MaxMP、
-// 威力 / 命中 / 闪避 / 暴击值、VaDef / MinMagicDef。加成位变了之后跟着推
-// （官服运行内功后同拍重推受推导影响的 X 位，取证文档 §7.2）。
-func derivedPanelFrames(pl *Player) [][]byte {
-	ctx := entergen.Context{Identity: pl.entergenIdentity(), State: pl.roleState}
-	frames, err := entergen.DerivedAttributeFrames(ctx)
-	if err != nil {
-		return nil
-	}
-	return frames
 }

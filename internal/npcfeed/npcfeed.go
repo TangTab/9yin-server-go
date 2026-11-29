@@ -20,9 +20,10 @@
 //
 // 帧配方移植 2433 线 cmd/protocol-probe npcAddObject：0x0D = 63B 头 +
 // OrderedProperties（默认值层→模板层→战斗层→摆放层，按 0x09 官方表
-// 场景域表序）+ 官方 16-prop 追加块；ident 分配方言见 join.go
-// IdentScheme（缺省固定段 0x0E000100+idx；NINEYIN_NPC_IDENT=scene 为官服
-// 形态 obj=场景 ID 低字节<<24|场景内序号、own=场景内序列号）。
+// 场景域表序）+ 官方 16-prop 追加块；ident 分配见 join.go SceneIdent
+// （官服形态 obj=场景 ID 低字节<<24|场景内序号、own=场景内序列号，
+// 2026-11-30 起无条件唯一形态；场景不在 scenes.ini 回落固定段
+// 0x0E000100+idx）。
 package npcfeed
 
 import (

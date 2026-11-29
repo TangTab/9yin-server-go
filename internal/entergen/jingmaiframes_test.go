@@ -10,9 +10,11 @@ package entergen
 
 import (
 	"encoding/binary"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -445,54 +447,56 @@ func TestJingMaiPropsFrames(t *testing.T) {
 	}
 }
 
-// TestJingMaiAddFrames 加成位单帧族：值＝统一面板的 XAdd 位（包分量：书的
-// 资源 Add＋已激活经脉；五维加成位＝内功＋经脉总量）；开通未激活不加，推导
+// TestJingMaiPanelDelta 经脉激活 / 取消后的面板推送只含变化的位（PanelDelta；
+// 宿主 jingMaiBonusChanged 走它）。加成位＝统一面板的 XAdd 位（包分量：书的
+// 资源 Add＋已激活经脉；五维加成位＝内功＋经脉总量），开通未激活不加，推导
 // 不进 Add 位。
-func TestJingMaiAddFrames(t *testing.T) {
+func TestJingMaiPanelDelta(t *testing.T) {
 	sys := withJingMaiSystem(t)
-	id := Identity{ObjectID: 7, OwnerID: 3}
-	names := []string{"MaxHPAdd", "StaAdd", "MaxParryAdd", "StiDefAdd", "StrAdd"}
-	plain := jmOpenState(sys)
-	frames, err := AddFrames(id, plain, rolestate.NeiGongBook{}, names)
-	if err != nil || len(frames) != len(names) {
-		t.Fatalf("加成位帧 = %d %v", len(frames), err)
-	}
-	base := map[string]int32{}
-	for i, frame := range frames {
-		name, value := decodePlayerPropNameValue(t, frame)
-		if name != names[i] || decU32(frame, 2) != 7 || decU32(frame, 6) != 3 {
-			t.Errorf("帧 %d = %s=%s", i, name, value)
+	zero := rolestate.NeiGongBook{}
+	plain, active := jmOpenState(sys), jmOpenState(sys, "jm_a", "jm_b")
+	text := func(values []PanelChange) string {
+		parts := make([]string, len(values))
+		for i, v := range values {
+			parts[i] = fmt.Sprintf("%s=%g", v.Name, v.Value)
 		}
-		v, _ := strconv.Atoi(value)
-		base[name] = int32(v)
+		return strings.Join(parts, " | ")
 	}
-	// 激活 jm_a（1 级：MaxHPAdd 10、StaAdd 2）与 jm_b（MaxHPAdd 30、MaxParryAdd 5）。
-	active := jmOpenState(sys, "jm_a", "jm_b")
-	frames, err = AddFrames(id, active, rolestate.NeiGongBook{}, names)
-	if err != nil {
-		t.Fatal(err)
+	// 激活 jm_a（1 级：MaxHPAdd 10、StaAdd 2）与 jm_b（MaxHPAdd 30、MaxParryAdd 5）：
+	// 加成位段按「五维 Add → 固定加成位」的次序只有三个变化的位；推导位段只有随
+	// 体魄变的 MaxHP（2 的 ×7 进 X 位）与 VaDef。MaxHPAdd = 两条经脉直写 10＋30。
+	adds, derived := PanelDelta(PanelOf(plain, zero).Snapshot(), PanelOf(active, zero).Snapshot())
+	if got := text(adds); got != "StaAdd=2 | MaxHPAdd=40 | MaxParryAdd=5" {
+		t.Errorf("激活的加成位段 = %s", got)
 	}
-	// MaxHPAdd = 两条经脉直写 10＋30（体魄 2 的 ×7 推导在 X 位，不进 Add——官服
-	// 分层口径，2026-11-29 真机裁决）；StaAdd = 经脉直写 2（无书＝五维加成位
-	// 全部来自经脉）；MaxParryAdd 是直写值；没有的属性（StiDefAdd）为 0。
-	want := map[string]int32{"MaxHPAdd": 10 + 30, "StaAdd": 2, "MaxParryAdd": 5, "StiDefAdd": 0, "StrAdd": 0}
-	for _, frame := range frames {
-		name, value := decodePlayerPropNameValue(t, frame)
-		v, _ := strconv.Atoi(value)
-		if got := int32(v) - base[name]; got != want[name] {
-			t.Errorf("%s 增量 = %d，要 %d", name, got, want[name])
-		}
+	if got := text(derived); got != "MaxHP=14 | VaDef=1" {
+		t.Errorf("激活的推导位段 = %s", got)
 	}
-	// 运行书带五维加成时，五维加成位＝书＋经脉（不是只剩经脉那一份）。
+	// 取消激活：同样的位归 0（客户端要把加成清掉），推导位回到无经脉的值。
+	adds, derived = PanelDelta(PanelOf(active, zero).Snapshot(), PanelOf(plain, zero).Snapshot())
+	if got := text(adds); got != "StaAdd=0 | MaxHPAdd=0 | MaxParryAdd=0" {
+		t.Errorf("取消激活的加成位段 = %s", got)
+	}
+	if got := text(derived); got != "MaxHP=0 | VaDef=0" {
+		t.Errorf("取消激活的推导位段 = %s", got)
+	}
+	// 运行书带五维加成时，五维加成位＝书＋经脉（不是只剩经脉那一份）：
+	// StrAdd 书 2 没变不出，StaAdd 3 → 5；MaxHPAdd 书 40 ＋ 经脉 40 ＝ 80；MaxHP 与
+	// VaDef 随五维总量变（白板 0：2×2＋7×3＝25 → 2×2＋7×5＝39、VaDef 2 → 3）。
+	// diff 给的是变化后的新值，不是增量。
 	book := rolestate.NeiGongBook{ConfigID: "ng_jh_001", StrAdd: 2, StaAdd: 3, MaxHPAdd: 40}
-	if frames, err = AddFrames(id, active, book, []string{"StaAdd", "StrAdd", "MaxHPAdd"}); err != nil || len(frames) != 3 {
-		t.Fatalf("带书加成位帧 = %d %v", len(frames), err)
+	adds, derived = PanelDelta(PanelOf(plain, book).Snapshot(), PanelOf(active, book).Snapshot())
+	if got := text(adds); got != "StaAdd=5 | MaxHPAdd=80 | MaxParryAdd=5" {
+		t.Errorf("带书激活的加成位段 = %s", got)
 	}
-	for i, want := range []int32{3 + 2, 2, 40 + 40} {
-		name, value := decodePlayerPropNameValue(t, frames[i])
-		if v, _ := strconv.Atoi(value); int32(v) != want {
-			t.Errorf("带书 %s = %s，要 %d（书＋经脉）", name, value, want)
-		}
+	if got := text(derived); got != "MaxHP=39 | VaDef=3" {
+		t.Errorf("带书激活的推导位段 = %s", got)
+	}
+	if got := PanelOf(active, book).Add("StaAdd"); got != 5 {
+		t.Errorf("带书 StaAdd = %d，要 5（书 3＋经脉 2）", got)
+	}
+	if got := PanelOf(active, book).Add("MaxHPAdd"); got != 80 {
+		t.Errorf("带书 MaxHPAdd = %d，要 80（书 40＋经脉 40）", got)
 	}
 	if got := JingMaiBonusNames(active); len(got) != 3 {
 		t.Errorf("加成属性名 = %v", got)
@@ -500,11 +504,13 @@ func TestJingMaiAddFrames(t *testing.T) {
 	if got := JingMaiBonusNames(plain); len(got) != 0 {
 		t.Errorf("未激活却有加成属性名 = %v", got)
 	}
-	// 没有经脉系统：加成位帧照出（经脉分量为 0），不 panic。
+	// 没有登记经脉系统（经脉本体 / 五维经脉来源撤销）：取值不 panic——经脉分量
+	// 仍可经缺省档目录取到。
 	jingmai.SetDefault(nil)
 	fivedim.SetMeridian(nil)
-	if frames, err = AddFrames(id, active, rolestate.NeiGongBook{}, names); err != nil || len(frames) != len(names) {
-		t.Errorf("无经脉系统加成位帧 = %d %v", len(frames), err)
+	adds, derived = PanelDelta(PanelOf(plain, zero).Snapshot(), PanelOf(active, zero).Snapshot())
+	if adds == nil && derived == nil {
+		t.Log("无经脉系统时没有变化位")
 	}
 }
 

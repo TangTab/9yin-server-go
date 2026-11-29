@@ -87,8 +87,12 @@ type Catalog struct {
 	propPacks   map[int32][]propPackRow // proppack.ini 节号 → 修改器行
 	books       map[string]BookMeta   // configId（QName）→ 书行
 	buffStatic  map[string]uint32     // buff 名 → StaticData
-	titles      []titleBand           // 称号阶梯（facultylevel.ini [config]，点数升序）
-	source      string
+	// 内功常驻 buff 层（buffpacks.go）：buff StaticData → buff_varprop 档区间；
+	// buff 档号 → 该档的 @PropModifyPackRec（只收带包的档）。
+	buffVarRanges map[int32]modernRange
+	buffVarPacks  map[int32][]string
+	titles        []titleBand           // 称号阶梯（facultylevel.ini [config]，点数升序）
+	source        string
 }
 
 type modernRange struct {
@@ -236,7 +240,10 @@ func Load(root string) (*Catalog, error) {
 		propPacks:   map[int32][]propPackRow{},
 		books:       map[string]BookMeta{},
 		buffStatic:  map[string]uint32{},
-		source:      root,
+
+		buffVarRanges: map[int32]modernRange{},
+		buffVarPacks:  map[int32][]string{},
+		source:        root,
 	}
 	base := func(parts ...string) string {
 		return filepath.Join(append([]string{root, "share"}, parts...)...)
@@ -396,6 +403,45 @@ func Load(root string) (*Catalog, error) {
 		}
 		if parsed, err := strconv.ParseUint(strings.TrimSpace(value), 10, 32); err == nil {
 			catalog.buffStatic[section] = uint32(parsed)
+		}
+		return nil
+	})
+	// 内功常驻 buff 层（buffpacks.go）：buff_static 的档区间（节名＝buff 的
+	// StaticData）与 buff_varprop 里带属性包的档。两档缺席降级为空表（常驻
+	// buff 不给属性）。
+	_ = parseINI(base("skill", "buff_static.ini"), func(section, key, value string) error {
+		st, err := strconv.ParseInt(strings.TrimSpace(section), 10, 32)
+		if err != nil {
+			return nil
+		}
+		rng := catalog.buffVarRanges[int32(st)]
+		switch key {
+		case "MinVarPropNo":
+			if v, err := parseInt32(value); err == nil {
+				rng.min = v
+			}
+		case "MaxVarPropNo":
+			if v, err := parseInt32(value); err == nil {
+				rng.max = v
+			}
+		default:
+			return nil
+		}
+		catalog.buffVarRanges[int32(st)] = rng
+		return nil
+	})
+	_ = parseINI(base("skill", "buff_varprop.ini"), func(section, key, value string) error {
+		if key != "@PropModifyPackRec" {
+			return nil
+		}
+		id, err := strconv.ParseInt(strings.TrimSpace(section), 10, 32)
+		if err != nil {
+			return nil
+		}
+		for _, part := range strings.Split(value, ",") {
+			if part = strings.TrimSpace(part); part != "" {
+				catalog.buffVarPacks[int32(id)] = append(catalog.buffVarPacks[int32(id)], part)
+			}
 		}
 		return nil
 	})

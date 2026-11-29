@@ -27,7 +27,6 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/lizhanyin/9yin-server-go/internal/attrdef"
 	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
 	"github.com/lizhanyin/9yin-server-go/internal/jingmai"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
@@ -118,46 +117,6 @@ func NeiGongPointPropsNonZero(p NeiGongPoints) []IndexedProperty {
 		out = append(out, ap("TaijiLevel", Int32Value(p.Taiji)))
 	}
 	return out
-}
-
-// bonusExtraProps 有经脉加成、但不在登录帧固定加成位里的属性（四系防御 Add
-// 等），补在固定加成位之后；没有加成零项。五维加成位（StrAdd 等）跳过——
-// 它们的值是内功＋经脉的总量（Panel.Add），已由固定位给过，再按经脉分量发
-// 一次会把内功那一份盖掉（2026-11-29 真机：激活经脉后臂力加成从 14 掉到 11）。
-func bonusExtraProps(bonus *jingmai.Bonus) []IndexedProperty {
-	if bonus == nil {
-		return nil
-	}
-	var props []IndexedProperty
-	bonus.Each(func(def *attrdef.Def, value float64) {
-		if containsName(fixedAddNames, def.Name) || isFiveAdd(def.Name) {
-			return
-		}
-		props = append(props, ap(def.Name, Int32Value(bonusInt(value))))
-	})
-	return props
-}
-
-// AddFrames 加成位单帧族：names 里每个属性一帧 0x10，值取统一面板的 XAdd 位
-// （Panel.Add：五维加成位＝内功＋经脉总量，资源四件＝书＋经脉，其余＝经脉）。
-// 经脉激活 / 取消 / 升层 / 珍宝效果变化后推；names 要带上加成归零的属性（取消
-// 激活后那些位要回到只剩书分量的值）。随五维总量变的 X 位另走
-// DerivedAttributeValues。
-func AddFrames(id Identity, state rolestate.RoleState, book rolestate.NeiGongBook, names []string) ([][]byte, error) {
-	if len(names) == 0 {
-		return nil, nil
-	}
-	panel := PanelOf(state, book)
-	frames := make([][]byte, 0, len(names))
-	for _, name := range names {
-		frame, err := ObjectPropertyFrame(id.ObjectID, id.OwnerID, 0,
-			[]IndexedProperty{NamedProperty(name, Int32Value(panel.Add(name)))})
-		if err != nil {
-			return nil, fmt.Errorf("加成位 %s: %w", name, err)
-		}
-		frames = append(frames, frame)
-	}
-	return frames, nil
 }
 
 // JingMaiBonusNames 当前有经脉加成的协议属性名（协议表序）。

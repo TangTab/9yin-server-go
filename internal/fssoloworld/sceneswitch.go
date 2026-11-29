@@ -319,6 +319,9 @@ func (s *Server) reentryReady(pl *Player, pending *sceneSwitchState) {
 	} else {
 		s.trace("reentry combat attrs failed client=%d: %v", pl.Conn1, err)
 	}
+	// 玩家对象随 0x0C 重建、面板随上面的整推重发：客户端认定的面板重置为这一份
+	//（paneldelta.go）。
+	s.markPanelSynced(pl)
 	// 键位域 + 快捷栏行（挂玩家对象；705 已在 0x0B 前下发）。
 	if cfg, err := entergen.PlayerObjectConfigFrames(ctx); err == nil {
 		for _, frame := range cfg {

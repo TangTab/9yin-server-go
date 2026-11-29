@@ -109,30 +109,23 @@ func (s *Server) ensureLiveLocked(st *combatState, pl *Player) {
 		parry: int(s.parryValueTotal(pl)), logic: logicNormal}
 }
 
-// playerPanel 玩家登录面板的数值属性视图（进场帧同源：装备/内功变更后
-// 重新进场才刷新；战斗公式与脚本按属性名取值）。
+// playerPanel 玩家登录面板的数值属性视图（进场帧同源：换书 / 书升级 / 经脉
+// 激活后作废重建；战斗公式与脚本按属性名取值）。
+//
+// 取数走 entergen.NumericPanel——直接取 0x0D 与人物数据批两帧的属性表，其中
+// 面板两位出自属性容器（internal/attrspace，entergen.PanelOf）。此前是「编码
+// 这两帧、再按线型解码自己发的帧」：线型漏一个属性就截断后面的全部（登录批
+// 的 int64 货币曾让 MaxSP 解不出来、怒气上限回退 50），每次重建还要白编码两
+// 帧。现在不再解码（设计书 §一 缺陷 3、§七 M1）；decodePropertyFrame 只留给
+// 测试取证。与旧回读逐键相等：panelview_test.go。
 func (s *Server) playerPanel(pl *Player) map[string]float64 {
 	if pl.panel != nil {
 		return pl.panel
 	}
-	panel := map[string]float64{}
 	// roleContext 而非 enterContext：ensureLiveLocked 持 combatState.mu 调到这里，
 	// 进不了那把锁。面板里的 SP 无人消费（生存值一律读 live），取不到会话怒气无妨。
-	ctx := s.roleContext(pl)
-	if frame, err := entergen.AppearanceFrame(ctx); err == nil {
-		for name, value := range decodePropertyFrame(frame, 61) {
-			panel[name] = value
-		}
-	}
-	if frame, err := entergen.PlayerVitalBatchFrame(ctx); err == nil {
-		for name, value := range decodePropertyFrame(frame, 10) {
-			if _, dup := panel[name]; !dup {
-				panel[name] = value
-			}
-		}
-	}
-	pl.panel = panel
-	return panel
+	pl.panel = entergen.NumericPanel(s.roleContext(pl))
+	return pl.panel
 }
 
 // decodePropertyFrame 解 0x0D/0x10 属性帧的数值属性（countOffset = 属性数

@@ -48,15 +48,23 @@ func guideHex(s string) []byte {
 	return out
 }
 
-// guideSink 带锁的下行帧收集器（定时器协程也会发帧）。
+// guideSink 带锁的下行帧收集器（定时器协程也会发帧）。ident 逐帧平行记录
+// 收帧玩家的 ident（切图会换 ident——官服形态每次进场重分配，0x10 属性帧
+// 过滤须按帧发出当时的 ident 认）。
 type guideSink struct {
 	mu     sync.Mutex
 	frames [][]byte
+	idents []wireIdent
 }
 
-func (g *guideSink) add(_ *Player, frame []byte) {
+func (g *guideSink) add(pl *Player, frame []byte) {
+	var id wireIdent
+	if pl != nil {
+		id = pl.wireIdent()
+	}
 	g.mu.Lock()
 	g.frames = append(g.frames, frame)
+	g.idents = append(g.idents, id)
 	g.mu.Unlock()
 }
 
@@ -65,14 +73,18 @@ func (g *guideSink) lines(t *testing.T) []string {
 	t.Helper()
 	g.mu.Lock()
 	frames := append([][]byte(nil), g.frames...)
+	idents := append([]wireIdent(nil), g.idents...)
 	g.mu.Unlock()
-	return guideLines(t, frames)
+	return guideLines(t, frames, func(i int, objectID, ownerID uint32) bool {
+		return i >= len(idents) || idents[i] == (wireIdent{objectID, ownerID})
+	})
 }
 
 // reset 清空累计帧。
 func (g *guideSink) reset() {
 	g.mu.Lock()
 	g.frames = nil
+	g.idents = nil
 	g.mu.Unlock()
 }
 
@@ -202,8 +214,9 @@ func guidePendingFlag(pl *Player) bool {
 
 // guideLines 引导流相关帧的摘要序列：玩家单属性帧（含串值）+ 任务四表与
 // GiveItemRec 记录帧 + 背包行帧 + 全部自定义消息（NPC 头顶标记 m209 15
-// 不计）+ 退出场景 0x0C；完成位图的连续零值加行折成一行。
-func guideLines(t *testing.T, frames [][]byte) []string {
+// 不计）+ 退出场景 0x0C；完成位图的连续零值加行折成一行。accept 判定 0x10
+// 帧是否收帧玩家自己的属性帧（缺省全收——无逐帧 ident 信息的调用方）。
+func guideLines(t *testing.T, frames [][]byte, accept ...func(i int, objectID, ownerID uint32) bool) []string {
 	t.Helper()
 	var out []string
 	runStart, runEnd := -1, -1
@@ -213,7 +226,7 @@ func guideLines(t *testing.T, frames [][]byte) []string {
 			runStart = -1
 		}
 	}
-	for _, f := range frames {
+	for i, f := range frames {
 		if f[0] == 0x11 && recordIndexOf(f) == 31 && binary.LittleEndian.Uint32(f[16:]) == 0 {
 			row := int(binary.LittleEndian.Uint16(f[12:]))
 			if runStart < 0 {
@@ -227,6 +240,10 @@ func guideLines(t *testing.T, frames [][]byte) []string {
 		case 0x0C:
 			out = append(out, "0C")
 		case 0x10:
+			// accept 只作用玩家对象帧（frame[1]==0；视图对象帧不滤）。
+			if f[1] == 0 && len(accept) > 0 && !accept[0](i, binary.LittleEndian.Uint32(f[2:]), binary.LittleEndian.Uint32(f[6:])) {
+				continue
+			}
 			if line := guidePropertyLine(f); line != "" {
 				out = append(out, line)
 			}
@@ -259,11 +276,10 @@ func guideLines(t *testing.T, frames [][]byte) []string {
 }
 
 // guidePropertyLine 玩家单属性帧摘要："10 <属性名>=<值>"（串值带引号）。
+// ident 过滤交给 guideLines 的 accept（玩家 ident 会随切图重分配，不再按
+// 官服样本对硬编码）。
 func guidePropertyLine(frame []byte) string {
 	if len(frame) < 14 || frame[1] != 0 || binary.LittleEndian.Uint16(frame[10:]) != 1 {
-		return ""
-	}
-	if binary.LittleEndian.Uint32(frame[2:]) != 0x350000F3 || binary.LittleEndian.Uint32(frame[6:]) != 0x0000102A {
 		return ""
 	}
 	entry, ok := clientdata.PropertyByIndex(int(binary.LittleEndian.Uint16(frame[12:])))

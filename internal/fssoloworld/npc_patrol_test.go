@@ -452,15 +452,14 @@ func TestNpcPatrolTickBroadcast(t *testing.T) {
 }
 
 // TestNpcPatrolTickViewportConfig 部署形态（env.server：半径 150 / 上限
-// 230；start-single.bat：官服 ident）：巡逻拍只含视口内的巡逻 NPC，记录的
-// obj 须是进场物化帧登记过的对象、own 取目录分配值（官服形态 own 是
-// 场景内序列号，不可由 obj 反推——必须与物化同源）。
+// 230；ident 官服形态）：巡逻拍只含视口内的巡逻 NPC，记录的 obj 须是
+// 进场物化帧登记过的对象、own 取目录分配值（官服形态 own 是场景内序列号，
+// 不可由 obj 反推——必须与物化同源）。
 func TestNpcPatrolTickViewportConfig(t *testing.T) {
 	t.Setenv("NINEYIN_NPC_RADIUS", "150")
 	t.Setenv("NINEYIN_NPC_LIMIT", "230")
-	t.Setenv("NINEYIN_NPC_IDENT", "scene")
 	resetNpcCatalogCache()
-	t.Cleanup(resetNpcCatalogCache) // 还原 env 后清缓存，后续测试重建缺省形态
+	t.Cleanup(resetNpcCatalogCache) // 视口 env 还原后清缓存，后续测试重建
 	s := newNpcTestServer(t)
 	isolateTalkPaused(t)
 	pl := s.players.AddPlayer(32, 1, "patrol-viewport")

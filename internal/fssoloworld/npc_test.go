@@ -63,11 +63,12 @@ func TestSceneNPCFramesBorn03(t *testing.T) {
 		t.Fatal("born03 NPC 帧族为空（真档缺席或装载失败——见日志）")
 	}
 	// 缺省 0x28-only（dual 双发实证挤爆 RoleUserData 池，勿回缺省）。
+	// born03=scenes.ini [3] → 官服形态 obj 段 0x03（无条件唯一形态）。
 	for i, f := range frames {
 		if f[0] != 0x28 || f[1] != 0x46 {
 			t.Fatalf("帧 %d 形态异常 op=%#x（缺省应 0x28 mode=0x46）", i, f[0])
 		}
-		if seg := binary.LittleEndian.Uint32(f[10:14]); seg>>24 != 0x0E {
+		if seg := binary.LittleEndian.Uint32(f[10:14]); seg>>24 != 0x03 {
 			t.Fatalf("帧 %d objectID 段异常 %x", i, seg)
 		}
 	}
