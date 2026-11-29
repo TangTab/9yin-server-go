@@ -84,6 +84,18 @@ type Context struct {
 	// CurNeiGong 动态取（旧版写死 5=ng_wd_001 土，换书重登被两仪护心功
 	// 覆盖的病灶之一）。fssoloworld 从 neigongdata 目录合成。
 	NeiGongWuXing int32
+	// NeiGongPoints 三才等级（属性表 251 YinLevel / 252 YangLevel / 253
+	// TaijiLevel，int32）：分阵营内功点数，按内功 nWuXing 归阵、江湖内功按
+	// 开关翻倍（跷脉 / 隐脉经脉公式 1218/1219 的输入）。fssoloworld 从
+	// neigongdata 目录合成；没有内功目录全 0（官服对无内功的号不发这三项，
+	// 本服照发零值——待真机确认客户端对零值的容忍）。
+	NeiGongPoints NeiGongPoints
+	// PowerLevel 实力点数与称号（属性表 210 PowerLevel int32 / 803 LevelTitle
+	// string）：已学内功单门点数的最高值＋facultylevel.ini 称号键（2433 线
+	// derivePowerLevel 口径；官服 0x0D 重进形态带 PowerLevel、登录形态带
+	// LevelTitle）。fssoloworld 从 neigongdata 目录合成；0x0D 属性区必带——
+	// 客户端人物面板的实力称号只读 LevelTitle。
+	PowerLevel PowerLevelInfo
 	// CurHP/CurMP 本次进场下发的当前血/蓝（≤0＝满值——官方登录恒满血
 	// 口径的缺省；超上限钳制）。上限由 State.HP/MP+运行书 Add 推导，
 	// fssoloworld 从战斗会话态（切图重入）或存档 CurHP/CurMP（重登）取。

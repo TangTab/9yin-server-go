@@ -15,6 +15,7 @@ import (
 
 	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
+	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 )
 
 const flashSkill = "CS_jh_hyjf08"
@@ -177,6 +178,12 @@ func (f *combatFixture) hit17Text(before int) string {
 // 末波 + 1s 收束。
 func TestFlashChannelFullRun(t *testing.T) {
 	f := newCombatFixture(t, 3, map[string]string{"MaxLife": "1000000"})
+	// 挑战包的角色带着内功（怒气上限 80 档）；夹具是无内功白板，裁决 Q11 后上限
+	// 是 50，首波回怒会被钳到 50。挂一本坐忘功把上限抬回 80（书档五维与资源
+	// 加成为 0，只影响 MaxSP），面板缓存与生存态随之重建。
+	f.pl.roleState.NeiGong = []rolestate.NeiGongBook{{ConfigID: "ng_jh_001", StaticData: 1, ItemType: 1002, Level: 1, MaxLevel: 36}}
+	f.pl.roleState.CurNeiGong = "ng_jh_001"
+	f.pl.panel = nil
 	f.setSP(78)
 	f.s.handleSkillCast(f.pl, castMessage(flashSkill, 100, 5, 200, 1.571, f.target(), 103, 5, 200))
 	f.take()

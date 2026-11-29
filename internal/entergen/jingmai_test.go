@@ -146,9 +146,10 @@ func TestJingMaiViewFrames(t *testing.T) {
 	}
 }
 
-// TestJingMaiMaxLevelFrame 0x10 [View45, 行] MaxLevel=180（官服每脉随行）。
+// TestJingMaiMaxLevelFrame 0x10 [View45, 行] MaxLevel：帧形状不变；经脉档目录
+// 没登记时发缺省 180（按脉取值见 jingmaimax_test.go）。
 func TestJingMaiMaxLevelFrame(t *testing.T) {
-	frame, err := JingMaiMaxLevelFrame(2)
+	frame, err := JingMaiMaxLevelFrame(2, rolestate.Meridian{ConfigID: "jm_dantian", StaticData: 41})
 	if err != nil {
 		t.Fatal(err)
 	}

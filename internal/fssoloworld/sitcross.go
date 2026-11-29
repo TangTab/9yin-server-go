@@ -80,7 +80,10 @@ func (s *Server) handleSitcross(pl *Player, message entergen.CustomInbound) {
 	}
 	st := &pl.combat
 	st.mu.Lock()
-	s.ensureLiveLocked(st, pl)
+	// 生存态与蓝就地建起：打坐回复每跳按 combat.mp / live.hp 结算，没建过（没
+	// 进过战斗、这个会话没用过蓝的号）则整拍被 combatTick 的「蓝未就绪」跳过
+	// 或没有当前值可比——2026-11-29 真机「打坐调息没有效果」。
+	s.ensureVitalsLocked(st, pl)
 	from := st.live.logic
 	switch {
 	case enter && from == logicSitcross, !enter && from != logicSitcross:

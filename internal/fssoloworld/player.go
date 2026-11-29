@@ -120,12 +120,35 @@ type Player struct {
 	// 的 msg31 读条；读条期间再按静默（官服连点零应答）。
 	itemUseMu sync.Mutex
 	itemUse   *itemUseFlow
+	// outSink 下行暂存（itemuse.go collectFrames；非 nil 时 sendToClient 把本
+	// 玩家的帧收进这里而不落线路）：受理时跑的状态钩子「状态＋帧」一体，帧
+	// 要并入调用方的帧序。只在事件循环上置/还原，不落库。
+	outSink *[][]byte
 	// itemHint 当前帮助窗正指向的物品（taskhint.go；itemHintMu 保护；连接
 	// 生命周期，不落库）：空＝没有。hintSeq 每发一条引导提示加一，用来判断
 	// 「自某时刻起有没有别的提示顶掉过帮助窗」。
 	itemHintMu sync.Mutex
 	itemHint   string
 	hintSeq    uint64
+	// jingMai 经脉结算的会话态（jingmai.go；连接生命周期，不落库）：真气
+	// 零头累积、「修到当前上限」提示水位与进度存档节流。
+	jingMai jingMaiSession
+}
+
+// jingMaiSession 经脉每秒结算的会话态。
+type jingMaiSession struct {
+	// points 最后一次下发的内功点数四件（neigongpoints.go；进场 0x0D 与
+	// 内功层数变化后的单帧推同源）。只在与现算值不同时才重推。
+	points ngPoints
+	// powerPinned GM 钉住实力点数（gm jingmai power <n>；powerlevel.go）：钉住
+	// 期间实力 / 配额按存档的 PowerLevel 走、不按已学内功推导；重登复位。
+	powerPinned bool
+	// credit 本秒结算累积的不足 1 点的真气。
+	credit float64
+	// cappedNoted 本次修炼已发过「修到当前上限」提示（m435 [3]）。
+	cappedNoted bool
+	// lastSave 上次进度存档时刻（jingMaiSaveInterval 节流；零值＝首次即存）。
+	lastSave time.Time
 }
 
 // WorldPlayers 复刻 CWorldPlayers（0x48）：数组 + 空闲槽 + PERSISTID 索引。

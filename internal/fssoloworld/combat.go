@@ -268,7 +268,10 @@ func (s *Server) combatPumpLoop() {
 	for {
 		select {
 		case <-ticker.C:
-			s.CombatPump()
+			// 战斗事件读玩家状态、写面板缓存（npcThink / npcResolveHit /
+			// resolveSkillHit / channelTick）：与定时器同口径投回事件循环，
+			// 不在泵协程上碰玩家（serialize.go）。
+			s.onEventLoop(s.CombatPump)
 		case <-s.pumpDone:
 			return
 		}

@@ -11,7 +11,7 @@ const SUBS = [
   { id: "role", title: "角色状态", desc: "gm state 快照 + 五维/资源热更（0x10）" },
   { id: "item", title: "货币与物品", desc: "三币设置 + 物品目录检索发放（gm items / gm item）" },
   { id: "mail", title: "邮件", desc: "GM 系统邮件（文本+物品附件，RecvLetterRec 319 行）" },
-  { id: "skill", title: "武学与修炼", desc: "重发武学 View40 / 内功 View43 / 轻功 View46" },
+  { id: "skill", title: "武学与修炼", desc: "重发武学 View40 / 内功 View43 / 轻功 View46 + 内功点数计算 + 演武收益倍率" },
   { id: "dummy", title: "训练木桩", desc: "面前生成不还手的木桩（新手村官方练习木桩，血量自定义）" },
   { id: "scene", title: "传送与场景", desc: "场景内瞬移（0x1F）+ 跨场景切换（0x0C→0x0B→0x0D→0x09）" },
   { id: "debug", title: "调试工具", desc: "mXXX 自定义帧探针 + ReadyFrames 重放 + 怒气 / 移动参数" },
@@ -327,6 +327,42 @@ export function mount(view, sub) {
     ]));
     box.appendChild(h("div", { class: "panel-desc" }, [
       "技能/内功数据源 = roleState（nx_roles.role_state_json）——学/忘技能的写口属装备背包域扩展（主树暂无 inventory 地基）。",
+    ]));
+
+    // 内功点数（江湖实力称号轴）：逐书＋总点数＋分阵营聚合；单门可查未学
+    // 书与假设层（留空 = 已学书的当前层）。查表口径 docs/combat/内功点数计算.md。
+    const ngID = field("内功 configID（如 ng_em_005）", 170);
+    const ngLv = field("层（可空）", 70);
+    box.appendChild(h("div", { class: "toolbar" }, [
+      h("span", { class: "group-label" }, ["内功点数"]),
+      opBtn("逐书汇总（gm ngpoint）", "info", () => who() && send("gm ngpoint " + who())),
+      ngID, ngLv,
+      opBtn("单门计算", "", async () => {
+        if (!who() || !ngID.value) return;
+        const parts = ["gm ngpoint", who(), ngID.value];
+        if (ngLv.value) parts.push(ngLv.value);
+        await send(parts.join(" "));
+      }),
+    ]));
+    box.appendChild(h("div", { class: "panel-desc" }, [
+      "单门点数 = varprop 表 [MinVarPropNo+层-1].NeiGongLevel（客户端 GetNgPowerForShm 同表；超满层钳到满层）；内功等级（PhaseNeiGongLevel，不下发）= Σ 已学各门当前层，单倍。",
+      "三才等级（下发的 YinLevel/YangLevel/TaijiLevel，跷脉/隐脉威力公式的输入）按各门内功自身 nWuXing 归阵；江湖内功按开关 NINEYIN_JIANGHU_DOUBLE 翻倍（major=十大+葵花，缺省 / all=全部 ng_jh 族 / none）。",
+    ]));
+
+    // 演武收益倍率（全服热值，world facultyact.go）：每张卡收益 = 卡面值 ×
+    // 随机倍率(1~9) × 本倍率；费用不变，修为消耗与收益等额。
+    const actRatio = field("倍率（如 10、1.5）", 110);
+    actRatio.value = "1";
+    box.appendChild(h("div", { class: "toolbar" }, [
+      h("span", { class: "group-label" }, ["演武倍率"]),
+      actRatio,
+      opBtn("设置（gm actratio）", "info", () => who() && actRatio.value && send("gm actratio " + who() + " " + actRatio.value)),
+      opBtn("读取倍率", "", () => who() && send("gm actratio " + who())),
+      opBtn("回缺省", "", () => who() && send("gm actratio " + who() + " reset")),
+    ]));
+    box.appendChild(h("div", { class: "panel-desc" }, [
+      "演武每张卡：费用 = 价格比 × 卡面值（actfacultyinfo.ini，碎银或官银），收益 = 卡面值 × 随机倍率 1~9 × 本倍率，修为按收益等额扣；",
+      "倍率只放大收益与等额的修为消耗。全服即时生效、不落盘——重启后回 env NINEYIN_ACT_RATIO（缺省 1）。",
     ]));
   }
 

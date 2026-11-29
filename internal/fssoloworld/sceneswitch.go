@@ -109,70 +109,74 @@ func (s *Server) transferPlayer(pl *Player, dest sceneDestination, source string
 	s.trace("scene switch start client=%d %s → %s (%s) 0x0C sent", pl.Conn1,
 		pl.roleState.Resource, dest.Resource, source)
 
-	go func() {
-		time.Sleep(sceneSwitchGap) // 旧 stage 清理异步窗口
-		pl.sceneSwitchMu.Lock()
-		current := pl.sceneSwitch
-		pl.sceneSwitchMu.Unlock()
-		if current != state {
-			return // 已被超时清理/玩家离线
-		}
-		// 进场分配先于本次进场的任何帧；0x0B/0x0D 生成失败即撤销（客户端
-		// 仍停在旧场景，旧 ident 继续有效）。
-		prevIdent := pl.wireIdent()
-		s.assignPlayerIdent(pl)
-		ctx := s.enterContext(pl, false) // 新场景 config/resource + 本次进场 ident
-		entry, err := entergen.EntrySceneFrame(ctx.Identity, dest.Config, dest.Resource)
-		if err != nil {
-			pl.setWireIdent(prevIdent)
-			s.trace("scene switch 0x0B failed client=%d: %v", pl.Conn1, err)
-			return
-		}
-		appearance, err := entergen.AppearanceFrame(ctx)
-		if err != nil {
-			pl.setWireIdent(prevIdent)
-			s.trace("scene switch 0x0D failed client=%d: %v", pl.Conn1, err)
-			return
-		}
-		// S2C 705 个性配置（有档）：官服口径每次完整进场登录段先发——
-		// 0x0B 之前，先于客户端切图后的 107 转储（2026-11-24 官服抓包：
-		// 切景 0x09 表重发 → 属性帧 → m705 → m414 → 0x0B）。旧「连接级
-		// 不重发」致切图后个性配置不恢复。
-		if customizing, cerr := entergen.CustomizingFrame(pl.roleState); cerr == nil && customizing != nil {
-			s.sendToClient(pl, customizing)
-		}
-		// 新手引导阶段簇（m705 后、0x0B 前——上方官服切景序实证；建号
-		// 首登同位，见 entergen.GuideEntryFrames。黑幕窗弹出时机，缺发/
-		// 迟到客户端已入正常场景态不再弹）。
-		if guide, gerr := entergen.GuideEntryFrames(ctx); gerr == nil {
-			for _, frame := range guide {
-				s.sendToClient(pl, frame)
-			}
-		}
-		s.sendToClient(pl, entry)      // 0x0B
-		s.sendToClient(pl, appearance) // 0x0D（0x1F 推迟到 0x09 后）
-		// 0x0D 后补推引导属性（HelpStepID 等）：重入同样重建玩家对象，0x0B 前
-		// 单发的 0x10 到不了场内对象（entergen.GuideMaterializeFrames）。
-		if guide, gerr := entergen.GuideMaterializeFrames(ctx); gerr == nil {
-			for _, frame := range guide {
-				s.sendToClient(pl, frame)
-			}
-		}
-		pl.sceneSwitchMu.Lock()
-		state.awaitReady = true
-		pl.sceneSwitchMu.Unlock()
-		time.AfterFunc(sceneSwitchTimeout, func() {
+	// 间隙仍是异步等待（旧 stage 清理窗口）；等完后的进场簇要读 roleState
+	//（enterContext / CustomizingFrame），投回事件循环做——不在切图协程上
+	// 与消息处理无锁并发（serialize.go）。时序不变：仍是「间隙之后」。
+	time.AfterFunc(sceneSwitchGap, func() {
+		s.onEventLoop(func() {
 			pl.sceneSwitchMu.Lock()
-			stale := pl.sceneSwitch == state
-			if stale {
-				pl.sceneSwitch = nil
-			}
+			current := pl.sceneSwitch
 			pl.sceneSwitchMu.Unlock()
-			if stale {
-				s.trace("scene switch timeout client=%d (no 0x09 in %s), state cleared", pl.Conn1, sceneSwitchTimeout)
+			if current != state {
+				return // 已被超时清理/玩家离线
 			}
+			// 进场分配先于本次进场的任何帧；0x0B/0x0D 生成失败即撤销（客户端
+			// 仍停在旧场景，旧 ident 继续有效）。
+			prevIdent := pl.wireIdent()
+			s.assignPlayerIdent(pl)
+			ctx := s.enterContext(pl, false) // 新场景 config/resource + 本次进场 ident
+			entry, err := entergen.EntrySceneFrame(ctx.Identity, dest.Config, dest.Resource)
+			if err != nil {
+				pl.setWireIdent(prevIdent)
+				s.trace("scene switch 0x0B failed client=%d: %v", pl.Conn1, err)
+				return
+			}
+			appearance, err := entergen.AppearanceFrame(ctx)
+			if err != nil {
+				pl.setWireIdent(prevIdent)
+				s.trace("scene switch 0x0D failed client=%d: %v", pl.Conn1, err)
+				return
+			}
+			// S2C 705 个性配置（有档）：官服口径每次完整进场登录段先发——
+			// 0x0B 之前，先于客户端切图后的 107 转储（2026-11-24 官服抓包：
+			// 切景 0x09 表重发 → 属性帧 → m705 → m414 → 0x0B）。旧「连接级
+			// 不重发」致切图后个性配置不恢复。
+			if customizing, cerr := entergen.CustomizingFrame(pl.roleState); cerr == nil && customizing != nil {
+				s.sendToClient(pl, customizing)
+			}
+			// 新手引导阶段簇（m705 后、0x0B 前——上方官服切景序实证；建号
+			// 首登同位，见 entergen.GuideEntryFrames。黑幕窗弹出时机，缺发/
+			// 迟到客户端已入正常场景态不再弹）。
+			if guide, gerr := entergen.GuideEntryFrames(ctx); gerr == nil {
+				for _, frame := range guide {
+					s.sendToClient(pl, frame)
+				}
+			}
+			s.sendToClient(pl, entry)      // 0x0B
+			s.sendToClient(pl, appearance) // 0x0D（0x1F 推迟到 0x09 后）
+			// 0x0D 后补推引导属性（HelpStepID 等）：重入同样重建玩家对象，0x0B 前
+			// 单发的 0x10 到不了场内对象（entergen.GuideMaterializeFrames）。
+			if guide, gerr := entergen.GuideMaterializeFrames(ctx); gerr == nil {
+				for _, frame := range guide {
+					s.sendToClient(pl, frame)
+				}
+			}
+			pl.sceneSwitchMu.Lock()
+			state.awaitReady = true
+			pl.sceneSwitchMu.Unlock()
+			time.AfterFunc(sceneSwitchTimeout, func() {
+				pl.sceneSwitchMu.Lock()
+				stale := pl.sceneSwitch == state
+				if stale {
+					pl.sceneSwitch = nil
+				}
+				pl.sceneSwitchMu.Unlock()
+				if stale {
+					s.trace("scene switch timeout client=%d (no 0x09 in %s), state cleared", pl.Conn1, sceneSwitchTimeout)
+				}
+			})
 		})
-	}()
+	})
 	return nil
 }
 
@@ -213,6 +217,20 @@ func (s *Server) reentryReady(pl *Player, pending *sceneSwitchState) {
 	// 普通开始按钮禁用；战斗属性簇缺=角色栏信息空白；键位/快捷栏缺=自定义
 	// 配置全丢。705 已在 0x0B 之前随本次进场下发（transferPlayer），
 	// 本簇不重发。
+	// 登录物理流（0x10 单属性 ×36：外功招架 / 内功化解 50%、回复间隔 5000、
+	// 轻功 / 冲刺 / 水下速度族、InteractStatus=-1…）：0x0C 连玩家对象一起拆，
+	// 这些位随之清零，重入按登录段同位重推（官服重进 0x0D 自带
+	// PhyParryDamRes / MagicParryDamRes=50 与同一组速度常量，取证文档 §4.2）。
+	// 此前按「连接级存活」不重发——2026-11-29 真机：出场景后外功招架 / 内功
+	// 化解两栏归零。
+	if physics, err := entergen.PhysicsLoginStreamFrames(ctx.Identity.ObjectID, ctx.Identity.OwnerID); err == nil {
+		for _, frame := range physics {
+			s.sendToClient(pl, frame)
+			sent++
+		}
+	} else {
+		s.trace("reentry physics stream failed client=%d: %v", pl.Conn1, err)
+	}
 	if autoTrace, err := entergen.AutoTraceFrame(ctx); err == nil {
 		s.sendToClient(pl, autoTrace)
 		sent++
@@ -268,6 +286,30 @@ func (s *Server) reentryReady(pl *Player, pending *sceneSwitchState) {
 			sent++
 		}
 	}
+	// 经脉域（jingmai.go）：有已打通的穴位才重建 View44（容器＋行）；经脉
+	// 记录（各经脉行的珍宝记录 plug_record＋玩家的已激活经脉表）随视图族
+	// 之后整推。零穴位 / 零记录零帧。
+	if len(pl.roleState.JingMaiState.XueWei) > 0 {
+		if frames, err := entergen.JingMaiXueWeiViewFrames(pl.roleState); err == nil {
+			for _, frame := range frames {
+				s.sendToClient(pl, frame)
+				sent++
+			}
+		}
+	}
+	if frames, err := entergen.JingMaiRecordFrames(ctx.Identity, pl.roleState); err == nil {
+		for _, frame := range frames {
+			s.sendToClient(pl, frame)
+			sent++
+		}
+	}
+	// 武技点两项（穴位冲开的奖励；随玩家对象清掉，重推）。
+	if frames, err := entergen.JingMaiWuJiFrames(ctx.Identity, pl.roleState); err == nil {
+		for _, frame := range frames {
+			s.sendToClient(pl, frame)
+			sent++
+		}
+	}
 	// 战斗属性单帧族（真机「切图后角色栏信息没有下发」定案：随 0x0C 丢失）。
 	if combat, err := entergen.CombatAttributeFrames(ctx); err == nil {
 		for _, frame := range combat {
@@ -303,9 +345,9 @@ func (s *Server) reentryReady(pl *Player, pending *sceneSwitchState) {
 		sent++
 	}
 	s.npcTaskEnterScene(pl) // NPC 任务标记 + 本场景引导链根的延时自动接取
-	// 表帧（0x09 属性/记录全表）与 0x28 化身/物理流不重发（连接级存活，
-	// 61036#8499 实证无表重发）；705 每次进场重发（已在 0x0B 前）。挂玩家
-	// 对象的域已由上方清场重建簇整推。
+	// 表帧（0x09 属性/记录全表）与 0x28 化身不重发（连接级存活，61036#8499
+	// 实证无表重发）；物理流挂玩家对象，已在上方重推。705 每次进场重发（已在
+	// 0x0B 前）。挂玩家对象的域已由上方清场重建簇整推。
 	// 邮箱重放（0x0C 清玩家对象上挂的记录，邮件行随重入簇恢复）。
 	sent += s.pushLetterRows(pl)
 	s.sendRoleSave(pl)

@@ -18,8 +18,10 @@ package entergen
 //
 // 数值族：速度/物理常量取 #25 真机值；PhyDef 装备合计（官服 0 基线 +
 // 布衣每件 +6）；五维/资源/内功从 rolestate 运行书（CurNeiGong 匹配，
-// 缺席回退首本）推——官服白板口径 RoleBaseProp + varprop 加成；buff 串/
-// BufferInfo4/五行按运行书动态（旧版写死 StarterSet ng_wd_001 建号态）。
+// 缺席回退首本）推；buff 串/BufferInfo4/五行按运行书动态（旧版写死
+// StarterSet ng_wd_001 建号态）。战斗面板两位（威力/命中/闪避/暴击值、
+// VaDef/MinMagicDef、MaxHP/MaxMP 及其 Add）与外功招架/内功化解 50% 基值
+// 一律取统一面板（panel.go），与人物数据批、运行时重推同源。
 
 import (
 	"encoding/binary"
@@ -27,6 +29,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 )
 
@@ -138,24 +141,15 @@ func AppearanceFrame(ctx Context) ([]byte, error) {
 		shortcut = appearanceShortcutKey
 	}
 
-	// 首本装备内功（建号态 = StarterSet[0]，CurNeiGong 缺席回退零书）。
-	var book rolestate.NeiGongBook
-	for i := range state.NeiGong {
-		if state.NeiGong[i].ConfigID == state.CurNeiGong {
-			book = state.NeiGong[i]
-			break
-		}
-	}
-	if book.ConfigID == "" && len(state.NeiGong) > 0 {
-		book = state.NeiGong[0]
-	}
+	// 运行内功（CurNeiGong 匹配，缺席回退首本；没有书＝零书）。
+	book := RunningBook(state)
 	curNeiGong := state.CurNeiGong
 	if curNeiGong == "" && len(state.NeiGong) > 0 {
 		curNeiGong = state.NeiGong[0].ConfigID
 	}
-	// 修炼书（官服引导女 t=546..557：FacultyName 选书＋FacultyState=2
-	// 转换中＋FillSpeed=200——修炼族进度三值跟修炼书而非运行书；FacultyName
-	// 空档回退运行书）。
+	// 修炼书（官服引导女 t=545..916：FacultyName 选书后 CurLevel/TotalFillValue
+	// 跟修炼书，整分钟结算推 CurFillValue——修炼族进度四值跟修炼书而非运行
+	// 书；FacultyName 空档回退运行书）。
 	facultyName := state.FacultyName
 	if facultyName == "" {
 		facultyName = curNeiGong
@@ -168,18 +162,19 @@ func AppearanceFrame(ctx Context) ([]byte, error) {
 		}
 	}
 
-	// 五维/资源（官服白板 + 运行书 + 装备（还没加入） Add；资源 Add 走五维系数推导
-	// resourceadds.go——2·Str+7·Sta 系官方公式层）。
-	str := state.Str + book.StrAdd
-	sta := state.Sta + book.StaAdd
-	dex := state.Dex + book.DexAdd
-	ing := state.Ing + book.IngAdd
-	spi := state.Spi + book.SpiAdd
-	adds := DerivedResourceAdds(state, book)
-	maxHP := int(DerivedMaxHP(state, book))
-	maxMP := int(DerivedMaxMP(state, book))
-	maxParry := state.Parry + int(adds.MaxParryAdd)
+	// 五维发两位（裁决 Q9，官服口径）：本帧只发基础位 BaseFive（Str 等五个 X
+	// 位＝建号白板），加成位由 0x10 推。战斗面板两位一律取统一面板（panel.go）：
+	// X 位＝白板＋五维推导（MaxHP/MaxMP、威力/命中/闪避/暴击值、VaDef、
+	// MinMagicDef），XAdd 位＝包分量（内功书资源 Add＋已激活经脉）。
+	bstr, bsta, bdex, bing, bspi := BaseFive(state, book)
+	panel := PanelOf(state, book)
+	maxHP := int(panel.X("MaxHP") + panel.Add("MaxHPAdd"))
+	maxMP := int(panel.X("MaxMP") + panel.Add("MaxMPAdd"))
+	maxParry := state.Parry + int(panel.Add("MaxParryAdd"))
 	curHP, curMP, hpRatio, mpRatio := currentVitals(ctx, int32(maxHP), int32(maxMP))
+	// 面板两位的属性项（X 位 / XAdd 位）。
+	x := func(name string) IndexedProperty { return ap(name, Int32Value(panel.X(name))) }
+	xadd := func(name string) IndexedProperty { return ap(name, Int32Value(panel.Add(name))) }
 
 	objHex := fmt.Sprintf("%X", ctx.Identity.ObjectID)
 	ownHex := fmt.Sprintf("%X", ctx.Identity.OwnerID)
@@ -218,11 +213,11 @@ func AppearanceFrame(ctx Context) ([]byte, error) {
 		ap("CantJump", ByteValue(0)),
 		ap("HPRatio", Int32Value(hpRatio)),
 		ap("MPRatio", Int32Value(mpRatio)),
-		ap("MaxHP", Int32Value(int32(state.HP))),
-		ap("MaxMP", Int32Value(int32(state.MP))),
+		x("MaxHP"),
+		x("MaxMP"),
 		ap("HP", Int32Value(int32(curHP))),
 		ap("MP", Int32Value(int32(curMP))),
-		ap("HitHP", Int32Value(int32(state.HP))),
+		ap("HitHP", Int32Value(int32(maxHP))), // 官服同拍帧值＝MaxHP（新号 97）
 		ap("HitHPRatio", Int32Value(100)),
 		ap("QingGongPoint", Int32Value(150)),
 		ap("MaxQingGongPoint", Int32Value(150)),
@@ -234,6 +229,11 @@ func AppearanceFrame(ctx Context) ([]byte, error) {
 		ap("InManualParry", Int32Value(0)),
 		ap("ParryValue", Int32Value(int32(maxParry))),
 		ap("ParryUpSpeed", Int32Value(4)),
+		// 外功招架 / 内功化解的 50% 基值：官服 0x0D 两种形态都带（登录形态
+		// #45/#46、重进 #7396/#16599/#23787）。物化帧每次进场都发，0x0C 重进后
+		// 玩家对象重建才有值——此前只在登录物理流里发一次，出场景后两栏归零。
+		ap("PhyParryDamRes", propertyFloatByType(clientdata.MustPlayerProperty("PhyParryDamRes").TypeCode, 50)),
+		ap("MagicParryDamRes", propertyFloatByType(clientdata.MustPlayerProperty("MagicParryDamRes").TypeCode, 50)),
 		ap("NeigongPKStatus", WordValue(0)),
 		ap("Dead", ByteValue(0)),
 		ap("CurSkillID", StringValue("")),
@@ -317,55 +317,47 @@ func AppearanceFrame(ctx Context) ([]byte, error) {
 		ap("PowerValue", Int32Value(int32(book.Power))),
 		ap("MaxPowerValue", Int32Value(int32(book.MaxPower))),
 		ap("SP", Int32Value(int32(ctx.SP))),
-		ap("Str", Int32Value(int32(str))),
-		ap("Sta", Int32Value(int32(sta))),
-		ap("Dex", Int32Value(int32(dex))),
-		ap("Ing", Int32Value(int32(ing))),
-		ap("Spi", Int32Value(int32(spi))),
-		// 白板属性（黄字）走属性派生，add 走宝物、娃娃等加成， 尚未接入
-		ap("MeleePower", Int32Value(int32(str))),
-		ap("ShotPower", Int32Value(int32(dex))),
-		ap("MagicPower", Int32Value(int32(ing))),
-		ap("MeleePowerAdd", Int32Value(0)),
-		ap("ShotPowerAdd", Int32Value(0)),
-		ap("MagicPowerAdd", Int32Value(0)),
-		ap("PhyHit", Int32Value(int32(dex))),
-		ap("PhyHitAdd", Int32Value(0)),
-		ap("MagicHit", Int32Value(int32(dex))),
-		ap("MagicHitAdd", Int32Value(0)),
-		ap("Dodge", Int32Value(int32(dex))),
-		ap("DodgeAdd", Int32Value(0)),
-		ap("PhyVa", Int32Value(int32(str))),
-		ap("PhyVaAdd", Int32Value(0)),
-		ap("MagicVa", Int32Value(int32(dex))),
-		ap("MagicVaAdd", Int32Value(0)),
+		ap("Str", Int32Value(bstr)),
+		ap("Sta", Int32Value(bsta)),
+		ap("Dex", Int32Value(bdex)),
+		ap("Ing", Int32Value(bing)),
+		ap("Spi", Int32Value(bspi)),
+		// ---- 战斗面板两位（panel.go）----
+		// 威力 / 命中 / 闪避 / 暴击值：X 位＝五维总量推导（近身威力与外功暴击值＝
+		// 臂力、远程威力与外功命中与闪避＝身法、内功威力＝内息、内功命中与内功暴击
+		// 值＝罡气），没有白板；XAdd 位＝已激活经脉。
+		x("MeleePower"), xadd("MeleePowerAdd"),
+		x("ShotPower"), xadd("ShotPowerAdd"),
+		x("MagicPower"), xadd("MagicPowerAdd"),
+		x("PhyHit"), xadd("PhyHitAdd"),
+		x("MagicHit"), xadd("MagicHitAdd"),
+		x("Dodge"), xadd("DodgeAdd"),
+		x("PhyVa"), xadd("PhyVaAdd"),
+		x("MagicVa"), xadd("MagicVaAdd"),
+		// 封劲＝round(0.5×体魄)、内功防御＝round(0.2×罡气)（黄字；客户端四系内防的
+		// 黄字统一读 MinMagicDef）。
+		x("VaDef"), xadd("VaDefAdd"),
+		x("MinMagicDef"),
 		ap("MaxParry", Int32Value(int32(state.Parry))),
-		ap("PhyDef", Int32Value(EquipPhyDef(&state))),
-		// 这个不是黄字（罡气），是加算 内功防御 内功 经脉 装备 等
+		// 外防 X 位＝装备直写（三件布衣 18）；四系内防不是黄字（罡气）——X 位恒 0，
+		// 内功 / 经脉 / 装备的加成走各自 XAdd 位。
+		x("PhyDef"),
 		ap("StiDef", Int32Value(0)),
 		ap("NegDef", Int32Value(0)),
 		ap("MasDef", Int32Value(0)),
 		ap("JujDef", Int32Value(0)),
 		ap("MinMeleeDamage", Int32Value(20)),
 		ap("MaxMeleeDamage", Int32Value(35)),
-		ap("MaxHPAdd", Int32Value(adds.MaxHPAdd)),
-		ap("MaxMPAdd", Int32Value(adds.MaxMPAdd)),
-		ap("MaxParryAdd", Int32Value(adds.MaxParryAdd)),
-		ap("MinMagicDefAdd", Int32Value(adds.MinMagicDefAdd)),
+		xadd("MaxHPAdd"),
+		xadd("MaxMPAdd"),
+		xadd("MaxParryAdd"),
+		xadd("MinMagicDefAdd"),
 		ap("MaxLevel", Int32Value(int32(book.MaxLevel))),
 		// 按 CurNeiGong 目录取；目录缺行回退运行书行 WuXing（与
 		// playerdata.go 同口径）。
 		ap("CurNeiGongWuXing", Int32Value(wuXingWithBookFallback(ctx.NeiGongWuXing, book.WuXing))),
 		ap("WuJiPoint", Int32Value(0)),
 		ap("MaxWuJiPoint", Int32Value(0)),
-		ap("CurJingMai", StringValue("")),
-		ap("LastJingMai", StringValue("")),
-		ap("JingMaiTotalLevel", Int32Value(0)),
-		ap("jmActCount", Int32Value(3)),
-		ap("ZhenQiDayValue", Int32Value(500)),
-		ap("ZQPLValue", Int32Value(0)),
-		ap("ZQActlValue", Int32Value(0)),
-		ap("ZQUnUsedValue", Int32Value(0)),
 		ap("Hat", StringValue(hair)), // 无帽回填发型（定版：Hat = Hair 同值）
 		ap("Name", WideValue(ctx.RoleName)),
 		ap("LastObject", ObjectValue(0, 0)),
@@ -382,11 +374,23 @@ func AppearanceFrame(ctx Context) ([]byte, error) {
 		ap("ParryValue", Int32Value(int32(maxParry))),
 		ap("ParryUpSpeed", Int32Value(4)),
 	}
+	// 固定加成位之外有经脉加成的属性（四系内防 Add 等；官服重进 0x0D 带
+	// StiDefAdd=13）。五维加成位在上面已按总量给过，这里不重发。
+	props = append(props, bonusExtraProps(panel.bonus)...)
 	// 键位域其余两属性紧跟 ShortcutKey 内嵌（参考端 player_actor.go 同位）：
 	// 引擎建对象时即读整个键位域，只给方案不给操作模式，客户端的
 	// operate_control_mode 会被方案默认模式顶掉——2026-11-24 我方 61 会话
 	// 抓包实证每次进场转储的操作模式都被翻回 0（「重登丢配置」根因之一）；
 	// 0x10 补推在 ClientReady 之后，晚于建对象。
+	// 经脉八件套（修炼位 / 总等级 / 条数 / 真气四值，jingmai.go）接在键位域
+	// 归档之后——与人物数据批同一组值。
+	props = append(props, jingMaiStateProps(state)...)
+	// 内功点数四件（PhaseNeiGongLevel / YinLevel / YangLevel / TaijiLevel，
+	// 登录簇白名单 §11.1-11）：场内属性只认 0x0D 属性区，这里必带。
+	props = append(props, neiGongPointProps(ctx.NeiGongPoints)...)
+	// 实力点数 / 称号两件（PowerLevel / LevelTitle；powerlevel.go）：官服 0x0D
+	// 带（重进形态 PowerLevel=2/8/131、登录形态 LevelTitle=title001），同理必带。
+	props = append(props, powerLevelProps(ctx.PowerLevel)...)
 	props = withKeybindArchiveProps(props, keybindArchiveProps(state))
 
 	msg := make([]byte, 63, 63+len(props)*10)

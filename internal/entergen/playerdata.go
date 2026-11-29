@@ -9,9 +9,12 @@ package entergen
 // 槽 → motion → 轻功参数 → progress 内功域/五维/攻防面板 → 经脉 8 件套
 // → 尾追 MaxSP 一次声明）。
 //
-// 关键口径（b-line 注释定版）：
+// 关键口径（b-line 注释定版；战斗面板数值已改官服两位口径）：
+//   - 战斗面板两位取统一面板（panel.go）：X 位＝白板＋五维推导，XAdd 位＝包
+//     分量。b-line 建号表那层白板（威力 80 / 命中 50 / 闪避 35 / 暴击值 16、
+//     外防 60、四系内防 50）官服帧里不成立，2026-11-29 真机裁决后已删；
 //   - MaxSP(580) 只由此登录全量批携带一次，官方全程零下发 MaxSPAdd(583)
-//     ——加成折进 580（值 = RageCap：基础 80 + 运行内功档位加成，ragecap.go）；
+//     ——加成折进 580（值 = RageCap：基础 50 + 运行内功档位加成，ragecap.go）；
 //     把上限塞进 0x0D 归档或周期批会让客户端进世界崩溃；
 //   - *UpSpeedAdd 位是五维分数系数分量（round(0.07·Sta)/round(0.2·Spi)，
 //     12173/55866 抓包），*UpSpeed 基础位 = ceil(总上限/10)；
@@ -29,18 +32,10 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 )
 
-// vitalBook 解析当前装备内功（缺席回退零书——与 AppearanceFrame 同法）。
+// vitalBook 解析当前运行内功（RunningBook：CurNeiGong 匹配，缺席回退首本，
+// 没有书＝零书）。
 func vitalBook(ctx Context) rolestate.NeiGongBook {
-	state := ctx.State
-	for i := range state.NeiGong {
-		if state.NeiGong[i].ConfigID == state.CurNeiGong {
-			return state.NeiGong[i]
-		}
-	}
-	if len(state.NeiGong) > 0 {
-		return state.NeiGong[0]
-	}
-	return rolestate.NeiGongBook{}
+	return RunningBook(ctx.State)
 }
 
 // wuXingWithBookFallback CurNeiGongWuXing 取值：目录合成值优先，缺行
@@ -63,18 +58,16 @@ func PlayerVitalBatchFrame(ctx Context) ([]byte, error) {
 		bookCurNeiGong = book.ConfigID
 	}
 
-	// 面板五维（白板 + 运行书 varprop——官服白板口径 RoleBaseProp）；
-	// 资源 Add 走五维系数推导（resourceadds.go——2·Str+7·Sta 系官方
-	// 公式层，书资源分量为加数之一）。
-	str := int32(state.Str) + int32(book.StrAdd)
-	sta := int32(state.Sta) + int32(book.StaAdd)
-	dex := int32(state.Dex) + int32(book.DexAdd)
-	ing := int32(state.Ing) + int32(book.IngAdd)
-	spi := int32(state.Spi) + int32(book.SpiAdd)
-	adds := DerivedResourceAdds(state, book)
-	maxHP := DerivedMaxHP(state, book)
-	maxMP := DerivedMaxMP(state, book)
-	maxParry := int32(state.Parry) + adds.MaxParryAdd
+	// 战斗面板两位取统一面板（panel.go）：五维基础位在 0x0D（BaseFive），本批只
+	// 推加成位（内功 + 装备 + 已激活经脉）；威力 / 命中 / 闪避 / 暴击值、VaDef /
+	// MinMagicDef、MaxHP / MaxMP 的 X 位＝白板＋五维推导，XAdd 位＝包分量。
+	panel := PanelOf(state, book)
+	x := func(name string) IndexedProperty { return ap(name, Int32Value(panel.X(name))) }
+	xadd := func(name string) IndexedProperty { return ap(name, Int32Value(panel.Add(name))) }
+	_, sta, _, _, spi := EffectiveFive(state, book)
+	maxHP := panel.X("MaxHP") + panel.Add("MaxHPAdd")
+	maxMP := panel.X("MaxMP") + panel.Add("MaxMPAdd")
+	maxParry := int32(state.Parry) + panel.Add("MaxParryAdd")
 
 	// 官方恢复公式：**基础列 0**——站立回复只走 Add 列五维公式（官方逐点
 	// 表：Sta 每 5 秒 +0.07 生命、Spi 每 5 秒 +0.2 蓝；docs/official/
@@ -96,12 +89,12 @@ func PlayerVitalBatchFrame(ctx Context) ([]byte, error) {
 		ap("HPRatio", Int32Value(hpRatio)),
 		ap("MPRatio", Int32Value(mpRatio)),
 		// 客户端用基础值 + MaxHPAdd/MaxMPAdd 推导显示总量。
-		ap("MaxHP", Int32Value(int32(state.HP))),
-		ap("MaxMP", Int32Value(int32(state.MP))),
+		x("MaxHP"),
+		x("MaxMP"),
 		ap("HP", Int32Value(int32(curHP))),
 		ap("MP", Int32Value(int32(curMP))),
 		ap("SpeedRatio", Int32Value(100)),
-		ap("HitHP", Int32Value(int32(state.HP))),
+		ap("HitHP", Int32Value(maxHP)), // 官服同拍帧值＝MaxHP（新号 97）
 		ap("HitHPRatio", Int32Value(100)),
 		ap("QingGongPoint", Int32Value(150)),
 		ap("MaxQingGongPoint", Int32Value(150)),
@@ -224,41 +217,39 @@ func PlayerVitalBatchFrame(ctx Context) ([]byte, error) {
 		ap("PowerValue", Int32Value(int32(book.Power))),
 		ap("MaxPowerValue", Int32Value(int32(book.MaxPower))),
 		ap("SP", Int32Value(int32(ctx.SP))),
-		// 五维面板（白板 + 书）。
-		ap("Str", Int32Value(str)),
-		ap("Sta", Int32Value(sta)),
-		ap("Dex", Int32Value(dex)),
-		ap("Ing", Int32Value(ing)),
-		ap("Spi", Int32Value(spi)),
-		// 攻击面板 + Add 列（Add = 对应维官方公式分量）。
-		ap("MeleePower", Int32Value(80)),
-		ap("ShotPower", Int32Value(80)),
-		ap("MagicPower", Int32Value(80)),
-		ap("MeleePowerAdd", Int32Value(str)),
-		ap("ShotPowerAdd", Int32Value(dex)),
-		ap("MagicPowerAdd", Int32Value(ing)),
-		ap("PhyHit", Int32Value(50)),
-		ap("PhyHitAdd", Int32Value(dex)),
-		ap("MagicHit", Int32Value(50)),
-		ap("MagicHitAdd", Int32Value(spi)),
-		ap("Dodge", Int32Value(35)),
-		ap("DodgeAdd", Int32Value(dex)),
-		ap("PhyVa", Int32Value(16)),
-		ap("PhyVaAdd", Int32Value(str)),
-		ap("MagicVa", Int32Value(16)),
-		ap("MagicVaAdd", Int32Value(spi)),
-		ap("MaxParry", Int32Value(int32(state.Parry))),
-		ap("PhyDef", Int32Value(60)),
-		ap("StiDef", Int32Value(50)),
-		ap("NegDef", Int32Value(50)),
-		ap("MasDef", Int32Value(50)),
-		ap("JujDef", Int32Value(50)),
+		// 五维加成位（裁决 Q9，官服口径：0x10 只推 StrAdd 等；基础位在 0x0D）。
+		// 恒发——纯新号没有内功与激活的经脉时就是 0。
+		xadd("StrAdd"),
+		xadd("StaAdd"),
+		xadd("DexAdd"),
+		xadd("IngAdd"),
+		xadd("SpiAdd"),
+		// ---- 战斗面板两位（panel.go）----
+		// 威力 / 命中 / 闪避 / 暴击值：X 位＝五维总量推导，没有白板（b-line 建号表
+		// 的 80 / 50 / 35 / 16 官服帧里不成立，已删）；XAdd 位＝已激活经脉。
+		x("MeleePower"), xadd("MeleePowerAdd"),
+		x("ShotPower"), xadd("ShotPowerAdd"),
+		x("MagicPower"), xadd("MagicPowerAdd"),
+		x("PhyHit"), xadd("PhyHitAdd"),
+		x("MagicHit"), xadd("MagicHitAdd"),
+		x("Dodge"), xadd("DodgeAdd"),
+		x("PhyVa"), xadd("PhyVaAdd"),
+		x("MagicVa"), xadd("MagicVaAdd"),
+		// 封劲 / 内功防御：X 位＝round(0.5×体魄) / round(0.2×罡气)（黄字；客户端
+		// 四系内防的黄字统一读 MinMagicDef）；XAdd 位＝已激活经脉。
+		x("VaDef"), xadd("VaDefAdd"),
+		x("MinMagicDef"),
+		x("MaxParry"),
+		// 外防 X 位＝装备直写（三件布衣 18；b-line 白板 60 已删）。四系内防 X 位
+		// 官服从不推（恒 0，白板 50 已删）——0x0D 物化帧带零值，这里不重发。
+		x("PhyDef"),
 		ap("MinMeleeDamage", Int32Value(20)),
 		ap("MaxMeleeDamage", Int32Value(35)),
-		ap("MaxHPAdd", Int32Value(adds.MaxHPAdd)),
-		ap("MaxMPAdd", Int32Value(adds.MaxMPAdd)),
-		ap("MaxParryAdd", Int32Value(adds.MaxParryAdd)),
-		ap("MinMagicDefAdd", Int32Value(adds.MinMagicDefAdd)),
+		// 资源四件 XAdd 位＝运行内功书资源 Add + 已激活经脉（推导在 X 位）。
+		xadd("MaxHPAdd"),
+		xadd("MaxMPAdd"),
+		xadd("MaxParryAdd"),
+		xadd("MinMagicDefAdd"),
 		ap("MaxLevel", Int32Value(int32(book.MaxLevel))),
 		// 按 CurNeiGong 目录取；目录缺行回退运行书行 WuXing
 		//（refreshNeiGongBooks 已随目录补进书档——两处都空才是真 0）。
@@ -267,17 +258,14 @@ func PlayerVitalBatchFrame(ctx Context) ([]byte, error) {
 		ap("MaxWuJiPoint", Int32Value(0)),
 	)
 
-	// ---- 经脉 8 件套（建号零经脉）----
-	props = append(props,
-		ap("CurJingMai", StringValue("")),
-		ap("LastJingMai", StringValue("")),
-		ap("JingMaiTotalLevel", Int32Value(0)),
-		ap("jmActCount", Int32Value(3)),
-		ap("ZhenQiDayValue", Int32Value(500)),
-		ap("ZQPLValue", Int32Value(0)),
-		ap("ZQActlValue", Int32Value(0)),
-		ap("ZQUnUsedValue", Int32Value(0)),
-	)
+	// ---- 经脉 8 件套（修炼位 / 总等级 / 条数 / 真气四值，jingmai.go）＋
+	// 固定加成位之外的经脉加成属性（四系内防 Add 等；五维加成位已在上面按
+	// 总量给过，不重发）----
+	props = append(props, jingMaiStateProps(state)...)
+	props = append(props, bonusExtraProps(panel.bonus)...)
+	// ---- 内功点数四件（PhaseNeiGongLevel / YinLevel / YangLevel /
+	// TaijiLevel；登录簇白名单 §11.1-11）----
+	props = append(props, neiGongPointProps(ctx.NeiGongPoints)...)
 
 	// ---- 尾追：MaxSP 全量批一次声明（官方全程零下发 MaxSPAdd）----
 	props = append(props, ap("MaxSP", Int32Value(RageCap(ctx))))

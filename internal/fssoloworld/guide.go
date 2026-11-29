@@ -68,12 +68,18 @@ const (
 	guideZuoWangGong = "ng_jh_001"
 )
 
-// guideSitcrossShortcut 打坐调息快捷栏条目（下方数字栏第 10 格=索引 9，
-// 避开初始战斗两槽）：客户端把已学的 zs_default_01 识别为原生坐下/起立
-// 切换（sitcross.go，C2S 240 而非 211 战斗路线）。官服抓包（建号.pcapng
-// 男线再战江湖全流程）不推该行——此为本服跳线的默认授予；建号基线不
-// 合成（rolestate 不再无条件补打坐条目）。
-var guideSitcrossShortcut = rolestate.ShortcutRow{Index: 9, Kind: "skill", ID: sitcrossSkillID}
+// guideSitcrossSkill 打坐调息技能行（客户端 skill_static.ini [22]：
+// StaticData=22、SkillType=2 非战斗切换技）：客户端把已学的 zs_default_01
+// 识别为原生坐下/起立切换（sitcross.go，C2S 240 而非 211 战斗路线）。
+// 官服抓包（建号.pcapng 男线再战江湖全流程）不推该行——此为本服跳线的
+// 默认授予；建号基线不带（StarterSkills 无此行，快捷栏也不预置）。
+var guideSitcrossSkill = rolestate.StarterSkill{
+	ConfigID:   sitcrossSkillID,
+	StaticData: 22,
+	ItemType:   1000,
+	Level:      1,
+	MaxLevel:   1,
+}
 
 // guideHelpStepOf 出生地 resource → freshmanhelp 帮助链名（归纳文档 §5
 // 表 + 官服抓包：男号鸡鸣驿 jimingyi_00 / 女号成都线 chengdu_00）。
@@ -329,11 +335,14 @@ func (s *Server) guideBeginSingle(pl *Player) {
 		s.sendToClient(pl, frame) // 官服 #1532：点选后 41ms 解锁
 	}
 	s.sendRoleSave(pl)
+	// 定时器协程上不碰玩家状态：投回事件循环（serialize.go）。
 	time.AfterFunc(guideStartDelay, func() {
-		if pl.State != PlOnline || !guideSceneOf(pl) {
-			return
-		}
-		s.npcAcceptSceneGuideRoots(pl)
+		s.onEventLoop(func() {
+			if pl.State != PlOnline || !guideSceneOf(pl) {
+				return
+			}
+			s.npcAcceptSceneGuideRoots(pl)
+		})
 	})
 }
 
@@ -435,7 +444,7 @@ func (s *Server) guideSkipFrames(pl *Player, place rolestate.Birthplace) {
 	//     随后 0x0B 切出副本的整批属性重建携带。
 	s.guideLearnZuoWangGong(pl, out, id)
 	s.guideOpenMeridians(pl, out)
-	// 4.6 默认添加打坐调息快捷栏条目（本服跳线方言，官服不推；随随后
+	// 4.6 默认授予打坐调息技能行（本服跳线方言，官服不推；随随后
 	//     0x0B 切出副本的整批重建下发，簇内不发帧）。
 	s.guideGrantSitcross(pl)
 	// 5. 入江湖：帮助链切到出生地对应 freshmanhelp 链 → PowerLevel/
@@ -445,6 +454,12 @@ func (s *Server) guideSkipFrames(pl *Player, place rolestate.Birthplace) {
 	step := guideHelpStepOf(place.Resource)
 	pl.roleState.HelpStepID = step
 	out.add(entergen.HelpStepFrame(id, step))
+	// 入江湖＝实力 1 级（PowerLevel 帧）。经脉域同步记档：每日真气配额按实力
+	// 等级查 zhenqi.ini（jingmai.go）。引导簇内不发经脉帧——随 0x0B 切出副本
+	// 的整批重建携带（JingMaiStateProps / JingMaiRecordFrames）。
+	if pl.roleState.JingMaiState.PowerLevel < 1 {
+		pl.roleState.JingMaiState.PowerLevel = 1
+	}
 	out.addAll(entergen.EnterWorldFrames(id))
 	out.add(entergen.InputLockFrame(id, false))
 	s.sendTaskFrames(pl, out)
@@ -477,40 +492,45 @@ func (s *Server) guideLearnZuoWangGong(pl *Player, out *taskFrames, id entergen.
 		})
 		refreshNeiGongBooks(s.neiGongCatalogOf(), st)
 		out.add(entergen.NeiGongRowFrame(len(st.NeiGong)-1, st.NeiGong[len(st.NeiGong)-1]))
+		// 学会后同步内功点数缓存并应用开穴规则。三才等级帧不在这发：跳线
+		// 簇的官方形状是学书点无属性帧（男号 #455..#459），YinLevel 由簇尾
+		// 入江湖属性对（#1946..#1947）与 0x0B 切图的整批重建携带——中途再
+		// 推点数帧会与入江湖对重复。
+		pl.jingMai.points = s.ngPointsOf(st)
+		if sys := s.jingMaiSystemOf(); sys != nil {
+			sys.ApplyOpenRules(st)
+		}
 	}
 	if st.CurNeiGong == "" {
 		st.CurNeiGong = guideZuoWangGong
 	}
 	// 修习（练功）：官服引导女 t=546..557 实证——学书后 FacultyName 选书、
 	// FacultyState=2（转换中）+ FacultyStyle=1（普通内修），CurFillValue 从
-	// 0 起步逐分钟累积（facultyTick 按 FillSpeed=200/min 结算）。
+	// 0 起步逐分钟累积（facultyTick 按曲线表速度结算：坐忘功 172/min，官服
+	// 引导帧 t=607.391 CurFillValue 0→172）。
 	if st.FacultyName == "" {
 		st.FacultyName = guideZuoWangGong
 		st.FacultyState = facultyStateConvert
 		st.FacultyStyle = facultyStyleNormal
-		st.FacultyFillSpeed = normalFacultyFillPerMinute
+		st.FacultyFillSpeed = s.facultySpeedOf(st, guideZuoWangGong)
 		st.FacultyLastAdvance = time.Now()
 		// 修为种子：建号档修为 0，首分钟结算即「修为耗尽自动停修」。跳线
 		// 压缩了引导期的历练转化（同簇已授 5 槽历练 67000 毫：100s 后每步
-		// 补 ~266 修为 > 消耗 100/min，可自持）——垫 200 桥接首个 100s。
+		// 补 ~266 修为，对每分钟 172 的等额消耗略有净流出，靠任务/补偿
+		// 修为补）——垫 200 桥接首个 100s。
 		if st.Faculty <= 0 {
 			st.Faculty = 200
 		}
 	}
 	// 面板/生存态跟新书（215 换书同口径）：白板→坐忘功上限只增不减，钳制
-	// 无损；官方簇不发资源帧，重进整批（0x0B）带新 CurNeiGong/上限。
+	// 无损；官方簇不发资源帧，重进整批（0x0B）带新 CurNeiGong/上限与当前
+	// 血蓝（vitalsync.go：当前值保留不回满）。
 	pl.combat.mu.Lock()
 	pl.panel = nil
-	if pl.combat.live.ready {
-		book := derefBookOrZero(runningBookOf(st))
-		if maxHP := int(entergen.DerivedMaxHP(*st, book)); maxHP > 0 {
-			pl.combat.live.maxHP = maxHP
-			pl.combat.live.hp = clampInt(pl.combat.live.hp, 1, maxHP)
-		}
-		if maxSP := int(entergen.RageCapOf(guideZuoWangGong)); maxSP > 0 {
-			pl.combat.live.maxSP = maxSP
-			pl.combat.live.sp = clampInt(pl.combat.live.sp, 0, maxSP)
-		}
+	s.syncVitalsLocked(pl, &pl.combat)
+	if maxSP := int(entergen.RageCapOf(guideZuoWangGong)); maxSP > 0 {
+		pl.combat.live.maxSP = maxSP
+		pl.combat.live.sp = clampInt(pl.combat.live.sp, 0, maxSP)
 	}
 	pl.combat.mu.Unlock()
 	out.add(entergen.CustomMessageFrame(371, entergen.CustomString("gong_help")))
@@ -518,38 +538,39 @@ func (s *Server) guideLearnZuoWangGong(pl *Player, out *taskFrames, id entergen.
 		entergen.CustomString(guideZuoWangGong), entergen.CustomString("NeiGong")))
 	out.add(entergen.CustomMessageFrame(1,
 		entergen.CustomInt(2), entergen.CustomString("9491"), entergen.CustomString(guideZuoWangGong)))
-	// 修炼资源批（sendFacultyState 同款＋FillSpeed；0x10 多属性帧不进
+	// 修炼资源批（sendFacultyState 同款＋FillSpeed＋进度面；0x10 多属性帧不进
 	// 测试摘要序列）。
-	out.add(entergen.ObjectPropertyFrame(id.ObjectID, id.OwnerID, 0, []entergen.IndexedProperty{
+	facultyProps := []entergen.IndexedProperty{
 		entergen.NamedProperty("FacultyName", entergen.StringValue(st.FacultyName)),
 		entergen.NamedProperty("Faculty", entergen.Int32Value(st.Faculty)),
 		entergen.NamedProperty("FacultyState", entergen.Int32Value(st.FacultyState)),
 		entergen.NamedProperty("FacultyStyle", entergen.Int32Value(st.FacultyStyle)),
 		entergen.NamedProperty("FillSpeed", entergen.Int32Value(st.FacultyFillSpeed)),
-	}))
+	}
+	out.add(entergen.ObjectPropertyFrame(id.ObjectID, id.OwnerID, 0, append(facultyProps, facultyProgressProps(st)...)))
 	s.trace("npc task guide: 再战江湖学坐忘功 %s（运行 %s 修炼 %s）client=%d",
 		guideZuoWangGong, st.CurNeiGong, st.FacultyName, pl.Conn1)
 }
 
-// guideGrantSitcross 再战江湖默认添加打坐调息（zs_default_01）快捷栏条目：
-// 技能本身建号已学（StarterSet），缺的只是上栏。索引 9 已被玩家占用或
-// zs_default_01 已在栏上时不动（本服方言，建号基线不再无条件合成）。
-// 调用方持 taskMu；帧由随后 0x0B 切出副本的整批重建携带
-//（PlayerObjectConfigFrames 重放 shortcut_rec 行）。
+// guideGrantSitcross 再战江湖默认授予打坐调息（zs_default_01）技能行：
+// StarterSkills 建号基线不带该行，缺的是技能本身（快捷栏不预置）。已学
+// 时不动（幂等）。调用方持 taskMu；帧由随后 0x0B 切出副本的整批重建
+// 携带（SkillViewFrames 每行带 CanUse）。
 func (s *Server) guideGrantSitcross(pl *Player) {
 	st := &pl.roleState
-	for _, row := range st.Shortcuts {
-		if row.Index == guideSitcrossShortcut.Index || row.ID == guideSitcrossShortcut.ID {
+	for _, have := range st.Skills {
+		if have.ConfigID == guideSitcrossSkill.ConfigID {
 			return
 		}
 	}
-	st.Shortcuts = append(st.Shortcuts, guideSitcrossShortcut)
-	s.trace("npc task guide: 再战江湖默认添加打坐调息快捷栏条目 %s client=%d",
-		guideSitcrossShortcut.ID, pl.Conn1)
+	st.Skills = append(st.Skills, guideSitcrossSkill)
+	s.trace("npc task guide: 再战江湖默认授予打坐调息技能 %s client=%d",
+		guideSitcrossSkill.ConfigID, pl.Conn1)
 }
 
 // guideOpenMeridians 再战江湖开通十六经脉（官服建号-04 #468..#679：每脉
-// View45 行 → 0x10 [View45,行] MaxLevel=180 → m98 [860] → m141
+// View45 行 → 0x10 [View45,行] MaxLevel（按脉取上限：丹田与两条隐脉 180、
+// 其余 216，裁决 Q10）→ m98 [860] → m141
 // [id,"JingMai"] → m1 [2,"8303",id]；行集=rolestate.GuideMeridians 官服
 // 照抄）。已开脉跳过（幂等）。调用方持 taskMu。
 func (s *Server) guideOpenMeridians(pl *Player, out *taskFrames) {
@@ -569,7 +590,7 @@ func (s *Server) guideOpenMeridians(pl *Player, out *taskFrames) {
 		index := len(st.JingMai)
 		st.JingMai = append(st.JingMai, m)
 		out.add(entergen.JingMaiRowFrame(index, m))
-		out.add(entergen.JingMaiMaxLevelFrame(index))
+		out.add(entergen.JingMaiMaxLevelFrame(index, m))
 		out.add(entergen.CustomMessageFrame(98, entergen.CustomInt(860)))
 		out.add(entergen.CustomMessageFrame(141,
 			entergen.CustomString(m.ConfigID), entergen.CustomString("JingMai")))

@@ -31,8 +31,11 @@ package fssoloworld
 //	武学书   LearnSkillPack → item_learn_skill_static.TragetID → 招式
 //	         （SkillNormal/SkillLock）逐个学会：View40 追加行 + MaxLevel +
 //	         CanUse + m141[技能,"Skill"] + m1[2,"9491",技能]（官服 #1~#4/#7
-//	         同形；note_wuxue_rec 来历行 / m98 / m371 帮助窗未接）。目标
-//	         全已学或都不是招式（内功/轻功/阵法…）→ 拒。
+//	         同形；note_wuxue_rec 来历行 / m98 / m371 帮助窗未接）。
+//	内功书   同一学习包的目标落在内功目录（neigong.ini QName）：未学 → 建书
+//	         （View43 追加行 → m141[内功,"NeiGong"] → m1）；已学 → 抬修炼
+//	         上限（行级增量）。门槛与帧序见 itembook.go。
+//	         目标全已学 / 已至上限、都不是招式或内功（轻功/阵法…）→ 拒。
 //	钱袋     script=CapitalItem 且 CapitalType=1（碎银）：CapitalValue 入账
 //	         + 碎银帧；其余币种未建模 → 拒。
 //	其余     礼盒（DropID 掉落包体官方未随资源发布）、药品（UseSkillPack
@@ -78,6 +81,7 @@ type itemUseFlow struct {
 // itemUsePlan 一次使用的效果预检产物。
 type itemUsePlan struct {
 	learn   []rolestate.StarterSkill // 学会的招式（View40 追加行）
+	books   []bookLearn              // 生效的内功书目标（View43 追加行 / 抬上限）
 	capital int64                    // 入账碎银（钱袋）
 }
 
@@ -169,8 +173,8 @@ func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
 	}
 	tail.frames = append(tail.frames, s.consumeItemFrame(pl, index, view, slot)...)
 	s.sendRoleSave(pl)
-	s.trace("item use: %s（%s）读条 %dms 学会 %d 件/入账 %d client=%d", item.ConfigID, def.Str("Name"),
-		funcPack.PrepareTimeMS, len(plan.learn), plan.capital, pl.Conn1)
+	s.trace("item use: %s（%s）读条 %dms 学会 %d 件/内功 %d 本/入账 %d client=%d", item.ConfigID, def.Str("Name"),
+		funcPack.PrepareTimeMS, len(plan.learn), len(plan.books), plan.capital, pl.Conn1)
 
 	// 帮助窗正指向这件物品（玩家照着「右键点击…」的提示用了它）：推进一格
 	// 关窗。现行客户端技能书右键走预览窗分支，开完窗不推进，书用掉后箭头
@@ -258,7 +262,7 @@ func (s *Server) finishItemUse(pl *Player, flow *itemUseFlow) {
 // planItemUse 效果预检：按模板行数据给出读条结束时落定的效果。
 func (s *Server) planItemUse(pl *Player, def *itemdata.Definition) (itemUsePlan, bool) {
 	if targets := def.LearnTargets(); len(targets) > 0 {
-		return s.planLearnSkill(pl, targets)
+		return s.planLearnSkill(pl, def, targets)
 	}
 	if def.Script() == scriptCapitalItem && def.Int("CapitalType") == capitalTypeSilver {
 		value := def.Int("CapitalValue")
@@ -270,14 +274,23 @@ func (s *Server) planItemUse(pl *Player, def *itemdata.Definition) (itemUsePlan,
 	return itemUsePlan{}, false
 }
 
-// planLearnSkill 武学书预检：学习包目标里挑出「招式且未学」者。
-func (s *Server) planLearnSkill(pl *Player, targets []string) (itemUsePlan, bool) {
+// planLearnSkill 武学书预检：学习包目标里挑出「招式且未学」者与「内功且
+// 未学/可抬上限」者（内功门槛与生效条件见 itembook.go）。没有技能目录时
+// 招式目标无从解析，按不可生效跳过（内功目标不依赖它）。
+func (s *Server) planLearnSkill(pl *Player, def *itemdata.Definition, targets []string) (itemUsePlan, bool) {
 	catalog := s.skillCatalog()
-	if catalog == nil {
-		return itemUsePlan{}, false
-	}
+	neiGong := s.neiGongCatalogOf()
 	var plan itemUsePlan
 	for _, id := range targets {
+		if _, isBook := neiGong.BookMetaOf(id); isBook {
+			if learn, ok := s.planBookLearn(pl, def, id); ok {
+				plan.books = append(plan.books, learn)
+			}
+			continue
+		}
+		if catalog == nil {
+			continue
+		}
 		known := false
 		for _, have := range pl.roleState.Skills {
 			if have.ConfigID == id {
@@ -290,7 +303,7 @@ func (s *Server) planLearnSkill(pl *Player, targets []string) (itemUsePlan, bool
 		}
 		skill, err := catalog.Definition(id, 1)
 		if err != nil || skill.Script != skilldata.ScriptNormal && skill.Script != skilldata.ScriptLock {
-			continue // 内功/轻功/阵法等非招式目标：对应容器（View43/46…）未接
+			continue // 轻功/阵法等非招式目标：对应容器（View46…）未接
 		}
 		plan.learn = append(plan.learn, rolestate.StarterSkill{
 			ConfigID:   skill.ID,
@@ -301,7 +314,7 @@ func (s *Server) planLearnSkill(pl *Player, targets []string) (itemUsePlan, bool
 			PauseTime:  float64(skill.PauseTimeMS),
 		})
 	}
-	return plan, len(plan.learn) > 0
+	return plan, len(plan.learn) > 0 || len(plan.books) > 0
 }
 
 // applyItemUse 效果落账 + 效果帧（官服武学书帧序：View40 追加行 →
@@ -347,6 +360,29 @@ func (s *Server) applyItemUse(pl *Player, plan *itemUsePlan, b *frameBuilder) {
 		st.Money += plan.capital
 		b.prop("CapitalType1", entergen.Int64Value(st.Money))
 	}
+	for _, learn := range plan.books {
+		s.applyBookLearn(pl, learn, b)
+	}
+	if len(plan.books) > 0 {
+		// 新书的 varprop 点数改三才等级/实力点数（并可能满足开穴规则）：状态
+		// 在受理时落定，帧并入本批——排在书行/学会提示之后，不早于读条起跑。
+		b.frames = append(b.frames, s.collectFrames(pl, func() {
+			s.jingMaiOnNeiGongChanged(pl)
+			s.syncPowerLevel(pl)
+		})...)
+	}
+}
+
+// collectFrames 在下行暂存下跑 fn：fn 期间本玩家的下行帧收进返回值而不落
+// 线路（状态钩子「状态＋帧」一体时，把帧并入调用方的帧序）。调用方在事件
+// 循环上（收包协程）——fn 里的状态写与受理同拍落定，不经定时器。
+func (s *Server) collectFrames(pl *Player, fn func()) [][]byte {
+	prev := pl.outSink
+	var sink [][]byte
+	pl.outSink = &sink
+	fn()
+	pl.outSink = prev
+	return sink
 }
 
 // startItemCooldown 冷却表追加一行个人冷却（类别 = 行 CoolDownCategory，
@@ -368,18 +404,25 @@ func (s *Server) startItemCooldown(pl *Player, category, coolDownMS int, nowMS i
 	return w.frames
 }
 
-// consumeItemFrame 扣 1 件并给出扣件帧：行有余量 → 入包三元组（0x19
-// 预清 + 0x18 减堆行 + 0x19 镜像清位，购销同方言）；空行 → 删行对
-// （0x19 + 镜像 0x19；官服书类单件样本：`19 02 00 05 00`）。
+// consumeItemFrame 扣 1 件并给出扣件帧（msg31 / 珍宝服用；单件面，
+// consumeItemCountFrame）。
 func (s *Server) consumeItemFrame(pl *Player, index int, view, slot int32) [][]byte {
+	return s.consumeItemCountFrame(pl, index, view, slot, 1)
+}
+
+// consumeItemCountFrame 扣 count 件并给出扣件帧（msg34 丢弃按数量用）：行
+// 有余量 → 入包三元组（0x19 预清 + 0x18 减堆行 + 0x19 镜像清位，购销同
+// 方言）；删净 → 删行对（0x19 + 镜像 0x19；官服书类单件样本：`19 02 00
+// 05 00`）。count ≤ 0 或行号越界不动状态。
+func (s *Server) consumeItemCountFrame(pl *Player, index int, view, slot int32, count int) [][]byte {
 	st := &pl.roleState
-	if index < 0 || index >= len(st.BagItems) {
+	if index < 0 || index >= len(st.BagItems) || count <= 0 {
 		return nil
 	}
 	wire := uint16(view)
 	remove := entergen.BagRowRemoveFrames(wire, uint16(slot))
-	if st.BagItems[index].Amount > 1 {
-		st.BagItems[index].Amount--
+	if st.BagItems[index].Amount > count {
+		st.BagItems[index].Amount -= count
 		push, err := entergen.BagItemPushFrames(st.BagItems[index])
 		if err != nil {
 			return remove

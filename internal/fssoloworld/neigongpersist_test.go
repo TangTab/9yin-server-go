@@ -68,10 +68,12 @@ func TestRefreshNeiGongBooksFromCatalog(t *testing.T) {
 	if book.BuffID != "buf_fixture" || book.BuffLevel != 4 || book.BuffStaticData != 4242 {
 		t.Fatalf("buff 三元组未刷新: %+v", book)
 	}
-	// 资源 Add 补零不覆盖：ng_wd_001 快照 MaxHPAdd=1630（官服建号对拍值）
-	// 不被 pack 999 顶掉；零快照的 ng_wd_002 补 pack 位 10/35。
-	if book.MaxHPAdd != 1630 || book.MaxMPAdd != 490 {
-		t.Fatalf("非零快照资源 Add 被覆盖: %+v", book)
+	// 资源 Add 按档行回写（不再「仅补零」——2026-11-29 真机：6 级坐忘功仍发 1 级
+	// 补进档的 40）：ng_wd_001@30 的快照 1630/490 被档行 pack 合成位 999/999 顶掉；
+	// 零快照的 ng_wd_002 补 pack 位 10/35。下发取值另按当前层现算
+	//（setNeiGongResourceSource），这里只是存档跟数据一致。
+	if book.MaxHPAdd != 999 || book.MaxMPAdd != 999 {
+		t.Fatalf("资源 Add 未按档行回写: %+v", book)
 	}
 	l1 := equipBookOf(&state, "ng_wd_002")
 	if l1 == nil || l1.StrAdd != 8 || l1.MaxMPAdd != 10 || l1.MinMagicDefAdd != 35 || l1.MaxHPAdd != 0 {
@@ -221,15 +223,19 @@ func TestUseNeiGongRefreshesCombatAuthority(t *testing.T) {
 	if pl.panel != nil {
 		t.Fatal("换书后面板缓存应作废重建")
 	}
-	// 资源重推帧：HPRatio/HP/MP/SP 四单属性（MaxSP 专帧之后）。
+	// 当前血蓝怒重推帧：HPRatio/HP/MPRatio/MP/SP 五单属性（MaxSP 专帧之后）；
+	// 其后资源批、面板加成位 8、推导位 12、m169。
 	got := *frames
-	if len(got) != 1+4+1+8+1 {
-		t.Fatalf("换书帧数=%d, want 15（MaxSP+资源4+资源批+面板8+m169）: ops=% x", len(got), opOf(got))
+	if len(got) != 1+5+1+9+12+1 {
+		t.Fatalf("换书帧数=%d, want 29（MaxSP+资源5+资源批+面板9+推导位12+m169）: ops=% x", len(got), opOf(got))
 	}
-	for i := 1; i <= 4; i++ {
+	for i := 1; i <= 5; i++ {
 		if got[i][0] != 0x10 {
 			t.Fatalf("资源重推第 %d 帧非 0x10: % x", i, got[i])
 		}
+	}
+	if p := decodePropertyFrame(got[2], 10); p["HP"] != float64(live.hp) { // 高值换低值：以新低值为准
+		t.Fatalf("HP 重推帧 = %v, want %d（钳新上限后的当前血）", p, live.hp)
 	}
 }
 

@@ -39,7 +39,7 @@ JujDef                     | prop | 柔防御
 MasDef                     | prop | 阳防御
 PhyHit                     | prop | 外功命中
 MagicHit                   | prop | 内功命中
-ParryValue                 | prop | 招架耐力(当前)
+ParryValue                 | prop | 招架耐力
 CapitalType1               | prop | 碎银
 CapitalType2               | prop | 官银
 Faculty                    | prop | 修为

@@ -134,7 +134,7 @@ func TestSceneSwitchFlow(t *testing.T) {
 	// 视图族 + 战斗属性单帧 + 快捷栏行；705 随本次进场已在 0x0B 前下发
 	//（见 TestSceneSwitchPushesCustomizing），重入簇不重发。
 	autoTraceIdx := clientdata.MustPlayerProperty("AutoTrace").Index
-	strIdx := clientdata.MustPlayerProperty("Str").Index
+	strAddIdx := clientdata.MustPlayerProperty("StrAdd").Index // 战斗面板单帧族的五维加成位（基础位在 0x0D）
 	shortcutRec := clientdata.MustRecordIndexByName("shortcut_rec")
 	hasAutoTrace, hasCombat, hasShortcut, has705 := false, false, false, false
 	hasView := map[uint16]bool{}
@@ -143,7 +143,7 @@ func TestSceneSwitchFlow(t *testing.T) {
 			switch idx {
 			case autoTraceIdx:
 				hasAutoTrace = true
-			case strIdx:
+			case strAddIdx:
 				hasCombat = true
 			}
 		}

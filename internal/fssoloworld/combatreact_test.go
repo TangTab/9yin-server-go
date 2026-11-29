@@ -208,10 +208,10 @@ func TestCombatDodgeBreaksCombo(t *testing.T) {
 // 358.469 摘 buf_CS_jh_cqgf01）；普攻击杀不带 m24 13（228.138）。致死的是
 // 普攻首击，收招帧随之后的末击落地，不在这批里。
 func TestCombatKillStripsBuffs(t *testing.T) {
-	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "52"})
+	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "26"})
 	f.s.handleSkillCast(f.pl, castMessage(rushSkill, 100, 5, 200, 1.571, f.target(), 101, 5, 200))
 	f.take()
-	f.pump(900 * time.Millisecond)  // 三击 48 点 + 末击挂 buf_CS_jh_cqgf01（5000ms）
+	f.pump(900 * time.Millisecond)  // 三击 24 点 + 末击挂 buf_CS_jh_cqgf01（5000ms）
 	f.pump(1600 * time.Millisecond) // 连击窗（2000ms）过去：此后的命中从 1 起算
 	if buffs := f.s.buffsOf(npcHandle(f.monster)); len(buffs) != 1 {
 		t.Fatalf("锁定技后怪物应带 1 个 buff: %+v", buffs)
@@ -275,10 +275,10 @@ func TestCombatMultiTargetRageAndComboPerTarget(t *testing.T) {
 	const o = "o:234881281/4096"
 	want := wantText([]string{"view41.1:CurTargetCount=2",
 		"me:FP=2", "me:SP=2", "npc:LogicState=1", "me:rec114+row0{c0=obj(234881280/4096),c1=T}", "me:LogicState=1",
-		"m24(npc,i:37,s:npc_foundplayer)", f.hit17(areaSkill, "SkillNormal", 63), "m18(npc,s:hurt_half,i:0,me)",
+		"m24(npc,i:37,s:npc_foundplayer)", f.hit17(areaSkill, "SkillNormal", 33), "m18(npc,s:hurt_half,i:0,me)",
 		"me:MaxHits=1", "m24(npc,i:40,s:body_hit_3_self,me)",
 		"me:FP=4", "me:SP=4", o + ":LogicState=1", "me:rec114+row1{c0=obj(234881281/4096),c1=T}",
-		"m24(" + o + ",i:37,s:npc_foundplayer)", "m24(" + o + ",i:17,i:63,i:0,i:0,s:" + areaSkill + ",s:SkillNormal,s:test_monster,s:,i:0)",
+		"m24(" + o + ",i:37,s:npc_foundplayer)", "m24(" + o + ",i:17,i:33,i:0,i:0,s:" + areaSkill + ",s:SkillNormal,s:test_monster,s:,i:0)",
 		"m18(" + o + ",s:hurt_half,i:0,me)", "m24(me,i:10,i:2)", "me:MaxHits=2",
 		"m24(" + o + ",i:40,s:body_hit_3_self,me)",
 		"m205(me,s:" + areaSkill + ",npc," + o + ")", "me:CurSkillID="})

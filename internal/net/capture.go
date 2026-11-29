@@ -1,6 +1,7 @@
 package net
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	gonet "net"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // 线路抓取：把客户端线路两个方向的原始字节（成帧+编码后的 wire 流，
@@ -23,7 +25,18 @@ import (
 // 底层 TCP 流，因此内容与 pcapng-split.py 拆流产出的基准文件逐字节
 // 同构，EE 转义、XOR 编码原样保留，可直接喂给现有解帧/对拍工具链。
 // 抓取尽力而为：开文件失败只告警一次，该连接退化为明线路继续服务。
+//
+// 落盘节流：线路字节先进内存缓冲，不再每读/写一截就碰盘。有未落盘
+// 字节起隔 captureFlushInterval 定时写一次，积压超 captureFlushSize 时
+// 提前写（封顶内存），连接关闭时收口全写——会话进行中盘上内容最多
+// 滞后一个间隔。
 const captureEnv = "NINEYIN_CAPTURE_DIR"
+
+// 落盘节流参数（测试可改）：定时写间隔、积压提前写的阈值。
+var (
+	captureFlushInterval = 3 * time.Second
+	captureFlushSize     = 1 << 20 // 1 MiB
+)
 
 // captureSeq 地址不可解析时的兜底序号（保证文件名仍唯一）。
 var captureSeq uint64
@@ -82,11 +95,15 @@ func captureBaseName(addr gonet.Addr) string {
 	return b.String()
 }
 
-// captureSink 单方向追加落盘（O_APPEND：同源端口重连时续写同一文件，
-// 与基准「一会话一对文件、按时间序拼接」的用法兼容）。
+// captureSink 单方向落盘（O_APPEND：同源端口重连时续写同一文件，
+// 与基准「一会话一对文件、按时间序拼接」的用法兼容）。线路读写只往
+// buf 追加；盘由定时器、积压超限、close 三处写。
 type captureSink struct {
-	mu sync.Mutex
-	f  *os.File
+	mu     sync.Mutex
+	f      *os.File
+	buf    bytes.Buffer
+	timer  *time.Timer // 在途的定时落盘；nil=无
+	closed bool
 }
 
 // openCaptureSink 建目录并开追加句柄。
@@ -101,18 +118,62 @@ func openCaptureSink(dir, name string) (*captureSink, error) {
 	return &captureSink{f: f}, nil
 }
 
-// append 同步追加一截原始字节后才返回，调用方缓冲可安全复用；
-// 写失败静默（抓取不干扰线路）。
+// append 把一截原始字节拷进缓冲即返回（调用方缓冲可安全复用），不碰
+// 盘：首次出现未落盘字节时起定时器，积压超 captureFlushSize 则当场
+// 落盘。写失败静默（抓取不干扰线路）。
 func (s *captureSink) append(p []byte) {
 	if len(p) == 0 {
 		return
 	}
 	s.mu.Lock()
-	_, _ = s.f.Write(p)
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	s.buf.Write(p)
+	if s.buf.Len() >= captureFlushSize {
+		s.flushLocked()
+	}
+	if s.timer == nil {
+		s.timer = time.AfterFunc(captureFlushInterval, s.flush)
+	}
 }
 
-func (s *captureSink) close() { _ = s.f.Close() }
+// flush 是定时器入口：落盘积压并撤定时器；已收口则空转。
+func (s *captureSink) flush() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.timer = nil
+	if s.closed {
+		return
+	}
+	s.flushLocked()
+}
+
+// flushLocked 把缓冲写盘后清空（底层数组留用），须持 mu。
+func (s *captureSink) flushLocked() {
+	if s.buf.Len() == 0 {
+		return
+	}
+	_, _ = s.f.Write(s.buf.Bytes())
+	s.buf.Reset()
+}
+
+// close 收口：余下缓冲落盘、停定时器、关句柄（幂等）。
+func (s *captureSink) close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	s.closed = true
+	s.flushLocked()
+	if s.timer != nil {
+		s.timer.Stop()
+		s.timer = nil
+	}
+	_ = s.f.Close()
+}
 
 // captureConn 三通流：Read 进来的字节落 c2s 盘、Write 出去的字节落
 // s2c 盘，其余行为（截止时间/本地地址等）由内嵌 TCP 连接原样提供。

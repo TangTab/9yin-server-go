@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"strings"
 	"testing"
@@ -369,10 +370,10 @@ func TestDecodePropertyFrameInt64(t *testing.T) {
 	}
 }
 
-// starterRageCap 夹具建号的怒气上限：白板无书 → 基础 80（2026-11-28
-// StarterSet 裁剪后建号无内功书；档位加成面见 entergen/ragecap_test.go
-// ——运行武当一内 90/势力 120 等）。
-const starterRageCap = 80
+// starterRageCap 夹具建号的怒气上限：白板无书 → 基础 50（裁决 Q11，官服新号
+// 帧 MaxSP=50；2026-11-28 StarterSet 裁剪后建号无内功书。档位加成面见
+// entergen/ragecap_test.go——运行坐忘功 80 / 武当一内 90 / 势力 120 等）。
+const starterRageCap = 50
 
 // 怒气上限 = 登录批下发给客户端的 MaxSP（同源）：GM「回满」回到的就是
 // 客户端血条的上限，而不是回退值。
@@ -389,7 +390,7 @@ func TestGmRageCapIsPanelMaxSP(t *testing.T) {
 	if sent != starterRageCap {
 		t.Fatalf("登录批 MaxSP = %v, want %d", sent, starterRageCap)
 	}
-	if got := gm("rage", "acct", "max"); !strings.HasPrefix(got, ">gm rage acct: sp=80/80 ") {
+	if got := gm("rage", "acct", "max"); !strings.HasPrefix(got, ">gm rage acct: sp=50/50 ") {
 		t.Fatalf("回满应到登录批的 MaxSP: %q", got)
 	}
 	st := &pl.combat
@@ -445,7 +446,7 @@ func assertRage(t *testing.T, frames [][]byte, want int) {
 }
 
 // 进场/重入帧下发的怒气 = 战斗会话态，不取存档：登录（没进过战斗）与切场景
-// 重入都不再出现存档里的建号初值 80，上限 MaxSP 照发。
+// 重入都不再出现存档里的建号初值，上限 MaxSP 照发。
 func TestEnterFramesCarrySessionRage(t *testing.T) {
 	s, pl, frames, gm := newGmDebugFixture(t)
 	pl.roleState.SP = 80 // 旧档：存着建号初值
@@ -639,19 +640,33 @@ func TestGmMoveReappliedAfterSceneSwitch(t *testing.T) {
 		return values, idx[0]
 	}
 
-	if reentry := reenter("born01"); len(gmMoveIndex(reentry)) != 0 {
-		t.Fatalf("未改移动参数，重入簇不应重推: %v", gmMoveIndex(reentry))
+	// 重入簇带登录物理流（0x10 单属性 ×36，其中 RunSpeed / MoveSpeed / Gravity
+	// 是缺省值 3.9 / 3.9 / 9.8，float32）；未改 / reset 后 GM 移动参数不另推，
+	// 簇里只有物理流那三帧。near＝按 float32 精度比对。
+	near := func(values []float64, want ...float64) bool {
+		if len(values) != len(want) {
+			return false
+		}
+		for i := range want {
+			if math.Abs(values[i]-want[i]) > 1e-3 {
+				return false
+			}
+		}
+		return true
+	}
+	if values, _ := reapplied(reenter("born01")); !near(values, 3.9, 3.9, 9.8) {
+		t.Fatalf("未改移动参数，重入簇只应有物理流缺省的 RunSpeed/MoveSpeed/Gravity = 3.9/3.9/9.8: %v", values)
 	}
 
 	gm("move", "acct", "speed", "25")
 	gm("move", "acct", "gravity", "20")
 	values, first := reapplied(reenter("born03"))
-	if first < 1 || len(values) != 3 || values[0] != 25 || values[1] != 25 || values[2] != 20 {
-		t.Fatalf("重入簇应在 0x1F 之后重推 MoveSpeed/RunSpeed/Gravity = 25/25/20, got first=%d values=%v", first, values)
+	if first < 1 || !near(values, 3.9, 3.9, 9.8, 25, 25, 20) {
+		t.Fatalf("重入簇应在物理流缺省值之后重推 GM 的 MoveSpeed/RunSpeed/Gravity = 25/25/20, got first=%d values=%v", first, values)
 	}
 
 	gm("move", "acct", "reset")
-	if reentry := reenter("born02"); len(gmMoveIndex(reentry)) != 0 {
-		t.Fatalf("reset 后重入簇不应重推: %v", gmMoveIndex(reentry))
+	if values, _ := reapplied(reenter("born02")); !near(values, 3.9, 3.9, 9.8) {
+		t.Fatalf("reset 后重入簇只应剩物理流缺省值: %v", values)
 	}
 }

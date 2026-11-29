@@ -65,6 +65,10 @@ type Server struct {
 	tickCnt   int
 	frameStr  string // AppRecord 心跳呈现
 
+	// onTick 测试钩：timerCheck 开头调用（nil＝无）。测试用它探测 timerCheck
+	// 跑在哪个协程上（tickloop_test.go）。非测试代码不设。
+	onTick func()
+
 	players       *WorldPlayers
 	scenes        *WorldScenes
 	names         *NameUid
@@ -201,7 +205,7 @@ func (s *Server) Start() error {
 	}
 
 	if !s.opt.ManualTick {
-		s.ticker = time.NewTicker(time.Second)
+		s.ticker = time.NewTicker(tickInterval())
 		go s.tickLoop()
 		if combatEnabled() {
 			go s.combatPumpLoop()
@@ -240,15 +244,27 @@ func (s *Server) Stop() {
 // Tick 手动驱动一次 TimerCheck（ManualTick 模式）。
 func (s *Server) Tick() { s.timerCheck() }
 
+// tickInterval 定时器周期：缺省 1 秒（官方 TimerCheck）；测试可经
+// setTickInterval 缩短以驱动真实 tickLoop。
+var tickInterval = func() time.Duration { return time.Second }
+
 func (s *Server) tickLoop() {
 	defer close(s.tickDone)
 	for range s.ticker.C {
-		s.timerCheck()
+		// 定时器只负责投递，TimerCheck 本体在 reactor 事件循环上跑——与全部
+		// C2S / store 消息处理同在一个协程。此前它跑在 tick 协程上，与消息
+		// 处理无锁并发读写 roleState（存档 JSON 编码同时读同一 map/slice，
+		// 命中即整个 world 进程致命的 concurrent map write；2026-11-29 用户
+		// 裁决加锁）。见 serialize.go。事件循环没在跑（测试）就地执行。
+		s.onEventLoop(s.timerCheck)
 	}
 }
 
 // timerCheck 官方 TimerCheck（§四九步）。
 func (s *Server) timerCheck() {
+	if s.onTick != nil {
+		s.onTick()
+	}
 	s.mu.Lock()
 	s.tickCnt++
 	s.mu.Unlock()
@@ -292,6 +308,9 @@ func (s *Server) timerCheck() {
 	// 累积/转化）。
 	s.facultyTick()
 	s.livepointTick()
+
+	// 经脉修炼结算（jingmai.go：按 wuxuelevelinfo 速度逐秒累积真气、升层）。
+	s.jingMaiTick()
 }
 
 // checkQueue CheckQueue/CheckVipQueue：排队者放行进 Logging。
@@ -524,10 +543,15 @@ func (s *Server) worldStateMachine() {
 		s.setState(WsClosed)
 	case WsClosed:
 		if s.cfg.QuitOnClosed {
-			s.Stop()
-			if s.opt.OnClosed != nil {
-				s.opt.OnClosed()
-			}
+			// worldStateMachine 跑在 reactor 事件循环上（tickLoop 投递），而
+			// Stop → r.Stop() 要等事件循环退出（loopWG.Wait）——在事件循环
+			// 里同步调就是自连接死锁。另起协程收尾；Stop 幂等（stopOnce）。
+			go func() {
+				s.Stop()
+				if s.opt.OnClosed != nil {
+					s.opt.OnClosed()
+				}
+			}()
 		}
 	}
 }

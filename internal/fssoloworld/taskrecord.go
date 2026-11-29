@@ -434,15 +434,18 @@ func (s *Server) npcTaskScheduleMovie(pl *Player, task taskdata.Task) {
 		return
 	}
 	movie, taskID := task.AcceptMovie, uint32(task.ID)
+	// 定时器协程上不碰玩家状态：投回事件循环（serialize.go）。
 	time.AfterFunc(npcTaskMovieDelay, func() {
-		if pl.State != PlOnline {
-			return
-		}
-		s.npcTaskLocked(pl, func() {
-			if pl.State != PlOnline || pl.roleState.TaskTrackOf(taskID) == nil || pl.taskMovie != nil {
+		s.onEventLoop(func() {
+			if pl.State != PlOnline {
 				return
 			}
-			s.npcTaskStartMovie(pl, taskdata.Task{ID: int(taskID), AcceptMovie: movie})
+			s.npcTaskLocked(pl, func() {
+				if pl.State != PlOnline || pl.roleState.TaskTrackOf(taskID) == nil || pl.taskMovie != nil {
+					return
+				}
+				s.npcTaskStartMovie(pl, taskdata.Task{ID: int(taskID), AcceptMovie: movie})
+			})
 		})
 	})
 }
@@ -741,11 +744,14 @@ func (s *Server) npcTaskAutoSteps(pl *Player, taskID uint32) {
 // npcTaskScheduleStub 占位定时器：到点时当前步仍是占位步才记一次进度
 // （玩家离线/任务已变则作废），步进后再排下一步。
 func (s *Server) npcTaskScheduleStub(pl *Player, taskID uint32) {
+	// 定时器协程上不碰玩家状态：投回事件循环（serialize.go）。
 	time.AfterFunc(npcTaskStubInterval, func() {
-		if pl.State != PlOnline {
-			return
-		}
-		s.npcTaskStubTick(pl, taskID)
+		s.onEventLoop(func() {
+			if pl.State != PlOnline {
+				return
+			}
+			s.npcTaskStubTick(pl, taskID)
+		})
 	})
 }
 
@@ -951,10 +957,13 @@ func (s *Server) npcTaskEnterScene(pl *Player) {
 	if pending {
 		return
 	}
+	// 定时器协程上不碰玩家状态：投回事件循环（serialize.go）。
 	time.AfterFunc(npcTaskGuideRootDelay, func() {
-		if pl.State != PlOnline {
-			return
-		}
-		s.npcAcceptSceneGuideRoots(pl)
+		s.onEventLoop(func() {
+			if pl.State != PlOnline {
+				return
+			}
+			s.npcAcceptSceneGuideRoots(pl)
+		})
 	})
 }

@@ -6,7 +6,9 @@ package gmpanel
 //   - scene_subpage.mjs「传送与场景」：下拉分组/重名/回退键、选驿站填
 //     坐标、gm scene 命令行、接口失败回退；
 //   - debug_subpage.mjs「调试工具」：怒气 / 移动参数的 gm rage / gm move
-//     命令行。
+//     命令行；
+//   - skill_subpage.mjs「武学与修炼」：重发 View40/43/46、内功点数的
+//     gm ngpoint 与演武倍率的 gm actratio 命令行。
 //
 // 面板此前零测试覆盖，而「面板列了场景、服务端解析不了」正是传送失败的
 // 首发形态；命令行方言两端各写一份（test.js / gmcmd.go），这里钉对。
@@ -26,6 +28,10 @@ func TestSceneSubpageJS(t *testing.T) {
 
 func TestDebugSubpageJS(t *testing.T) {
 	runSubpageJS(t, "debug_subpage.mjs")
+}
+
+func TestSkillSubpageJS(t *testing.T) {
+	runSubpageJS(t, "skill_subpage.mjs")
 }
 
 // runSubpageJS 跑包内 jstest/<script>（脚本的断言不过即非零退出）。

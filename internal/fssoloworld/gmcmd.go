@@ -78,7 +78,7 @@ func moneyFrame(pl *Player) ([]byte, error) {
 func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 	s := e.srv
 	if len(fields) < 2 {
-		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|items|mail|dummy|scene|guide|rage|move|livepoint|holdfaculty|livespeed|save> <who> [args]\r>end\r")
+		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|items|mail|dummy|scene|guide|rage|move|livepoint|holdfaculty|livespeed|actratio|five|jingmai|ngpoint|save> <who> [args]\r>end\r")
 		return
 	}
 	sub, who := fields[0], fields[1]
@@ -360,6 +360,21 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 	case "livespeed":
 		// gm livespeed <who> <0-1000>：历练转化速度加成 %（faculty.go）。
 		s.gmLiveSpeedCommand(nc, pl, who, fields)
+	case "actratio":
+		// gm actratio <who> [倍率|reset]：演武收益倍率读/设（全服热值，
+		// facultyact.go）。
+		s.gmActRatioCommand(nc, who, fields)
+	case "five":
+		// gm five <who>：读五维四来源分量（jingmai.go）。
+		s.gmFiveCommand(nc, pl, who)
+	case "jingmai":
+		// gm jingmai <who> …：经脉系统的读数与测试动作（开通/修炼/激活/
+		// 开穴/设层/条数/珍宝/真气，jingmai.go）。
+		s.gmJingMaiCommand(nc, pl, who, fields)
+	case "ngpoint":
+		// gm ngpoint <who> [configID [level]]：内功点数计算器（逐书＋总
+		// 点数＋分阵营聚合；单门可查未学书，neigonguse.go）。
+		s.gmNeiGongPointCommand(nc, pl, who, fields)
 	case "save":
 		if !s.sendRoleSave(pl) {
 			fmt.Fprint(nc, ">gm save: store not connected, save not sent\r")

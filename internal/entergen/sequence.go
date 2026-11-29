@@ -234,12 +234,40 @@ func ReadyFrames(ctx Context, now time.Time) ([][]byte, error) {
 	}
 	frames = append(frames, qg...)
 
-	// 战斗属性单帧族（建号可计算子集：五维/等级/资源上限）。
+	// 经脉域（jingmai.go）：View44 已打通穴位行（容器 44 由上面空容器族建好）
+	// → 经脉记录（各经脉行的珍宝记录 plug_record + 玩家的已激活经脉表
+	// active_jingmai_rec）。零穴位 / 零记录零帧。
+	if xuewei, err := JingMaiXueWeiRows(ctx.State); err == nil {
+		frames = append(frames, xuewei...)
+	} else {
+		return nil, err
+	}
+	if records, err := JingMaiRecordFrames(ctx.Identity, ctx.State); err == nil {
+		frames = append(frames, records...)
+	} else {
+		return nil, err
+	}
+	// 武技点（穴位冲开的奖励）：MaxWuJiPoint → WuJiPoint，两个单属性帧（官服
+	// 大号就绪簇同位；新号两项为 0 零帧）。
+	if wuji, err := JingMaiWuJiFrames(ctx.Identity, ctx.State); err != nil {
+		return nil, err
+	} else {
+		frames = append(frames, wuji...)
+	}
+
+	// 战斗面板单帧族：加成位（五维 StrAdd 等、资源四件）＋推导位（随五维总量
+	// 变的 MaxHP/MaxMP、威力/命中/闪避/暴击值、VaDef/MinMagicDef）。0x0D 与人物
+	// 数据批已带同一组值，这里整推一遍让客户端面板与运行时重推同形。
 	combat, err := CombatAttributeFrames(ctx)
 	if err != nil {
 		return nil, err
 	}
 	frames = append(frames, combat...)
+	derived, err := DerivedAttributeFrames(ctx)
+	if err != nil {
+		return nil, err
+	}
+	frames = append(frames, derived...)
 
 	// 玩家对象域配置：键位域 0x10（198/199/200/223/201）→ 快捷栏
 	// shortcut_rec 0x11 行（视图簇之后；无档零帧，行集以档内基线为准）。
@@ -313,24 +341,34 @@ func recordRowBody(recordIndex uint16, cells []RecordCell) ([]byte, error) {
 	return full[16:], nil
 }
 
-// BasePropertyFrames 建号基础属性批（0x10 单帧大批：五维/资源/等级）。
+// BasePropertyFrames 基础属性批（0x10 单帧：五维/资源/等级）。五维只发基础位
+//（BaseFive，与 0x0D 同值——裁决 Q9）；加成位由人物数据批与战斗面板单帧推
+//（StrAdd 等），所以本批在人物数据批之后到达也不会把五维盖掉。资源上限与
+// 当前血蓝取统一面板（panel.go），与 0x0D、人物数据批同值——此前这里发的是
+// 白板 70/40，会把刚下发的当前血蓝盖回白板值（满血 162 的号进场后血条停在
+// 70，打坐却没有东西可回：2026-11-29 真机）。
 func BasePropertyFrames(ctx Context) ([][]byte, error) {
 	state := ctx.State
+	str, sta, dex, ing, spi := BaseFive(state, RunningBook(state))
+	panel := PanelOf(state, RunningBook(state))
+	maxHP := panel.X("MaxHP") + panel.Add("MaxHPAdd")
+	maxMP := panel.X("MaxMP") + panel.Add("MaxMPAdd")
+	curHP, curMP, _, _ := currentVitals(ctx, maxHP, maxMP)
 	props := []IndexedProperty{
 		NamedProperty("Level", ByteValue(1)),
 		// 属性表 CurLevel（idx 765）是 int32：按字节发会让其后的属性在按表
 		// 解码时错位（0x0D 与人物数据大批同属性也走 Int32）。
 		NamedProperty("CurLevel", Int32Value(1)),
-		NamedProperty("Str", Int32Value(int32(state.Str))),
-		NamedProperty("Dex", Int32Value(int32(state.Dex))),
-		NamedProperty("Ing", Int32Value(int32(state.Ing))),
-		NamedProperty("Spi", Int32Value(int32(state.Spi))),
-		NamedProperty("Sta", Int32Value(int32(state.Sta))),
-		NamedProperty("MaxHP", Int32Value(int32(state.HP))),
-		NamedProperty("MaxMP", Int32Value(int32(state.MP))),
+		NamedProperty("Str", Int32Value(str)),
+		NamedProperty("Dex", Int32Value(dex)),
+		NamedProperty("Ing", Int32Value(ing)),
+		NamedProperty("Spi", Int32Value(spi)),
+		NamedProperty("Sta", Int32Value(sta)),
+		NamedProperty("MaxHP", Int32Value(panel.X("MaxHP"))),
+		NamedProperty("MaxMP", Int32Value(panel.X("MaxMP"))),
 		NamedProperty("MaxSP", Int32Value(RageCap(ctx))),
-		NamedProperty("HP", Int32Value(int32(state.HP))),
-		NamedProperty("MP", Int32Value(int32(state.MP))),
+		NamedProperty("HP", Int32Value(int32(curHP))),
+		NamedProperty("MP", Int32Value(int32(curMP))),
 		NamedProperty("SP", Int32Value(int32(ctx.SP))),
 		NamedProperty("MaxParry", Int32Value(int32(state.Parry))),
 		// 碎银（CapitalType1，2433 线 silverUpdate 同名同型 Int64）。
@@ -343,39 +381,36 @@ func BasePropertyFrames(ctx Context) ([][]byte, error) {
 	return [][]byte{frame}, nil
 }
 
-// CombatAttributeValues 战斗面板可计算子集（等级内功加成后面板值）：
-// 五维 = 基础 + 当前运行书的 varprop 加成（b-line combatPanelProperties
-// 口径），资源/招架 Add 走五维系数推导（resourceadds.go——与登录 0x0D/
-// 0x10、战斗生存态上限同一取值面；无运行书回退首本——建号档只有一本时
-// 同值）。登录整推与 215 换书运行时共用。
+// CombatAttributeValues 战斗面板加成位（XAdd）：五维 StrAdd 等（AddFive——
+// 内功 + 装备 + 已激活经脉；基础位在 0x0D，裁决 Q9）＋资源四件（运行内功按当前
+// 层现算的直接加成 + 已激活经脉；推导在 X 位，见 DerivedAttributeValues）。登录整推与
+// 215 换书、书升级、经脉激活运行时共用：这些场合推的就是变化了的加成位（官服
+// 运行内功后推 StrAdd=2 等，取证文档 §7.2）。
 func CombatAttributeValues(state rolestate.RoleState) []NamedValue {
-	str := int32(state.Str)
-	sta := int32(state.Sta)
-	dex := int32(state.Dex)
-	ing := int32(state.Ing)
-	spi := int32(state.Spi)
-	var adds ResourceAdds
-	if len(state.NeiGong) > 0 {
-		book := state.NeiGong[0]
-		for i := range state.NeiGong {
-			if state.NeiGong[i].ConfigID == state.CurNeiGong {
-				book = state.NeiGong[i]
-				break
-			}
-		}
-		str += int32(book.StrAdd)
-		sta += int32(book.StaAdd)
-		dex += int32(book.DexAdd)
-		ing += int32(book.IngAdd)
-		spi += int32(book.SpiAdd)
-		adds = DerivedResourceAdds(state, book)
+	panel := PanelOf(state, RunningBook(state))
+	values := make([]NamedValue, 0, 8)
+	for _, name := range fiveAddProps[:4] {
+		values = append(values, NamedValue{name, panel.Add(name)})
 	}
-	return []NamedValue{
-		{"Str", str}, {"Sta", sta}, {"Dex", dex}, {"Ing", ing}, {"Spi", spi},
-		{"MaxHPAdd", adds.MaxHPAdd},
-		{"MaxMPAdd", adds.MaxMPAdd},
-		{"MaxParryAdd", adds.MaxParryAdd},
+	values = append(values, NamedValue{"SpiAdd", panel.Add("SpiAdd")},
+		NamedValue{"MaxHPAdd", panel.Add("MaxHPAdd")},
+		NamedValue{"MaxMPAdd", panel.Add("MaxMPAdd")},
+		NamedValue{"MaxParryAdd", panel.Add("MaxParryAdd")},
+		NamedValue{"MinMagicDefAdd", panel.Add("MinMagicDefAdd")})
+	return values
+}
+
+// DerivedAttributeValues 战斗面板推导位（X）：随五维总量变的 MaxHP / MaxMP、
+// 威力 / 命中 / 闪避 / 暴击值、VaDef / MinMagicDef（panel.go）。加成位变了
+// 这些位跟着变——官服运行内功后同拍重推受推导影响的 X 位（MaxHP=122 等，
+// 取证文档 §7.2）。
+func DerivedAttributeValues(state rolestate.RoleState) []NamedValue {
+	panel := PanelOf(state, RunningBook(state))
+	values := make([]NamedValue, 0, len(derivedNames))
+	for _, name := range derivedNames {
+		values = append(values, NamedValue{name, panel.X(name)})
 	}
+	return values
 }
 
 // NamedValue 单属性名值对（战斗面板逐帧下发用）。
@@ -384,10 +419,20 @@ type NamedValue struct {
 	Value int32
 }
 
-// CombatAttributeFrames 战斗面板单帧族（外服形态：单属性 0x10 逐帧）。
+// CombatAttributeFrames 战斗面板加成位单帧族（外服形态：单属性 0x10 逐帧）。
 func CombatAttributeFrames(ctx Context) ([][]byte, error) {
-	frames := make([][]byte, 0, 8)
-	for _, spec := range CombatAttributeValues(ctx.State) {
+	return namedValueFrames(ctx, CombatAttributeValues(ctx.State))
+}
+
+// DerivedAttributeFrames 战斗面板推导位单帧族（加成位变了之后推，补在
+// CombatAttributeFrames 之后）。
+func DerivedAttributeFrames(ctx Context) ([][]byte, error) {
+	return namedValueFrames(ctx, DerivedAttributeValues(ctx.State))
+}
+
+func namedValueFrames(ctx Context, values []NamedValue) ([][]byte, error) {
+	frames := make([][]byte, 0, len(values))
+	for _, spec := range values {
 		frame, err := ObjectPropertyFrame(ctx.Identity.ObjectID, ctx.Identity.OwnerID, 0,
 			[]IndexedProperty{NamedProperty(spec.Name, Int32Value(spec.Value))})
 		if err != nil {

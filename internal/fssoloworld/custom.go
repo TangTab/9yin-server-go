@@ -45,6 +45,7 @@ const (
 	clientCustomSitCross        int32 = 240
 	clientCustomMoveItem        int32 = 30
 	clientCustomUseItem         int32 = 31
+	clientCustomDeleteItem      int32 = 34
 	clientCustomSingleStep      int32 = 972
 	clientCustomHelpStep        int32 = 950
 	clientCustomUseNeiGong      int32 = 215
@@ -128,6 +129,12 @@ func (s *Server) dispatchCustom(pl *Player, message entergen.CustomInbound) {
 		if s.requireRoleState(pl, id) {
 			s.handleUseItem(pl, message)
 		}
+	case clientCustomDeleteItem:
+		// msg34 丢弃/删除道具：校验 → 扣件帧（itemdrop.go，2433 线
+		// handleDeleteItemCustom 同源）。
+		if s.requireRoleState(pl, id) {
+			s.handleDeleteItem(pl, message)
+		}
 	case clientCustomMovementUpload:
 		s.handleMovementUpload(pl, message)
 	case clientCustomUseSkill:
@@ -189,6 +196,23 @@ func (s *Server) dispatchCustom(pl *Player, message entergen.CustomInbound) {
 		// msg215 运行内功切换：MaxSP 专帧 → 资源批 → 战斗面板 → m169
 		// 新书 buff（neigonguse.go，2433 线定版）。
 		s.handleUseNeiGong(pl, message)
+	case clientCustomJingMaiCultivate:
+		// msg150 经脉修炼：设 / 停修炼（子令 1）、刷新真气（子令 2）——
+		// jingmai.go。
+		if s.requireRoleState(pl, id) {
+			s.handleJingMaiCultivate(pl, message)
+		}
+	case clientCustomJingMaiActive:
+		// msg161 经脉激活 / 取消激活（active_jingmai_rec 行）——jingmai.go。
+		if s.requireRoleState(pl, id) {
+			s.handleJingMaiActive(pl, message)
+		}
+	case clientCustomTonicUse:
+		// msg160 服用珍宝：扣药引钱与道具 → 随机效果 → plug_record
+		//（jingmai.go，官服抓包逐帧方言）。
+		if s.requireRoleState(pl, id) {
+			s.handleUseTonic(pl, message)
+		}
 	case clientCustomFaculty:
 		// msg1006 修炼族：选书/普通内修/演武/选卡/重开脉冲 + 行级增量帧
 		//（faculty.go，2433 线状态机定版）。

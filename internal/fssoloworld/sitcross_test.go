@@ -264,10 +264,10 @@ func TestSitRecoveryPerSecond(t *testing.T) {
 	}
 }
 
-// 飘字来源位与再战江湖授予的快捷栏条目是同一个原生打坐技能。
-func TestSitcrossSkillIDMatchesStarterShortcut(t *testing.T) {
-	if sitcrossSkillID != guideSitcrossShortcut.ID {
-		t.Fatalf("sitcrossSkillID=%q，跳线条目=%q", sitcrossSkillID, guideSitcrossShortcut.ID)
+// 飘字来源位与再战江湖授予的技能行是同一个原生打坐技能。
+func TestSitcrossSkillIDMatchesGuideGrant(t *testing.T) {
+	if sitcrossSkillID != guideSitcrossSkill.ConfigID {
+		t.Fatalf("sitcrossSkillID=%q，跳线授予=%q", sitcrossSkillID, guideSitcrossSkill.ConfigID)
 	}
 }
 

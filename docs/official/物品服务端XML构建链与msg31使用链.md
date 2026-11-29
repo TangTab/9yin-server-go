@@ -202,6 +202,22 @@ S2C 19 02 00 05 00                                         ViewRemove(2,5) 扣�
 下发」这条黑金格式路线。登录视图容量实测 `View40=800 / View43=512 /
 View46=512`（本仓原按登录行数建容量，学会第 8 个武学会越界，已改）。
 
+内功书样本（#10 原始帧序；再战江湖中学第一本内功，`tools/pcapitem` 解出）：
+
+```
+S2C m26 → 0x10 State="" → 0x10 视图对象(2,14) LockStatus=0
+S2C 16× 0x10 视图对象(43,0) 逐属性 → 0x18 ViewAdd view=43 idx=1（15 属性）
+    → 0x10 视图对象(43,1) MaxLevel
+S2C m371["gong_help"]（引导帮助窗）→ m141[内功,"NeiGong"] → m1[2,"9491",内功]
+S2C 引导期：View45 十四经脉行 + m141[经脉,"JingMai"] + m1[2,"8303",经脉]×14
+S2C 0x11 note_wuxue_rec 来历行 → 0x10 玩家 PowerLevel → 0x10 玩家 YinLevel
+    → 0x19 ViewRemove(2,14) 扣件
+```
+
+点数/实力帧排在 m1 之后、扣件之前，且只推变化了的（YinLevel 0→1、
+PowerLevel）。行前那 16 条 `(43,0)` 逐属性帧与引导期的 m371/经脉行，本仓
+再战江湖跳线簇都不发（真机验证过书行照常显示）。
+
 ## 四、装载层（internal/itemdata）
 
 `ini/Item` 36MB/12.5 万行不整表解 map：装载期逐文件扫描建「ConfigID →
@@ -232,6 +248,10 @@ MaxAmount/EquipType/ColorLevel/Photo/Name/Script）。分类页以行内 `ViewID
 - 闸门（命中即零应答）：读条进行中、出招/锁定中、冷却中（行携
   `CoolDownCategory`/`CoolDownTime` 且冷却表该类别未过期）、无功能包、
   效果预检不成立。
+- **msg34 丢弃/删除**（`itemdrop.go`，2026-11-29，未真机）：`[34, view, slot,
+  count]`（count=0 是整组——网格右键销毁路径不带数量）→ 与扣件同源的
+  删行对/减堆三元组；非背包页/空格/超量/`LogicPack.CantDelete` → 零应答。
+  客户端不在本地先删，格子等服务端 `0x19` 才清（服务端不回＝物品原地不动）。
 
 ## 六、效果面
 
@@ -242,7 +262,8 @@ MaxAmount/EquipType/ColorLevel/Photo/Name/Script）。分类页以行内 `ViewID
 | 瞬时使用（功能包无 PrepareTime） | **已接** | 无读条流，效果帧即发 |
 | 礼盒（BoxItem/CompensateItem，DropID → 掉落包） | 未接 | 官方掉落包体未随客户端发布；`share/drop/drops_mvp.json` 是参考端自制片，不当官方数据接 |
 | 药品（UseSkillPack → 回血/回蓝技能） | 未接 | 依赖技能命中/效果结算 |
-| 内功书 / 轻功书（View43 / View45 / QingGongRec） | 未接 | 官服 #9/#10 样本已取证，对应容器行生成未做 |
+| 内功书（LearnSkillPack → 内功目录 QName，View43） | **已接**（2026-11-29，未真机） | 未学 → 建书：View43 追加行 + m141[内功,"NeiGong"] + m1[2,"9491",内功] + 点数/实力跟推；已学 → 抬修炼上限（行级增量）。门槛只判 `UseCondition` 的 Type3 NeiGongContainer/MaxLevel 区间（逐篇解锁），其余类型放行；传承心法直升层未接（`itembook.go`） |
+| 轻功书（QingGongRec / View46） | 未接 | 官服 #9 样本已取证，对应容器行生成未做 |
 | 任务道具（任务完成簇） | 未接 | 官服 #8：`m24[player,40,"task_ok"]` + Task_Record 改格 |
 | 带 LuaScript 的物品（1,489 件） | 未接 | 官服物品脚本本体缺失 |
 | 武学书附带帧 | 未发 | `note_wuxue_rec` 来历行、`m98[860]`、`m371` 帮助窗（键规无数据源） |
@@ -254,7 +275,8 @@ MaxAmount/EquipType/ColorLevel/Photo/Name/Script）。分类页以行内 `ViewID
 - 打坐中使用回 `m1[2,"9402"]` 的门未做（打坐态机未落地）；读条中移动/
   切图/施法是否打断读条未处理（状态已落定，尾段帧照发）。
 - 武学书门槛（`UseCondition` → `rule/condition.ini` Type3 前置招式上限区间、
-  Type1 门派、Type19 功能态）未门控。
+  Type1 门派、Type19 功能态）未门控。（2026-11-29 订正：内功书的 Type3 修炼
+  上限区间已门控，见 `itembook.go`；武学书与 Type1/Type19 仍未门控。）
 - 部署：`go2 Res/ini/Item` 已同步，但 exe 未重编——需 build + 重启才走新链。
 
 ## 八、工具索引

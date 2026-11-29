@@ -123,6 +123,99 @@ func TestCaptureRecordsBothDirections(t *testing.T) {
 	}
 }
 
+// setCaptureFlush 临时改落盘节流参数，返回还原函数（defer 调用）。
+func setCaptureFlush(interval time.Duration, size int) func() {
+	oldInterval, oldSize := captureFlushInterval, captureFlushSize
+	captureFlushInterval, captureFlushSize = interval, size
+	return func() { captureFlushInterval, captureFlushSize = oldInterval, oldSize }
+}
+
+// openTestSink 在临时目录开一个落盘 sink，返回文件路径。
+func openTestSink(t *testing.T) (string, *captureSink) {
+	t.Helper()
+	dir := t.TempDir()
+	s, err := openCaptureSink(dir, "test.bin")
+	if err != nil {
+		t.Fatalf("openCaptureSink: %v", err)
+	}
+	return filepath.Join(dir, "test.bin"), s
+}
+
+func readCaptureFile(t *testing.T, path string) []byte {
+	t.Helper()
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("读落盘 %s: %v", path, err)
+	}
+	return got
+}
+
+// waitCaptureFile 轮询等待盘上内容达到 want（定时落盘是异步的）。
+func waitCaptureFile(t *testing.T, path string, want []byte) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		got := readCaptureFile(t, path)
+		if len(got) >= len(want) {
+			if string(got) != string(want) {
+				t.Fatalf("%s = % X, want % X", path, got, want)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("等 %s 落盘超时：仍只有 % X，want % X", path, got, want)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// TestCaptureBufferedUntilClose 线路字节不逐次碰盘：定时器与积压阈值都
+// 不触发时字节留在内存，close 收口才整批落盘。
+func TestCaptureBufferedUntilClose(t *testing.T) {
+	defer setCaptureFlush(time.Hour, 1<<30)()
+	path, s := openTestSink(t)
+	defer s.close()
+
+	s.append([]byte{0xEE, 0x01})
+	if got := readCaptureFile(t, path); len(got) != 0 {
+		t.Fatalf("close 前不应落盘，已有 % X", got)
+	}
+	s.close()
+	if got := readCaptureFile(t, path); string(got) != "\xEE\x01" {
+		t.Fatalf("close 后 = % X, want EE 01", got)
+	}
+}
+
+// TestCaptureTimedFlush 有未落盘字节起隔一个间隔定时写盘，连接不关也能
+// 在盘上看到；定时器触发过一轮后应能重新起算。
+func TestCaptureTimedFlush(t *testing.T) {
+	defer setCaptureFlush(20*time.Millisecond, 1<<30)()
+	path, s := openTestSink(t)
+	defer s.close()
+
+	s.append([]byte{1, 2})
+	s.append([]byte{3})
+	waitCaptureFile(t, path, []byte{1, 2, 3})
+	s.append([]byte{4})
+	waitCaptureFile(t, path, []byte{1, 2, 3, 4})
+}
+
+// TestCaptureSizeFlush 积压超过阈值不等定时器，当场整批落盘。
+func TestCaptureSizeFlush(t *testing.T) {
+	defer setCaptureFlush(time.Hour, 4)()
+	path, s := openTestSink(t)
+	defer s.close()
+
+	s.append([]byte{1, 2, 3})
+	if got := readCaptureFile(t, path); len(got) != 0 {
+		t.Fatalf("未超阈值不应落盘，已有 % X", got)
+	}
+	s.append([]byte{4, 5}) // 积压 5 字节 ≥ 4
+	if got := readCaptureFile(t, path); string(got) != "\x01\x02\x03\x04\x05" {
+		t.Fatalf("超阈值后 = % X, want 01..05", got)
+	}
+}
+
 func readFull(c gonet.Conn, buf []byte) (int, error) {
 	total := 0
 	for total < len(buf) {

@@ -113,15 +113,18 @@ func (s *Server) npcTaskStartMovie(pl *Player, task taskdata.Task) {
 			s.npcTaskMovieRepush(pl, task.AcceptMovie)
 		})
 	}
+	// 定时器协程上不碰玩家状态：投回事件循环（serialize.go）。
 	time.AfterFunc(npcTaskMovieTimeout, func() {
-		if pl.State != PlOnline {
-			return
-		}
-		s.npcTaskLocked(pl, func() {
-			if st := pl.taskMovie; st != nil && st.movie == task.AcceptMovie && time.Since(st.started) >= npcTaskMovieTimeout {
-				s.trace("npc task movie: 任务 %d 影像 %d 超时未收到结束上报，自动收尾 client=%d", task.ID, task.AcceptMovie, pl.Conn1)
-				s.npcTaskMovieEnd(pl, "超时")
+		s.onEventLoop(func() {
+			if pl.State != PlOnline {
+				return
 			}
+			s.npcTaskLocked(pl, func() {
+				if st := pl.taskMovie; st != nil && st.movie == task.AcceptMovie && time.Since(st.started) >= npcTaskMovieTimeout {
+					s.trace("npc task movie: 任务 %d 影像 %d 超时未收到结束上报，自动收尾 client=%d", task.ID, task.AcceptMovie, pl.Conn1)
+					s.npcTaskMovieEnd(pl, "超时")
+				}
+			})
 		})
 	})
 }

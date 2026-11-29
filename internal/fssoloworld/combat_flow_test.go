@@ -1,9 +1,9 @@
 package fssoloworld
 
 // combat_flow_test.go 战斗流程用例：命中节拍与帧序、击杀、闪避、脱战、
-// NPC 还手、Lua 钩子、关停开关。数值口径：夹具玩家登录面板
-// MeleePower=80、MeleePowerAdd=0，普攻走公式 372 ⌊(5+80×0.1)/2⌋=6，锁定技
-// 走公式 237 ⌊(25+80×0.3)/3⌋=16；怪物武器区间 10..20（掷值 20）。
+// NPC 还手、Lua 钩子、关停开关。数值口径：夹具玩家 Str=3（官服新号面板
+// MeleePower=3，见 §3.4 官服对拍表），普攻走公式 372 ⌊(5+3×0.1)/2⌋=2，锁定技
+// 走公式 237 ⌊(25+3×0.3)/3⌋=8；怪物武器区间 10..20（掷值 20）。
 
 import (
 	"fmt"
@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	hitNormal   = "m24(npc,i:17,i:6,i:0,i:0,s:zs_normal_00,s:SkillNormal,s:test_monster,s:,i:0)"
+	hitNormal   = "m24(npc,i:17,i:2,i:0,i:0,s:zs_normal_00,s:SkillNormal,s:test_monster,s:,i:0)"
 	relationAdd = "me:rec114+row0{c0=obj(%d/%d),c1=T}"
 )
 
@@ -42,8 +42,8 @@ func TestCombatBasicAttackHitsOnZhaoshiBeats(t *testing.T) {
 	if strings.Join(got, " | ") != want {
 		t.Fatalf("首击帧序不符:\n got: %s\nwant: %s", strings.Join(got, " | "), want)
 	}
-	if hp := f.hp(); hp != 94 {
-		t.Fatalf("首击后怪物 HP = %d, want 94", hp)
+	if hp := f.hp(); hp != 98 {
+		t.Fatalf("首击后怪物 HP = %d, want 98", hp)
 	}
 	if f.monster.logicState() != logicFighting {
 		t.Fatal("受击后怪物应进入战斗态")
@@ -55,8 +55,8 @@ func TestCombatBasicAttackHitsOnZhaoshiBeats(t *testing.T) {
 	if strings.Join(got, " | ") != want {
 		t.Fatalf("末击帧序不符:\n got: %s\nwant: %s", strings.Join(got, " | "), want)
 	}
-	if hp := f.hp(); hp != 88 {
-		t.Fatalf("末击后怪物 HP = %d, want 88", hp)
+	if hp := f.hp(); hp != 96 {
+		t.Fatalf("末击后怪物 HP = %d, want 96", hp)
 	}
 }
 
@@ -86,7 +86,7 @@ func TestCombatLockSkillHitsAndAttachesBuff(t *testing.T) {
 	f := newCombatFixture(t, 2, nil)
 	f.s.handleSkillCast(f.pl, castMessage(rushSkill, 100, 5, 200, 1.571, f.target(), 102, 5, 200))
 	f.take()
-	hit := "m24(npc,i:17,i:16,i:0,i:0,s:CS_jh_cqgf01,s:SkillLock,s:test_monster,s:,i:0)"
+	hit := "m24(npc,i:17,i:8,i:0,i:0,s:CS_jh_cqgf01,s:SkillLock,s:test_monster,s:,i:0)"
 
 	got := f.pump(433 * time.Millisecond)
 	want := "view41.1:CurTargetCount=1 | me:FP=2 | me:SP=2 | " + f.aggro() + " | " + hit +
@@ -106,8 +106,8 @@ func TestCombatLockSkillHitsAndAttachesBuff(t *testing.T) {
 	if strings.Join(got, " | ") != want {
 		t.Fatalf("末击帧序不符:\n got: %s\nwant: %s", strings.Join(got, " | "), want)
 	}
-	if hp := f.hp(); hp != 100-48 {
-		t.Fatalf("三击后怪物 HP = %d, want 52", hp)
+	if hp := f.hp(); hp != 100-24 {
+		t.Fatalf("三击后怪物 HP = %d, want 76", hp)
 	}
 	// 到期摘除帧（同窗还会有玩家的脱战帧，见 TestCombatCalmDownAfterFight）。
 	got = f.pump(5000 * time.Millisecond)
@@ -123,7 +123,7 @@ func TestCombatLockSkillHitsAndAttachesBuff(t *testing.T) {
 // 击杀：末击致死走击杀簇（关系行删 → m24 29 → m18 → m24 13），尸体停留
 // 后重生回满血。
 func TestCombatKillEmitsDeathCluster(t *testing.T) {
-	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "12"})
+	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "4"})
 	f.s.handleSkillCast(f.pl, castMessage(basicAttack, 100, 5, 200, 1.571, f.target(), 101, 5, 200))
 	f.take()
 	f.pump(467 * time.Millisecond)
@@ -140,7 +140,7 @@ func TestCombatKillEmitsDeathCluster(t *testing.T) {
 	}
 	f.pump(corpseKeep)
 	f.pump(npcRespawnDelay)
-	if f.monster.isDead() || f.hp() != 12 {
+	if f.monster.isDead() || f.hp() != 4 {
 		t.Fatalf("重生后应满血存活: dead=%t hp=%d", f.monster.isDead(), f.hp())
 	}
 }
@@ -213,7 +213,7 @@ func TestCombatNpcRetaliates(t *testing.T) {
 		t.Fatalf("NPC 起手帧不符:\n got: %s\nwant: %s", strings.Join(got, " | "), want)
 	}
 	got = f.pump(1000 * time.Millisecond)
-	want = "me:SP=5 | me:HPRatio=79 | me:HP=77 | me:rec114[0.1]=T" +
+	want = "me:SP=5 | me:HPRatio=80 | me:HP=83 | me:rec114[0.1]=T" +
 		" | m24(me,i:17,i:20,i:0,i:0,s:default_normal_skill,s:SkillNormal,s:,s:test_monster,i:0)" +
 		" | m205(npc,s:default_normal_skill,me) | npc:CurSkillID= | npc:CurSkillTarget=o:0/0 | m189(npc)"
 	if strings.Join(got, " | ") != want {
@@ -291,13 +291,13 @@ end
 	// nx_add_buffer 在钩子里即时下发 m169 挂载帧；命中簇随后按序落地。
 	want := "m169(i:0,s:buf_CS_jh_cqgf01,npc,me,s:test_monster,s:,i:T64,i:73)" +
 		" | view41.1:CurTargetCount=1 | me:FP=2 | me:SP=2 | " + f.aggro() +
-		" | m24(npc,i:17,i:80,i:0,i:0,s:zs_normal_00,s:SkillNormal,s:test_monster,s:,i:0) | me:MaxHits=1 | m205(me,s:zs_normal_00,npc)" +
+		" | m24(npc,i:17,i:3,i:0,i:0,s:zs_normal_00,s:SkillNormal,s:test_monster,s:,i:0) | me:MaxHits=1 | m205(me,s:zs_normal_00,npc)" +
 		" | me:CurSkillID="
 	if strings.Join(got, " | ") != want {
 		t.Fatalf("钩子结算帧序不符:\n got: %s\nwant: %s", strings.Join(got, " | "), want)
 	}
-	if f.hp() != 20 {
-		t.Fatalf("get_damage 给出 80（MeleePower 80 × 等级 1），怪物 HP = %d want 20", f.hp())
+	if f.hp() != 97 {
+		t.Fatalf("get_damage 给出 3（MeleePower 3 × 等级 1），怪物 HP = %d want 97", f.hp())
 	}
 	// skill_after_hit 里 nx_set_property(target, "LogicState", 1) 落到怪物上。
 	if f.monster.logicState() != logicFighting {
@@ -339,7 +339,7 @@ end
 	}
 	// 第 2 击带的是旧序号：不结算。
 	f.s.resolveSkillHit(f.pl, def, cast, plan, 2, seq)
-	if left := f.take(); len(left) != 0 || f.hp() != 94 {
+	if left := f.take(); len(left) != 0 || f.hp() != 98 {
 		t.Fatalf("打断后后续击不应结算: %v HP=%d", combatText(f.s, f.pl, f.monster, left), f.hp())
 	}
 }
@@ -423,8 +423,8 @@ end
 	if got, _ := f.s.auxByHandle(dot.ID).Query("Hits"); got.IntValue() != 2 {
 		t.Fatalf("技能钩子应两次都执行到底: Hits = %+v", got)
 	}
-	if f.hp() != 44 {
-		t.Fatalf("两次出招后怪物 HP = %d, want 44（2×（22+6））", f.hp())
+	if f.hp() != 52 {
+		t.Fatalf("两次出招后怪物 HP = %d, want 52（2×（22+2））", f.hp())
 	}
 }
 

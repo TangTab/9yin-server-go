@@ -292,8 +292,11 @@ func passThroughRows(t *Table) []map[string]string {
 const taskTextEnv = "NINEYIN_TASK_TEXT_DIR"
 
 // TaskTextDirOf 任务文案目录：env NINEYIN_TASK_TEXT_DIR（数据根带了
-// share/ 而文案另放时显式指定）> <数据根>/text/chineses。目录不在返回空
-// ——任务主表的 Title 解析不了，任务域即回落 XML 产物。
+// share/ 而文案另放时显式指定）> <数据根>/text/chineses。不可用返回空
+// ——任务主表的 Title 解析不了，任务域即回落 XML 产物。判「可用」不止看
+// 目录在：stringtask_normal / stringtask_special 两个串目录都不在的残缺
+// 目录（资源层里撒进单个文案档就会这样）同样不算——ReadTaskText 读不出
+// 任何键，直读等于失败，不如一开始就回落。
 func TaskTextDirOf(root string) string {
 	if v := strings.TrimSpace(os.Getenv(taskTextEnv)); v != "" {
 		if st, err := res.Stat(v); err == nil && st.IsDir() {
@@ -302,8 +305,13 @@ func TaskTextDirOf(root string) string {
 		return ""
 	}
 	dir := filepath.Join(root, filepath.FromSlash(TaskTextDir))
-	if st, err := res.Stat(dir); err == nil && st.IsDir() {
-		return dir
+	if st, err := res.Stat(dir); err != nil || !st.IsDir() {
+		return ""
+	}
+	for _, sub := range []string{"stringtask_normal", "stringtask_special"} {
+		if st, err := res.Stat(filepath.Join(dir, sub)); err == nil && st.IsDir() {
+			return dir
+		}
 	}
 	return ""
 }

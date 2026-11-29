@@ -42,6 +42,10 @@ var combatSceneSeq int64
 func newCombatFixture(t *testing.T, dx float64, combat map[string]string) *combatFixture {
 	t.Helper()
 	f := newSkillFixture(t)
+	// 五维基线 Str=3：登录面板 MeleePower＝Str（appearance 白板按五维派生），
+	// 对齐官服新号面板 MeleePower=3（docs/official/战斗接入与技能Lua宿主.md
+	// §3.4 官服对拍）——普攻 ⌊(5+3×0.1)/2⌋=2、锁定技 ⌊(25+3×0.3)/3⌋=8。
+	f.pl.roleState.Str = 3
 	if combat == nil {
 		combat = map[string]string{}
 	}

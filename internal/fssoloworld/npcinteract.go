@@ -166,10 +166,16 @@ func (s *Server) npcMaterializeArm(pl *Player) {
 		_, pending := npcPendingSet[pl.Conn1]
 		delete(npcPendingSet, pl.Conn1)
 		npcPendingMu.Unlock()
-		if !pending || pl.State != PlOnline {
+		if !pending {
 			return
 		}
-		s.npcMaterializeSend(pl, "fallback-30s")
+		// 读玩家状态、下发物化帧在事件循环上做（serialize.go）。
+		s.onEventLoop(func() {
+			if pl.State != PlOnline {
+				return
+			}
+			s.npcMaterializeSend(pl, "fallback-30s")
+		})
 	})
 }
 

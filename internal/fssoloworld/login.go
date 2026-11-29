@@ -125,6 +125,11 @@ var clientSendObserver func(pl *Player, frame []byte)
 // sendToClient 单客户端下行：entry id2=6（SoloForwSendClient），
 // 载荷 {ident, serial, 原始客户端帧}（BuildUpstreamData 布局）。
 func (s *Server) sendToClient(pl *Player, frame []byte) {
+	if pl.outSink != nil {
+		// 下行暂存期（itemuse.go collectFrames）：帧并入调用方帧序，不落线路。
+		*pl.outSink = append(*pl.outSink, frame)
+		return
+	}
 	s.trace("send to client %d opcode=0x%02X len=%d", pl.Conn1, frame[0], len(frame))
 	if clientSendObserver != nil {
 		clientSendObserver(pl, frame)

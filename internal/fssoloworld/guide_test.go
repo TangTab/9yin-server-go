@@ -597,21 +597,33 @@ func TestGuideChoiceSkipOfficialOrder(t *testing.T) {
 	if st.CurNeiGong != guideZuoWangGong {
 		t.Errorf("运行内功 = %q, want %q", st.CurNeiGong, guideZuoWangGong)
 	}
-	// 修习（练功）：官服引导女 t=546..557——选书 + 转换中 + 普通内修 200/min。
+	// 修习（练功）：官服引导女 t=546..557——选书 + 转换中 + 普通内修（速度取
+	// 曲线表：坐忘功 172/min，官服帧同值；曲线缺席回退 200）。
 	if st.FacultyName != guideZuoWangGong {
 		t.Errorf("修炼书 = %q, want %q", st.FacultyName, guideZuoWangGong)
 	}
-	if st.FacultyState != facultyStateConvert || st.FacultyStyle != facultyStyleNormal || st.FacultyFillSpeed != normalFacultyFillPerMinute {
-		t.Errorf("修炼态 = %d/%d/%d, want 2/1/200", st.FacultyState, st.FacultyStyle, st.FacultyFillSpeed)
+	if wantSpeed := s.facultySpeedOf(&st, guideZuoWangGong); st.FacultyState != facultyStateConvert || st.FacultyStyle != facultyStyleNormal || st.FacultyFillSpeed != wantSpeed {
+		t.Errorf("修炼态 = %d/%d/%d, want 2/1/%d", st.FacultyState, st.FacultyStyle, st.FacultyFillSpeed, wantSpeed)
 	}
 	// 开通十六经脉：状态与官服照抄表逐行相等。
 	if len(st.JingMai) != len(rolestate.GuideMeridians) {
 		t.Fatalf("经脉数 = %d, want %d", len(st.JingMai), len(rolestate.GuideMeridians))
 	}
-	// 默认添加打坐调息快捷栏条目（本服跳线方言；帧由随后 0x0B 整批重建
-	// 携带——簇内零 0x11 行，断言帧序不收）。
-	if got := shortcutRowOf(st.Shortcuts, 9); got != guideSitcrossShortcut {
-		t.Errorf("打坐调息条目 = %+v, want %+v（完整表: %+v）", got, guideSitcrossShortcut, st.Shortcuts)
+	// 默认授予打坐调息技能行（本服跳线方言；帧由随后 0x0B 整批重建携带
+	// ——簇内零 View40 行，断言帧序不收）。快捷栏不预置。
+	sitcross := false
+	for _, have := range st.Skills {
+		if have.ConfigID == guideSitcrossSkill.ConfigID {
+			sitcross = have == guideSitcrossSkill
+		}
+	}
+	if !sitcross {
+		t.Errorf("打坐调息技能行缺席或值不符（完整表: %+v）", st.Skills)
+	}
+	for _, row := range st.Shortcuts {
+		if row.ID == sitcrossSkillID {
+			t.Errorf("打坐调息不应再预置快捷栏条目: %+v", row)
+		}
 	}
 	for i, m := range rolestate.GuideMeridians {
 		if st.JingMai[i] != m {

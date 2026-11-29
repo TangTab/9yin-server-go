@@ -43,19 +43,19 @@ var roledataFS embed.FS
 // RoleState 建号初始状态（JSON 落 nx_roles.role_state_json）。
 // Phase 4 进场原生生成（entergen）从本状态取值。
 type RoleState struct {
-	Sex                int            `json:"sex"`
-	Scene              string         `json:"scene"`                // 场景 config（ini\scene\born03_YanYuZhuang）
-	Resource           string         `json:"resource"`             // 场景 resource（born03）
-	Appearance         []string       `json:"appearance,omitempty"` // 建角自定义外观串（save_para1 逗号拆；[1]photo [2]face(捏脸二进制) [4]hair——渲染自定义数据）
-	Position           [4]float64     `json:"position"`             // x,y,z,orient（location.ini 方言）
-	Str                int            `json:"str"`
-	Dex                int            `json:"dex"`
-	Ing                int            `json:"ing"`
-	Spi                int            `json:"spi"`
-	Sta                int            `json:"sta"`
-	HP                 int            `json:"hp"`
-	MP                 int            `json:"mp"`
-	SP                 int            `json:"sp"`
+	Sex        int        `json:"sex"`
+	Scene      string     `json:"scene"`                // 场景 config（ini\scene\born03_YanYuZhuang）
+	Resource   string     `json:"resource"`             // 场景 resource（born03）
+	Appearance []string   `json:"appearance,omitempty"` // 建角自定义外观串（save_para1 逗号拆；[1]photo [2]face(捏脸二进制) [4]hair——渲染自定义数据）
+	Position   [4]float64 `json:"position"`             // x,y,z,orient（location.ini 方言）
+	Str        int        `json:"str"`
+	Dex        int        `json:"dex"`
+	Ing        int        `json:"ing"`
+	Spi        int        `json:"spi"`
+	Sta        int        `json:"sta"`
+	HP         int        `json:"hp"`
+	MP         int        `json:"mp"`
+	SP         int        `json:"sp"`
 	// CurHP/CurMP 当前血/蓝（fssoloworld 战斗会话态存档写回；0＝未持久化
 	// 按满值处理——旧档兼容）。HP/MP 是上限基数（RoleBaseProp 白板），
 	// 内功 MaxHPAdd/MaxMPAdd 另行叠加（上限=基数+Add）。
@@ -76,28 +76,35 @@ type RoleState struct {
 	// JingMai 已开通经脉（View45 行；再战江湖建号官服十六脉全集，建号-04
 	// 抓包 26.748s 簇逐行定版）。空＝未开（待选态/初出茅庐未到）。
 	JingMai []Meridian `json:"jingmai,omitempty"`
-	FacultySeed        int64          `json:"facultySeed"`
+	// JingMaiState 经脉系统的玩家状态（修炼位 / 穴位 / 激活 / 真气 / 珍宝记录；
+	// 规则在 internal/jingmai）。**开通 ≠ 激活**：只有激活的经脉给属性。
+	JingMaiState JingMaiState `json:"jingMaiState,omitempty"`
+	FacultySeed  int64        `json:"facultySeed"`
 	// 货币三币（0x10 属性按名寻址下发，各一帧 Int64 单属性——2433 线
 	// currenciesUpdate 口径）：碎银 CapitalType1（商店购销/任务奖励）、
 	// 官银 CapitalType2（任务奖励 prize_base[1]）、黄金 CapitalType0
 	//（235 潜能赎回的支付币）。
-	Money           int64 `json:"money,omitempty"`           // 碎银（CapitalType1）
-	OfficialSilver  int64 `json:"officialSilver,omitempty"`  // 官银（CapitalType2）
-	Gold            int64 `json:"gold,omitempty"`            // 黄金（CapitalType0）
+	Money          int64 `json:"money,omitempty"`          // 碎银（CapitalType1）
+	OfficialSilver int64 `json:"officialSilver,omitempty"` // 官银（CapitalType2）
+	Gold           int64 `json:"gold,omitempty"`           // 黄金（CapitalType0）
 	// LiveGrooves 历练累计（玩家属性 LiveGroove_1..5，下标 1..5；任务完成
 	// 奖励 prize_base 的 LiveGroove/LiveGrooveCount 累加进来；内修历练层
 	// 100s 步进累积/转化也写这里，槽上限 999000 毫）。0＝无。
 	LiveGrooves [6]int32 `json:"liveGrooves"`
 	// ---- 修炼/内修域（C2S 1006/235 族；fssoloworld/faculty.go）----
-	FacultyName        string    `json:"facultyName,omitempty"`      // 所选修炼书
-	FacultyState       int32     `json:"facultyState,omitempty"`     // 0 空闲 / 2 转换中
-	FacultyStyle       int32     `json:"facultyStyle,omitempty"`     // 1 普通内修 / 2 演武
-	FacultyFillSpeed   int32     `json:"facultyFillSpeed,omitempty"` // 每分钟修炼度（普通 200；演武 0）
-	Faculty            int32     `json:"faculty"`                    // 修为余额（Faculty 属性）
-	HoldFaculty        int32     `json:"holdFaculty,omitempty"`      // 潜能修为（235 黄金赎回，支付币=黄金 CapitalType0）
-	LiveSpeedPower     int32     `json:"liveSpeedPower,omitempty"`   // 历练转化速度加成 %
+	FacultyName        string    `json:"facultyName,omitempty"`        // 所选修炼书
+	FacultyState       int32     `json:"facultyState,omitempty"`       // 0 空闲 / 2 转换中
+	FacultyStyle       int32     `json:"facultyStyle,omitempty"`       // 0 未在修 / 1 普通内修 / 2 演武
+	FacultyFillSpeed   int32     `json:"facultyFillSpeed,omitempty"`   // 每分钟修炼度（普通内修进行中＝曲线表速度 ng_* 172；否则 0）
+	Faculty            int32     `json:"faculty"`                      // 修为余额（Faculty 属性）
+	HoldFaculty        int32     `json:"holdFaculty,omitempty"`        // 潜能修为（235 黄金赎回，支付币=黄金 CapitalType0）
+	LiveSpeedPower     int32     `json:"liveSpeedPower,omitempty"`     // 历练转化速度加成 %
 	FacultyLastAdvance time.Time `json:"facultyLastAdvance,omitempty"` // 整分钟结算余数
 	LivepointLast      time.Time `json:"livepointLast,omitempty"`      // 100s 步进余数
+	// 演武当日已耗碎银（玩家属性 ActCostSuiYin，文）与所属日期（2006-01-02）：
+	// 日期不是今天即清零（facultyact.go；演武窗悬浮提示的「今日可用余额」）。
+	ActCostSuiYin int32  `json:"actCostSuiYin,omitempty"`
+	ActCostDay    string `json:"actCostDay,omitempty"`
 	// Reputes 声望记录（Repute_Record 行：名称、数值；任务完成奖励累加）。
 	Reputes []Repute `json:"reputes,omitempty"`
 
@@ -428,6 +435,12 @@ type NeiGongBook struct {
 	// View43 书行与内修面板 form_wuxue_faculty 属性列的显示源；0=未取
 	//（refreshNeiGongBooks 随目录补，档缺保持）。
 	WuXing int `json:"wuXing,omitempty"`
+	// NeiGongLevel / VarPropNo 该书当前层的 varprop 档点数与档号（View43
+	// 书行 NeiGongLevel / VarPropNo；客户端引擎按书行 NeiGongLevel 取 max 当
+	// 实力点数——与层数不是一回事）。0＝未取（refreshNeiGongBooks / 升层随
+	// 目录补，档缺保持；书行编码回落层数 / 0）。
+	NeiGongLevel int `json:"neigongLevel,omitempty"`
+	VarPropNo    int `json:"varPropNo,omitempty"`
 }
 
 // starterMoney 建号碎银初值（2433 线 flag starter-silver 默认 99999 的
@@ -436,8 +449,9 @@ const starterMoney = 99999
 
 // Meridian 已开通经脉行（View45；官服 0x18 行属性集：ConfigID/ItemType
 // 恒 1003/VarPropNo/StaticData/Level/TotalFillValue，前十三脉另带
-// Quality/WuXing）。StaticData 是经脉模板行号（抓包原值），升级链
-// （内功修炼贯通）后续接。
+// Quality/WuXing）。StaticData 是经脉模板行号（抓包原值）。Level 是周天，
+// VarPropNo 随层（= 100000 + StaticData×1000 + Level），Total 是升下一层
+// 所需真气（View45 行 TotalFillValue；有经脉目录时以目录曲线为准）。
 type Meridian struct {
 	ConfigID   string `json:"configID"`
 	VarPropNo  int    `json:"varPropNo,omitempty"`
@@ -446,6 +460,49 @@ type Meridian struct {
 	Total      int    `json:"total,omitempty"`
 	Quality    int    `json:"quality,omitempty"`
 	WuXing     int    `json:"wuXing,omitempty"`
+	// Fill 当前周天已积真气（View45 行 CurFillValue）。
+	Fill int `json:"fill,omitempty"`
+}
+
+// JingMaiState 经脉系统的玩家状态（除 View45 行集以外的全部）。
+type JingMaiState struct {
+	// Cur / Last 当前修炼、上次修炼的经脉（玩家属性 CurJingMai / LastJingMai）。
+	Cur  string `json:"cur,omitempty"`
+	Last string `json:"last,omitempty"`
+	// XueWei 已打通的穴位 ID（开穴序＝View44 行序）。
+	XueWei []string `json:"xueWei,omitempty"`
+	// XueWeiRonghui 穴位融汇段（开穴规则的 86 层行把已打通穴位升段，只升
+	// 不降；跷脉第 180 层门槛要求照海/申脉融汇 >= 2 → 放行 181-225 层）。
+	XueWeiRonghui map[string]int32 `json:"xueWeiRonghui,omitempty"`
+	// Active 已激活的经脉（官服「激活经脉表」active_jingmai_rec 行的 ConfigID）。
+	Active []string `json:"active,omitempty"`
+	// ActLimit 可同时激活的经脉条数上限（玩家属性 jmActCount；官方初始 3，
+	// 丹药逐级加到 9）。0＝缺省 3。
+	ActLimit int32 `json:"actLimit,omitempty"`
+	// PowerLevel 实力等级——每日真气配额的档（zhenqi.ini power_zhenqi）。
+	PowerLevel int32 `json:"powerLevel,omitempty"`
+	// ZhenQiDay 真气日计数所属日期（YYYY-MM-DD；换日清零已得与追加额度）。
+	ZhenQiDay string `json:"zhenQiDay,omitempty"`
+	// ZhenQiGain 今日已得真气（玩家属性 ZhenQiDayValue）。
+	ZhenQiGain int64 `json:"zhenQiGain,omitempty"`
+	// ZhenQiExtra 丹药追加的今日额度（ZQActValue）。
+	ZhenQiExtra int64 `json:"zhenQiExtra,omitempty"`
+	// ZhenQiBank 真气累积额度（ZQUnUsedValue）：今日配额用尽后动用。
+	ZhenQiBank int64 `json:"zhenQiBank,omitempty"`
+	// Tonics 珍宝记录（挂在各经脉行上的 plug_record 表：某属性的已获得效果）。
+	Tonics []TonicRecord `json:"tonics,omitempty"`
+	// WuJiSpent 已花掉的武技点（玩家属性 WuJiPoint＝MaxWuJiPoint − 本项；
+	// MaxWuJiPoint＝已冲开各穴的奖励之和，由 XueWei 推导不另存）。武技面板的
+	// 开格 / 学习消耗还没接，现只有 GM 能改。
+	WuJiSpent int32 `json:"wuJiSpent,omitempty"`
+}
+
+// TonicRecord 一条珍宝记录（plug_record 行：属性名、当前值、珍宝 ID）。
+type TonicRecord struct {
+	JingMai string `json:"jingMai"`
+	Prop    string `json:"prop"`
+	Value   int64  `json:"value"`
+	Item    string `json:"item,omitempty"`
 }
 
 // GuideMeridians 再战江湖开通的十六脉（官服建号-04.pcapng 26.748s 簇
@@ -453,22 +510,22 @@ type Meridian struct {
 // 带脉/阴阳跷维；末三脉（带脉 jm_zutaiyang_jin 与阴跷/阳跷维脉）官服行
 // 无 Quality/WuXing 列）。Level 恒 1、ItemType 恒 1003（行编码器常量）。
 var GuideMeridians = []Meridian{
-	{"jm_dantian", 141001, 41, 1, 20100, 1, 3},
-	{"jm_zuyangming", 111001, 11, 1, 10528, 6, 5},
-	{"jm_zushaoyin", 107001, 7, 1, 10528, 3, 3},
-	{"jm_shoutaiyin", 103001, 3, 1, 10528, 2, 1},
-	{"jm_shoutaiyang", 106001, 6, 1, 10528, 6, 4},
-	{"jm_zutaiyin", 109001, 9, 1, 10528, 3, 5},
-	{"jm_zushaoyang", 110001, 10, 1, 10528, 3, 2},
-	{"jm_zujueyin", 108001, 8, 1, 10528, 3, 2},
-	{"jm_shoushaoyang", 104001, 4, 1, 10528, 2, 7},
-	{"jm_shouyangming", 105001, 5, 1, 10528, 6, 1},
-	{"jm_zutaiyang", 112001, 12, 1, 10528, 6, 3},
-	{"jm_shoushaoyin", 101001, 1, 1, 10528, 2, 4},
-	{"jm_shoujueyin", 102001, 2, 1, 10528, 2, 4},
-	{"jm_zutaiyang_jin", 150001, 50, 1, 10528, 0, 0},
-	{"jm_yinqiao_wei", 143001, 43, 1, 15800, 0, 0},
-	{"jm_yangqiao_wei", 142001, 42, 1, 15800, 0, 0},
+	{ConfigID: "jm_dantian", VarPropNo: 141001, StaticData: 41, Level: 1, Total: 20100, Quality: 1, WuXing: 3},
+	{ConfigID: "jm_zuyangming", VarPropNo: 111001, StaticData: 11, Level: 1, Total: 10528, Quality: 6, WuXing: 5},
+	{ConfigID: "jm_zushaoyin", VarPropNo: 107001, StaticData: 7, Level: 1, Total: 10528, Quality: 3, WuXing: 3},
+	{ConfigID: "jm_shoutaiyin", VarPropNo: 103001, StaticData: 3, Level: 1, Total: 10528, Quality: 2, WuXing: 1},
+	{ConfigID: "jm_shoutaiyang", VarPropNo: 106001, StaticData: 6, Level: 1, Total: 10528, Quality: 6, WuXing: 4},
+	{ConfigID: "jm_zutaiyin", VarPropNo: 109001, StaticData: 9, Level: 1, Total: 10528, Quality: 3, WuXing: 5},
+	{ConfigID: "jm_zushaoyang", VarPropNo: 110001, StaticData: 10, Level: 1, Total: 10528, Quality: 3, WuXing: 2},
+	{ConfigID: "jm_zujueyin", VarPropNo: 108001, StaticData: 8, Level: 1, Total: 10528, Quality: 3, WuXing: 2},
+	{ConfigID: "jm_shoushaoyang", VarPropNo: 104001, StaticData: 4, Level: 1, Total: 10528, Quality: 2, WuXing: 7},
+	{ConfigID: "jm_shouyangming", VarPropNo: 105001, StaticData: 5, Level: 1, Total: 10528, Quality: 6, WuXing: 1},
+	{ConfigID: "jm_zutaiyang", VarPropNo: 112001, StaticData: 12, Level: 1, Total: 10528, Quality: 6, WuXing: 3},
+	{ConfigID: "jm_shoushaoyin", VarPropNo: 101001, StaticData: 1, Level: 1, Total: 10528, Quality: 2, WuXing: 4},
+	{ConfigID: "jm_shoujueyin", VarPropNo: 102001, StaticData: 2, Level: 1, Total: 10528, Quality: 2, WuXing: 4},
+	{ConfigID: "jm_zutaiyang_jin", VarPropNo: 150001, StaticData: 50, Level: 1, Total: 10528},
+	{ConfigID: "jm_yinqiao_wei", VarPropNo: 143001, StaticData: 43, Level: 1, Total: 15800},
+	{ConfigID: "jm_yangqiao_wei", VarPropNo: 142001, StaticData: 42, Level: 1, Total: 15800},
 }
 
 // ---- RoleBaseProp.xml ----
@@ -896,7 +953,7 @@ func BirthSectionOf(book string) string {
 // ReliveOfScene 场景配置路径 → 复活点串（location.ini 同场景首个
 // ReliveCJ 节；串方言 "4,x,y,z,朝向,ui_pos_<节名>"——首段 4 与键名形态
 // 对官服男号抓包串 4,693.908,...,ui_pos_ReliveCJ100101，坐标是节表值
-//（与抓包值有偏差，节表口径先发、真机对拍后校）。缺席 false（调用方
+// （与抓包值有偏差，节表口径先发、真机对拍后校）。缺席 false（调用方
 // 保底）。
 func ReliveOfScene(scene string) (string, bool) {
 	birth := roleStateAssets.birth
@@ -969,7 +1026,7 @@ func parseLocation(loc string) (pos [4]float64) {
 }
 
 // resourceOfScene 场景配置路径 → resource 短名：末段截到首个 '_'
-//（born03_YanYuZhuang → born03；无 '_' 保持全名 born_single_01）。
+// （born03_YanYuZhuang → born03；无 '_' 保持全名 born_single_01）。
 // 与 BirthSceneOptions 的 Key 推导同口径。
 func resourceOfScene(scene string) string {
 	seg := scene
@@ -1012,7 +1069,7 @@ type SceneOption struct {
 
 // BirthSceneOptions 全部 BornCJ 出生态场景选项（按节序稳定输出；同
 // resource 只保留首见节）。Key 推导口径：Scene 路径末段截到首个 '_'
-//（born03_YanYuZhuang → born03，无 '_' 保持全名 clone001）。只收 BornCJ
+// （born03_YanYuZhuang → born03，无 '_' 保持全名 clone001）。只收 BornCJ
 // 节（ChushengCJ 是出生地表、ReliveCJ 是复活点表，不进 GM 目的地域）；
 // 新手副本 born_single_01 节也跳过——'_' 截断会产生坏键 "born"，GM 传送
 // 走 fssoloworld extraSceneDestinations（别名「新手引导」）。

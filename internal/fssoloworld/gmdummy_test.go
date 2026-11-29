@@ -227,19 +227,19 @@ func TestDummyTakesDamageNeverFightsBack(t *testing.T) {
 	f.s.handleSkillCast(f.pl, castMessage(basicAttack, 100, 5, 200, 1.571, dummyKey(spawns[0]), 101.8, 5, 200))
 	f.take()
 	joined := strings.Join(f.pumpAs(467*time.Millisecond, target), " | ")
-	// 首击：交手簇 + 伤害帧（普攻公式 6，木桩不闪避、外防清零）。
+	// 首击：交手簇 + 伤害帧（普攻公式 2，木桩不闪避、外防清零）。
 	for _, want := range []string{"npc:LogicState=1", "m24(npc,i:37,s:npc_foundplayer)",
-		fmt.Sprintf("m24(npc,i:17,i:6,i:0,i:0,s:zs_normal_00,s:SkillNormal,s:%s,", spawns[0].ConfigID)} {
+		fmt.Sprintf("m24(npc,i:17,i:2,i:0,i:0,s:zs_normal_00,s:SkillNormal,s:%s,", spawns[0].ConfigID)} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("首击缺 %q:\n%s", want, joined)
 		}
 	}
-	if hp := dummyHP(target); hp != 94 {
-		t.Fatalf("首击后木桩 HP = %d, want 94", hp)
+	if hp := dummyHP(target); hp != 98 {
+		t.Fatalf("首击后木桩 HP = %d, want 98", hp)
 	}
 	f.pumpAs(533*time.Millisecond, target)
-	if hp := dummyHP(target); hp != 88 {
-		t.Fatalf("末击后木桩 HP = %d, want 88", hp)
+	if hp := dummyHP(target); hp != 96 {
+		t.Fatalf("末击后木桩 HP = %d, want 96", hp)
 	}
 
 	// 之后 12 秒：不起手、不追击、不位移，玩家不掉血；脱战只回常态——
@@ -255,8 +255,8 @@ func TestDummyTakesDamageNeverFightsBack(t *testing.T) {
 			t.Errorf("脱战缺 %q:\n%s", want, joined)
 		}
 	}
-	if hp := dummyHP(target); hp != 88 {
-		t.Errorf("脱战回血了: HP = %d, want 88", hp)
+	if hp := dummyHP(target); hp != 96 {
+		t.Errorf("脱战回血了: HP = %d, want 96", hp)
 	}
 	target.mu.Lock()
 	pos := target.pos
@@ -268,7 +268,7 @@ func TestDummyTakesDamageNeverFightsBack(t *testing.T) {
 
 func TestDummyDiesOnceAndIsReleased(t *testing.T) {
 	f := newDummyFixture(t)
-	spawns := f.spawn(t, 12, 1) // 两击各 6 → 打空
+	spawns := f.spawn(t, 4, 1) // 两击各 2 → 打空
 	f.take()
 	target := f.s.fighterFor(f.scene, spawns[0])
 	f.s.handleSkillCast(f.pl, castMessage(basicAttack, 100, 5, 200, 1.571, dummyKey(spawns[0]), 101.8, 5, 200))

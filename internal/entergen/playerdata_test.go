@@ -133,8 +133,8 @@ func TestPlayerVitalBatchFrame(t *testing.T) {
 		t.Fatalf("MPUpSpeedAdd = %q (spi=%d)", props["MPUpSpeedAdd"], wantSpi)
 	}
 
-	// MaxSP 全量批一次声明（基础 80 + 运行内功档位加成：首本书 ng_wd_001 是
-	// 武当一内，+10）；MaxSPAdd 不出帧。
+	// MaxSP 全量批一次声明（基础 50 + 运行内功档位加成：首本书 ng_wd_001 是
+	// 武当一内，+40；裁决 Q11）；MaxSPAdd 不出帧。
 	if want := strconv.Itoa(int(RageCap(ctx))); props["MaxSP"] != want || want != "90" {
 		t.Fatalf("MaxSP = %q, want %s", props["MaxSP"], want)
 	}
@@ -145,13 +145,27 @@ func TestPlayerVitalBatchFrame(t *testing.T) {
 		t.Fatal("MaxSPAdd must not ship in login batch")
 	}
 
-	// 五维面板 = 白板 + 首本书 varprop。
-	if props["Str"] != strconv.Itoa(state.Str+book.StrAdd) {
-		t.Fatalf("Str = %q want %d", props["Str"], state.Str+book.StrAdd)
+	// 五维发两位（裁决 Q9）：本批只带加成位 StrAdd 等＝书 varprop；基础位在
+	// 0x0D，本批再带 X 位的话客户端两位相加会双计。
+	if props["StrAdd"] != strconv.Itoa(book.StrAdd) {
+		t.Fatalf("StrAdd = %q want %d", props["StrAdd"], book.StrAdd)
 	}
-	// 攻击面板 Add 列 = 对应维官方公式分量。
-	if props["MeleePowerAdd"] != strconv.Itoa(state.Str+book.StrAdd) {
-		t.Fatalf("MeleePowerAdd = %q", props["MeleePowerAdd"])
+	if v, ok := props["Str"]; ok {
+		t.Fatalf("人物数据批不该带五维 X 位 Str（基础位在 0x0D）: %q", v)
+	}
+	// 攻击面板两位（官服口径，panel.go）：X 位 = 五维总量推导（近身威力 = 臂力
+	// 总量，没有白板），XAdd 位 = 包分量（没有经脉加成 = 0）。
+	if props["MeleePower"] != strconv.Itoa(state.Str+book.StrAdd) || props["MeleePowerAdd"] != "0" {
+		t.Fatalf("MeleePower/MeleePowerAdd = %q/%q", props["MeleePower"], props["MeleePowerAdd"])
+	}
+	// 外防 X 位 = 装备直写；四系内防 X 位官服从不推（b-line 白板 60 / 50 已删）。
+	if props["PhyDef"] != strconv.Itoa(int(EquipPhyDef(&state))) {
+		t.Fatalf("PhyDef = %q", props["PhyDef"])
+	}
+	for _, name := range []string{"StiDef", "JujDef", "NegDef", "MasDef"} {
+		if _, ok := props[name]; ok {
+			t.Fatalf("人物数据批不该带四系内防 X 位 %s", name)
+		}
 	}
 	// 货币（CapitalType1 int64——碎银）。
 	if props["CapitalType1"] != strconv.Itoa(int(state.Money)) {
@@ -180,11 +194,14 @@ func TestPlayerVitalBatchFrame(t *testing.T) {
 		t.Fatalf("BufferInfo CSV slots: %q / %q", props["BufferInfo1"], props["BufferInfo24"])
 	}
 
-	// 门派三空串 + 经脉 8 件套（jmActCount 官方初始 3）。
+	// 门派三空串 + 经脉 8 件套（jmActCount 官方初始 3；今日已得真气 / 配额 /
+	// 丹药追加 / 累积额度建号全 0——配额按实力等级查 zhenqi.ini，由经脉系统
+	// 登记后给出，见 jingmai_test 的 TestJingMaiStateProps）。
 	if props["School"] != "" || props["Force"] != "" || props["NewSchool"] != "" {
 		t.Fatalf("faction: %+v", props)
 	}
-	if props["jmActCount"] != "3" || props["ZhenQiDayValue"] != "500" {
+	if props["jmActCount"] != "3" || props["ZhenQiDayValue"] != "0" || props["ZQPLValue"] != "0" ||
+		props["ZQActlValue"] != "0" || props["ZQUnUsedValue"] != "0" {
 		t.Fatalf("jingmai anchors: %+v", props)
 	}
 

@@ -5,7 +5,12 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"time"
 )
+
+// echoGmSyncTimeout echo 维护口 GM 命令投回事件循环后的等待上限：命令体
+// 把应答同步写回连接，要等它跑完；但事件循环卡住时不能把维护口一起拖死。
+const echoGmSyncTimeout = 30 * time.Second
 
 // EchoConsole 复刻 CEchoHook（§十一）：行协议维护控制台。
 // 欢迎语 `welcome server %d\r`；命令 quit/fquit/end/players/open/close/status
@@ -117,9 +122,11 @@ func (e *EchoConsole) command(nc net.Conn, line string) bool {
 		resp("kick " + name + " sent")
 		return false
 	}
-	// gm 测试命令族（带参，switch 字符串 case 之外的同款 if 前缀模式）
+	// gm 测试命令族（带参，switch 字符串 case 之外的同款 if 前缀模式）。
+	// 命令体读写玩家状态、把应答同步写回 nc：投回事件循环执行并等它跑完
+	//（serialize.go）——echo 协程不与消息处理 / 定时结算并发碰玩家。
 	if strings.HasPrefix(line, "gm ") || line == "gm" {
-		e.gmCommand(nc, strings.Fields(line)[1:])
+		s.onEventLoopSync(echoGmSyncTimeout, func() { e.gmCommand(nc, strings.Fields(line)[1:]) })
 		return false
 	}
 	switch line {

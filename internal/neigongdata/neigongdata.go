@@ -6,9 +6,15 @@
 //	share/faculty/wuxuebaseinfo.ini    configId → nWuXing（五行/属性：
 //	    内功 5=太极/6=阴柔/7=阳刚；缺行 0，客户端按 ≤0 退回缺省文案）
 //	share/faculty/wuxuelevelinfo.ini   ng_* 每级修炼曲线（r=level,total,
-//	    speed；只取 total 列 = 升到该级所需累计修炼度）
+//	    speed；total = 升到该级所需修炼度、speed = 该级普通内修速度/分钟
+//	    ——官服 FillSpeed 属性原值，ng_* 书 172）
+//	share/faculty/actfacultyinfo.ini   演武丹药行（r=level,价格比,丹药1..3；
+//	    actfaculty.go——费用＝价格比×卡面值，收益＝卡面值×随机倍率）
+//	share/skill/neigong/neigong.ini       节 mind_<QName>：QName/Name/
+//	    StaticData（configId → 中文名与档区间索引；点数计算用）
 //	share/skill/neigong/neigong_static.ini  StaticData → varprop 档区间
-//	    （MinVarPropNo/MaxVarPropNo）
+//	    （MinVarPropNo/MaxVarPropNo）＋ BelongType（阵营：ng_mp_yg 阳 /
+//	    ng_mp_yr 阴 / ng_mp_tj 太极 / ng_jh 江湖）
 //	share/skill/neigong/neigong_varprop.ini 档行：Level/NeiGongLevel/
 //	    BufferID/BufferLevel/五维 Add（档缺 0）
 //	share/modifypack/proppack.ini       @PropModifyPackRec 属性修改器包
@@ -61,15 +67,27 @@ type propPackRow struct {
 	mode  int32
 }
 
+// BookMeta neigong.ini 书行（节 mind_<QName>）：显示名与档区间索引，
+// 内功点数计算（gm ngpoint）用。
+type BookMeta struct {
+	Name       string
+	StaticData int32
+}
+
 // Catalog 内功目录（进程级只读缓存）。
 type Catalog struct {
 	wuXing      map[string]int32       // configId → nWuXing
 	levelTotals map[string]map[int32]int32 // configId → level → total
+	levelSpeeds map[string]map[int32]int32 // configId → level → speed（普通内修/分钟）
+	actFaculty  map[string]map[int32]ActFacultyRow // configId → level → 演武丹药行（actfaculty.go）
 	ranges      map[int32]modernRange // StaticData → varprop 档区间
+	belong      map[int32]string      // StaticData → BelongType（阵营）
 	varProps    map[int32]VarProp     // VarPropNo → 档行（pack 已合并）
 	varPacks    map[int32][]int32     // VarPropNo → @PropModifyPackRec 列表
 	propPacks   map[int32][]propPackRow // proppack.ini 节号 → 修改器行
+	books       map[string]BookMeta   // configId（QName）→ 书行
 	buffStatic  map[string]uint32     // buff 名 → StaticData
+	titles      []titleBand           // 称号阶梯（facultylevel.ini [config]，点数升序）
 	source      string
 }
 
@@ -95,6 +113,21 @@ func (c *Catalog) LevelTotal(configID string, level int32) (int32, bool) {
 	return total, ok
 }
 
+// LevelSpeed configId 的书在 level 级的普通内修速度（修炼度/分钟；
+// wuxuelevelinfo.ini 第三列，客户端 faculty_query:GetFillSpeed 同源——
+// 官服 FillSpeed 属性原值）。曲线缺该级或列值非正时 ok=false，调用方
+// 回退缺省速度。
+func (c *Catalog) LevelSpeed(configID string, level int32) (int32, bool) {
+	if c == nil {
+		return 0, false
+	}
+	speed, ok := c.levelSpeeds[configID][level]
+	if !ok || speed <= 0 {
+		return 0, false
+	}
+	return speed, true
+}
+
 // VarPropRow StaticData 的书在 level 级的 varprop 档行（区间内按 Level
 // 匹配；2433 线 varPropRow 同序）。
 func (c *Catalog) VarPropRow(staticData, level int32) (VarProp, bool) {
@@ -111,6 +144,56 @@ func (c *Catalog) VarPropRow(staticData, level int32) (VarProp, bool) {
 		}
 	}
 	return VarProp{}, false
+}
+
+// NeiGongPoint 某门内功 level 层的内功点数（江湖实力称号轴，玩家侧属性
+// 名 PhaseNeiGongLevel 的单门分量）：varprop 行 [MinVarPropNo+Level-1] 的
+// NeiGongLevel 列——fxgamelogic GetNgPowerForShm 反汇编定式（曲线是逐行
+// 数据表、各档斜率不同，勿拟合公式）。档缺/越界 ok=false。
+func (c *Catalog) NeiGongPoint(staticData, level int32) (int32, bool) {
+	if c == nil {
+		return 0, false
+	}
+	entry, ok := c.ranges[staticData]
+	if !ok || entry.min <= 0 || entry.max < entry.min || level < 1 {
+		return 0, false
+	}
+	row := entry.min + level - 1
+	if row > entry.max {
+		return 0, false
+	}
+	point, ok := c.varProps[row]
+	return point.NeiGongLevel, ok
+}
+
+// MaxLevelOf 书的数据满层（档区间行数；未知 0）。
+func (c *Catalog) MaxLevelOf(staticData int32) int32 {
+	if c == nil {
+		return 0
+	}
+	entry, ok := c.ranges[staticData]
+	if !ok || entry.min <= 0 || entry.max < entry.min {
+		return 0
+	}
+	return entry.max - entry.min + 1
+}
+
+// BelongTypeOf 书的阵营（neigong_static BelongType；ng_mp_yg 阳 / ng_mp_yr
+// 阴 / ng_mp_tj 太极 / ng_jh 江湖；未收录空串）。
+func (c *Catalog) BelongTypeOf(staticData int32) string {
+	if c == nil {
+		return ""
+	}
+	return c.belong[staticData]
+}
+
+// BookMetaOf configId（QName）的书行（neigong.ini；未收录 ok=false）。
+func (c *Catalog) BookMetaOf(configID string) (BookMeta, bool) {
+	if c == nil {
+		return BookMeta{}, false
+	}
+	meta, ok := c.books[configID]
+	return meta, ok
 }
 
 // BuffStaticData buff 名的 StaticData（BufferInfo4 CSV 首列）。
@@ -144,10 +227,14 @@ func Load(root string) (*Catalog, error) {
 	catalog := &Catalog{
 		wuXing:      map[string]int32{},
 		levelTotals: map[string]map[int32]int32{},
+		levelSpeeds: map[string]map[int32]int32{},
+		actFaculty:  map[string]map[int32]ActFacultyRow{},
 		ranges:      map[int32]modernRange{},
+		belong:      map[int32]string{},
 		varProps:    map[int32]VarProp{},
 		varPacks:    map[int32][]int32{},
 		propPacks:   map[int32][]propPackRow{},
+		books:       map[string]BookMeta{},
 		buffStatic:  map[string]uint32{},
 		source:      root,
 	}
@@ -188,8 +275,56 @@ func Load(root string) (*Catalog, error) {
 			catalog.levelTotals[section] = map[int32]int32{}
 		}
 		catalog.levelTotals[section][level] = total
+		// 第三列 = 该级内修速度/分钟（缺列或非正值不收录）。
+		if len(parts) >= 3 {
+			if speed, err := parseInt32(parts[2]); err == nil && speed > 0 {
+				if catalog.levelSpeeds[section] == nil {
+					catalog.levelSpeeds[section] = map[int32]int32{}
+				}
+				catalog.levelSpeeds[section][level] = speed
+			}
+		}
 		return nil
 	})
+	// neigong.ini 书行（节 mind_<QName>；QName/StaticData 齐才收录，Name
+	// 可缺）。缺席降级：点数计算的未学书查询不可用，已学书走存档 StaticData。
+	type bookSection struct {
+		qName, name string
+		staticData  int32
+		plain       bool // 节名不带 mind_ 前缀（江湖行）
+	}
+	bookSections := map[string]bookSection{}
+	_ = parseINI(base("skill", "neigong", "neigong.ini"), func(section, key, value string) error {
+		meta := bookSections[section]
+		meta.plain = !strings.HasPrefix(section, "mind_")
+		switch key {
+		case "QName":
+			meta.qName = strings.TrimSpace(value)
+		case "Name":
+			meta.name = strings.TrimSpace(value)
+		case "StaticData":
+			meta.staticData, _ = parseInt32(value)
+		}
+		bookSections[section] = meta
+		return nil
+	})
+	// 同一 QName 常两节并存：[mind_<QName>]（门派行）与 [<QName>]（江湖行），
+	// StaticData 相差 1000、名字也不总相同（真实表 269 个 QName 里 129 个
+	// 如此）。取江湖行——官服 View43 书行的 StaticData 发的就是它（坐忘功
+	// 发 1 不是 1001）；只有门派行的 QName 照收。map 遍历序随机，须显式比
+	// 优先级，不能让后到者覆盖。
+	picked, pickedPlain := map[string]BookMeta{}, map[string]bool{}
+	for _, meta := range bookSections {
+		if meta.qName == "" || meta.staticData <= 0 {
+			continue
+		}
+		if _, seen := picked[meta.qName]; seen && (pickedPlain[meta.qName] || !meta.plain) {
+			continue // 已取到江湖行，或两行同为门派行（先到者留）
+		}
+		picked[meta.qName] = BookMeta{Name: meta.name, StaticData: meta.staticData}
+		pickedPlain[meta.qName] = meta.plain
+	}
+	catalog.books = picked
 	_ = parseINI(base("skill", "neigong", "neigong_static.ini"), func(section, key, value string) error {
 		id, err := strconv.ParseInt(section, 10, 32)
 		if err != nil {
@@ -201,6 +336,8 @@ func Load(root string) (*Catalog, error) {
 			entry.min, _ = parseInt32(value)
 		case "MaxVarPropNo":
 			entry.max, _ = parseInt32(value)
+		case "BelongType":
+			catalog.belong[int32(id)] = strings.TrimSpace(value)
 		}
 		catalog.ranges[int32(id)] = entry
 		return nil
@@ -322,6 +459,10 @@ func Load(root string) (*Catalog, error) {
 		}
 		catalog.varProps[id] = record
 	}
+	// 称号阶梯（facultylevel.ini）。缺席降级：TitleFor 按算式回落。
+	catalog.loadTitles(base)
+	// 演武丹药行（actfaculty.go）。缺席降级：演武选卡按表缺行拒收。
+	catalog.loadActFaculty(base("faculty", "actfacultyinfo.ini"))
 	return catalog, nil
 }
 

@@ -6,6 +6,7 @@ package entergen
 
 import (
 	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
+	"github.com/lizhanyin/9yin-server-go/internal/fivedim"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 )
 
@@ -79,7 +80,7 @@ func SkillRowFrame(index int, skill rolestate.StarterSkill) ([]byte, error) {
 }
 
 // bookViewRow View43 书行（b-line bookFrame：ConfigID/ItemType/Level/
-// StaticData/MaxLevel/进度族/Power 族 + varprop 档五维 Add/buff）。
+// StaticData/MaxLevel/进度族/Power 族 + varprop 档号/档点数/五维 Add/buff）。
 func bookViewRow(book rolestate.NeiGongBook) []ViewProperty {
 	props := []ViewProperty{
 		{playerIdx("ConfigID"), StringValue(book.ConfigID)},
@@ -104,10 +105,19 @@ func bookViewRow(book rolestate.NeiGongBook) []ViewProperty {
 			break
 		}
 	}
+	// 档号与档点数取随目录补进书档的值（refreshNeiGongBooks / 升层）——
+	// NeiGongLevel 是实力点数轴、≠书层数（唐门一内 1 层＝7 分；客户端引擎
+	// 按书行取 max 当实力点数，2433 bookFrame 同口径）。没补过（无目录的
+	// 建号档）保持原形状：档号 0、NeiGongLevel 回落层数（坐忘功点数＝层数，
+	// 官服建号行同值）。
+	varPropNo, neiGongLevel := int32(book.VarPropNo), int32(book.NeiGongLevel)
+	if neiGongLevel == 0 {
+		neiGongLevel = int32(book.Level)
+	}
 	props = append(props,
 		ViewProperty{playerIdx("School"), StringValue(school)},
-		ViewProperty{playerIdx("VarPropNo"), Int32Value(0)},
-		ViewProperty{playerIdx("NeiGongLevel"), Int32Value(int32(book.Level))},
+		ViewProperty{playerIdx("VarPropNo"), Int32Value(varPropNo)},
+		ViewProperty{playerIdx("NeiGongLevel"), Int32Value(neiGongLevel)},
 		ViewProperty{playerIdx("StrAdd"), Int32Value(int32(book.StrAdd))},
 		ViewProperty{playerIdx("StaAdd"), Int32Value(int32(book.StaAdd))},
 		ViewProperty{playerIdx("DexAdd"), Int32Value(int32(book.DexAdd))},
@@ -148,9 +158,53 @@ func NeiGongRowFrame(index int, book rolestate.NeiGongBook) ([]byte, error) {
 // emptyContainerViews {45,32} 同值，容器改由 JingMaiViewFrames 建）。
 const jingMaiViewCapacity = 32
 
-// jingMaiMaxLevelOfficial 官服每脉随行的 0x10 [View45, 行] MaxLevel 值
-//（建号-04 #613 等：恒 180）。
-const jingMaiMaxLevelOfficial int32 = 180
+// jingmaiMaxLevelCeiling 经脉档号的等级位上限（VarPropNo = 100000 ＋ 经脉号×
+// 1000 ＋ 等级，等级占三位）；探测最高档从这里往下。
+const jingmaiMaxLevelCeiling int32 = 999
+
+// jingMaiMaxLevelFallback 取不到数据上限时的 MaxLevel 帧值——未突破的玩法
+// 上限口径（裁决 Q4）：经脉档目录没登记、经脉号为 0、或该脉在数据里没有档。
+const jingMaiMaxLevelFallback int32 = 180
+
+// JingMaiMaxLevelSpecial 特殊经脉项：ConfigID → View45 行的 MaxLevel 帧值，
+// 优先于数据上限。预留：玩法上要给某一条经脉单独定上限（让它用 216 / 225
+// 这两个高等级上限，或压回 180）时在这里登记一行，不动数据表；没登记的经脉
+// 按 jingmai_varprop 里该脉的最高档发。
+var JingMaiMaxLevelSpecial = map[string]int32{}
+
+// JingMaiMaxLevelOf 某脉 View45 行的 MaxLevel 帧值（裁决 Q10，官服建号-04
+// 逐帧：十二正经 216、丹田与两条隐脉 180）：特殊经脉项 > 数据上限（该脉在
+// jingmai_varprop 里的最高档——35 脉实测三档：正经 / 逆脉 / 经筋 216、阴跷 /
+// 阳跷 225、阴维 / 阳维 / 冲 / 带 / 丹田 / 两条隐脉 180）> 缺省 180。这一帧是
+// 上界，玩法上此刻能升到多少由客户端按穴位条件评估（裁决 Q4）。
+func JingMaiMaxLevelOf(m rolestate.Meridian) int32 {
+	if v, ok := JingMaiMaxLevelSpecial[m.ConfigID]; ok && v > 0 {
+		return v
+	}
+	staticData := int32(m.StaticData)
+	if staticData <= 0 && m.VarPropNo > 100000 {
+		staticData = int32((m.VarPropNo - 100000) / 1000)
+	}
+	if v, ok := jingMaiDataMaxLevel(staticData); ok {
+		return v
+	}
+	return jingMaiMaxLevelFallback
+}
+
+// jingMaiDataMaxLevel 数据上限：经脉档目录里该脉的最高档。目录没登记（nil）
+// 或该脉没有档返回 false。
+func jingMaiDataMaxLevel(staticData int32) (int32, bool) {
+	if staticData <= 0 {
+		return 0, false
+	}
+	cat := fivedim.Default()
+	for level := jingmaiMaxLevelCeiling; level >= 1; level-- {
+		if _, ok := cat.LevelOf(staticData, level); ok {
+			return level, true
+		}
+	}
+	return 0, false
+}
 
 // jingMaiViewRow View45 单行属性集（官服建号-04 0x18 行照抄：ConfigID/
 // ItemType 恒 1003/VarPropNo/StaticData/Level/TotalFillValue；前十三脉
@@ -168,6 +222,9 @@ func jingMaiViewRow(m rolestate.Meridian) []ViewProperty {
 		{playerIdx("Level"), ByteValue(byte(clampU8(level)))},
 		{playerIdx("TotalFillValue"), Int32Value(int32(m.Total))},
 	}
+	if m.Fill > 0 { // 当前周天已积真气（修炼中才有；官服进度帧同属性）
+		props = append(props, ViewProperty{playerIdx("CurFillValue"), Int32Value(int32(m.Fill))})
+	}
 	if m.Quality > 0 {
 		props = append(props, ViewProperty{playerIdx("Quality"), ByteValue(byte(clampU8(m.Quality)))})
 	}
@@ -183,11 +240,11 @@ func JingMaiRowFrame(index int, m rolestate.Meridian) ([]byte, error) {
 	return ViewAddFrame(ViewportJingMai, uint16(index+1), jingMaiViewRow(m))
 }
 
-// JingMaiMaxLevelFrame 0x10 [View45, 行] MaxLevel（官服每脉行后随发，
-// 恒 180；itemuse.go 技能行 MaxLevel 同形）。
-func JingMaiMaxLevelFrame(index int) ([]byte, error) {
+// JingMaiMaxLevelFrame 0x10 [View45, 行] MaxLevel（官服每脉行后随发，值按脉
+// 取上限 JingMaiMaxLevelOf；itemuse.go 技能行 MaxLevel 同形）。
+func JingMaiMaxLevelFrame(index int, m rolestate.Meridian) ([]byte, error) {
 	return ObjectPropertyFrame(uint32(ViewportJingMai), uint32(index+1), 1,
-		[]IndexedProperty{NamedProperty("MaxLevel", Int32Value(jingMaiMaxLevelOfficial))})
+		[]IndexedProperty{NamedProperty("MaxLevel", Int32Value(JingMaiMaxLevelOf(m)))})
 }
 
 // JingMaiViewFrames View45：建视图 + 每脉一行（登录/切图重入整推——

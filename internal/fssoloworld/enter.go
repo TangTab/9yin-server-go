@@ -120,8 +120,14 @@ func (s *Server) roleContext(pl *Player) entergen.Context {
 		BuffInfo4: equipBuffInfo4(s.neiGongCatalogOf(), pl.entergenIdentity(),
 			equipBookOf(&pl.roleState, pl.roleState.CurNeiGong)),
 		NeiGongWuXing: s.neiGongCatalogOf().WuXingOf(pl.roleState.CurNeiGong),
-		CurHP:         pl.roleState.CurHP,
-		CurMP:         pl.roleState.CurMP,
+		// 内功点数四件（0x0D 属性区：PhaseNeiGongLevel / YinLevel / YangLevel /
+		// TaijiLevel；neigongpoints.go）。
+		NeiGongPoints: s.neiGongPointsOf(&pl.roleState),
+		// 实力点数 / 称号两件（0x0D 属性区：PowerLevel / LevelTitle；已学内功
+		// 单门最高点数＋facultylevel.ini 称号，powerlevel.go）。
+		PowerLevel: s.powerLevelOf(pl),
+		CurHP:      pl.roleState.CurHP,
+		CurMP:      pl.roleState.CurMP,
 		// 待选态补黑幕窗门控属性（FinishFreshmanRecStr 初值——引擎本地
 		// 弹窗条件，缺发＝待选卡死）。guideEntryStep 同判据的无锁形；完整
 		// 引导链核查在 readyTail（guideChoicePending）。
@@ -209,6 +215,15 @@ func (s *Server) storeLoadEnter(id1 uint32, p []byte) bool {
 			s.normalizeTaskTracks(pl) // 旧流程只记了任务号的已接任务补进度行（taskrecord.go）
 		}
 	}
+	// 经脉系统登记（internal/jingmai；连带登记五维模型的经脉分量来源与经脉档
+	// 目录）：进场帧里的经脉八件套、穴位行、珍宝记录与五维都经它，须在下面
+	// 生成进场帧之前。进程级装载一次；装载的同时按内功开穴规则补开穴位
+	//（只增不减，帧由随后的经脉记录簇携带）。
+	s.jingMaiSystemOf()
+	s.jingMaiLoginPrepare(pl)
+	// 实力点数对齐推导值：0x0D 的 PowerLevel / LevelTitle 与真气配额
+	//（ZQPLValue 按存档的实力等级查表）同源（powerlevel.go）。
+	s.powerLevelLogin(pl)
 	if nativeEnterEnabled() && pl.haveRoleState {
 		// 重登序对齐 2433 fork 官服（2026-11-22 晚五轮终案，capture 对拍
 		// 61036）：`09→0a→0b→0d→0x11 海`——**不发 0x0C/0x0E 拆除批**
@@ -222,6 +237,13 @@ func (s *Server) storeLoadEnter(id1 uint32, p []byte) bool {
 		//（golden 帧内嵌固定身份，其后实时帧须同源）。
 		prevIdent := pl.wireIdent()
 		s.assignPlayerIdent(pl)
+		// 生存态随进场建起（vitalsync.go）：当前血蓝取存档持久值（0＝满值），与下面
+		// 进场帧下发的当前值同口径。此后换书 / 经脉抬上限时才有「当前值」可保留；
+		// 不建的话要等首次进战斗才建，那之前抬过上限的号打坐没有东西可回。
+		st := &pl.combat
+		st.mu.Lock()
+		s.ensureVitalsLocked(st, pl)
+		st.mu.Unlock()
 		ctx := s.enterContext(pl, true)
 		frames, err := entergen.PreReadyFrames(ctx, time.Now())
 		if err != nil {

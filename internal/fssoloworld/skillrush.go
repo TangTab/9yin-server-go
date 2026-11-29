@@ -175,7 +175,8 @@ func (s *Server) rushOnReport(pl *Player, x, z float64) {
 	st.lastTaoLu = def.TaoLu
 	stage.granted, st.locked = true, true
 	seq := stage.seq
-	stage.landing = time.AfterFunc(rushLandingWatch, func() { s.rushLandingFallback(pl, seq) })
+	// 落地兜底读玩家位置、排命中：投回事件循环（serialize.go）。
+	stage.landing = time.AfterFunc(rushLandingWatch, func() { s.onEventLoop(func() { s.rushLandingFallback(pl, seq) }) })
 	st.mu.Unlock()
 	s.sendFrames(pl, b.frames)
 	s.trace("skill %s rush granted dist=%.2f dest=(%.2f,%.2f,%.2f) client=%d",

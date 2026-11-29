@@ -191,6 +191,29 @@ func (r *Reactor) post(fn func()) {
 	}
 }
 
+// Post 把回调投递进事件循环串行执行（post 的导出面）。给事件循环**之外**的
+// 协程用——定时器、echo 维护口、切图协程等要碰玩家状态时，不要直接改，投
+// 回事件循环：所有回调与消息处理同在一个协程，业务侧免锁。在事件循环里
+// 再 Post 会排到当前回调之后，不会自死锁，但不要用它做同步等待。事件循环
+// 已停（done 关闭）时回调被丢弃。nil 安全。
+func (r *Reactor) Post(fn func()) {
+	if r == nil || fn == nil {
+		return
+	}
+	r.post(fn)
+}
+
+// Posted 事件循环是否还在跑（未 Start 或已 Stop 返回 false）：投递方据此决定
+// 是投递还是就地执行。
+func (r *Reactor) Running() bool {
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.start.Load() && !r.closed
+}
+
 func (r *Reactor) logf(format string, args ...any) {
 	if r.Logf != nil {
 		r.Logf("(Reactor::"+format+")", args...)

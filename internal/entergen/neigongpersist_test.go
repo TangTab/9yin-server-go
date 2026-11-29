@@ -161,21 +161,31 @@ func TestStandingRegenFormula(t *testing.T) {
 	}
 }
 
-// TestDerivedResourceAddsOfficialAnchor 官方 52626 锚点（docs/official/
-// 初始号0x0D外观属性全表.txt）：白板五维 30×5 + ng_wd_001@30（五维
-// 45/31/13/46/13、资源 1630/490/840/45）→ 推导 2207/837/840/54——
-// Str=75·2+Sta=61·7+1630=2207、Ing=76·4+Spi=43·1+490=837、
-// round(0.2·43)+45=54，与官方帧逐值相等（系数层 + 书资源分量双层
-// 结构的铁证）。本线建号白板是官服建号口径 3×5，锚点用合成 30×5 态。
+// TestDerivedResourceAddsOfficialAnchor 官服两位口径锚点（取证文档 §三）：
+// 白板五维 30×5 + ng_wd_001@30（五维 45/31/13/46/13、资源 1630/490/840/45）——
+// XAdd 位只含包分量（书资源 1630/490/840/45，不含推导）；推导在 X 位：
+// MaxHP = 70＋2·75＋7·61 = 647、MaxMP = 40＋4·76＋43 = 387、MinMagicDef =
+// round(0.2×43) = 9；总量 2277 / 877 与旧口径（X 位只留白板、推导进 Add 位：
+// 70 + 2207 / 40 + 837）相同。
+// 旧注释引的「52626 帧 2207 = 577 + 1630」在 16 份官服抓包里没有对应，已证伪
+//（设计书 v5 §3.5）。本线建号白板是官服建号口径 3×5，锚点用合成 30×5 态。
 func TestDerivedResourceAddsOfficialAnchor(t *testing.T) {
-	state := rolestate.RoleState{Str: 30, Sta: 30, Dex: 30, Ing: 30, Spi: 30}
+	state := rolestate.RoleState{HP: 70, MP: 40, Str: 30, Sta: 30, Dex: 30, Ing: 30, Spi: 30}
 	book := rolestate.NeiGongBook{ConfigID: "ng_wd_001", Level: 30,
 		StrAdd: 45, StaAdd: 31, DexAdd: 13, IngAdd: 46, SpiAdd: 13,
 		MaxHPAdd: 1630, MaxMPAdd: 490, MaxParryAdd: 840, MinMagicDefAdd: 45}
 	adds := DerivedResourceAdds(state, book)
-	want := ResourceAdds{MaxHPAdd: 2207, MaxMPAdd: 837, MaxParryAdd: 840, MinMagicDefAdd: 54}
-	if adds != want {
-		t.Fatalf("官方锚点推导偏差: got %+v want %+v", adds, want)
+	if want := (ResourceAdds{MaxHPAdd: 1630, MaxMPAdd: 490, MaxParryAdd: 840, MinMagicDefAdd: 45}); adds != want {
+		t.Fatalf("XAdd 位应只含书包分量: got %+v want %+v", adds, want)
+	}
+	panel := PanelOf(state, book)
+	for name, want := range map[string]int32{"MaxHP": 647, "MaxMP": 387, "MinMagicDef": 9, "VaDef": 31, "MeleePower": 75} {
+		if got := panel.X(name); got != want {
+			t.Errorf("X 位 %s = %d, want %d", name, got, want)
+		}
+	}
+	if hp, mp := DerivedMaxHP(state, book), DerivedMaxMP(state, book); hp != 647+1630 || mp != 387+490 {
+		t.Fatalf("总上限 HP/MP = %d/%d, want 2277/877", hp, mp)
 	}
 }
 
