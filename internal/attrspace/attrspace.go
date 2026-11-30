@@ -149,7 +149,9 @@ func (m *Mutations) AddNamed(name string, value float64) bool {
 // Row 给一条属性包的修改行，容器按行语义归集：
 //
 //	mode 0                   → 直加（倍率槽 *Mul 上的值是比例小数，同样直加）
-//	mode 1                   → 百分比，作用于行内属性名所指的槽自身
+//	mode 1                   → 百分比：X 位上的行乘自己的 X 位；加成位上的行取该
+//	                            属性 X 位的 p%（同一来源也在 X 位写了百分比的成对
+//	                            写则乘加成位自身），见 space.go compose
 //	mode 2 / 值表达式 / 带条件 → 延后到 EvalContext 求值
 func (m *Mutations) Row(row modifypack.Row) {
 	ref, ok := attrdef.Resolve(row.Prop)

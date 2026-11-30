@@ -85,6 +85,22 @@ func SetNeiGongPacks(fn NeiGongPacksFunc) {
 	neiGongPacks.Store(&fn)
 }
 
+// BuffPacksFunc 身上 buff 的两层属性包取面（设计书 §4.3）：definition 是 buff_new
+// 定义层的包，level 是 buff_varprop 当前等级层的包（ID 列表，源表序）。ok=false＝
+// 目录里没有这个 buff——它不给属性。
+type BuffPacksFunc func(buff rolestate.ActiveBuff) (definition, level []string, ok bool)
+
+var buffPacks atomic.Pointer[BuffPacksFunc]
+
+// SetBuffPacks 登记 buff 属性包取面（nil＝撤销：身上的 buff 不给属性）。
+func SetBuffPacks(fn BuffPacksFunc) {
+	if fn == nil {
+		buffPacks.Store(nil)
+		return
+	}
+	buffPacks.Store(&fn)
+}
+
 // SetFormulaEval 登记属性包公式行的求值回调（nil＝撤销：公式行不计入）。
 func SetFormulaEval(fn FormulaEvalFunc) {
 	if fn == nil {
@@ -121,6 +137,7 @@ func bookResourceAdds(book rolestate.NeiGongBook) ResourceAdds {
 //	       mode 0 / 1 归集，公式行 / 值表达式行延后求值）
 //	装备   fivedim 的装备分量（占位，装备属性未建模时恒 0）
 //	经脉   fivedim 的经脉五维分量＋经脉加成里落在五维以外的槽（jingmai.Bonus）
+//	buff   state.Buffs 里每个在效 buff 的两层属性包（设计书 §4.3；giveBuffPackRows）
 //
 // 经脉落在五维上的那一份只从五维模型取——它已经在经脉来源的五维分量里，
 // 再按经脉加成取一遍会双计。运行书属性包取面缺席时内功回退到资源四件
@@ -136,7 +153,7 @@ func PanelOf(state rolestate.RoleState, book rolestate.NeiGongBook) Panel {
 	if fn := formulaEval.Load(); fn != nil {
 		eval.Formula = *fn
 	}
-	sn := attrspace.Compute(panelBase(&state), eval,
+	sources := []attrspace.Source{
 		attrspace.NewFuncSource(attrspace.SourceID{Kind: attrspace.KindNeiGong, Key: book.ConfigID}, func(out *attrspace.Mutations) {
 			giveFive(out, neiGong)
 			if givePackRows(out, book) {
@@ -157,8 +174,35 @@ func PanelOf(state rolestate.RoleState, book rolestate.NeiGongBook) Panel {
 					out.Add(def.Slot, value)
 				}
 			})
-		}))
-	return Panel{snapshot: sn, bonus: bonus}
+		}),
+	}
+	for _, buff := range state.Buffs {
+		sources = append(sources, buffSource(buff))
+	}
+	return Panel{snapshot: attrspace.Compute(panelBase(&state), eval, sources...), bonus: bonus}
+}
+
+// buffSource 身上一个 buff 的来源：它的两层属性包的全部修改行交给容器（行语义
+// 与内功常驻 buff 层同路：直加 / 百分比归集，公式行 / 值表达式 / 带条件的行延后）。
+func buffSource(buff rolestate.ActiveBuff) attrspace.Source {
+	return attrspace.NewFuncSource(attrspace.SourceID{Kind: attrspace.KindBuff, Key: buff.ConfigID}, func(out *attrspace.Mutations) {
+		fn := buffPacks.Load()
+		packs := modifypack.Default()
+		if fn == nil || packs == nil {
+			return
+		}
+		definition, level, ok := (*fn)(buff)
+		if !ok {
+			return
+		}
+		for _, pid := range append(definition, level...) {
+			if pack, found := packs.Prop(pid); found {
+				for _, row := range pack.Rows {
+					out.Row(row)
+				}
+			}
+		}
+	})
 }
 
 // givePackRows 内功三层来源的第二、三层：运行书当前层的档行包与常驻 buff 档包的
@@ -251,7 +295,24 @@ func panelBase(state *rolestate.RoleState) attrspace.Base {
 		for _, name := range ratioSlotNames {
 			visit(name, 1) // 倍率槽基值 1.0（官服登录段帧值：五系 DamageMul、回复族 ResumeMul）；内功常驻 buff 的「伤害提升 x%」叠在这上面
 		}
+		for _, item := range speedWhiteBoard {
+			visit(item.name, float64(item.value))
+		}
 	}
+}
+
+// speedWhiteBoard 速度族的 X 位常量（与 appearance.go 的 0x0D 物化帧同值，
+// TestSpeedWhiteBoardMatchesAppearance 守两处一致）。进容器白板是为了给「移速
+// -60%」这类取 X 位百分比的属性包行当基数（buff 等级层包 RunSpeedAdd,-60,1 →
+// RunSpeed 3.9 × −60%＝−2.34，设计书 K27）。
+var speedWhiteBoard = []struct {
+	name  string
+	value float32
+}{
+	{"JumpSpeed", 8.0}, {"MoveSpeed", 3.9}, {"WalkSpeed", 1.28}, {"RunSpeed", 3.9}, {"Gravity", 9.8},
+	{"DriftSpeed", 7.5}, {"DriftJumpSpeed", 6.0}, {"SndJumpSpeed", 6.0}, {"ThdJumpSpeed", 6.0},
+	{"AirRushSpeed", 15.0}, {"AirRushDist", 12.0}, {"LandRushSpeed", 25.0}, {"LandRushDist", 6.5},
+	{"ClimbSpeed", 7.5}, {"GRushRange", 5.0}, {"ARushRange", 8.0}, {"WRushRange", 8.0},
 }
 
 // ratioSlotNames 协议表里的倍率槽（*Mul 族，值是比例小数、1 = 100%）。
@@ -398,7 +459,9 @@ type PanelChange struct {
 }
 
 // ChangeProperty 按官服协议线型把一位的值包成属性项：byte / word / int32 / int64 /
-// f32 / f64；线型不认识的按 int32。整型槽四舍五入。
+// f32 / f64；线型不认识的按 int32。整型槽四舍五入。字节型的标志位（Cant* 一族）
+// 下发 0 / 1：容器里是各来源之和，官服同时有两个来源时 CantParry（整数位）读到
+// 2、其余字节位仍是 1（设计书 §2.7）。
 func ChangeProperty(name string, v float64) PropertyValue {
 	def, ok := attrdef.Default().ByName(name)
 	if !ok {
@@ -406,6 +469,11 @@ func ChangeProperty(name string, v float64) PropertyValue {
 	}
 	switch def.TypeCode {
 	case 1:
+		if v > 1 {
+			v = 1
+		} else if v < 0 {
+			v = 0
+		}
 		return ByteValue(byte(math.Round(v)))
 	case 2:
 		return WordValue(uint16(math.Round(v)))

@@ -24,9 +24,9 @@ package fssoloworld
 //     造成永不松开的幻影格挡）。我方服务端走 B 线官方登录，真机
 //     64344 会话全程恒 1=基调闲时上报）。
 //   - 无变迁零帧（状态上报回帧会自激成洪流）；游离重复松开回帧重同步。
-//   - 应答=三属性权威帧 InParry/InManualParry/ParryValue（server2
-//     manualParryStateUpdate 同构）——fork 客户端格挡认知锚在 fighter
-//     资源上；active 门槛 = parrying && ParryValue>0。
+//   - 应答按上下文走官服簇（非战斗四帧／战斗七帧，InParry 与
+//     InManualParry 恒双置）——fork 客户端格挡认知锚在 fighter 资源上，
+//     只置 InManualParry 不举架。
 //   - 不碰 LogicState。官服非战斗按压簇（2026-11-24 抓包 7 次连按）=
 //     InParry=1 → ParryUpSpeedAdd=-3 → m169(0,"BuffInParry") →
 //     InManualParry=1，松开全清，全程无 LogicState 帧。旧「按下升 1／
@@ -42,11 +42,14 @@ import (
 // parryMoveSpeedBase / parrySlowFactor / parryRunAddFactor / parryUpSpeedDelta
 // 格挡减速参数（2026-11-24 官服抓包：MoveSpeed 3.9→1.17 = ×0.3、
 // RunSpeedAdd 0→-2.73 = ×-0.7、ParryUpSpeedAdd 0→-1；松开全回基值）。
+// parryUpSpeedIdleDelta 非战斗簇的 ParryUpSpeedAdd 档（同包 20:55 干净
+// 非战斗连按定版 -3，与战斗簇的 -1 不同档）。
 const (
-	parryMoveSpeedBase = 3.9
-	parrySlowFactor    = 0.3
-	parryRunAddFactor  = -0.7
-	parryUpSpeedDelta  = -1
+	parryMoveSpeedBase    = 3.9
+	parrySlowFactor       = 0.3
+	parryRunAddFactor     = -0.7
+	parryUpSpeedDelta     = -1
+	parryUpSpeedIdleDelta = -3
 )
 
 // parryBuffName 格挡 buff（StaticData 4558=0x11CE，BufferInfo2 槽串首列；
@@ -133,13 +136,19 @@ func (s *Server) parryStateReport(pl *Player, value int64) bool {
 	return false
 }
 
-// sendParryStateFrame 官服应答簇（逐属性单帧，docs/official/初始女号
-// 抓包m54手动格挡全解.md §四 逐帧钉死）：非战斗只置/清 InManualParry
-//（输入状态；官服簇尾方言）；战斗上下文按压 = MoveSpeed 减速 →
-// RunSpeedAdd → InParry → ParryUpSpeedAdd → BufferInfo2 槽串 →
-// m169(0,"BuffInParry") → InManualParry；松开 m169(1) 簇首 →
-// BufferInfo2 清空 → 减速族与三标志全清零。ParryValue 是按值变更推送
-// 的耐力 meter（parryRegen），不入簇；全程不碰 LogicState。
+// sendParryStateFrame 官服应答簇（逐属性单帧）。非战斗 = 干净四帧簇
+//（docs/official/非战斗格挡开关与705个性配置字段表.md §三：勾选后连按
+// 7 次、LogicState 全程 0）：按压 InParry=1 → ParryUpSpeedAdd=-3 →
+// m169(0,"BuffInParry") → InManualParry=1，松开 m169(1) 簇首 →
+// InParry=0 → ParryUpSpeedAdd=0 → InManualParry=0，无减速族与
+// BufferInfo2。「非战斗只置 InManualParry」是引导段按压与 m211 技能
+// 同发的特例（初始女号抓包 §四 t=209.349），3c79507 误当通例致勾选后
+// 按压仍不举架——真机 58845 会话每次按压仅收 InManualParry 单帧、零
+// m169。战斗上下文按压 = MoveSpeed 减速 → RunSpeedAdd → InParry →
+// ParryUpSpeedAdd → BufferInfo2 槽串 → m169(0,"BuffInParry") →
+// InManualParry；松开 m169(1) 簇首 → BufferInfo2 清空 → 减速族与三
+// 标志全清零。ParryValue 是按值变更推送的耐力 meter（parryRegen），
+// 不入簇；全程不碰 LogicState。
 func (s *Server) sendParryStateFrame(pl *Player) {
 	pl.parryMu.Lock()
 	parrying := pl.parrying
@@ -149,8 +158,18 @@ func (s *Server) sendParryStateFrame(pl *Player) {
 	inCombat := st.live.ready && st.live.logic == logicFighting
 	st.mu.Unlock()
 	if !inCombat {
-		s.sendParryProp(pl, entergen.NamedProperty("InManualParry",
-			entergen.Int32Value(boolToInt(parrying))))
+		if parrying {
+			s.sendParryProp(pl, entergen.NamedProperty("InParry", entergen.Int32Value(1)))
+			s.sendParryProp(pl, entergen.NamedProperty("ParryUpSpeedAdd",
+				entergen.Int32Value(parryUpSpeedIdleDelta)))
+			s.sendParryBuffNotice(pl, true)
+			s.sendParryProp(pl, entergen.NamedProperty("InManualParry", entergen.Int32Value(1)))
+			return
+		}
+		s.sendParryBuffNotice(pl, false)
+		s.sendParryProp(pl, entergen.NamedProperty("InParry", entergen.Int32Value(0)))
+		s.sendParryProp(pl, entergen.NamedProperty("ParryUpSpeedAdd", entergen.Int32Value(0)))
+		s.sendParryProp(pl, entergen.NamedProperty("InManualParry", entergen.Int32Value(0)))
 		return
 	}
 	id := pl.wireIdent()

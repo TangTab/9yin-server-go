@@ -227,16 +227,9 @@ func (s *Server) channelChainLocked(st *combatState, pl *Player, spec channelSpe
 	if !ok {
 		return b.frames
 	}
-	slot := bufferSlotBase + len(st.live.buffs)
+	slot := freeBuffSlotLocked(st, pl) // 当时的第一个空槽（buffpanel.go）
 	if active != nil {
 		slot = active.slot
-	} else {
-		for i := range st.live.buffs {
-			if st.live.buffs[i].id == buff.ID {
-				slot = bufferSlotBase + i
-				break
-			}
-		}
 	}
 	live := timedBuff(combatBuff{id: buff.ID, level: 1, category: buff.Category, lua: buff.LuaScript,
 		caster: playerHandle(pl)})

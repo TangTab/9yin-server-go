@@ -54,13 +54,13 @@
 	</QingGong>
 	<!-- 功能/功能开放门任务：Task_Accepted 行集 + Task_Completed 位图集 -->
 	<TaskGates>
-	<!-- 
+	
 		<Unlock FunctionUnlock="1346" FacultyAlt="1344" FacultyActAlt="51002" OpenGate="49634"/>
 		<Guide First="1069" Last="1073"/>
 		<SchoolLead First="1555" Last="1562"/>
 		<Act First="1140" Last="1147"/>
 		<FuncGate IDs="1084,1109,1217,1251,1263,1298,1311,1322,1324,1330,1346,1362,1369,1373,1384,1401,1412,2838,2938"/>
-	-->
+
 	</TaskGates>
 	<!-- 采集技能 204 项（CollectSkillRec 行） -->
 	<CollectSkills IDs=""/>

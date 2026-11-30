@@ -37,6 +37,15 @@ func (s *Server) panelDeltaFrames(pl *Player, derivedFirst bool) [][]byte {
 	encode := func(values []entergen.PanelChange) [][]byte {
 		frames := make([][]byte, 0, len(values))
 		for _, spec := range values {
+			if spec.Name == "RunSpeedAdd" {
+				// 官服格挡帧：RunSpeedAdd 变化的同一簇里推合速度 MoveSpeed＝RunSpeed＋
+				// RunSpeedAdd，且在 RunSpeedAdd 之前（按下 3.9 → 1.17、松开回 3.9）。
+				move := cur.X("RunSpeed") + spec.Value
+				if frame, err := playerPropertyFrame(pl,
+					entergen.NamedProperty("MoveSpeed", entergen.Float32Value(float32(move)))); err == nil {
+					frames = append(frames, frame)
+				}
+			}
 			if frame, err := playerPropertyFrame(pl,
 				entergen.NamedProperty(spec.Name, entergen.ChangeProperty(spec.Name, spec.Value))); err == nil {
 				frames = append(frames, frame)

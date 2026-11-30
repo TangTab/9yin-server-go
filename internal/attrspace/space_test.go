@@ -143,7 +143,7 @@ func TestMutationsRow(t *testing.T) {
 	rows := []modifypack.Row{
 		{Prop: "MaxHPAdd", Value: 85, Mode: modifypack.ModeAdd},                   // 直加
 		{Prop: "PhyDef", Value: 200, Mode: modifypack.ModeAdd},                    // 写在 X 名下 → X 位
-		{Prop: "MaxHPAdd", Value: 10, Mode: modifypack.ModePercent},               // 百分比，作用于槽自身
+		{Prop: "MaxHPAdd", Value: 10, Mode: modifypack.ModePercent},               // 百分比：取 MaxHP X 位的 10%
 		{Prop: "StrAdd", Value: 38459, Mode: modifypack.ModeFormula},              // mode 2 → 延后
 		{Prop: "StrAdd", Expr: expr, Mode: modifypack.ModeAdd},                    // 值表达式 → 延后
 		{Prop: "MaxHPAdd", Value: 1500, Mode: modifypack.ModeAdd, Cond: "121225"}, // 带条件 → 延后
@@ -159,9 +159,9 @@ func TestMutationsRow(t *testing.T) {
 		}
 	})
 	sn := Compute(whiteBoard(), nil, src)
-	// 85 × 1.1 = 93.5 → 94（四舍五入）；200 进外防 X 位并叠白板。
-	if got := sn.Add("MaxHP"); got != 94 {
-		t.Errorf("MaxHPAdd = %g, want 94（85 × 1.1）", got)
+	// 85 ＋ MaxHP X 位（97）× 10% = 94.7 → 95（四舍五入）；200 进外防 X 位并叠白板。
+	if got := sn.Add("MaxHP"); got != 95 {
+		t.Errorf("MaxHPAdd = %g, want 95（85 ＋ 97 × 10%%）", got)
 	}
 	if got := sn.X("PhyDef"); got != 218 {
 		t.Errorf("PhyDef = %g, want 218（白板 18 + 200）", got)
@@ -228,6 +228,84 @@ func TestPercentPairAndAddOnly(t *testing.T) {
 	}
 	if st := sn.Stats(); st.Skipped != 1 {
 		t.Errorf("Skipped = %d, want 1", st.Skipped)
+	}
+}
+
+// TestPercentSemantics mode 1 的落位（设计书 K27；行都取自 share 树 proppack.ini）：
+//
+//	单写加成位  [1511] 外功与内功防御提升80%  PhyDefAdd,80,1      → 取 PhyDef X 位的 80%
+//	单写加成位  [6346] 木减益               RunSpeedAdd,-60,1    → 取 RunSpeed 的 −60%
+//	X 位        [6355] 太极弑神式           PhyDef,-50,1         → X × 0.5
+//	成对写      [96742] 血量减少10%         MaxHP,-10,1 ＋ MaxHPAdd,-10,1 → 黄字绿字各 ×0.9
+//	孤立加成位  [6353] 太极斩月式           PhyDamageAdd,-15,1   → 没有 X 位，槽自身
+//
+// 全表带百分比行的包里单写加成位 36,865 个、成对写 24 个——加成位平时是 0，单写的行
+// 只能是对 X 位的百分比（注释「减速 60%」「防御提升 80%」才成立）。
+func TestPercentSemantics(t *testing.T) {
+	board := func(visit func(string, float64)) {
+		whiteBoard()(visit)
+		visit("RunSpeed", 3.9)
+	}
+	percent := func(key string, rows ...modifypack.Row) Source {
+		return NewFuncSource(SourceID{Kind: KindBuff, Key: key}, func(out *Mutations) {
+			for _, row := range rows {
+				out.Row(row)
+			}
+		})
+	}
+	pct := func(prop string, v float64) modifypack.Row {
+		return modifypack.Row{Prop: prop, Value: v, Mode: modifypack.ModePercent}
+	}
+	near := func(got, want float64) bool { return math.Abs(got-want) < 1e-6 }
+
+	// 单写加成位：取 X 位的百分比；X 位为 0 的属性仍是 0。
+	sn := Compute(board, nil, percent("def", pct("PhyDefAdd", 80), pct("MinMagicDefAdd", 80)))
+	if got := sn.Add("PhyDef"); got != 14 { // 18 × 0.8 = 14.4 → 14
+		t.Errorf("PhyDefAdd = %g, want 14（PhyDef X 位 18 × 80%%）", got)
+	}
+	if got := sn.Add("MinMagicDef"); got != 1 { // X 位 round(0.2 × 3) = 1 → 0.8 → 1
+		t.Errorf("MinMagicDefAdd = %g, want 1", got)
+	}
+	if got := sn.X("PhyDef"); got != 18 {
+		t.Errorf("PhyDef X 位被百分比行改动: %g, want 18", got)
+	}
+	if v, ok := sn.Part(SourceID{Kind: KindBuff, Key: "def"}, "PhyDefAdd"); !ok {
+		t.Errorf("百分比行贡献到的位要留痕（下发面据此补位），Part = %g,%t", v, ok)
+	}
+	// 移速是 f32 槽：不取整。
+	sn = Compute(board, nil, percent("slow", pct("RunSpeedAdd", -60)))
+	if got := sn.Slot("RunSpeedAdd"); !near(got, 3.9*-0.6) {
+		t.Errorf("RunSpeedAdd = %g, want %g（RunSpeed 3.9 × −60%%）", got, 3.9*-0.6)
+	}
+	speed := NewFuncSource(SourceID{Kind: KindNeiGong, Key: "book"}, func(out *Mutations) { out.AddNamed("RunSpeedAdd", 0.7) })
+	sn = Compute(board, nil, percent("slow", pct("RunSpeedAdd", -60)), speed)
+	if got := sn.Slot("RunSpeedAdd"); !near(got, 0.7+3.9*-0.6) {
+		t.Errorf("RunSpeedAdd = %g, want %g（直加 0.7 ＋ 3.9 × −60%%）", got, 0.7+3.9*-0.6)
+	}
+	// X 位上的百分比：X × (1 + p)。
+	sn = Compute(board, nil, percent("x", pct("PhyDef", -50)))
+	if got := sn.X("PhyDef"); got != 9 {
+		t.Errorf("PhyDef = %g, want 9（18 × 0.5）", got)
+	}
+	// 成对写：黄字绿字各乘 (1 + p)，不重复乘。
+	sn = Compute(board, nil, percent("pair", pct("MaxHP", -10), pct("MaxHPAdd", -10)),
+		resourceAdd(KindNeiGong, "book", 40, 0, 0, 0))
+	if got := sn.X("MaxHP"); got != 87 { // 97 × 0.9 = 87.3 → 87
+		t.Errorf("MaxHP = %g, want 87", got)
+	}
+	if got := sn.Add("MaxHP"); got != 36 { // 40 × 0.9
+		t.Errorf("MaxHPAdd = %g, want 36（40 × 0.9）", got)
+	}
+	// 孤立加成位（没有 X 位）：槽自身。
+	sn = Compute(board, nil, percent("orphan", pct("PhyDamageAdd", -15)))
+	if got := sn.Slot("PhyDamageAdd"); got != 0 {
+		t.Errorf("PhyDamageAdd = %g, want 0（没有 X 位，0 × 0.85）", got)
+	}
+	sn = Compute(board, nil, percent("orphan", pct("PhyDamageAdd", -15)), func() Source {
+		return NewFuncSource(SourceID{Kind: KindEquip, Key: "w"}, func(out *Mutations) { out.AddNamed("PhyDamageAdd", 20) })
+	}())
+	if got := sn.Slot("PhyDamageAdd"); got != 17 { // 20 × 0.85 = 17
+		t.Errorf("PhyDamageAdd = %g, want 17（20 × 0.85）", got)
 	}
 }
 

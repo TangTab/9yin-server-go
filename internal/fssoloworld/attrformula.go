@@ -76,14 +76,16 @@ func propSource(source int) bool {
 	return false
 }
 
-// registerAttrSources 内功目录装载成功后登记属性系统的两个进程级取值面：运行书
-// 当前层的属性包（档行包＋常驻 buff 档包）与公式行求值回调；并把数据根的属性
-// 包装成进程级缺省包集（进场帧生成不带数据根，从那里取行）。catalog 为 nil＝
-// 全部撤销。
+// registerAttrSources 内功目录装载成功后登记属性系统的进程级取值面：运行书
+// 当前层的属性包（档行包＋常驻 buff 档包）、公式行求值回调、身上 buff 的两层属性
+// 包（buffpanel.go）；并把数据根的属性包装成进程级缺省包集（进场帧生成不带数据
+// 根，从那里取行）。catalog 为 nil＝全部撤销。
 func registerAttrSources(s *Server, catalog *neigongdata.Catalog) {
 	if catalog == nil {
 		entergen.SetNeiGongPacks(nil)
 		entergen.SetFormulaEval(nil)
+		registerBuffPacks(nil)
+		resetBuffCatalog()
 		return
 	}
 	entergen.SetNeiGongPacks(func(book rolestate.NeiGongBook) ([]string, []string, bool) {
@@ -96,6 +98,7 @@ func registerAttrSources(s *Server, catalog *neigongdata.Catalog) {
 		return catalog.RunningPacks(staticData, int32(book.Level))
 	})
 	entergen.SetFormulaEval(s.attrFormulaEval)
+	registerBuffPacks(s.buffCatalogOf())
 	if packs, err := modifypack.Load(catalog.Source(), modifypack.Prop); err == nil {
 		modifypack.SetDefault(packs)
 	} else {

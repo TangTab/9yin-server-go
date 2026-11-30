@@ -11,10 +11,13 @@ import (
 // 发 store。store 端 merge 库内 meta 后落 nx_roles（role_state_json 覆盖）。
 // V1 不做 PlSaving 状态流转与周期 ticker（手动+下线先行）。
 // 存档前把战斗会话态当前血/蓝写回存档（syncLiveVitals——调用方均不持
-// combatState.mu）。
+// combatState.mu）；身上的 buff 只存 OffLineClear=0 的（跨登录保留，裁决 Q3；
+// buffpanel.go persistedBuffs）。
 func (s *Server) sendRoleSave(pl *Player) bool {
 	s.syncLiveVitals(pl)
-	rst1, err := rolestate.MarshalRoleState(pl.roleState)
+	state := pl.roleState
+	state.Buffs = persistedBuffs(pl.roleState.Buffs, combatNow())
+	rst1, err := rolestate.MarshalRoleState(state)
 	if err != nil {
 		s.trace("gm save marshal failed client=%d: %v", pl.Conn1, err)
 		return false
@@ -25,8 +28,8 @@ func (s *Server) sendRoleSave(pl *Player) bool {
 
 // syncLiveVitals 战斗会话态当前血/蓝写回存档（重登持久化的写侧）：live.hp
 // → CurHP、st.mp → CurMP。未进战斗/未用蓝＝会话态未建，保持存档原值
-//（首次进战斗 ensureLiveLocked/ensureVitals 又从存档取，闭环）。零值不写
-//（0 在读侧语义是「未持久化按满值」）。
+// （首次进战斗 ensureLiveLocked/ensureVitals 又从存档取，闭环）。零值不写
+// （0 在读侧语义是「未持久化按满值」）。
 func (s *Server) syncLiveVitals(pl *Player) {
 	if !pl.haveRoleState {
 		return

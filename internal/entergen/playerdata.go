@@ -39,7 +39,7 @@ func vitalBook(ctx Context) rolestate.NeiGongBook {
 }
 
 // wuXingWithBookFallback CurNeiGongWuXing 取值：目录合成值优先，缺行
-//（0）回退运行书行 WuXing（官服 ng_jh_001=6 阴柔——面板本地化
+// （0）回退运行书行 WuXing（官服 ng_jh_001=6 阴柔——面板本地化
 // ui_wuxue_prop_N，0 值查表失败显示原码）。
 func wuXingWithBookFallback(catalogValue int32, bookWuXing int) int32 {
 	if catalogValue != 0 {
@@ -150,6 +150,12 @@ func playerVitalBatchProps(ctx Context) []IndexedProperty {
 	}
 	if ctx.BuffInfo4 != "" {
 		bufferInfos[4] = ctx.BuffInfo4
+	}
+	// 身上其余 buff 的槽串（设计书 §4.3 槽管理器；与 0x0D 同源）。
+	for slot, text := range ctx.BuffSlots {
+		if slot >= 3 && text != "" && bufferInfos[slot] == "" {
+			bufferInfos[slot] = text
+		}
 	}
 	for slot := 1; slot <= 24; slot++ {
 		props = append(props, ap(fmt.Sprintf("BufferInfo%d", slot), StringValue(bufferInfos[slot])))

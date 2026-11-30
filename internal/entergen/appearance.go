@@ -78,6 +78,16 @@ func ap(name string, value PropertyValue) IndexedProperty {
 	return IndexedProperty{Index: playerIdx(name), Name: name, Value: value}
 }
 
+// buffSlotProps 0x0D 的 BufferInfo<from>..24：身上 buff 的槽串（ctx.BuffSlots），
+// 没有的槽发空串。
+func buffSlotProps(ctx Context, from int) []IndexedProperty {
+	props := make([]IndexedProperty, 0, 25-from)
+	for slot := from; slot <= 24; slot++ {
+		props = append(props, ap(fmt.Sprintf("BufferInfo%d", slot), StringValue(ctx.BuffSlots[slot])))
+	}
+	return props
+}
+
 // keybindArchiveProps 0x0D 档内紧跟 ShortcutKey 的键位域其余属性：
 // 223 OperateMode（显式设置过才有）/ 201 NeiGongBind（非空才有）；无档
 // 零项。档内串无尾空格（0x10 单帧形态带 " "，勿混用）。
@@ -209,7 +219,8 @@ func appearanceProps(ctx Context) []IndexedProperty {
 		ap("FloatingState", Int32Value(0)),
 		ap("LogicState", ByteValue(0)),
 		ap("JumpSpeed", Float32Value(8.0)),
-		ap("MoveSpeed", Float32Value(3.9)),
+		// 合速度＝RunSpeed＋RunSpeedAdd（官服格挡帧：RunSpeedAdd=-2.73 时推 MoveSpeed=1.17）。
+		ap("MoveSpeed", Float32Value(float32(panel.Snapshot().X("RunSpeed")+panel.Snapshot().Slot("RunSpeedAdd")))),
 		ap("WalkSpeed", Float32Value(1.28)),
 		ap("RunSpeed", Float32Value(3.9)),
 		ap("SpeedRatio", Int32Value(100)),
@@ -275,29 +286,15 @@ func appearanceProps(ctx Context) []IndexedProperty {
 		ap("AutoSelectObject", ObjectValue(0, 0)),
 		ap("BufferInfo1", StringValue(fmt.Sprintf("6747,%s,%s,1,0,0", objHex, ownHex))),
 		ap("BufferInfo2", StringValue(fmt.Sprintf("1E37,%s,%s,0,0,0", objHex, ownHex))),
-		ap("BufferInfo3", StringValue("")),
-		// 装备内功 buff 槽（fssoloworld 按 CurNeiGong 书合成；空＝无 buff）。
+		ap("BufferInfo3", StringValue(ctx.BuffSlots[3])),
+		// 装备内功 buff 槽（fssoloworld 按 CurNeiGong 书合成；空＝无 buff）。其余
+		// 槽是身上 buff 的槽串（ctx.BuffSlots，槽管理器分配；没有的槽发空串）。
 		ap("BufferInfo4", StringValue(ctx.BuffInfo4)),
-		ap("BufferInfo5", StringValue("")),
-		ap("BufferInfo6", StringValue("")),
-		ap("BufferInfo7", StringValue("")),
-		ap("BufferInfo8", StringValue("")),
-		ap("BufferInfo9", StringValue("")),
-		ap("BufferInfo10", StringValue("")),
-		ap("BufferInfo11", StringValue("")),
-		ap("BufferInfo12", StringValue("")),
-		ap("BufferInfo13", StringValue("")),
-		ap("BufferInfo14", StringValue("")),
-		ap("BufferInfo15", StringValue("")),
-		ap("BufferInfo16", StringValue("")),
-		ap("BufferInfo17", StringValue("")),
-		ap("BufferInfo18", StringValue("")),
-		ap("BufferInfo19", StringValue("")),
-		ap("BufferInfo20", StringValue("")),
-		ap("BufferInfo21", StringValue("")),
-		ap("BufferInfo22", StringValue("")),
-		ap("BufferInfo23", StringValue("")),
-		ap("BufferInfo24", StringValue("")),
+	}
+	// BufferInfo5..24：身上 buff 的槽串（ctx.BuffSlots，槽管理器分配；没有的槽发
+	// 空串）。
+	props = append(props, buffSlotProps(ctx, 5)...)
+	props = append(props,
 		ap("CurNeiGong", StringValue(curNeiGong)),
 		ap("Faculty", Int32Value(int32(state.Faculty))),
 		ap("FacultyState", Int32Value(state.FacultyState)),
@@ -376,7 +373,7 @@ func appearanceProps(ctx Context) []IndexedProperty {
 		ap("InManualParry", Int32Value(0)),
 		ap("ParryValue", Int32Value(int32(maxParry))),
 		ap("ParryUpSpeed", Int32Value(4)),
-	}
+	)
 	// 固定加成位之外有经脉加成的属性（四系内防 Add 等；官服重进 0x0D 带
 	// StiDefAdd=13）。五维加成位在上面已按总量给过，这里不重发。
 	props = append(props, extraPanelProps(panel, sentNames(props))...)

@@ -111,6 +111,16 @@ type combatBuff struct {
 	dotHP    float64       // ContinuePropertyRec：每次触发的 HP 增减
 	handle   uint64        // 脚本建的 buff 对象句柄（锁定技挂的为 0）
 	caster   script.Handle // 施法者
+
+	// 通用通路的 buff 才填（buffpanel.go）：面板来源镜像、槽位与清除标志所需。
+	casterName      string // 施法者名（存档 / m169 用）
+	staticData      int    // buff_static 行号（BufferInfo 槽串首列）
+	lifeTimeType    int    // 0 只计在线时间 / 1 计全部时间（含下线）
+	offLineClear    bool   // 下线清除（=0 的跨登录保留，裁决 Q3）
+	deadClear       bool   // 死亡清除（玩家死亡流程未接，暂无触发点）
+	endFightClear   bool   // 脱战清除
+	leaveSceneClear bool   // 离场清除
+	slot            int    // 玩家身上的 BufferInfo 槽号（0＝没有分到）
 }
 
 // fightRelation fight_relation_rec 一行：对手对象 → 最近刷新时刻。

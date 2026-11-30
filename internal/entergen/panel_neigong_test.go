@@ -7,6 +7,7 @@ package entergen
 // 验证「回调的结果进槽」；真公式引擎的端到端在 fssoloworld 包。
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,8 +21,9 @@ import (
 
 // realNeiGongHost 真实数据根上的内功目录 + 属性包集 + 两个登记面。探不到数据跳过。
 type realNeiGongHost struct {
-	t   *testing.T
-	cat *neigongdata.Catalog
+	t    *testing.T
+	cat  *neigongdata.Catalog
+	root string // 数据根（buffdata 等同根目录共用）
 }
 
 func newRealNeiGongHost(t *testing.T) *realNeiGongHost {
@@ -51,7 +53,7 @@ func newRealNeiGongHost(t *testing.T) *realNeiGongHost {
 	})
 	modifypack.SetDefault(packs)
 	SetNeiGongResources(nil) // 目录取值面缺席：走行通路，不回退书档
-	h := &realNeiGongHost{t: t, cat: cat}
+	h := &realNeiGongHost{t: t, cat: cat, root: root}
 	SetNeiGongPacks(h.packsOf)
 	return h
 }
@@ -101,24 +103,28 @@ func TestNeiGongPacksRowsMatchCatalog(t *testing.T) {
 		level  int32
 		buffHP float64 // 常驻 buff 层的额外气血 / 内力（气桩功等）；常规内功 0
 		buffMP float64
+		// defPct 坐忘功 5 级的包 1511「外功与内功防御提升 80%」：mode 1 单写在加成位
+		// 上，取该位 X 值的 80%（容器 K27）。
+		defPct float64
 	}{
-		{"ng_jh_001", 1, 0, 0},
-		{"ng_jh_001", 5, 0, 0},
-		{"ng_jh_001", 6, 0, 0},
-		{"ng_wd_001", 6, 0, 0},
-		{"ng_tm_001", 36, 0, 0},
-		{"ng_jz_006", 6, 0, 0},
-		{"ng_jz_006", 49, 0, 0},
-		{"ng_em_001", 36, 0, 100}, // 气桩功 36 级：内力 +100（罡气 +5 在五维里另算）
+		{"ng_jh_001", 1, 0, 0, 0},
+		{"ng_jh_001", 5, 0, 0, 0.8},
+		{"ng_jh_001", 6, 0, 0, 0},
+		{"ng_wd_001", 6, 0, 0, 0},
+		{"ng_tm_001", 36, 0, 0, 0},
+		{"ng_jz_006", 6, 0, 0, 0},
+		{"ng_jz_006", 49, 0, 0, 0},
+		{"ng_em_001", 36, 0, 100, 0}, // 气桩功 36 级：内力 +100（罡气 +5 在五维里另算）
 	} {
 		st, book := h.state(tc.qname, tc.level)
 		_, row := h.book(tc.qname, tc.level)
 		panel := PanelOf(st, book)
 		for name, want := range map[string]float64{
-			"MaxHPAdd":       float64(row.MaxHPAdd) + tc.buffHP,
-			"MaxMPAdd":       float64(row.MaxMPAdd) + tc.buffMP,
-			"MaxParryAdd":    float64(row.MaxParryAdd),
-			"MinMagicDefAdd": float64(row.MinMagicDefAdd),
+			"MaxHPAdd":    float64(row.MaxHPAdd) + tc.buffHP,
+			"MaxMPAdd":    float64(row.MaxMPAdd) + tc.buffMP,
+			"MaxParryAdd": float64(row.MaxParryAdd),
+			"MinMagicDefAdd": math.Round(float64(row.MinMagicDefAdd) +
+				tc.defPct*float64(panel.X("MinMagicDef"))),
 		} {
 			if got := panel.Add(name); float64(got) != want {
 				t.Errorf("%s L%d %s = %d, want %g（目录合成值＋常驻 buff 层）", tc.qname, tc.level, name, got, want)
@@ -190,12 +196,14 @@ func TestNeiGongBuffLayerAnchors(t *testing.T) {
 				t.Errorf("MPConsumeMul = %g, want -0.1", got)
 			}
 		}},
-		{"坐忘功 5 级：mode 1 百分比行（防御 +80%）作用于空的加成槽，结果仍为 0", "ng_jh_001", 5, func(t *testing.T, p Panel) {
-			if got := p.Add("PhyDef"); got != 0 {
-				t.Errorf("PhyDefAdd = %d, want 0（0 × 1.8）", got)
-			}
-			if got := p.Add("MinMagicDef"); got != 0 {
-				t.Errorf("MinMagicDefAdd = %d, want 0（0 × 1.8）", got)
+		{"坐忘功 5 级：mode 1 单写在加成位（防御 +80%）取两位 X 值的 80%", "ng_jh_001", 5, func(t *testing.T, p Panel) {
+			// 包 1511：PhyDefAdd,80,1 / MinMagicDefAdd,80,1——官服 BuffInParry 的
+			// ParryUpSpeedAdd,-100,1 推出 −3（X 位 3）坐实「取 X 位的百分比」。
+			for _, name := range []string{"PhyDef", "MinMagicDef"} {
+				want := int32(math.Round(0.8 * float64(p.X(name))))
+				if got := p.Add(name); got != want {
+					t.Errorf("%sAdd = %d, want %d（X 位 %d × 80%%）", name, got, want, p.X(name))
+				}
 			}
 		}},
 	} {

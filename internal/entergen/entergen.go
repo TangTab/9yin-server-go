@@ -79,6 +79,11 @@ type Context struct {
 	// level,0,0"；空＝无 buff/缺 StaticData）。fssoloworld 按 CurNeiGong
 	// 书与 neigongdata 目录合成（215 换书运行时同源，neigonguse.go）。
 	BuffInfo4 string
+	// BuffSlots 身上 buff 的 BufferInfo 槽串（槽号 3..24 → "staticHex,obj,own,
+	// level,到期,0"；设计书 §4.3 槽管理器：槽 1/2 写死、4 给运行内功 buff，其余
+	// 取当时的第一个空槽）。0x0D 与人物数据批的 BufferInfo3/5..24 从这里取，
+	// 没有的槽发空串。
+	BuffSlots map[int]string
 	// NeiGongWuXing 运行内功五行（wuxuebaseinfo nWuXing：内功 5=太极/
 	// 6=阴柔/7=阳刚；0＝缺目录/未收录——客户端 ≤0 退回缺省文案）。按
 	// CurNeiGong 动态取（旧版写死 5=ng_wd_001 土，换书重登被两仪护心功

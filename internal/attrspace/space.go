@@ -176,6 +176,17 @@ func addSlotOf(def *attrdef.Def) attrdef.Slot {
 	return attrdef.NoSlot
 }
 
+// xSlotOf 加成位槽对应的 X 位槽（不是加成位返回 NoSlot）。
+func xSlotOf(def *attrdef.Def) attrdef.Slot {
+	if !isAddSlot(def) {
+		return attrdef.NoSlot
+	}
+	if x, ok := attrdef.Default().ByName(strings.TrimSuffix(def.Name, addSuffix)); ok {
+		return x.Slot
+	}
+	return attrdef.NoSlot
+}
+
 // whiteOf 收集白板（base 为 nil 时为空表）。
 func whiteOf(base Base) map[attrdef.Slot]float64 {
 	white := map[attrdef.Slot]float64{}
@@ -212,6 +223,9 @@ type deferredRow struct {
 func compute(base Base, eval *EvalContext, order []SourceID, sources map[SourceID]Source) *Snapshot {
 	sn := &Snapshot{slots: map[attrdef.Slot]float64{}, parts: map[SourceID]map[attrdef.Slot]float64{}}
 	flat, pct, white := map[attrdef.Slot]float64{}, map[attrdef.Slot]float64{}, whiteOf(base)
+	// relPct 加成位上「取 X 位 p%」的百分比合计（单写的加成位行）；pct 里留着 X 位
+	// 自己的百分比与成对写的加成位百分比。pctSrc 百分比行贡献到该位的来源。
+	relPct, pctSrc := map[attrdef.Slot]float64{}, map[attrdef.Slot][]SourceID{}
 	var deferred []deferredRow
 
 	// 1–2. 清零累加器，遍历全部来源（纯函数，源间可任意顺序）。
@@ -226,7 +240,12 @@ func compute(base Base, eval *EvalContext, order []SourceID, sources map[SourceI
 			sn.addPart(id, slot, v)
 		}
 		for slot, v := range m.pct {
-			pct[slot] += v
+			if def, ok := attrdef.BySlot(slot); ok && isAddSlot(def) && m.pct[xSlotOf(def)] == 0 {
+				relPct[slot] += v
+			} else {
+				pct[slot] += v
+			}
+			pctSrc[slot] = append(pctSrc[slot], id)
 		}
 		for _, row := range m.rows {
 			deferred = append(deferred, deferredRow{src: id, row: row})
@@ -236,18 +255,29 @@ func compute(base Base, eval *EvalContext, order []SourceID, sources map[SourceI
 	// derived 推导分量表（第 4 步填）。
 	derived := map[attrdef.Slot]float64{}
 
-	// compose 把一个槽的合成值写进快照：X 位＝白板＋推导＋直加，加成位＝直加；
-	// 乘百分比后取整。可重入——延后行求值后对触达的槽再调一次。
+	// compose 把一个槽的合成值写进快照。可重入——延后行求值后对触达的槽再调一次。
+	//
+	// X 位（与内部属性）＝白板＋推导＋直加，再乘自己的百分比（PhyDef,-50,1 → ×0.5）。
+	// 加成位＝直加＋该属性 X 位的 p%（relPct：「防御提升 80%」写成 PhyDefAdd,80,1——
+	// 加成位平时是 0，乘它自身是空操作，数据注释说的只能是对 X 位），再乘成对写的
+	// 百分比（「血量减少 10%」＝MaxHP,-10,1 ＋ MaxHPAdd,-10,1：黄字绿字各乘 0.9）。
+	// 所以加成位依赖 X 位先合成（设计书 K27：官服帧里没有这类效果的样本）。
 	compose := func(slot attrdef.Slot) {
 		def, ok := attrdef.BySlot(slot)
 		if !ok {
 			return
 		}
-		v := flat[slot] + derived[slot]
 		if !isAddSlot(def) {
-			v += white[slot]
+			sn.slots[slot] = finalize(def, (flat[slot]+derived[slot]+white[slot])*(1+pct[slot]/100))
+			return
 		}
-		sn.slots[slot] = finalize(def, v*(1+pct[slot]/100))
+		percent := sn.slots[xSlotOf(def)] * relPct[slot] / 100
+		if percent != 0 || pct[slot] != 0 {
+			for _, id := range pctSrc[slot] {
+				sn.addPart(id, slot, 0) // 百分比行贡献到的位：记 0 值分量，下发面据此补位
+			}
+		}
+		sn.slots[slot] = finalize(def, (flat[slot]+percent)*(1+pct[slot]/100))
 	}
 
 	// 3. 五维：X 位＝白板＋写在 X 名下的行，加成位＝包分量；总量＝两位之和。
@@ -270,33 +300,32 @@ func compute(base Base, eval *EvalContext, order []SourceID, sources map[SourceI
 		}
 	}
 
-	// 5. 逐槽合成：白板项、有贡献的槽、推导目标及其加成位（各槽独立，次序无
-	//    关）。
+	// 5. 逐槽合成：白板项、有贡献的槽、推导目标及其加成位。先 X 位后加成位
+	//    （加成位的百分比取 X 位）；同类之间次序无关。
 	seen := map[attrdef.Slot]bool{}
-	for slot := range white {
-		seen[slot] = true
-	}
-	for slot := range flat {
-		seen[slot] = true
-	}
-	for slot := range pct {
-		seen[slot] = true
+	for _, group := range []map[attrdef.Slot]float64{white, flat, pct, relPct, derived} {
+		for slot := range group {
+			seen[slot] = true
+		}
 	}
 	for slot := range derived {
-		seen[slot] = true
 		if def, ok := attrdef.BySlot(slot); ok {
 			if a := addSlotOf(def); a != attrdef.NoSlot {
 				seen[a] = true
 			}
 		}
 	}
-	for slot := range seen {
-		compose(slot)
+	for pass := 0; pass < 2; pass++ {
+		for slot := range seen {
+			if def, ok := attrdef.BySlot(slot); ok && isAddSlot(def) == (pass == 1) {
+				compose(slot)
+			}
+		}
 	}
 
 	// 6. 延后行求值：自身属性取第 3–5 步合成的值；求值结果进各自的槽后重新
-	//    合成触达的槽。流水线是线性的——延后行落在五维槽上时不回推五维总量
-	//    与推导（现网没有这种行；出现即 K21 的求值次序问题）。
+	// 合成触达的槽（X 位在前）。流水线是线性的——延后行落在五维槽上时不回推
+	// 五维总量与推导（现网没有这种行；出现即 K21 的求值次序问题）。
 	touched := map[attrdef.Slot]bool{}
 	for _, item := range deferred {
 		row := item.row
@@ -334,8 +363,21 @@ func compute(base Base, eval *EvalContext, order []SourceID, sources map[SourceI
 		sn.addPart(item.src, ref.Def.Slot, v)
 		touched[ref.Def.Slot] = true
 	}
-	for slot := range touched {
-		compose(slot)
+	for pass := 0; pass < 2; pass++ {
+		for slot := range touched {
+			def, ok := attrdef.BySlot(slot)
+			if !ok {
+				continue
+			}
+			switch {
+			case isAddSlot(def) == (pass == 1):
+				compose(slot)
+			case pass == 1:
+				if a := addSlotOf(def); a != attrdef.NoSlot && relPct[a] != 0 {
+					compose(a) // X 位变了，取它百分比的加成位跟着变
+				}
+			}
+		}
 	}
 	return sn
 }

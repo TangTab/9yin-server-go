@@ -112,6 +112,9 @@ type combatState struct {
 	rageRegen int
 	// selfBuff 施放期间挂在玩家身上的自身 buff（技能事件包；收招时摘）。
 	selfBuff *activeSelfBuff
+	// buffSlots 身上通用 buff 占用的 BufferInfo 槽（槽号 → buff ConfigID；
+	// buffpanel.go：取第一个空槽，摘除时释放）。
+	buffSlots map[int]string
 	// normalSteps 技能 ID → 连招动作轮转下标（流程包 HitAction 列表；按
 	// 技能各自轮转——别的技能施放不推进普攻的连招序号）。
 	normalSteps map[string]int
@@ -351,7 +354,7 @@ func (s *Server) skillDefinition(pl *Player, id string) (skilldata.Definition, b
 }
 
 // playerMaxMP MP 上限（entergen 登录面板同口径：白板 + 五维系数推导 Add
-//——DerivedMaxMP，书跟 CurNeiGong 匹配换书自动跟新书；无书=纯系数分量）。
+// ——DerivedMaxMP，书跟 CurNeiGong 匹配换书自动跟新书；无书=纯系数分量）。
 func playerMaxMP(pl *Player) int {
 	return int(entergen.DerivedMaxMP(pl.roleState, derefBookOrZero(runningBookOf(&pl.roleState))))
 }
@@ -787,7 +790,7 @@ func (s *Server) finishCast(pl *Player, seq int, locked bool) {
 // combatTick 每秒站立回复（五维公式：MP=罡气 0.2·Spi/5s、HP=体魄
 // 0.07·Sta/5s——面板 UpSpeed Add 列同速，小数累积进整数）。变化即推
 // 单属性帧（MP 抓包 386.537/391.570/396.562 同形）。打坐中改走打坐回复
-//（sitcross.go：HP/MP 各 ceil(上限/10)，10s 回满）。
+// （sitcross.go：HP/MP 各 ceil(上限/10)，10s 回满）。
 func (s *Server) combatTick() {
 	for _, pl := range s.players.Snapshot() {
 		if pl.State != PlOnline {

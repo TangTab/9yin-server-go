@@ -613,11 +613,13 @@ func (s *Server) emitLockBuff(sink *frameSink, pl *Player, def skilldata.Definit
 		if f.isDead() {
 			continue
 		}
-		_, frame := s.addBuff(npcHandle(f), combatBuff{id: buff.ID, level: def.Level, category: buff.Category,
-			lua: buff.LuaScript, caster: playerHandle(pl)},
+		debuff := combatBuff{id: buff.ID, level: def.Level, category: buff.Category,
+			lua: buff.LuaScript, caster: playerHandle(pl), casterName: pl.Name}
+		buffStaticOf(&debuff, buff)
+		_, m169, _ := s.addBuff(npcHandle(f), debuff,
 			time.Duration(buff.LifeTimeMS)*time.Millisecond, buff.EffectType, buff.EffectTimerMS, nil,
 			s.combatLua().vm)
-		sink.pub(frame, nil)
+		sink.pub(m169, nil)
 	}
 }
 

@@ -79,7 +79,8 @@ func ReadyInfoFrames(ctx Context, now time.Time) ([][]byte, error) {
 	return frames, nil
 }
 
-// LoginBuffFrames 登录期 m169 buff：组标志 + 装备内功可见 buff。
+// LoginBuffFrames 登录期 m169 buff（两值方言）：组标志 + 装备内功可见 buff +
+// 身上跨登录保留的 buff（State.Buffs，设计书 §4.3；切图重入同样整段重演）。
 func LoginBuffFrames(ctx Context) ([][]byte, error) {
 	names := []string{buffGroupFlag101}
 	for i := range ctx.State.NeiGong {
@@ -87,6 +88,11 @@ func LoginBuffFrames(ctx Context) ([][]byte, error) {
 		if book.ConfigID == ctx.State.CurNeiGong && book.BuffID != "" {
 			names = append(names, book.BuffID)
 			break
+		}
+	}
+	for _, buff := range ctx.State.Buffs {
+		if buff.ConfigID != "" {
+			names = append(names, buff.ConfigID)
 		}
 	}
 	frames := make([][]byte, 0, len(names))

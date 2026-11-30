@@ -186,7 +186,8 @@ func allDestRecord(f *npcFighter, at [4]float64, speed, rotate, motion2, motion3
 		Speed: speed, Rotate: rotate, Motion2: motion2, Motion3: motion3, MoveFlags: flags}
 }
 
-// grantBuff 给目标挂 buff 并把 m169 挂载帧入汇（life ≤ 0 取定义里的生命期）。
+// grantBuff 给目标挂 buff 并把挂载簇入汇（life ≤ 0 取定义里的生命期）：玩家本人
+// 的属性位变化与槽串帧在前（pri），m169 挂帧在后（pub）。
 func (s *Server) grantBuff(sink *frameSink, target script.Handle, id string, life time.Duration, caster script.Handle, lua script.Caller) {
 	skills := s.combatLua().skills
 	if skills == nil {
@@ -200,11 +201,17 @@ func (s *Server) grantBuff(sink *frameSink, target script.Handle, id string, lif
 		life = time.Duration(def.LifeTimeMS) * time.Millisecond
 	}
 	buff := combatBuff{id: def.ID, level: 1, category: def.Category, lua: def.LuaScript, caster: caster}
-	_, frame := s.addBuff(target, buff, life, def.EffectType, def.EffectTimerMS, nil, lua)
-	sink.pub(frame, nil)
+	buffStaticOf(&buff, def)
+	_, buff.casterName, _ = s.identOf(caster)
+	_, m169, own := s.addBuff(target, buff, life, def.EffectType, def.EffectTimerMS, nil, lua)
+	for _, frame := range own {
+		sink.pri(frame, nil)
+	}
+	sink.pub(m169, nil)
 }
 
-// takeBuff 从目标身上摘下指定 ConfigID 的 buff，摘帧入汇（不发）。
+// takeBuff 从目标身上摘下指定 ConfigID 的 buff，摘除簇入汇（不发）：m169 摘帧、
+// 玩家本人的槽串清空与属性位重推。
 func (s *Server) takeBuff(sink *frameSink, target script.Handle, id string) {
 	var removed *combatBuff
 	s.withBuffs(target, func(list *[]combatBuff) {
@@ -218,6 +225,10 @@ func (s *Server) takeBuff(sink *frameSink, target script.Handle, id string) {
 		}
 	})
 	if removed != nil {
-		sink.pub(s.buffFrame(false, target, *removed), nil)
+		m169, own := s.buffDetachCluster(target, *removed)
+		sink.pub(m169, nil)
+		for _, frame := range own {
+			sink.pri(frame, nil)
+		}
 	}
 }

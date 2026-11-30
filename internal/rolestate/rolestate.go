@@ -73,6 +73,9 @@ type RoleState struct {
 	CollectSkills      []string       `json:"collectSkills"`
 	NeiGong            []NeiGongBook  `json:"neigong"`
 	CurNeiGong         string         `json:"curNeiGong"`
+	// Buffs 身上在效的 buff（属性面板的来源之一，设计书 §4.3；fssoloworld
+	// combatbuff.go 维护）。存档里只留 OffLineClear=0 的（跨登录保留，裁决 Q3）。
+	Buffs []ActiveBuff `json:"buffs,omitempty"`
 	// JingMai 已开通经脉（View45 行；再战江湖建号官服十六脉全集，建号-04
 	// 抓包 26.748s 簇逐行定版）。空＝未开（待选态/初出茅庐未到）。
 	JingMai []Meridian `json:"jingmai,omitempty"`
@@ -406,6 +409,31 @@ func starterShortcutRows(skills []starterSkillXML) ([]ShortcutRow, error) {
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Index < rows[j].Index })
 	return rows, nil
+}
+
+// ActiveBuff 身上在效的一个 buff（RoleState.Buffs；面板按 ConfigID + Level 取它的
+// 两层属性包）。
+type ActiveBuff struct {
+	ConfigID string `json:"configID"`
+	Level    int    `json:"level,omitempty"`
+	// StaticData / Category buff_static 行（BufferInfo 槽串首列、m169 末位）。
+	StaticData int `json:"staticData,omitempty"`
+	Category   int `json:"category,omitempty"`
+	// Caster 施法者名（空＝自己）。
+	Caster string `json:"caster,omitempty"`
+	// ExpireAt 到期时刻（Unix 毫秒；0＝持久或只剩剩余时长）。
+	ExpireAt int64 `json:"expireAt,omitempty"`
+	// RemainMS LifeTimeType=0 的 buff 只计在线时间：存档时换成下线那刻的剩余
+	// 时长，登录重挂用它。LifeTimeType=1 计全部时间，用 ExpireAt。
+	RemainMS int64 `json:"remainMS,omitempty"`
+	// LifeTimeType 0 只计在线时间 / 1 计全部时间（含下线）。
+	LifeTimeType int `json:"lifeTimeType,omitempty"`
+	// Persistent OffLineClear=0：存档保留、登录重挂。
+	Persistent bool `json:"persistent,omitempty"`
+	// LuaScript 钩子脚本路径（到期 / 周期触发的 buffer_* 钩子）。
+	LuaScript string `json:"luaScript,omitempty"`
+	// Slot 会话内分到的 BufferInfo 槽号（0＝没有；不存档，登录重挂时重分）。
+	Slot int `json:"-"`
 }
 
 // NeiGongBook 初始内功书（View43 行 + 修为/五维加成来源）。

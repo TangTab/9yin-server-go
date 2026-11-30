@@ -72,12 +72,24 @@ func upsertBuff(list []combatBuff, buff combatBuff) []combatBuff {
 }
 
 // addBuff buff 落挂载点：到期事件与周期触发（effectType 3 且 timerMS>0）
-// 排队，记录表效果落地；返回到期时刻与 m169 挂载帧（调用方决定入汇还是
-// 直发）。
+// 排队，记录表效果落地；返回到期时刻、m169 挂载帧与玩家本人的前导帧（属性位
+// 变化、BufferInfoN 槽串——排在 m169 之前，buffpanel.go；NPC 目标没有）。调用方
+// 决定入汇还是直发。
 func (s *Server) addBuff(target script.Handle, buff combatBuff, life time.Duration, effectType, timerMS int,
-	direct []propEffect, lua script.Caller) (time.Time, []byte) {
+	direct []propEffect, lua script.Caller) (time.Time, []byte, [][]byte) {
 	buff.expireAt = combatNow().Add(life)
-	s.withBuffs(target, func(list *[]combatBuff) { *list = upsertBuff(*list, buff) })
+	s.withBuffs(target, func(list *[]combatBuff) {
+		for i := range *list {
+			if (*list)[i].id == buff.id {
+				buff.slot = (*list)[i].slot // 重挂沿用原槽
+			}
+		}
+		*list = upsertBuff(*list, buff)
+	})
+	var own [][]byte
+	if pl := s.playerByKey(target.ID); target.Kind == script.KindPlayer && pl != nil {
+		own = s.buffAttachOwnFrames(pl, &buff)
+	}
 	if fn := lua.Function(buff.lua, "buffer_active"); fn != nil && buff.handle != 0 {
 		fn.Call(script.Ref(target), script.Ref(script.Handle{Kind: script.KindHelper, Helper: script.HelperBuffer, ID: buff.handle}))
 	}
@@ -89,11 +101,11 @@ func (s *Server) addBuff(target script.Handle, buff combatBuff, life time.Durati
 	if effectType == 3 && timerMS > 0 {
 		s.after(time.Duration(timerMS)*time.Millisecond, func() { s.buffTick(target, buff, timerMS) })
 	}
-	return expiry, s.buffFrame(true, target, buff)
+	return expiry, s.buffFrame(true, target, buff), own
 }
 
 // expireBuff 到期摘除（到期时刻不符 = 已被刷新，丢弃）：钩子
-// buffer_deactive → 关系帧 m169 摘。
+// buffer_deactive → 摘除簇（m169 摘、槽串清空、属性位重推）。
 func (s *Server) expireBuff(target script.Handle, buff combatBuff) {
 	removed := false
 	s.withBuffs(target, func(list *[]combatBuff) {
@@ -111,7 +123,8 @@ func (s *Server) expireBuff(target script.Handle, buff combatBuff) {
 	if fn := s.combatLua().vm.Function(buff.lua, "buffer_deactive"); fn != nil && buff.handle != 0 {
 		fn.Call(script.Ref(target), script.Ref(script.Handle{Kind: script.KindHelper, Helper: script.HelperBuffer, ID: buff.handle}))
 	}
-	s.deliverBuffFrame(target, s.buffFrame(false, target, buff))
+	m169, own := s.buffDetachCluster(target, buff)
+	s.deliverBuffFrames(target, append([][]byte{m169}, own...)...)
 }
 
 // buffTick 周期触发（EffectType 3：X 秒内每 EffectTimer 一次）：钩子
@@ -175,20 +188,17 @@ func (s *Server) buffFrame(add bool, target script.Handle, buff combatBuff) []by
 	return frame
 }
 
-// deliverBuffFrame m169 直发：目标是 NPC → 广播给看得见它的玩家；是玩家
-// → 只发本人。
-func (s *Server) deliverBuffFrame(target script.Handle, frame []byte) {
-	if frame == nil {
-		return
-	}
+// deliverBuffFrames 直发挂 / 摘簇（调用方给好次序）：目标是玩家 → 只发本人；
+// 是 NPC → 广播给看得见它的玩家。
+func (s *Server) deliverBuffFrames(target script.Handle, frames ...[]byte) {
 	if target.Kind == script.KindPlayer {
 		if pl := s.playerByKey(target.ID); pl != nil {
-			s.sendToClient(pl, frame)
+			s.sendFrames(pl, frames)
 		}
 		return
 	}
 	if f := s.fighterByHandle(target.ID); f != nil {
-		s.npcBroadcast(f, frame)
+		s.npcBroadcast(f, frames...)
 	}
 }
 
@@ -249,11 +259,13 @@ func (s *Server) attachBuffAux(target, caster script.Handle, auxID uint64) bool 
 	}
 	buff := combatBuff{id: config, level: level, category: def.Category, lua: scriptPath,
 		dotHP: dot, handle: auxID, caster: caster}
+	buffStaticOf(&buff, def)
+	_, buff.casterName, _ = s.identOf(caster)
 	// 本函数运行在 nx_add_buffer 的回调里（VM 锁已由外层脚本调用持有）：
 	// 钩子经回调语境调用面取。
-	_, frame := s.addBuff(target, buff, time.Duration(max(life, 1))*time.Millisecond, effectType, timerMS, direct,
+	_, m169, own := s.addBuff(target, buff, time.Duration(max(life, 1))*time.Millisecond, effectType, timerMS, direct,
 		script.Reentrant{VM: lua.vm})
-	s.deliverBuffFrame(target, frame)
+	s.deliverBuffFrames(target, append(own, m169)...) // 属性位 → 槽串 → m169 挂
 	return true
 }
 
@@ -297,14 +309,16 @@ func (s *Server) detachBuffByHandle(auxID uint64) {
 	}
 }
 
-// detachBuffWhere 摘除目标身上满足条件的 buff（逐个发 m169 摘帧）。
+// detachBuffWhere 摘除目标身上满足条件的 buff，逐个发摘除簇（m169 摘 → 槽串清空
+// → 属性位重推）。
 func (s *Server) detachBuffWhere(target script.Handle, match func(combatBuff) bool) {
 	for {
 		var removed *combatBuff
 		s.withBuffs(target, func(list *[]combatBuff) {
 			for i := range *list {
 				if match((*list)[i]) {
-					removed = &(*list)[i]
+					taken := (*list)[i] // 先拷出来：删行会把后面的元素前移
+					removed = &taken
 					*list = append((*list)[:i], (*list)[i+1:]...)
 					return
 				}
@@ -313,7 +327,8 @@ func (s *Server) detachBuffWhere(target script.Handle, match func(combatBuff) bo
 		if removed == nil {
 			return
 		}
-		s.deliverBuffFrame(target, s.buffFrame(false, target, *removed))
+		m169, own := s.buffDetachCluster(target, *removed)
+		s.deliverBuffFrames(target, append([][]byte{m169}, own...)...)
 	}
 }
 

@@ -558,6 +558,11 @@ func (s *Server) playerCalm(pl *Player) {
 		}
 	}
 	s.sendFrames(pl, b.frames)
+	if idle >= playerCalmDelay {
+		// 回常态＝脱战：摘掉 EndFightClear 的 buff（buff_static 标志表驱动，
+		// 设计书 §2.8；buffpanel.go）。
+		s.detachPlayerBuffsWhere(pl, func(buff combatBuff) bool { return buff.endFightClear })
+	}
 }
 
 // npcByKey fight_relation_rec 行里的对手（对象键 → 战斗体）。

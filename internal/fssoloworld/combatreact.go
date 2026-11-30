@@ -161,7 +161,7 @@ func (s *Server) grantSelfBuffLocked(b *frameBuilder, st *combatState, pl *Playe
 	}
 	buff := combatBuff{id: def.ID, level: 1, category: def.Category, lua: def.LuaScript,
 		caster: playerHandle(pl), expireAt: combatNow().Add(life)}
-	slot := bufferSlotBase + len(st.live.buffs)
+	slot := freeBuffSlotLocked(st, pl) // 当时的第一个空槽（buffpanel.go）
 	st.live.buffs = append(st.live.buffs, buff)
 	st.selfBuff = &activeSelfBuff{buff: buff, slot: slot, props: spec.props}
 	for _, name := range spec.props {

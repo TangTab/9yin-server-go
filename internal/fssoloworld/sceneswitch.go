@@ -84,6 +84,9 @@ func (s *Server) transferPlayer(pl *Player, dest sceneDestination, source string
 			dest.Position[0], dest.Position[1], dest.Position[2])
 		return nil
 	}
+	// 离场：摘掉 LeaveSceneClear 的 buff（buff_static 标志表驱动，设计书 §2.8；
+	// 摘除簇先于 0x0C 发出）。
+	s.detachPlayerBuffsWhere(pl, func(buff combatBuff) bool { return buff.leaveSceneClear })
 	// 跨场景：先落权威态（重登/中断兜底也指向新场景），开图点亮新场景位。
 	pl.roleState.Scene = dest.Config
 	pl.roleState.Resource = dest.Resource

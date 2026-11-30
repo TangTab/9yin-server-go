@@ -135,6 +135,9 @@ func (s *Server) roleContext(pl *Player) entergen.Context {
 		HelpStep:           guideEntryHelpStep(pl),
 		// 功能开关表（m414 ["sync", …]，0x0B 后下发——switchsync.go）。
 		SwitchSyncIDs: switchSyncIDs(),
+		// 身上 buff 的 BufferInfo 槽串（0x0D / 人物数据批的 BufferInfo3/5..24；
+		// buffpanel.go）。
+		BuffSlots: buffSlotArchive(pl),
 	}
 }
 
@@ -244,6 +247,9 @@ func (s *Server) storeLoadEnter(id1 uint32, p []byte) bool {
 		st.mu.Lock()
 		s.ensureVitalsLocked(st, pl)
 		st.mu.Unlock()
+		// 存档里跨登录保留的 buff 重挂（OffLineClear=0，裁决 Q3）：下面的进场帧整推
+		// 里带上它们的属性位、槽串与登录 m169。
+		s.reattachBuffs(pl)
 		ctx := s.enterContext(pl, true)
 		frames, err := entergen.PreReadyFrames(ctx, time.Now())
 		if err != nil {
