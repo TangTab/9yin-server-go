@@ -168,6 +168,27 @@ func (s *Server) dispatchCustom(pl *Player, message entergen.CustomInbound) {
 		s.handleReadLetter(pl, message)
 	case clientCustomPostGetAppendix:
 		s.handleGetAppendix(pl, message)
+	case clientCustomSetTitle:
+		// m295 佩戴/卸下称号（title.go；0=卸下，佩戴须已拥有）。
+		s.handleSetTitleCustom(pl, message)
+	case clientCustomActiveOrigin:
+		// m700 激活身份（origin.go）。
+		s.handleOriginActiveCustom(pl, message)
+	case clientCustomSetShowOrigin:
+		// m701 设置展示身份（origin.go）。
+		s.handleOriginSetShowCustom(pl, message)
+	case clientCustomGetOriginPrize:
+		// m702 领取身份奖励（origin.go；物品→称号→声望，PrizeGranted 去重）。
+		s.handleOriginGetPrizeCustom(pl, message)
+	case clientCustomGetOrigin:
+		// m705 领取身份（origin.go；不发奖，发奖只走 702）。
+		s.handleOriginGetCustom(pl, message)
+	case clientCustomRequireNotifyOrigin:
+		// m706 打开身份界面请求刷新（origin.go；四表整表重放）。
+		s.handleOriginRequireNotifyCustom(pl, message)
+	case clientCustomLuanDou:
+		// m784 乱斗门：sub=10 开身份界面 → 回数字路由 640（origin.go）。
+		s.handleLuanDouCustom(pl, message)
 	case clientCustomPostOpenBox, clientCustomPostSelect, clientCustomPostCloseReadBox,
 		clientCustomPostSelectSend, clientCustomPostCancel, clientCustomPostSend:
 		// 邮件族零动作面：开箱/勾选/关窗/写信族（列表=data_binder 绑

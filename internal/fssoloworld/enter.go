@@ -227,6 +227,12 @@ func (s *Server) storeLoadEnter(id1 uint32, p []byte) bool {
 	// 实力点数对齐推导值：0x0D 的 PowerLevel / LevelTitle 与真气配额
 	//（ZQPLValue 按存档的实力等级查表）同源（powerlevel.go）。
 	s.powerLevelLogin(pl)
+	// 头衔登录核销：限时称号到期删行（title.go；静默修剪——任何行下发
+	// 之前的窗口，重放整表在 ClientReady 尾）。
+	s.titleLoginPrepare(pl)
+	// 身份登录准备：补全激活=目录全集并落档（origin.go；四表整表重放在
+	// ClientReady 尾）。
+	s.originLoginPrepare(pl)
 	if nativeEnterEnabled() && pl.haveRoleState {
 		// 重登序对齐 2433 fork 官服（2026-11-22 晚五轮终案，capture 对拍
 		// 61036）：`09→0a→0b→0d→0x11 海`——**不发 0x0C/0x0E 拆除批**
@@ -310,7 +316,14 @@ func (s *Server) clientReady(pl *Player) {
 		s.readyTail(pl)
 		// 邮箱整表重放（2433 线 ClientReady 后、View43/40 前窗口；空表零帧）。
 		letters := s.pushLetterRows(pl)
-		s.trace("ready native %d frames client=%d letters=%d", len(frames), pl.Conn1, letters)
+		// 头衔整表重放：title_rec 行们 + 佩戴位 0x10（title.go；空表且未
+		// 佩戴零帧）。
+		titles := s.pushTitleRows(pl)
+		// 身份位图四表整表重放（origin.go；空集合也整表——客户端按行数
+		// 判状态，缺行=未激活）。
+		origins := s.pushOriginRecords(pl)
+		s.trace("ready native %d frames client=%d letters=%d titles=%d origins=%d",
+			len(frames), pl.Conn1, letters, titles, origins)
 		// NPC 物化挂账：等客户端首条上行活动消息（stage_main lua
 		// scene_obj:RegisterCallBack 注册完成的就绪屏障——逻辑层
 		// game_client 才收对象）触发；30s 兜底强制。

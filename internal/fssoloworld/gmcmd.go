@@ -78,7 +78,7 @@ func moneyFrame(pl *Player) ([]byte, error) {
 func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 	s := e.srv
 	if len(fields) < 2 {
-		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|items|mail|dummy|scene|guide|rage|move|livepoint|holdfaculty|livespeed|actratio|five|jingmai|ngpoint|save> <who> [args]\r>end\r")
+		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|items|mail|dummy|scene|guide|rage|move|livepoint|holdfaculty|livespeed|actratio|five|jingmai|title|origin|ngpoint|save> <who> [args]\r>end\r")
 		return
 	}
 	sub, who := fields[0], fields[1]
@@ -371,6 +371,14 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		// gm jingmai <who> …：经脉系统的读数与测试动作（开通/修炼/激活/
 		// 开穴/设层/条数/珍宝/真气，jingmai.go）。
 		s.gmJingMaiCommand(nc, pl, who, fields)
+	case "title":
+		// gm title <who> <grant|wear|unwear|remove|list|clear> [id
+		// [分钟]]：头衔授予/佩戴/卸下/删行/列举/清空（title.go）。
+		s.gmTitleCommand(nc, pl, who, fields)
+	case "origin":
+		// gm origin <who> <list|prize|get|show> [id]：身份读数与领奖/
+		// 领取测试动作（origin.go）。
+		s.gmOriginCommand(nc, pl, who, fields)
 	case "ngpoint":
 		// gm ngpoint <who> [configID [level]]：内功点数计算器（逐书＋总
 		// 点数＋分阵营聚合；单门可查未学书，neigonguse.go）。

@@ -202,6 +202,21 @@ type RoleState struct {
 	// RecvLetterRec 0x11 行，entergen/mailrecords.go 编码）----
 
 	Letters []Letter `json:"letters,omitempty"` // 收件箱（GM 发信/读信/领附件维护）
+
+	// ---- 头衔域（fssoloworld/title.go：C2S 295 佩戴/卸下；行帧=title_rec
+	// 0x11，佩戴位=TitleID 属性 362。目录分类在 internal/titledata）----
+
+	Titles  []TitleRow `json:"titles,omitempty"`  // 已拥有称号（行序=下发行序）
+	TitleID int32      `json:"titleID,omitempty"` // 当前佩戴；0=未佩戴
+
+	// ---- 身份（Origin）域（fssoloworld/origin.go：C2S 700/701/702/705/
+	// 706/784；位图四表 Origin_Active/Notify/Completed/Prized。数据面在
+	// internal/origindata）----
+
+	OriginActivated []int32 `json:"originActivated,omitempty"` // 已激活（登录补全=全集）
+	OriginGotten    []int32 `json:"originGotten,omitempty"`    // 已领取身份（705）
+	OriginPrized    []int32 `json:"originPrized,omitempty"`    // 已领奖（702 去重键）
+	OriginShowID    int32   `json:"originShowID,omitempty"`    // 展示中身份（701）
 }
 
 // Letter 一封邮件（2433 线 letterEntry 同源）：Serial 是读信(353)/领附件
@@ -225,7 +240,16 @@ type Letter struct {
 // Repute 一条声望记录（Repute_Record 行：名称、数值）。
 type Repute struct {
 	Name  string `json:"name"`
-	Count int32  `json:"count"`
+	Count int32 `json:"count"`
+}
+
+// TitleRow 一条已拥有称号（official2433 title_rec 三列 [i32,u8,i64] 的服务端
+// 面：ID/分类/到期）。Type 存档冗余自目录（internal/titledata；目录后续增删
+// 不影响老存档行帧）；ExpireMs=0 永久，否则到期 unix 毫秒（登录核销）。
+type TitleRow struct {
+	ID       int32 `json:"id"`
+	Type     int32 `json:"type,omitempty"`     // 1=江湖 2=门派 3=生活 4=临时 5..8 其它
+	ExpireMs int64 `json:"expireMs,omitempty"` // 0=永久
 }
 
 // BagItem 背包行（2433 线 bagRow 精简口径）：ViewID 分类页 1 道具/2 装备/

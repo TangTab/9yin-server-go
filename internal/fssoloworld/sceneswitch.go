@@ -356,6 +356,10 @@ func (s *Server) reentryReady(pl *Player, pending *sceneSwitchState) {
 	// 0x0B 前）。挂玩家对象的域已由上方清场重建簇整推。
 	// 邮箱重放（0x0C 清玩家对象上挂的记录，邮件行随重入簇恢复）。
 	sent += s.pushLetterRows(pl)
+	// 头衔重放：title_rec 行们 + 佩戴位 0x10 同窗口恢复（title.go）。
+	sent += s.pushTitleRows(pl)
+	// 身份位图四表整表重放（origin.go；客户端清场后按行数判状态）。
+	sent += s.pushOriginRecords(pl)
 	s.sendRoleSave(pl)
 	s.trace("scene switch reentry ready client=%d scene=%s (%s) %d frames",
 		pl.Conn1, pl.roleState.Resource, pending.source, sent)

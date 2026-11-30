@@ -392,6 +392,10 @@ func appearanceProps(ctx Context) []IndexedProperty {
 	// 实力点数 / 称号两件（PowerLevel / LevelTitle；powerlevel.go）：官服 0x0D
 	// 带（重进形态 PowerLevel=2/8/131、登录形态 LevelTitle=title001），同理必带。
 	props = append(props, powerLevelProps(ctx.PowerLevel)...)
+	// 头衔佩戴位（TitleID@362 public：他人档案可见、客户端头顶渲染名上
+	// 文本）。物化档必带——只在佩戴事件帧下发的话，对象重建（过图/重进）
+	// 即丢（server2 线「过图称号消失」同款修复：出生归档显式携带）。
+	props = append(props, ap("TitleID", Int32Value(state.TitleID)))
 	return withKeybindArchiveProps(props, keybindArchiveProps(state))
 }
 
