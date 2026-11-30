@@ -194,6 +194,9 @@ type RoleState struct {
 	//「玩家主动全脱」的 Equips 都缺席——建号/补建置位一次，此后全脱
 	// 不再复穿）。
 	EquipsSeeded bool `json:"equipsSeeded,omitempty"`
+	// RoleUID 角色唯一 ID（存档 meta.UID，建号时记）——物品实例 UID 的前缀
+	//（NewItemUID）；旧档没有，从已有物品的 UID 前缀回落。
+	RoleUID string `json:"roleUID,omitempty"`
 
 	// ---- 邮件域（2433 线 letterEntry/Java Letter 精简口径；行帧=记录表
 	// RecvLetterRec 0x11 行，entergen/mailrecords.go 编码）----
@@ -227,26 +230,49 @@ type Repute struct {
 
 // BagItem 背包行（2433 线 bagRow 精简口径）：ViewID 分类页 1 道具/2 装备/
 // 3 材料/4 任务；Amount 堆叠数（客户端按 ConfigID 聚合显示）；Seq 行身份
-// （跨表移动携带）、UID 实例稳定身份（随机属性/强化词缀键控位）。
+// （跨表移动携带）、UID 实例稳定身份（获取时生成，NewItemUID）。
 type BagItem struct {
-	Slot       int    `json:"slot"`
-	ConfigID   string `json:"configID"`
-	ItemType   int    `json:"itemType,omitempty"`
-	Amount     int    `json:"amount,omitempty"`
-	ViewID     int    `json:"viewID,omitempty"`
-	Seq        int64  `json:"seq,omitempty"`
-	UID        string `json:"uid,omitempty"`
-	EquipType  string `json:"equipType,omitempty"`  // 装备行必发真值（渲染闸）
-	ColorLevel int    `json:"colorLevel,omitempty"` // 缺省 1
-	Photo      string `json:"photo,omitempty"`      // 图标（可缺省）
+	Slot      int    `json:"slot"`
+	ConfigID  string `json:"configID"`
+	ItemType  int    `json:"itemType,omitempty"`
+	Amount    int    `json:"amount,omitempty"`
+	ViewID    int    `json:"viewID,omitempty"`
+	Seq       int64  `json:"seq,omitempty"`
+	UID       string `json:"uid,omitempty"`
+	EquipType string `json:"equipType,omitempty"` // 装备行必发真值（渲染闸）
+	Photo     string `json:"photo,omitempty"`     // 图标（可缺省）
 	// MaxAmount 堆叠上限（入包时取自物品模板行；0=未记——行帧回落旧口径，
 	// 叠堆不设限）。
 	MaxAmount int `json:"maxAmount,omitempty"`
+	// ItemTraits 实例属性面（装备系统模型设计书 §四）：品质 / 词条 / 幻化 / 耐久 /
+	// 开光 / 绑定——背包行与装备行共用，穿脱时随件携带。
+	ItemTraits
+}
+
+// ItemTraits 物品实例的属性面。全部可缺省：旧档没有这些键，零值＝未记（行帧回落
+// 旧口径）。
+type ItemTraits struct {
+	// ColorLevel 品质 1–6＝木铜铁银金玉（装备模板 ColorLevel；0＝未记，行帧回落 1）。
+	ColorLevel int `json:"colorLevel,omitempty"`
+	// Props 词条：属性包 ID（proppack，源表序）——进属性容器，来源是该件装备。
+	Props []string `json:"props,omitempty"`
+	// Skills 词条：招式加成包 ID（skillpack，源表序）。
+	Skills []string `json:"skills,omitempty"`
+	// Skin 幻化：外观用的装备 ConfigID（空＝用自身）。
+	Skin string `json:"skin,omitempty"`
+	// Hardiness / MaxHardiness 耐久（0＝未记，行帧回落 100）。
+	Hardiness    int `json:"hardiness,omitempty"`
+	MaxHardiness int `json:"maxHardiness,omitempty"`
+	// BuildCount / MaxBuildCount 开光（后置玩法，先存与发；0＝未记，行帧回落 2 / 2）。
+	BuildCount    int `json:"buildCount,omitempty"`
+	MaxBuildCount int `json:"maxBuildCount,omitempty"`
+	// Bind 绑定状态（0 未绑定；后置玩法）。
+	Bind int `json:"bind,omitempty"`
 }
 
 // EquipItem 装备行（2433 线 equipRow 精简口径）：Slot=身体槽位（hat=1/
 // cloth=3/pants=4/wrist=6/leg=7/shoes=8/weapon=22/treasure=25..29——
-// equipbox.ini [EquipType] 槽位表）；词缀/随机属性后续按 UID 扩展。
+// equipbox.ini [EquipType] 槽位表）；实例属性面见 ItemTraits。
 type EquipItem struct {
 	Slot      int    `json:"slot"`
 	ConfigID  string `json:"configID"`
@@ -254,6 +280,7 @@ type EquipItem struct {
 	EquipType string `json:"equipType,omitempty"`
 	Seq       int64  `json:"seq,omitempty"`
 	UID       string `json:"uid,omitempty"`
+	ItemTraits
 }
 
 // bagSlotMax 背包分类页容量（90 格，2433 线 freeBagSlot 口径）。
@@ -305,6 +332,26 @@ func (s *RoleState) NextItemSeq() int64 {
 		}
 	}
 	return max + 1
+}
+
+// NewItemUID 物品**获取时**生成实例唯一 ID（裁决 Q-E7）：官方形状
+// {roleUID}-001-{unix}-{序}，序号取下一个行身份——每件一个、跨穿脱 / 存档稳定。
+// 调用方随后把这个序号写进行身份（NextItemSeq 会给出同一个值）。RoleUID 缺席时
+// 从已有物品的 UID 前缀取，再不行用 "0"。
+func (s *RoleState) NewItemUID(nowUnix int64) string {
+	roleUID := s.RoleUID
+	if roleUID == "" {
+		for _, item := range s.Equips {
+			if prefix, _, found := strings.Cut(item.UID, "-"); found && prefix != "" {
+				roleUID = prefix
+				break
+			}
+		}
+	}
+	if roleUID == "" {
+		roleUID = "0"
+	}
+	return fmt.Sprintf("%s-001-%d-%04d", roleUID, nowUnix, s.NextItemSeq())
 }
 
 // FreeBagSlot 分类页首个空格（1..90；全满 0）。

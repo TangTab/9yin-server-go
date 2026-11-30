@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
@@ -308,6 +309,11 @@ func (s *Server) grantItemUnits(pl *Player, configID string, total int, what str
 		if entry.MaxAmount > 0 {
 			take = min(take, entry.MaxAmount)
 		}
+		traits := s.itemTraitsOf(configID) // 品质 / 耐久 / 开光取装备模板（share 目录）
+		if traits.ColorLevel == 0 {
+			traits.ColorLevel = entry.ColorLevel
+		}
+		now := time.Now().Unix()
 		item := rolestate.BagItem{
 			Slot:       st.FreeBagSlot(entry.ViewID),
 			ConfigID:   configID,
@@ -315,10 +321,11 @@ func (s *Server) grantItemUnits(pl *Player, configID string, total int, what str
 			Amount:     take,
 			ViewID:     entry.ViewID,
 			Seq:        st.NextItemSeq(),
+			UID:        st.NewItemUID(now), // 获取时生成实例唯一 ID（裁决 Q-E7）
 			EquipType:  entry.EquipType,
-			ColorLevel: entry.ColorLevel,
 			Photo:      entry.Photo,
 			MaxAmount:  entry.MaxAmount,
+			ItemTraits: traits,
 		}
 		st.BagItems = append(st.BagItems, item)
 		remaining -= take

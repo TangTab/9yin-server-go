@@ -346,8 +346,9 @@ func appearanceProps(ctx Context) []IndexedProperty {
 		ap("NegDef", Int32Value(0)),
 		ap("MasDef", Int32Value(0)),
 		ap("JujDef", Int32Value(0)),
-		ap("MinMeleeDamage", Int32Value(20)),
-		ap("MaxMeleeDamage", Int32Value(35)),
+		// 武器区间 X 位＝白板 20~35（官服初始号 0x0D）＋装备直列与武器包。
+		x("MinMeleeDamage"),
+		x("MaxMeleeDamage"),
 		xadd("MaxHPAdd"),
 		xadd("MaxMPAdd"),
 		xadd("MaxParryAdd"),

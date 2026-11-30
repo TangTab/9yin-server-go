@@ -712,6 +712,7 @@ func (s *Server) dispatch(serial, msg uint32, payload []byte) {
 			if st, berr := rolestate.BuildRoleState(rolestate.InferBookFromPara(meta.SavePara1),
 				rolestate.InferSexFromPara(meta.SavePara1), meta.SavePara1, defaultFacultySeed); berr == nil {
 				st.Equips = rolestate.StarterEquips(st.Sex, meta.UID, time.Now().Unix())
+				st.RoleUID = meta.UID
 				st.EquipsSeeded = true
 				if js, jerr := rolestate.MarshalRoleState(st); jerr == nil {
 					meta.RoleStateJSON = js
@@ -725,6 +726,7 @@ func (s *Server) dispatch(serial, msg uint32, payload []byte) {
 			// 玩家主动全脱的档已有闸位不再复穿）。
 			if st, uerr := rolestate.UnmarshalRoleState(meta.RoleStateJSON); uerr == nil && !st.EquipsSeeded {
 				st.Equips = rolestate.StarterEquips(st.Sex, meta.UID, time.Now().Unix())
+				st.RoleUID = meta.UID
 				st.EquipsSeeded = true
 				if js, jerr := rolestate.MarshalRoleState(st); jerr == nil {
 					meta.RoleStateJSON = js
@@ -827,6 +829,7 @@ func (s *Server) dispatch(serial, msg uint32, payload []byte) {
 			return
 		}
 		state.Equips = rolestate.StarterEquips(state.Sex, uid, time.Now().Unix())
+		state.RoleUID = uid
 		state.EquipsSeeded = true
 		stateJSON, err := rolestate.MarshalRoleState(state)
 		if err != nil {

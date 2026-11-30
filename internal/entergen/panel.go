@@ -21,6 +21,7 @@ package entergen
 import (
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"sync/atomic"
 
@@ -101,6 +102,93 @@ func SetBuffPacks(fn BuffPacksFunc) {
 	buffPacks.Store(&fn)
 }
 
+// Registrations 面板各取面的登记情况（诊断 / 测试用）。
+type Registrations struct {
+	NeiGongPacks, NeiGongEquipPacks, FormulaEval, BuffPacks, EquipItems, EquipBuffs, CondEval, EquipLooks bool
+}
+
+// Registered 面板各取面是否已登记。
+func Registered() Registrations {
+	return Registrations{
+		NeiGongPacks: neiGongPacks.Load() != nil, NeiGongEquipPacks: neiGongEquipPacks.Load() != nil,
+		FormulaEval: formulaEval.Load() != nil,
+		BuffPacks:   buffPacks.Load() != nil, EquipItems: equipItems.Load() != nil,
+		EquipBuffs: equipBuffs.Load() != nil, CondEval: condEval.Load() != nil, EquipLooks: equipLooks.Load() != nil,
+	}
+}
+
+// NeiGongEquipPacksFunc 运行书当前层常驻 buff 档上「按已穿武器类型生效」的条件属性包
+// 取面（buff_varprop 的 @EquipModifyPackRec → modifypack/equippack）。面板按已穿装备
+// 判定每一行生不生效（equipRowApplies）。ok=false＝没有条件包。
+type NeiGongEquipPacksFunc func(book rolestate.NeiGongBook) ([]string, bool)
+
+var neiGongEquipPacks atomic.Pointer[NeiGongEquipPacksFunc]
+
+// SetNeiGongEquipPacks 登记内功条件属性包取面（nil＝撤销：这些行不计入）。
+func SetNeiGongEquipPacks(fn NeiGongEquipPacksFunc) {
+	if fn == nil {
+		neiGongEquipPacks.Store(nil)
+		return
+	}
+	neiGongEquipPacks.Store(&fn)
+}
+
+// EquipItemAttrs 一件装备的属性面（设计书 §4.4）：Direct 是直列属性（PhyDef、
+// Min/MaxMeleeDamage、Min/MaxShotDamage——落在属性的 X 位），Packs 是
+// @PropModifyPackRec（重复引用重复出现，行交给容器）。
+type EquipItemAttrs struct {
+	Direct map[string]float64
+	Packs  []string
+}
+
+// EquipItemsFunc 装备属性取面：宿主登记装备目录（share/item/equipment.ini，
+// 裁决 Q5「share 优先」）。ok=false＝目录里没有这件。
+type EquipItemsFunc func(configID string) (EquipItemAttrs, bool)
+
+// CondEvalFunc 行级条件（rule/condition.ini 的节 ID）的求值；state 是面板所属的
+// 玩家。返回 false＝不满足或求不了，该行不计入（计 Deferred）。
+type CondEvalFunc func(id string, state rolestate.RoleState) bool
+
+var (
+	equipItems atomic.Pointer[EquipItemsFunc]
+	condEval   atomic.Pointer[CondEvalFunc]
+)
+
+// SetEquipItems 登记装备属性取面（nil＝撤销：面板回退到 EquipPhyDef 的「布衣族
+// 每件 +6」——XML 产物没有属性列，回落就是这一条口径）。
+func SetEquipItems(fn EquipItemsFunc) {
+	if fn == nil {
+		equipItems.Store(nil)
+		return
+	}
+	equipItems.Store(&fn)
+}
+
+// SetCondEval 登记行级条件的求值（nil＝撤销：带条件的行不计入）。
+func SetCondEval(fn CondEvalFunc) {
+	if fn == nil {
+		condEval.Store(nil)
+		return
+	}
+	condEval.Store(&fn)
+}
+
+// EquipBuffsFunc 已穿装备带来的 buff（装备系统模型设计书 E3）：宿主按装备目录算
+// 「该挂哪些」——特殊效果包（EffectPackID）各自生效、套装（TaozhuangID）凑件数。
+// 它们只做面板来源（属性生效），不发 m169、不占 BufferInfo 槽（裁决 Q-E2）。
+type EquipBuffsFunc func(state rolestate.RoleState) []rolestate.ActiveBuff
+
+var equipBuffs atomic.Pointer[EquipBuffsFunc]
+
+// SetEquipBuffs 登记装备 buff 取面（nil＝撤销）。
+func SetEquipBuffs(fn EquipBuffsFunc) {
+	if fn == nil {
+		equipBuffs.Store(nil)
+		return
+	}
+	equipBuffs.Store(&fn)
+}
+
 // SetFormulaEval 登记属性包公式行的求值回调（nil＝撤销：公式行不计入）。
 func SetFormulaEval(fn FormulaEvalFunc) {
 	if fn == nil {
@@ -153,10 +241,13 @@ func PanelOf(state rolestate.RoleState, book rolestate.NeiGongBook) Panel {
 	if fn := formulaEval.Load(); fn != nil {
 		eval.Formula = *fn
 	}
+	if fn := condEval.Load(); fn != nil {
+		eval.Cond = func(id string) bool { return (*fn)(id, state) }
+	}
 	sources := []attrspace.Source{
 		attrspace.NewFuncSource(attrspace.SourceID{Kind: attrspace.KindNeiGong, Key: book.ConfigID}, func(out *attrspace.Mutations) {
 			giveFive(out, neiGong)
-			if givePackRows(out, book) {
+			if givePackRows(out, book, state.Equips) {
 				return
 			}
 			out.AddNamed("MaxHPAdd", float64(bookAdds.MaxHPAdd))
@@ -176,10 +267,53 @@ func PanelOf(state rolestate.RoleState, book rolestate.NeiGongBook) Panel {
 			})
 		}),
 	}
+	for _, equip := range state.Equips {
+		sources = append(sources, equipSource(equip))
+	}
+	if fn := equipBuffs.Load(); fn != nil {
+		for _, buff := range (*fn)(state) { // 套装 / 特效 buff：与身上的 buff 同一条行通路
+			sources = append(sources, buffSource(buff))
+		}
+	}
 	for _, buff := range state.Buffs {
 		sources = append(sources, buffSource(buff))
 	}
 	return Panel{snapshot: attrspace.Compute(panelBase(&state), eval, sources...), bonus: bonus}
+}
+
+// equipSource 一件已穿装备的来源（装备系统模型设计书 §3.2）：直列属性落在属性的 X 位
+// （外防、武器区间——官服帧坐实装备走 X 位），模板属性包与实例词条（ItemTraits.Props）
+// 的修改行交给容器（同一包重复引用按次数累加）。取值面没登记、目录里没有这件时只给
+// 实例词条；没有目录时面板白板回退到 EquipPhyDef（panelBase）。
+func equipSource(equip rolestate.EquipItem) attrspace.Source {
+	id := attrspace.SourceID{Kind: attrspace.KindEquip, Key: strconv.Itoa(equip.Slot) + ":" + equip.ConfigID}
+	return attrspace.NewFuncSource(id, func(out *attrspace.Mutations) {
+		packs := modifypack.Default()
+		give := func(pid string) {
+			if pack, found := packs.Prop(pid); found {
+				for _, row := range pack.Rows {
+					out.Row(row)
+				}
+			}
+		}
+		for _, pid := range equip.Props {
+			give(pid)
+		}
+		fn := equipItems.Load()
+		if fn == nil {
+			return
+		}
+		attrs, ok := (*fn)(equip.ConfigID)
+		if !ok {
+			return
+		}
+		for name, value := range attrs.Direct {
+			out.AddNamed(name, value)
+		}
+		for _, pid := range attrs.Packs {
+			give(pid)
+		}
+	})
 }
 
 // buffSource 身上一个 buff 的来源：它的两层属性包的全部修改行交给容器（行语义
@@ -213,7 +347,7 @@ func buffSource(buff rolestate.ActiveBuff) attrspace.Source {
 //
 // 取值面没登记、包集没登记、目录里查不到这本书这一层时返回 false——调用方回退
 // 到资源四件。包集里查不到的包 ID 跳过。
-func givePackRows(out *attrspace.Mutations, book rolestate.NeiGongBook) bool {
+func givePackRows(out *attrspace.Mutations, book rolestate.NeiGongBook, worn []rolestate.EquipItem) bool {
 	fn := neiGongPacks.Load()
 	packs := modifypack.Default()
 	if fn == nil || packs == nil {
@@ -239,7 +373,36 @@ func givePackRows(out *attrspace.Mutations, book rolestate.NeiGongBook) bool {
 			}
 		}
 	}
+	// 常驻 buff 档上「按已穿武器类型生效」的条件包：行限定 EquipType / ItemType，
+	// 对当前已穿装备判定生不生效（如锦衣三内「使用单手 / 双手剑类武器时攻击 +13」）。
+	if fn := neiGongEquipPacks.Load(); fn != nil {
+		if ids, found := (*fn)(book); found {
+			for _, pid := range ids {
+				if pack, found := packs.Pack(modifypack.Equip, pid); found {
+					for _, row := range pack.Rows {
+						if equipRowApplies(worn, row) {
+							out.Row(row)
+						}
+					}
+				}
+			}
+		}
+	}
 	return true
+}
+
+// equipRowApplies 条件属性包的一行对当前已穿装备是否生效：行限定 EquipType（Target）
+// 与可选的 ItemType（Sub）；任一已穿件匹配即生效。
+func equipRowApplies(worn []rolestate.EquipItem, row modifypack.Row) bool {
+	for _, equip := range worn {
+		if equip.ConfigID == "" || !strings.EqualFold(equip.EquipType, row.Target) {
+			continue
+		}
+		if row.Sub == "" || row.Sub == strconv.Itoa(equip.ItemType) {
+			return true
+		}
+	}
+	return false
 }
 
 // isFiveProp 属性名是否落在五维的十个槽上（别名与大小写变体照 attrdef.Resolve）。
@@ -291,7 +454,14 @@ func panelBase(state *rolestate.RoleState) attrspace.Base {
 		visit("MaxHP", float64(state.HP))
 		visit("MaxMP", float64(state.MP))
 		visit("MaxParry", float64(state.Parry)) // 招架上限：官服帧值 72 / 140 / 160 … 的推导规则没从样本里看出来（设计书 K20），仍是存档白板
-		visit("PhyDef", float64(EquipPhyDef(state)))
+		if equipItems.Load() == nil {
+			// 装备目录缺席：外防回退「布衣族每件 +6」；有目录时外防由装备来源给（直列落 X 位）。
+			visit("PhyDef", float64(EquipPhyDef(state)))
+		}
+		// 空手武器区间（官服初始号 0x0D：MinMeleeDamage=20 / MaxMeleeDamage=35）；穿武器后
+		// 由装备来源叠直列与武器包。
+		visit("MinMeleeDamage", 20)
+		visit("MaxMeleeDamage", 35)
 		for _, name := range ratioSlotNames {
 			visit(name, 1) // 倍率槽基值 1.0（官服登录段帧值：五系 DamageMul、回复族 ResumeMul）；内功常驻 buff 的「伤害提升 x%」叠在这上面
 		}
@@ -400,6 +570,12 @@ var fiveBaseNames = []string{"Str", "Sta", "Dex", "Ing", "Spi"}
 // 的移速 / 暴击伤害 / 伤害倍率、经脉加成到的四系防御 Add、装备直写……凡是不在
 // 登录帧固定位里的，下发时另补（extraPanelProps / PanelDelta）。
 func contributedNames(sn *attrspace.Snapshot) []string {
+	return contributedNamesOf(sn, false)
+}
+
+// contributedNamesOf 同上；includeFixed＝连登录帧固定位里、但会随来源变的位也算上
+// （运行时 diff 用：装备的外防 / 武器区间写在固定位的 X 位上，穿脱后要重推）。
+func contributedNamesOf(sn *attrspace.Snapshot, includeFixed bool) []string {
 	if sn == nil {
 		return nil
 	}
@@ -409,7 +585,7 @@ func contributedNames(sn *attrspace.Snapshot) []string {
 	}
 	names := make([]string, 0, len(set))
 	for name := range set {
-		if isFixedPanelName(name) {
+		if !includeFixed && isFixedPanelName(name) {
 			continue
 		}
 		names = append(names, name)
@@ -525,7 +701,7 @@ func PanelDelta(prev, cur *attrspace.Snapshot) (adds, derived []PanelChange) {
 	for _, name := range fixedAddNames {
 		emit(name)
 	}
-	union := append(contributedNames(prev), contributedNames(cur)...)
+	union := append(contributedNamesOf(prev, true), contributedNamesOf(cur, true)...) // 含固定位里的 X 位（外防、武器区间）
 	sort.Slice(union, func(i, j int) bool { return slotIndex(union[i]) < slotIndex(union[j]) })
 	for _, name := range union {
 		emit(name)

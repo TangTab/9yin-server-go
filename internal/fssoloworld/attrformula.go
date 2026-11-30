@@ -83,9 +83,15 @@ func propSource(source int) bool {
 func registerAttrSources(s *Server, catalog *neigongdata.Catalog) {
 	if catalog == nil {
 		entergen.SetNeiGongPacks(nil)
+		entergen.SetNeiGongEquipPacks(nil)
 		entergen.SetFormulaEval(nil)
 		registerBuffPacks(nil)
 		resetBuffCatalog()
+		entergen.SetEquipItems(nil)
+		entergen.SetEquipBuffs(nil)
+		entergen.SetCondEval(nil)
+		entergen.SetEquipLooks(nil)
+		resetEquipCatalog()
 		return
 	}
 	entergen.SetNeiGongPacks(func(book rolestate.NeiGongBook) ([]string, []string, bool) {
@@ -97,9 +103,19 @@ func registerAttrSources(s *Server, catalog *neigongdata.Catalog) {
 		}
 		return catalog.RunningPacks(staticData, int32(book.Level))
 	})
+	entergen.SetNeiGongEquipPacks(func(book rolestate.NeiGongBook) ([]string, bool) {
+		staticData := int32(book.StaticData)
+		if staticData == 0 {
+			if meta, found := catalog.BookMetaOf(book.ConfigID); found {
+				staticData = meta.StaticData
+			}
+		}
+		return catalog.RunningEquipPacks(staticData, int32(book.Level)), true
+	})
 	entergen.SetFormulaEval(s.attrFormulaEval)
 	registerBuffPacks(s.buffCatalogOf())
-	if packs, err := modifypack.Load(catalog.Source(), modifypack.Prop); err == nil {
+	s.registerEquipPanel()
+	if packs, err := modifypack.Load(catalog.Source(), modifypack.Prop, modifypack.Equip); err == nil { // 条件属性包（equippack）一并
 		modifypack.SetDefault(packs)
 	} else {
 		modifypack.SetDefault(nil)

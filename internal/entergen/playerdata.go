@@ -252,8 +252,9 @@ func playerVitalBatchProps(ctx Context) []IndexedProperty {
 		// 外防 X 位＝装备直写（三件布衣 18；b-line 白板 60 已删）。四系内防 X 位
 		// 官服从不推（恒 0，白板 50 已删）——0x0D 物化帧带零值，这里不重发。
 		x("PhyDef"),
-		ap("MinMeleeDamage", Int32Value(20)),
-		ap("MaxMeleeDamage", Int32Value(35)),
+		// 武器区间 X 位＝白板 20~35（官服初始号 0x0D）＋装备直列与武器包。
+		x("MinMeleeDamage"),
+		x("MaxMeleeDamage"),
 		// 资源四件 XAdd 位＝运行内功书资源 Add + 已激活经脉（推导在 X 位）。
 		xadd("MaxHPAdd"),
 		xadd("MaxMPAdd"),

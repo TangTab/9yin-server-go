@@ -14,17 +14,42 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 )
 
 // 身体槽位（equipbox.ini [EquipType] 口径；官服 m30 真机印证 3/4/8）。
 const (
-	EquipSlotHat   = 1
-	EquipSlotCloth = 3
-	EquipSlotPants = 4
-	EquipSlotShoes = 8
+	EquipSlotHat    = 1
+	EquipSlotCloth  = 3
+	EquipSlotPants  = 4
+	EquipSlotShoes  = 8
+	EquipSlotWeapon = 22
 )
+
+// EquipLook 一件装备在某性别下的外观（宿主按装备目录的 ArtPack → itemartstatic 给出）。
+type EquipLook struct {
+	// Model 模型：衣服 / 帽是 obj 路径，武器是模型名（op10 的 Weapon 属性）。
+	Model string
+	// ActionSet 动作集（武器；空＝沿用 1h 基线）。
+	ActionSet string
+}
+
+// EquipLooksFunc 外观取面：configID 是装备（或幻化用的那件）的 ConfigID，sex 是存档
+// 口径（1 男 / 2 女）。ok=false＝没有外观数据，调用方走各自的旧口径。
+type EquipLooksFunc func(configID string, sex int) (EquipLook, bool)
+
+var equipLooks atomic.Pointer[EquipLooksFunc]
+
+// SetEquipLooks 登记外观取面（nil＝撤销）。
+func SetEquipLooks(fn EquipLooksFunc) {
+	if fn == nil {
+		equipLooks.Store(nil)
+		return
+	}
+	equipLooks.Store(&fn)
+}
 
 // clothPhyDef 布衣族单件物防（官服穿脱推送实证：三件 PhyDef 18↔0）。
 const clothPhyDef = 6
@@ -79,15 +104,15 @@ func bodySeriesOfConfig(configID string) int {
 	return series
 }
 
-// EquipSlotModel 槽位当前应下发的身体模型路径（装备驱动：穿=件模型、
-// 空/未知=裸身 000 族）。帽槽（1）按「无帽回填发型」语义返回发型模型
-// （帽件模型映射未定版，穿帽暂仍显发型）。
+// EquipSlotModel 槽位当前应下发的身体模型路径（装备驱动）：
+//
+//	有外观数据（宿主登记的 ArtPack → itemartstatic：模型按性别）→ 用它；
+//	没有外观数据 → 衣 / 裤 / 鞋按 ConfigID 系号推（布衣族 0001 → 001 族），
+//	帽槽回填发型（帽件模型映射未定版时的旧口径）；
+//	空槽 → 裸身 000 族。
 func EquipSlotModel(state *rolestate.RoleState, slot int) string {
-	if slot == EquipSlotHat {
-		return HairModel(state)
-	}
 	part := bodyPartOfSlot(slot)
-	if part == "" {
+	if part == "" && slot != EquipSlotHat {
 		return ""
 	}
 	sexChar := bodySexChar(state.Sex)
@@ -95,12 +120,45 @@ func EquipSlotModel(state *rolestate.RoleState, slot int) string {
 		if equip.Slot != slot {
 			continue
 		}
-		if !strings.HasPrefix(equip.ConfigID, part+"_") {
+		if model := lookModel(state, appearanceConfigOf(equip)); model != "" {
+			return model
+		}
+		if slot == EquipSlotHat {
+			break // 帽件没有外观数据：仍显发型
+		}
+		configID := appearanceConfigOf(equip)
+		if !strings.HasPrefix(configID, part+"_") {
 			break // 槽上挂着非本部位件（异常档）：回落裸身
 		}
-		return clothSeriesModel(sexChar, part, bodySeriesOfConfig(equip.ConfigID))
+		return clothSeriesModel(sexChar, part, bodySeriesOfConfig(configID))
+	}
+	if slot == EquipSlotHat {
+		return HairModel(state)
 	}
 	return bareBodyModel(sexChar, part)
+}
+
+// lookModel 某件装备在本号性别下的外观模型（宿主登记的外观数据；没有登记或查不到
+// 给空串）。
+func lookModel(state *rolestate.RoleState, configID string) string {
+	fn := equipLooks.Load()
+	if fn == nil {
+		return ""
+	}
+	look, ok := (*fn)(configID, state.Sex)
+	if !ok {
+		return ""
+	}
+	return look.Model
+}
+
+// appearanceConfigOf 外观用哪件装备：实例幻化（Skin，裁决 Q-E6「只做外观替换」）
+// 优先，空＝用自身。属性仍按实际穿的那件算，这里只管模型。
+func appearanceConfigOf(equip rolestate.EquipItem) string {
+	if equip.Skin != "" {
+		return equip.Skin
+	}
+	return equip.ConfigID
 }
 
 // HairModel 当前发型模型（建角外观槽 [4]，缺席回退分支默认）。
@@ -143,38 +201,79 @@ func EquipSlotPropName(slot int) string {
 
 // wornSlotModel 槽上已穿件的模型（空槽/无映射 → 空串——外观 0x10 的
 // 可选通道：空值跳过保持客户端当前值，2433 线 appearanceFrame 同款）。
-// 帽件模型映射未定版（穿帽暂仍显发型，见 EquipSlotModel 注释）。
+// 先看外观数据（帽也在这里给出模型），没有再按 ConfigID 系号推（帽没有旧口径）。
 func wornSlotModel(state *rolestate.RoleState, slot int) string {
 	part := bodyPartOfSlot(slot)
-	if part == "" {
+	if part == "" && slot != EquipSlotHat {
 		return ""
 	}
 	sexChar := bodySexChar(state.Sex)
 	for _, equip := range state.Equips {
-		if equip.Slot == slot && strings.HasPrefix(equip.ConfigID, part+"_") {
-			return clothSeriesModel(sexChar, part, bodySeriesOfConfig(equip.ConfigID))
+		if equip.Slot != slot {
+			continue
+		}
+		configID := appearanceConfigOf(equip)
+		if model := lookModel(state, configID); model != "" {
+			return model
+		}
+		if slot == EquipSlotHat {
+			return ""
+		}
+		if strings.HasPrefix(configID, part+"_") {
+			return clothSeriesModel(sexChar, part, bodySeriesOfConfig(configID))
 		}
 	}
 	return ""
 }
 
+// wornWeapon 武器槽（22）上已穿的武器；没有返回零值。
+func wornWeapon(state *rolestate.RoleState) rolestate.EquipItem {
+	for _, equip := range state.Equips {
+		if equip.Slot == EquipSlotWeapon && equip.ConfigID != "" {
+			return equip
+		}
+	}
+	return rolestate.EquipItem{}
+}
+
+// EquipWeaponLook 武器槽上武器（幻化优先）的外观：模型名与动作集。没有武器、或
+// 没有外观数据时 ok=false。
+func EquipWeaponLook(state *rolestate.RoleState) (EquipLook, bool) {
+	fn := equipLooks.Load()
+	weapon := wornWeapon(state)
+	if fn == nil || weapon.ConfigID == "" {
+		return EquipLook{}, false
+	}
+	return (*fn)(appearanceConfigOf(weapon), state.Sex)
+}
+
 // EquipAppearanceProps 穿/脱后的外观 0x10 属性组（2433 线 appearanceFrame
-// 方言）：ShowEquipType 恒写 + 已穿槽位模型（空槽跳过）+ 武器三属性恒写
-//（空串=显式收武器；空手 ActionSet 回 1h 基线——F 抓包方言）。
+// 方言）：ShowEquipType 恒写 + 已穿槽位模型（空槽跳过；帽只在外观数据给出模型时
+// 才推，否则保持客户端的发型）+ 武器三属性恒写（有武器且有外观数据：Weapon=模型、
+// ActionSet=外观行；否则空串=显式收武器、ActionSet 回 1h 基线——F 抓包方言）。
 func EquipAppearanceProps(state *rolestate.RoleState) []IndexedProperty {
 	props := []IndexedProperty{
 		{Index: playerIdx("ShowEquipType"), Name: "ShowEquipType", Value: ByteValue(0)},
 	}
-	for _, slot := range []int{EquipSlotCloth, EquipSlotPants, EquipSlotShoes} {
+	for _, slot := range []int{EquipSlotCloth, EquipSlotPants, EquipSlotShoes, EquipSlotHat} {
 		if model := wornSlotModel(state, slot); model != "" {
 			name := EquipSlotPropName(slot)
 			props = append(props, IndexedProperty{Index: playerIdx(name), Name: name, Value: StringValue(model)})
 		}
 	}
+	weapon, actionSet := "", "1h"
+	if look, ok := EquipWeaponLook(state); ok {
+		if look.Model != "" {
+			weapon = look.Model
+		}
+		if look.ActionSet != "" {
+			actionSet = look.ActionSet
+		}
+	}
 	props = append(props,
-		IndexedProperty{Index: playerIdx("Weapon"), Name: "Weapon", Value: StringValue("")},
+		IndexedProperty{Index: playerIdx("Weapon"), Name: "Weapon", Value: StringValue(weapon)},
 		IndexedProperty{Index: playerIdx("ShotWeapon"), Name: "ShotWeapon", Value: StringValue("")},
-		IndexedProperty{Index: playerIdx("ActionSet"), Name: "ActionSet", Value: StringValue("1h")},
+		IndexedProperty{Index: playerIdx("ActionSet"), Name: "ActionSet", Value: StringValue(actionSet)},
 	)
 	return props
 }

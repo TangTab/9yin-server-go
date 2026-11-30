@@ -1,0 +1,359 @@
+// Package condrule 规则表条件的求值：rule/condition.ini 的基础条件经
+// rule/condition_formula.ini 的公式组合（& 与、| 或、括号；& 优先于 |）。
+//
+// 只收调用方直接引用的条件及其传递闭包（两张表四万多节，全装太浪费）。能求值的
+// 基础条件只有 Type 1「玩家属性比较」——装备包条件闭包的 38 个叶子里 30 个是它
+// （其余：Type 19 场景函数 6 个、Type 9 EquipBox 1 个，按不满足处理并计入 Stats）：
+//
+//	Para1 "=="   属性值 == min
+//	Para1 "<>"   区间：min ≤ 属性值 ≤ max（缺的一侧不设界——PowerLevel 分档
+//	             1–10、11–20……91–100、101+）
+//	Para1 "!="   属性值 != min
+//	Not=1        结果取反；属性取不到＝不满足（再取反）
+//
+// 经脉域另有一套（internal/jingmaidata/condition.go，多了经脉容器的条件类型）；这里
+// 不动它，两边公式语法相同。
+package condrule
+
+import (
+	"fmt"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/lizhanyin/9yin-server-go/internal/fskit"
+	"github.com/lizhanyin/9yin-server-go/internal/sharedata"
+)
+
+// View 条件求值能看到的玩家属性（按属性名取原文）。
+type View interface {
+	Prop(name string) (string, bool)
+}
+
+// Stats 装载统计。
+type Stats struct {
+	Conditions       int            // 闭包内能求值的条件数（含公式）
+	Unsupported      int            // 闭包内求不了的条件数
+	UnsupportedByKey map[string]int // 求不了的基础条件按「类型/名称」计数
+}
+
+// Evaluator 一个条件闭包的求值器。
+type Evaluator struct {
+	rows     map[string]*row
+	formulas map[string]string
+	nodes    map[string]*node
+	bad      map[string]bool // 已计入 Stats 的求不了的条件
+	// Stats 装载统计。
+	Stats Stats
+}
+
+// row 一条基础条件（字段保留原文，求值时再转数值）。
+type row struct {
+	typ, name, not string
+	para           string
+	min, max       string
+	hasMin, hasMax bool
+}
+
+// node 求值树：叶子（基础条件）或 & / | 组合。
+type node struct {
+	op   byte // 0 叶子；'&' 全部满足；'|' 任一满足
+	id   string
+	leaf *row
+	kids []*node
+}
+
+// Load 装两张规则表，只为 direct（及其公式闭包）建求值树；direct 为 nil 是全量模式
+// （基础条件全收、建树按需，Stats 不预先统计）。规则表缺席返回错误。
+func Load(root string, direct []string) (*Evaluator, error) {
+	e := &Evaluator{rows: map[string]*row{}, formulas: map[string]string{}, nodes: map[string]*node{}, bad: map[string]bool{}}
+	e.Stats.UnsupportedByKey = map[string]int{}
+	if err := e.load(filepath.Join(root, "share", "rule", "condition_formula.ini"), func(section, key, value string) error {
+		if key == "Formula" {
+			e.formulas[section] = strings.TrimSpace(value)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	need := map[string]bool{}
+	queue := append([]string(nil), direct...)
+	if direct == nil { // 不指定：全量（基础条件全收，建树按需）
+		for id := range e.formulas {
+			queue = append(queue, id)
+		}
+	}
+	for len(queue) > 0 {
+		id := queue[len(queue)-1]
+		queue = queue[:len(queue)-1]
+		if id == "" || id == "0" || need[id] {
+			continue
+		}
+		need[id] = true
+		if formula, ok := e.formulas[id]; ok {
+			queue = append(queue, formulaIDs(formula)...)
+		}
+	}
+	if err := e.load(filepath.Join(root, "share", "rule", "condition.ini"), func(section, key, value string) error {
+		if direct != nil && (!need[section] || e.formulas[section] != "") {
+			return nil
+		}
+		r := e.rows[section]
+		if r == nil {
+			r = &row{}
+			e.rows[section] = r
+		}
+		switch key {
+		case "Type":
+			r.typ = strings.TrimSpace(value)
+		case "Name":
+			r.name = strings.TrimSpace(value)
+		case "Not":
+			r.not = strings.TrimSpace(value)
+		case "Para1":
+			r.para = strings.TrimSpace(value)
+		case "min":
+			r.min, r.hasMin = strings.TrimSpace(value), true
+		case "max":
+			r.max, r.hasMax = strings.TrimSpace(value), true
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if direct != nil { // 指定了直接引用：闭包全部建树并统计；全量模式按需建树
+		ids := make([]string, 0, len(need))
+		for id := range need {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		for _, id := range ids {
+			e.compile(id, map[string]bool{})
+		}
+		e.Stats.Conditions = len(e.nodes)
+	}
+	return e, nil
+}
+
+// load 读一张规则表并逐条目回调；缺席返回错误。
+func (e *Evaluator) load(path string, cb func(section, key, value string) error) error {
+	data, err := sharedata.ReadTextFile(path)
+	if err != nil {
+		return fmt.Errorf("condrule: 缺 %s: %w", filepath.Base(path), err)
+	}
+	return fskit.ParseItems(data, cb)
+}
+
+// compile 为一个条件建树；求不了的记入 Stats（每个 ID 只记一次）。
+func (e *Evaluator) compile(id string, stack map[string]bool) *node {
+	if n, ok := e.nodes[id]; ok {
+		return n
+	}
+	if stack[id] || e.bad[id] { // 公式自引用 / 已知求不了
+		e.unsupported(id)
+		return nil
+	}
+	var n *node
+	if formula, ok := e.formulas[id]; ok {
+		stack[id] = true
+		n = (&parser{text: formula, eval: e, stack: stack}).parseOr()
+		delete(stack, id)
+		if n != nil {
+			n.id = id
+		}
+	} else if r := e.rows[id]; r != nil && r.typ == "1" {
+		n = &node{id: id, leaf: r}
+	}
+	if n == nil {
+		e.unsupported(id)
+		return nil
+	}
+	e.nodes[id] = n
+	return n
+}
+
+func (e *Evaluator) unsupported(id string) {
+	if e.bad[id] {
+		return
+	}
+	e.bad[id] = true
+	e.Stats.Unsupported++
+	key := "missing"
+	if r := e.rows[id]; r != nil {
+		key = "type " + r.typ + "/" + r.name
+	} else if _, ok := e.formulas[id]; ok {
+		key = "formula"
+	}
+	e.Stats.UnsupportedByKey[key]++
+}
+
+// Satisfied 条件是否满足。空条件与占位 "0" 恒真；求不了的条件恒假。
+func (e *Evaluator) Satisfied(view View, id string) bool {
+	if e == nil || view == nil {
+		return false
+	}
+	id = strings.TrimSpace(id)
+	if id == "" || id == "0" {
+		return true
+	}
+	n := e.compile(id, map[string]bool{})
+	if n == nil {
+		return false
+	}
+	return n.eval(view)
+}
+
+func (n *node) eval(view View) bool {
+	switch n.op {
+	case 0:
+		return n.leaf != nil && n.leaf.eval(view)
+	case '&':
+		for _, kid := range n.kids {
+			if !kid.eval(view) {
+				return false
+			}
+		}
+		return true
+	case '|':
+		for _, kid := range n.kids {
+			if kid.eval(view) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// eval Type 1：玩家属性比较。属性取不到＝不满足（Not=1 时再取反）。
+func (r *row) eval(view View) bool {
+	cur, has := view.Prop(r.name)
+	if !has {
+		return r.not == "1"
+	}
+	var ok bool
+	switch r.para {
+	case "==":
+		ok = sameValue(cur, r.min)
+	case "!=":
+		ok = !sameValue(cur, r.min)
+	case "<>": // 区间：min ≤ 属性值 ≤ max，缺的一侧不设界
+		v, err := strconv.ParseFloat(strings.TrimSpace(cur), 64)
+		ok = err == nil
+		if ok && r.hasMin {
+			if lo, e := strconv.ParseFloat(r.min, 64); e != nil || v < lo {
+				ok = false
+			}
+		}
+		if ok && r.hasMax {
+			if hi, e := strconv.ParseFloat(r.max, 64); e != nil || v > hi {
+				ok = false
+			}
+		}
+	}
+	if r.not == "1" {
+		return !ok
+	}
+	return ok
+}
+
+// sameValue 玩家属性与比较值相等：两边都是数值按数值比，否则按串比。
+func sameValue(cur, want string) bool {
+	cur, want = strings.TrimSpace(cur), strings.TrimSpace(want)
+	if a, err1 := strconv.ParseFloat(cur, 64); err1 == nil {
+		if b, err2 := strconv.ParseFloat(want, 64); err2 == nil {
+			return a == b
+		}
+	}
+	return cur == want
+}
+
+// formulaIDs 公式里出现的条件 ID（公式只由数字 ID 与 & | ( ) 组成）。
+func formulaIDs(text string) []string {
+	return strings.FieldsFunc(text, func(r rune) bool { return r < '0' || r > '9' })
+}
+
+// parser 公式解析：or := and ('|' and)* ；and := atom ('&' atom)* ；
+// atom := ID | '(' or ')'。& 优先于 |。
+type parser struct {
+	text  string
+	pos   int
+	eval  *Evaluator
+	stack map[string]bool
+}
+
+func (p *parser) skip() {
+	for p.pos < len(p.text) && p.text[p.pos] == ' ' {
+		p.pos++
+	}
+}
+
+func (p *parser) parseOr() *node {
+	left := p.parseAnd()
+	for left != nil {
+		p.skip()
+		if p.pos >= len(p.text) || p.text[p.pos] != '|' {
+			return left
+		}
+		p.pos++
+		if right := p.parseAnd(); right != nil {
+			if left.op == '|' {
+				left.kids = append(left.kids, right)
+			} else {
+				left = &node{op: '|', kids: []*node{left, right}}
+			}
+		} else {
+			return nil
+		}
+	}
+	return nil
+}
+
+func (p *parser) parseAnd() *node {
+	left := p.parseAtom()
+	for left != nil {
+		p.skip()
+		if p.pos >= len(p.text) || p.text[p.pos] != '&' {
+			return left
+		}
+		p.pos++
+		if right := p.parseAtom(); right != nil {
+			if left.op == '&' {
+				left.kids = append(left.kids, right)
+			} else {
+				left = &node{op: '&', kids: []*node{left, right}}
+			}
+		} else {
+			return nil
+		}
+	}
+	return nil
+}
+
+func (p *parser) parseAtom() *node {
+	p.skip()
+	if p.pos >= len(p.text) {
+		return nil
+	}
+	if p.text[p.pos] == '(' {
+		p.pos++
+		inner := p.parseOr()
+		p.skip()
+		if inner == nil || p.pos >= len(p.text) || p.text[p.pos] != ')' {
+			return nil
+		}
+		p.pos++
+		return inner
+	}
+	start := p.pos
+	for p.pos < len(p.text) && p.text[p.pos] >= '0' && p.text[p.pos] <= '9' {
+		p.pos++
+	}
+	if p.pos == start {
+		return nil
+	}
+	if n := p.eval.compile(p.text[start:p.pos], p.stack); n != nil {
+		return n
+	}
+	return &node{} // 求不了的叶子：恒假（& 里拖垮整支，| 里不碍事）
+}

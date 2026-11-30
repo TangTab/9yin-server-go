@@ -215,16 +215,6 @@ func (s *Server) pushEquipAppearance(pl *Player) {
 	s.sendToClient(pl, frame)
 }
 
-// pushEquipPhyDef op10 PhyDef 同步（装备合计）。
-func (s *Server) pushEquipPhyDef(pl *Player) {
-	frame, err := playerPropertyFrame(pl, entergen.NamedProperty("PhyDef", entergen.Int32Value(entergen.EquipPhyDef(&pl.roleState))))
-	if err != nil {
-		s.trace("equip move: PhyDef 帧编码失败: %v", err)
-		return
-	}
-	s.sendToClient(pl, frame)
-}
-
 // itemTypeWithCatalog 行 ItemType（缺席时查目录兜底）。
 func (s *Server) itemTypeWithCatalog(have int, configID string) int {
 	if have != 0 {
@@ -263,14 +253,15 @@ func (s *Server) moveUnequip(pl *Player, srcSlot, dstView, dstSlot int32) {
 	}
 	st.Equips = append(st.Equips[:index], st.Equips[index+1:]...)
 	push, err := s.stackOrAddBagItem(pl, rolestate.BagItem{
-		Slot:      slot,
-		ConfigID:  equip.ConfigID,
-		ItemType:  s.itemTypeWithCatalog(equip.ItemType, equip.ConfigID),
-		Amount:    1,
-		ViewID:    viewID,
-		Seq:       equip.Seq,
-		UID:       equip.UID,
-		EquipType: equip.EquipType, // 装备行渲染闸：脱下入包仍须真值
+		Slot:       slot,
+		ConfigID:   equip.ConfigID,
+		ItemType:   s.itemTypeWithCatalog(equip.ItemType, equip.ConfigID),
+		Amount:     1,
+		ViewID:     viewID,
+		Seq:        equip.Seq,
+		UID:        equip.UID,
+		EquipType:  equip.EquipType, // 装备行渲染闸：脱下入包仍须真值
+		ItemTraits: equip.ItemTraits,
 	})
 	if err != nil {
 		s.trace("equip move: 脱装入包帧编码失败 %s: %v", equip.ConfigID, err)
@@ -282,14 +273,14 @@ func (s *Server) moveUnequip(pl *Player, srcSlot, dstView, dstSlot int32) {
 	}
 	s.pushEquipAppearance(pl)
 	s.pushEquipSlotModel(pl, int(srcSlot)) // 官服方言：空槽显式回推裸身
-	s.pushEquipPhyDef(pl)
+	s.pushEquipPanel(pl)                   // 面板 diff：PhyDef 等变化的位（equippanel.go）
 	s.sendRoleSave(pl)
 	s.trace("equip move: 脱 %s 槽 %d → 背包 %d.%d client=%d",
 		equip.ConfigID, srcSlot, viewID, slot, pl.Conn1)
 }
 
 // moveEquip 穿装（背包 → equip）：0x19(源页,槽)+[换装退件行]+穿戴帧组
-//（0x19(doll 槽)+0x18 纸娃娃行+appearance 整刷）+ PhyDef。槽位按 EquipType
+// （0x19(doll 槽)+0x18 纸娃娃行+appearance 整刷）+ PhyDef。槽位按 EquipType
 // 槽表校验（显式槽不符/类型未收录拒收；0=自动槽）。
 func (s *Server) moveEquip(pl *Player, srcView, srcSlot, dstSlot int32) {
 	st := &pl.roleState
@@ -315,6 +306,10 @@ func (s *Server) moveEquip(pl *Player, srcView, srcSlot, dstSlot int32) {
 	if slot == 0 {
 		s.trace("equip move: %s equipType=%q 不可穿/槽不符（报槽 %d）拒收 client=%d",
 			item.ConfigID, equipType, dstSlot, pl.Conn1)
+		return
+	}
+	if reason := s.canWear(st, item.ConfigID); reason != "" {
+		s.trace("equip move: %s 不可穿：%s 拒收 client=%d", item.ConfigID, reason, pl.Conn1)
 		return
 	}
 	// 占槽换装：原槽件先摘下（稍后退回源格）。
@@ -346,14 +341,15 @@ func (s *Server) moveEquip(pl *Player, srcView, srcSlot, dstSlot int32) {
 	}
 	if swapped != nil {
 		push, err := s.stackOrAddBagItem(pl, rolestate.BagItem{
-			Slot:      int(srcSlot),
-			ConfigID:  swapped.ConfigID,
-			ItemType:  s.itemTypeWithCatalog(swapped.ItemType, swapped.ConfigID),
-			Amount:    1,
-			ViewID:    viewID,
-			Seq:       swapped.Seq,
-			UID:       swapped.UID,
-			EquipType: swapped.EquipType,
+			Slot:       int(srcSlot),
+			ConfigID:   swapped.ConfigID,
+			ItemType:   s.itemTypeWithCatalog(swapped.ItemType, swapped.ConfigID),
+			Amount:     1,
+			ViewID:     viewID,
+			Seq:        swapped.Seq,
+			UID:        swapped.UID,
+			EquipType:  swapped.EquipType,
+			ItemTraits: swapped.ItemTraits,
 		})
 		if err != nil {
 			s.trace("equip move: 退件帧编码失败 %s: %v", swapped.ConfigID, err)
@@ -364,12 +360,13 @@ func (s *Server) moveEquip(pl *Player, srcView, srcSlot, dstSlot int32) {
 		}
 	}
 	worn := rolestate.EquipItem{
-		Slot:      slot,
-		ConfigID:  item.ConfigID,
-		ItemType:  item.ItemType,
-		EquipType: equipType,
-		Seq:       item.Seq,
-		UID:       item.UID,
+		Slot:       slot,
+		ConfigID:   item.ConfigID,
+		ItemType:   item.ItemType,
+		EquipType:  equipType,
+		Seq:        item.Seq,
+		UID:        item.UID,
+		ItemTraits: item.ItemTraits,
 	}
 	st.Equips = append(st.Equips, worn)
 	// 穿戴帧组（2433 参考端 pushWearFrames 序）：槽位清 → 纸娃娃行 →
@@ -381,7 +378,7 @@ func (s *Server) moveEquip(pl *Player, srcView, srcSlot, dstSlot int32) {
 		s.trace("equip move: 纸娃娃行编码失败 %s: %v", worn.ConfigID, err)
 	}
 	s.pushEquipAppearance(pl)
-	s.pushEquipPhyDef(pl)
+	s.pushEquipPanel(pl) // 面板 diff：PhyDef 等变化的位（equippanel.go）
 	s.sendRoleSave(pl)
 	s.trace("equip move: 穿 %s（%s）→ 槽 %d（换装退件 %t）client=%d",
 		item.ConfigID, equipType, slot, swapped != nil, pl.Conn1)

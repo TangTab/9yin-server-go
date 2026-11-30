@@ -9,6 +9,7 @@ import (
 	"crypto/md5"
 	"encoding/hex"
 	"fmt"
+	"strings"
 
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 )
@@ -69,6 +70,9 @@ func BagRowRemoveFrames(view, slot uint16) [][]byte {
 	return [][]byte{ViewRemoveFrame(view, slot), ViewRemoveFrame(bagMirrorOf(view), slot)}
 }
 
+// BagWireViewOf 分类页 → 线上的视图号（bagViewOf 的导出名：宿主回放穿脱时用）。
+func BagWireViewOf(viewID int) uint16 { return bagViewOf(viewID) }
+
 // bagItemViewRow 背包行属性集（itemCommonProps 六项；Amount 下发实际
 // 堆叠数、UniqueID 实例身份——强化/随机属性键控位，空串可省）。
 func bagItemViewRow(item rolestate.BagItem) []ViewProperty {
@@ -81,7 +85,7 @@ func bagItemViewRow(item rolestate.BagItem) []ViewProperty {
 		{playerIdx("ItemType"), Int32Value(int32(item.ItemType))},
 		{playerIdx("Amount"), Int32Value(int32(item.Amount))},
 		{playerIdx("MaxAmount"), Int32Value(int32(maxAmountOf(item)))},
-		{playerIdx("BindStatus"), Int32Value(0)},
+		{playerIdx("BindStatus"), Int32Value(int32(item.Bind))},
 		{playerIdx("UniqueID"), StringValue(uid)},
 	}
 	// 装备页行补装备域（2433 bagRowViewAdd 同款：EquipType 必须真值
@@ -92,25 +96,73 @@ func bagItemViewRow(item rolestate.BagItem) []ViewProperty {
 		if colorLevel <= 0 {
 			colorLevel = 1
 		}
+		build, maxBuild, hardiness, maxHardiness := instanceValues(item.ItemTraits)
 		props = append(props,
 			ViewProperty{playerIdx("EquipType"), StringValue(item.EquipType)},
-			ViewProperty{playerIdx("MaxBuildCount"), Int32Value(2)},
-			ViewProperty{playerIdx("CurBuildCount"), Int32Value(2)},
+			ViewProperty{playerIdx("MaxBuildCount"), Int32Value(maxBuild)},
+			ViewProperty{playerIdx("CurBuildCount"), Int32Value(build)},
 			ViewProperty{playerIdx("RecoverFlag"), ByteValue(0)},
 			ViewProperty{playerIdx("ColorLevel"), Int32Value(int32(colorLevel))},
-			ViewProperty{playerIdx("Hardiness"), Int32Value(100)},
-			ViewProperty{playerIdx("MaxHardiness"), Int32Value(100)},
+			ViewProperty{playerIdx("Hardiness"), Int32Value(hardiness)},
+			ViewProperty{playerIdx("MaxHardiness"), Int32Value(maxHardiness)},
 			ViewProperty{playerIdx("Level"), ByteValue(0)},
 		)
 		if item.Photo != "" {
 			props = append(props, ViewProperty{playerIdx("Photo"), StringValue(item.Photo)})
 		}
+		if built := propBuiltOf(item.ItemTraits); built != "" {
+			props = append(props, ViewProperty{playerIdx("PropBuilt"), StringValue(built)})
+		}
 	}
 	return props
 }
 
+// propBuiltOf 实例词条在行帧上的串（物品行的 PropBuilt）：属性词条 "1,<proppack>;"、
+// 招式词条 "2,<skillpack>;"，按实例里的引用次序。没有词条给空串（不发这个属性，
+// 旧口径的行不变）。⚠️ 形态取自参考服（9yin-go-server2）跑通的客户端显示，官服帧
+// 没有样本——装备系统模型设计书 §6.2 / Q-E9。
+func propBuiltOf(t rolestate.ItemTraits) string {
+	if len(t.Props)+len(t.Skills) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for _, pid := range t.Props {
+		b.WriteString("1,")
+		b.WriteString(pid)
+		b.WriteString(";")
+	}
+	for _, pid := range t.Skills {
+		b.WriteString("2,")
+		b.WriteString(pid)
+		b.WriteString(";")
+	}
+	return b.String()
+}
+
+// instanceValues 实例属性面在行帧上的开光 / 耐久：旧档零值回落旧口径（开光 2 / 2、
+// 耐久 100 / 100）；有上限没当前值按满（新获取的件在入包时写成满）。
+func instanceValues(t rolestate.ItemTraits) (build, maxBuild, hardiness, maxHardiness int32) {
+	maxBuild = int32(t.MaxBuildCount)
+	if maxBuild <= 0 {
+		maxBuild = 2
+	}
+	build = int32(t.BuildCount)
+	if build <= 0 {
+		build = maxBuild
+	}
+	hardiness, maxHardiness = int32(t.Hardiness), int32(t.MaxHardiness)
+	if hardiness <= 0 {
+		hardiness = 100
+	}
+	if maxHardiness <= 0 {
+		maxHardiness = 100
+	}
+	return build, maxBuild, hardiness, maxHardiness
+}
+
 // itemUIDOf 实例身份合成（2433 itemUID 同形：md5 前 8 字节 hex=16 字符；
-// Seq 全档唯一且随存档持久——重登稳定）。
+// Seq 全档唯一且随存档持久——重登稳定）——旧档行的回落；新获取的件在入包时
+// 已经带了获取时生成的 UID（rolestate.NewItemUID）。
 func itemUIDOf(seq int64, slot int) string {
 	seed := fmt.Sprintf("bag:%d:%d", seq, slot)
 	digest := md5.Sum([]byte(seed))
@@ -163,22 +215,29 @@ func equipItemViewRow(item rolestate.EquipItem) []ViewProperty {
 	if uid == "" {
 		uid = itemUIDOf(item.Seq, item.Slot)
 	}
-	colorLevel := 1
+	colorLevel := item.ColorLevel
+	if colorLevel <= 0 {
+		colorLevel = 1
+	}
+	build, maxBuild, hardiness, maxHardiness := instanceValues(item.ItemTraits)
 	props := []ViewProperty{
 		{playerIdx("ConfigID"), StringValue(item.ConfigID)},
 		{playerIdx("ItemType"), Int32Value(int32(item.ItemType))},
 		{playerIdx("Amount"), Int32Value(1)},
 		{playerIdx("MaxAmount"), Int32Value(1)},
-		{playerIdx("BindStatus"), Int32Value(0)},
+		{playerIdx("BindStatus"), Int32Value(int32(item.Bind))},
 		{playerIdx("UniqueID"), StringValue(uid)},
 		{playerIdx("EquipType"), StringValue(item.EquipType)},
-		{playerIdx("MaxBuildCount"), Int32Value(2)},
-		{playerIdx("CurBuildCount"), Int32Value(2)},
+		{playerIdx("MaxBuildCount"), Int32Value(maxBuild)},
+		{playerIdx("CurBuildCount"), Int32Value(build)},
 		{playerIdx("RecoverFlag"), ByteValue(0)},
 		{playerIdx("ColorLevel"), Int32Value(int32(colorLevel))},
-		{playerIdx("Hardiness"), Int32Value(100)},
-		{playerIdx("MaxHardiness"), Int32Value(100)},
+		{playerIdx("Hardiness"), Int32Value(hardiness)},
+		{playerIdx("MaxHardiness"), Int32Value(maxHardiness)},
 		{playerIdx("Level"), ByteValue(0)},
+	}
+	if built := propBuiltOf(item.ItemTraits); built != "" {
+		props = append(props, ViewProperty{playerIdx("PropBuilt"), StringValue(built)})
 	}
 	return props
 }

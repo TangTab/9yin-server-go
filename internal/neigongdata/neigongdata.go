@@ -43,15 +43,15 @@ import (
 // @PropModifyPackRec 引用的 proppack.ini 修改器合并（Target 空/Mode 0
 // 直加——2433 neigong_effects.go effect() 口径）。
 type VarProp struct {
-	Level       int32  // 档对应的书等级
+	Level        int32 // 档对应的书等级
 	NeiGongLevel int32 // 实力轴（引擎 PowerLevel 数据源）
-	BufferID    string
-	BufferLevel int32
-	StrAdd      int32
-	StaAdd      int32
-	DexAdd      int32
-	IngAdd      int32
-	SpiAdd      int32
+	BufferID     string
+	BufferLevel  int32
+	StrAdd       int32
+	StaAdd       int32
+	DexAdd       int32
+	IngAdd       int32
+	SpiAdd       int32
 	// 资源 Add（proppack 合成面；varprop 直列无这些键）。
 	MaxHPAdd       int32
 	MaxMPAdd       int32
@@ -76,23 +76,26 @@ type BookMeta struct {
 
 // Catalog 内功目录（进程级只读缓存）。
 type Catalog struct {
-	wuXing      map[string]int32       // configId → nWuXing
-	levelTotals map[string]map[int32]int32 // configId → level → total
-	levelSpeeds map[string]map[int32]int32 // configId → level → speed（普通内修/分钟）
+	wuXing      map[string]int32                   // configId → nWuXing
+	levelTotals map[string]map[int32]int32         // configId → level → total
+	levelSpeeds map[string]map[int32]int32         // configId → level → speed（普通内修/分钟）
 	actFaculty  map[string]map[int32]ActFacultyRow // configId → level → 演武丹药行（actfaculty.go）
-	ranges      map[int32]modernRange // StaticData → varprop 档区间
-	belong      map[int32]string      // StaticData → BelongType（阵营）
-	varProps    map[int32]VarProp     // VarPropNo → 档行（pack 已合并）
-	varPacks    map[int32][]int32     // VarPropNo → @PropModifyPackRec 列表
-	propPacks   map[int32][]propPackRow // proppack.ini 节号 → 修改器行
-	books       map[string]BookMeta   // configId（QName）→ 书行
-	buffStatic  map[string]uint32     // buff 名 → StaticData
+	ranges      map[int32]modernRange              // StaticData → varprop 档区间
+	belong      map[int32]string                   // StaticData → BelongType（阵营）
+	varProps    map[int32]VarProp                  // VarPropNo → 档行（pack 已合并）
+	varPacks    map[int32][]int32                  // VarPropNo → @PropModifyPackRec 列表
+	propPacks   map[int32][]propPackRow            // proppack.ini 节号 → 修改器行
+	books       map[string]BookMeta                // configId（QName）→ 书行
+	buffStatic  map[string]uint32                  // buff 名 → StaticData
 	// 内功常驻 buff 层（buffpacks.go）：buff StaticData → buff_varprop 档区间；
 	// buff 档号 → 该档的 @PropModifyPackRec（只收带包的档）。
 	buffVarRanges map[int32]modernRange
 	buffVarPacks  map[int32][]string
-	titles        []titleBand           // 称号阶梯（facultylevel.ini [config]，点数升序）
-	source        string
+	// buffVarEquipPacks 常驻 buff 等级档上「按已穿武器类型生效」的条件属性包
+	//（buff_varprop 的 @EquipModifyPackRec → modifypack/equippack；RunningEquipPacks）。
+	buffVarEquipPacks map[int32][]string
+	titles            []titleBand // 称号阶梯（facultylevel.ini [config]，点数升序）
+	source            string
 }
 
 type modernRange struct {
@@ -241,9 +244,10 @@ func Load(root string) (*Catalog, error) {
 		books:       map[string]BookMeta{},
 		buffStatic:  map[string]uint32{},
 
-		buffVarRanges: map[int32]modernRange{},
-		buffVarPacks:  map[int32][]string{},
-		source:        root,
+		buffVarRanges:     map[int32]modernRange{},
+		buffVarPacks:      map[int32][]string{},
+		buffVarEquipPacks: map[int32][]string{},
+		source:            root,
 	}
 	base := func(parts ...string) string {
 		return filepath.Join(append([]string{root, "share"}, parts...)...)
@@ -431,7 +435,7 @@ func Load(root string) (*Catalog, error) {
 		return nil
 	})
 	_ = parseINI(base("skill", "buff_varprop.ini"), func(section, key, value string) error {
-		if key != "@PropModifyPackRec" {
+		if key != "@PropModifyPackRec" && key != "@EquipModifyPackRec" {
 			return nil
 		}
 		id, err := strconv.ParseInt(strings.TrimSpace(section), 10, 32)
@@ -440,7 +444,11 @@ func Load(root string) (*Catalog, error) {
 		}
 		for _, part := range strings.Split(value, ",") {
 			if part = strings.TrimSpace(part); part != "" {
-				catalog.buffVarPacks[int32(id)] = append(catalog.buffVarPacks[int32(id)], part)
+				if key == "@PropModifyPackRec" {
+					catalog.buffVarPacks[int32(id)] = append(catalog.buffVarPacks[int32(id)], part)
+				} else {
+					catalog.buffVarEquipPacks[int32(id)] = append(catalog.buffVarEquipPacks[int32(id)], part)
+				}
 			}
 		}
 		return nil

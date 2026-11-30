@@ -36,44 +36,71 @@ func IsDeprecatedBuffPack(id string) bool { return DeprecatedBuffPacks[id] }
 // 档行查不到（StaticData 没有区间、层越界）返回 ok=false。档行没带 BufferID、或
 // buff 目录缺行 / 层越界时 buff 为空——常驻 buff 不给属性，不是错误。
 func (c *Catalog) RunningPacks(staticData, level int32) (row, buff []string, ok bool) {
-	if c == nil {
-		return nil, nil, false
-	}
-	entry, exists := c.ranges[staticData]
-	if !exists || entry.min <= 0 || entry.max < entry.min {
-		return nil, nil, false
-	}
-	var id int32
-	var record VarProp
-	for vid := entry.min; vid <= entry.max; vid++ {
-		if candidate, found := c.varProps[vid]; found && candidate.Level == level {
-			id, record, ok = vid, candidate, true
-			break
-		}
-	}
+	id, record, ok := c.runningRow(staticData, level)
 	if !ok {
 		return nil, nil, false
 	}
 	for _, pack := range c.varPacks[id] {
 		row = append(row, strconv.FormatInt(int64(pack), 10))
 	}
-	if record.BufferID == "" || record.BufferLevel <= 0 {
-		return row, nil, true
-	}
-	static, found := c.buffStatic[record.BufferID]
-	if !found {
-		return row, nil, true
-	}
-	rng, found := c.buffVarRanges[int32(static)]
-	if !found || rng.min <= 0 || record.BufferLevel > rng.max-rng.min+1 {
-		return row, nil, true
-	}
-	for _, pack := range c.buffVarPacks[rng.min+record.BufferLevel-1] {
-		if !DeprecatedBuffPacks[pack] {
-			buff = append(buff, pack)
+	if buffRow, found := c.buffLevelRow(record); found {
+		for _, pack := range c.buffVarPacks[buffRow] {
+			if !DeprecatedBuffPacks[pack] {
+				buff = append(buff, pack)
+			}
 		}
 	}
 	return row, buff, true
+}
+
+// RunningEquipPacks 运行书当前层常驻 buff 档上的「按已穿武器类型生效」的条件属性包
+// （buff_varprop 的 @EquipModifyPackRec → modifypack/equippack；如锦衣三内「使用双手剑类
+// 武器时武器攻击力 +13」）。行生不生效由面板按已穿装备判定（entergen givePackRows）。
+// 档行查不到、没带常驻 buff、或 buff 档不带条件包时为空。
+func (c *Catalog) RunningEquipPacks(staticData, level int32) []string {
+	_, record, ok := c.runningRow(staticData, level)
+	if !ok {
+		return nil
+	}
+	buffRow, found := c.buffLevelRow(record)
+	if !found {
+		return nil
+	}
+	return c.buffVarEquipPacks[buffRow]
+}
+
+// runningRow 运行书某一层的档行：行号与档行（StaticData 没有区间 / 层越界 ok=false）。
+func (c *Catalog) runningRow(staticData, level int32) (id int32, record VarProp, ok bool) {
+	if c == nil {
+		return 0, VarProp{}, false
+	}
+	entry, exists := c.ranges[staticData]
+	if !exists || entry.min <= 0 || entry.max < entry.min {
+		return 0, VarProp{}, false
+	}
+	for vid := entry.min; vid <= entry.max; vid++ {
+		if candidate, found := c.varProps[vid]; found && candidate.Level == level {
+			return vid, candidate, true
+		}
+	}
+	return 0, VarProp{}, false
+}
+
+// buffLevelRow 档行 BufferID × BufferLevel 指向的常驻 buff 等级档的行号（档行没带
+// buff、buff 目录缺行 / 层越界 ok=false）。
+func (c *Catalog) buffLevelRow(record VarProp) (int32, bool) {
+	if record.BufferID == "" || record.BufferLevel <= 0 {
+		return 0, false
+	}
+	static, found := c.buffStatic[record.BufferID]
+	if !found {
+		return 0, false
+	}
+	rng, found := c.buffVarRanges[int32(static)]
+	if !found || rng.min <= 0 || record.BufferLevel > rng.max-rng.min+1 {
+		return 0, false
+	}
+	return rng.min + record.BufferLevel - 1, true
 }
 
 // BuffLevelRange 某 buff 的等级档数（buff_static 没有区间时 ok=false）——诊断与

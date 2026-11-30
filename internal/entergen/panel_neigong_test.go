@@ -39,17 +39,19 @@ func newRealNeiGongHost(t *testing.T) *realNeiGongHost {
 	if err != nil {
 		t.Fatalf("装载内功目录: %v", err)
 	}
-	packs, err := modifypack.Load(root, modifypack.Prop)
+	packs, err := modifypack.Load(root, modifypack.Prop, modifypack.Equip) // 条件属性包一并
 	if err != nil {
 		t.Fatalf("装载属性包: %v", err)
 	}
 	prevPacks, prevPackSet := neiGongPacks.Load(), modifypack.Default()
 	prevRes, prevEval := neiGongResources.Load(), formulaEval.Load()
+	prevEquipPacks := neiGongEquipPacks.Load()
 	t.Cleanup(func() {
 		neiGongPacks.Store(prevPacks)
 		modifypack.SetDefault(prevPackSet)
 		neiGongResources.Store(prevRes)
 		formulaEval.Store(prevEval)
+		neiGongEquipPacks.Store(prevEquipPacks)
 	})
 	modifypack.SetDefault(packs)
 	SetNeiGongResources(nil) // 目录取值面缺席：走行通路，不回退书档

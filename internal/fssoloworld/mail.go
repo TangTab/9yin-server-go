@@ -299,16 +299,23 @@ func (s *Server) grantBagItem(pl *Player, configID string, amount, viewID int) (
 	if slot == 0 {
 		return rolestate.BagItem{}, nil, errBagPageFull
 	}
+	now := time.Now().Unix()
+	traits := s.itemTraitsOf(configID) // 品质 / 耐久 / 开光取装备模板（share 目录）
 	item := rolestate.BagItem{
-		Slot:     slot,
-		ConfigID: configID,
-		Amount:   amount,
-		ViewID:   viewID,
-		Seq:      pl.roleState.NextItemSeq(),
+		Slot:       slot,
+		ConfigID:   configID,
+		Amount:     amount,
+		ViewID:     viewID,
+		Seq:        pl.roleState.NextItemSeq(),
+		UID:        pl.roleState.NewItemUID(now), // 获取时生成实例唯一 ID（裁决 Q-E7）
+		ItemTraits: traits,
 	}
 	if entry, ok := s.itemCatalogOf().Lookup(configID); ok {
 		item.ItemType, item.MaxAmount, item.EquipType = entry.ItemType, entry.MaxAmount, entry.EquipType
-		item.ColorLevel, item.Photo = entry.ColorLevel, entry.Photo
+		item.Photo = entry.Photo
+		if traits.ColorLevel == 0 {
+			item.ColorLevel = entry.ColorLevel
+		}
 	}
 	push, err := entergen.BagItemPushFrames(item)
 	if err != nil {
