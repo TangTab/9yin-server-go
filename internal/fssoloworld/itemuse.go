@@ -43,6 +43,7 @@ package fssoloworld
 //	         效果面未接 → 拒 + trace。
 
 import (
+	"strings"
 	"time"
 
 	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
@@ -80,9 +81,10 @@ type itemUseFlow struct {
 
 // itemUsePlan 一次使用的效果预检产物。
 type itemUsePlan struct {
-	learn   []rolestate.StarterSkill // 学会的招式（View40 追加行）
-	books   []bookLearn              // 生效的内功书目标（View43 追加行 / 抬上限）
-	capital int64                    // 入账碎银（钱袋）
+	learn    []rolestate.StarterSkill // 学会的招式（View40 追加行）
+	books    []bookLearn              // 生效的内功书目标（View43 追加行 / 抬上限）
+	qinggong []string                 // 习得的轻功类别（QingGongRec 行 + View46 行）
+	capital  int64                    // 入账碎银（钱袋）
 }
 
 // handleUseItem C2S 31 [31, view, slot, count]：官服一次使用恒扣 1 件
@@ -173,8 +175,8 @@ func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
 	}
 	tail.frames = append(tail.frames, s.consumeItemFrame(pl, index, view, slot)...)
 	s.sendRoleSave(pl)
-	s.trace("item use: %s（%s）读条 %dms 学会 %d 件/内功 %d 本/入账 %d client=%d", item.ConfigID, def.Str("Name"),
-		funcPack.PrepareTimeMS, len(plan.learn), len(plan.books), plan.capital, pl.Conn1)
+	s.trace("item use: %s（%s）读条 %dms 学会 %d 件/内功 %d 本/轻功 %d 项/入账 %d client=%d", item.ConfigID, def.Str("Name"),
+		funcPack.PrepareTimeMS, len(plan.learn), len(plan.books), len(plan.qinggong), plan.capital, pl.Conn1)
 
 	// 帮助窗正指向这件物品（玩家照着「右键点击…」的提示用了它）：推进一格
 	// 关窗。现行客户端技能书右键走预览窗分支，开完窗不推进，书用掉后箭头
@@ -274,9 +276,12 @@ func (s *Server) planItemUse(pl *Player, def *itemdata.Definition) (itemUsePlan,
 	return itemUsePlan{}, false
 }
 
-// planLearnSkill 武学书预检：学习包目标里挑出「招式且未学」者与「内功且
-// 未学/可抬上限」者（内功门槛与生效条件见 itembook.go）。没有技能目录时
-// 招式目标无从解析，按不可生效跳过（内功目标不依赖它）。
+// planLearnSkill 武学书预检：学习包目标里挑出「招式且未学」者、「内功且
+// 未学/可抬上限」者（内功门槛与生效条件见 itembook.go）与「轻功类别且
+// 未习得」者。招式目标没有技能目录时无从解析，按不可生效跳过（内功/
+// 轻功目标不依赖它）。轻功目标是类目号 qinggong_*（技能目录无此对象，
+// 客户端按自身 QGDefine/QGSkill 解析——2433 useSkillBook qinggong 分支
+// 同源：习得＝QingGongRec 记录行 + View46 追加行，不进 View40）。
 func (s *Server) planLearnSkill(pl *Player, def *itemdata.Definition, targets []string) (itemUsePlan, bool) {
 	catalog := s.skillCatalog()
 	neiGong := s.neiGongCatalogOf()
@@ -285,6 +290,14 @@ func (s *Server) planLearnSkill(pl *Player, def *itemdata.Definition, targets []
 		if _, isBook := neiGong.BookMetaOf(id); isBook {
 			if learn, ok := s.planBookLearn(pl, def, id); ok {
 				plan.books = append(plan.books, learn)
+			}
+			continue
+		}
+		if learned := qingGongKnown(&pl.roleState, id); strings.HasPrefix(id, qingGongIDPrefix) {
+			// 轻功书目标（book_qinggong_* → qinggong_N）：已习得跳过，
+			// 门槛按书行 UseCondition（多数轻功书无）。
+			if !learned && s.bookGatePass(pl, def, id) {
+				plan.qinggong = append(plan.qinggong, id)
 			}
 			continue
 		}
@@ -303,7 +316,7 @@ func (s *Server) planLearnSkill(pl *Player, def *itemdata.Definition, targets []
 		}
 		skill, err := catalog.Definition(id, 1)
 		if err != nil || skill.Script != skilldata.ScriptNormal && skill.Script != skilldata.ScriptLock {
-			continue // 轻功/阵法等非招式目标：对应容器（View46…）未接
+			continue // 阵法等其余非招式目标：对应容器未接
 		}
 		plan.learn = append(plan.learn, rolestate.StarterSkill{
 			ConfigID:   skill.ID,
@@ -314,7 +327,27 @@ func (s *Server) planLearnSkill(pl *Player, def *itemdata.Definition, targets []
 			PauseTime:  float64(skill.PauseTimeMS),
 		})
 	}
-	return plan, len(plan.learn) > 0 || len(plan.books) > 0
+	return plan, len(plan.learn) > 0 || len(plan.books) > 0 || len(plan.qinggong) > 0
+}
+
+// qingGongIDPrefix 轻功类目号前缀（qinggong_1..17/26..29/qinggong_gaojie；
+// 2433 starterQingGongIDs 同族）。
+const qingGongIDPrefix = "qinggong_"
+
+// qingGongKnown 轻功类别是否已习得（类别集=QingGongRec 种子+习得、
+// 实例集=View46 行；两处都查——种子/习得可能只落一边）。
+func qingGongKnown(st *rolestate.RoleState, id string) bool {
+	for _, have := range st.QingGongCategories {
+		if have == id {
+			return true
+		}
+	}
+	for _, have := range st.QingGongSkills {
+		if have == id {
+			return true
+		}
+	}
+	return false
 }
 
 // applyItemUse 效果落账 + 效果帧（官服武学书帧序：View40 追加行 →
@@ -363,6 +396,9 @@ func (s *Server) applyItemUse(pl *Player, plan *itemUsePlan, b *frameBuilder) {
 	for _, learn := range plan.books {
 		s.applyBookLearn(pl, learn, b)
 	}
+	for _, id := range plan.qinggong {
+		s.applyQingGongLearn(pl, id, b)
+	}
 	if len(plan.books) > 0 {
 		// 新书的 varprop 点数改三才等级/实力点数（并可能满足开穴规则）：状态
 		// 在受理时落定，帧并入本批——排在书行/学会提示之后，不早于读条起跑。
@@ -371,6 +407,23 @@ func (s *Server) applyItemUse(pl *Player, plan *itemUsePlan, b *frameBuilder) {
 			s.syncPowerLevel(pl)
 		})...)
 	}
+}
+
+// applyQingGongLearn 轻功类别习得落账 + 帧对（2433 appendQingGongViewRows
+// 同源：QingGongRec 记录行在前、View46 追加行在后；行号接 QingGongSkills
+// 现有行集。类别与实例两集都记——重登时 QingGongRec 记录行与 View46 行
+// 各自复现，视图与本帧一致。无 m141/m1 学会提示（2433 同款：轻功是容器
+// 类目，非技能卡）。
+func (s *Server) applyQingGongLearn(pl *Player, id string, b *frameBuilder) {
+	st := &pl.roleState
+	record := clientdata.MustRecordIndexByName("QingGongRec")
+	b.add(entergen.RecordAddCellsFrame(b.ident.objectID, b.ident.ownerID, record,
+		[]entergen.RecordCell{entergen.RecordString(id)}))
+	b.add(entergen.QingGongRowFrame(len(st.QingGongSkills)+1, id))
+	st.QingGongCategories = append(st.QingGongCategories, id)
+	st.QingGongSkills = append(st.QingGongSkills, id)
+	s.trace("item use: 轻功习得 %s（类别 %d 项/容器 %d 行）client=%d", id,
+		len(st.QingGongCategories), len(st.QingGongSkills), pl.Conn1)
 }
 
 // collectFrames 在下行暂存下跑 fn：fn 期间本玩家的下行帧收进返回值而不落

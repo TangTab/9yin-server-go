@@ -476,6 +476,8 @@ func (s *Server) hitNPC(pl *Player, def skilldata.Definition, f *npcFighter, hur
 		if spec.deathMark {
 			sink.pubCustom(24, sink.npcValue(f), entergen.CustomInt(13))
 		}
+		// 兵录：击杀按手持武器行记一次进度（升级即 0x13 原位写，binglu.go）。
+		s.bingluKillProgress(pl, sink)
 		s.afterNpcDeath(f)
 	}
 	if hook := s.combatLua().vm.Function(def.LuaScript, "skill_after_hit"); hook != nil {
@@ -492,6 +494,9 @@ func (s *Server) rollHit(pl *Player, def skilldata.Definition, f *npcFighter, hu
 	lua := s.combatLua()
 	ctx := s.hitContext(playerCombatProps(pl, s), f.props, hurt, count,
 		math.Hypot(pl.roleState.Position[0]-f.pos[0], pl.roleState.Position[2]-f.pos[2]), false)
+	// 兵录「增加伤害」：整招总量按段数分摊，防御后平加、不吃暴伤；一击只加一次（伤害
+	// 计算行有多条时不能每条都加）。
+	binglu := s.bingluPerHit(pl, hurt)
 	if hook := lua.vm.Function(def.LuaScript, "get_damage"); hook != nil {
 		if out, err := hook.Call(script.Ref(playerHandle(pl)),
 			script.Ref(script.Handle{Kind: script.KindHelper, Helper: script.HelperSkill, ID: skillObj}),
@@ -500,6 +505,8 @@ func (s *Server) rollHit(pl *Player, def skilldata.Definition, f *npcFighter, hu
 			for _, v := range out[:5] {
 				raw += v.Number()
 			}
+			s.applySkillBonus(&ctx, pl, def, def.DamageType)
+			ctx.PostDefenseAdd = binglu
 			return lua.engine.Settle(ctx, raw)
 		}
 	}
@@ -512,6 +519,7 @@ func (s *Server) rollHit(pl *Player, def skilldata.Definition, f *npcFighter, hu
 		last = entry
 		ctx.FormulaID, ctx.Params = entry.Formula, entry.Args
 		applyDamageType(&ctx, entry.DamageType)
+		s.applySkillBonus(&ctx, pl, def, entry.DamageType)
 		result := lua.engine.CalcHit(ctx)
 		if result.Fallback {
 			fallback = true
@@ -526,15 +534,15 @@ func (s *Server) rollHit(pl *Player, def skilldata.Definition, f *npcFighter, hu
 	if fallback {
 		total += legacyDamage(ctx.Attacker, last, hurt)
 	}
-	return script.HitResult{Damage: total, Crit: crit}
+	return script.HitResult{Damage: total + binglu, Crit: crit}
 }
 
-// hitContext 组装每击求值输入（随机数宿主预掷）。
+// hitContext 组装每击求值输入（随机数宿主预掷）。对抗值先按外功系预选，按伤害
+// 计算行的伤害系再换（applyDamageType）。
 func (s *Server) hitContext(attacker, target map[string]float64, hurt, count int, distance float64, parrying bool) script.HitContext {
 	ctx := script.HitContext{HurtCount: hurt, TargetCount: count, Attacker: attacker, Target: target,
-		Distance: distance, Parrying: parrying,
-		Accuracy: attacker["PhyHit"] + attacker["PhyHitAdd"], CritValue: attacker["PhyVa"] + attacker["PhyVaAdd"],
-		Defense: target["PhyDef"], Evasion: target["Dodge"] + target["DodgeAdd"], Resilience: target["VaDef"]}
+		Distance: distance, Parrying: parrying}
+	applyDamageSchool(&ctx, attacker, target, 0)
 	for i := 0; i < 8; i++ {
 		ctx.Rand = append(ctx.Rand, combatRoll())
 	}
@@ -544,14 +552,68 @@ func (s *Server) hitContext(attacker, target map[string]float64, hurt, count int
 	return ctx
 }
 
-// applyDamageType 按伤害系（外功/刚柔阴阳）选对抗值。
-func applyDamageType(ctx *script.HitContext, damageType int) {
-	if damageType == 0 {
-		return
+// damageSchool 一个伤害系在面板上的属性名族（设计书 §3.6.1）：命中 / 暴击值、防御、
+// 破防（忽视）、爆伤加成、命中率 / 暴击率加成。下标是 damage_calculate 行的伤害系
+// （skilldata.damageTypeCodes：0 外功、1 刚、2 柔、3 阴、4 阳）。
+type damageSchool struct {
+	hit, va         string // 命中值 / 暴击值（X＋XAdd 两位）
+	def, pierce     string // 防御（两位）/ 破防（只有加成位）
+	vaDamage        string // 爆伤加成（只有加成位；百分比）
+	hitProb, vaProb string // 命中率加成 / 暴击率加成（只有加成位；百分比）
+	mul             string // 伤害倍率（X＋XAdd 两位，基值 1.0）
+	flat            string // skillpack 招式行的「每击伤害」参数名（与面板的外功 / 内功伤害同名，但只从招式行取）
+}
+
+var damageSchools = [...]damageSchool{
+	{"PhyHit", "PhyVa", "PhyDef", "AIPhyDefAdd", "PhyVaDamageAdd", "PhyHitProbAdd", "PhyVaProbAdd", "PhyDamageMul", "PhyDamageAdd"},
+	{"MagicHit", "MagicVa", "StiDef", "AIStiDefAdd", "MagicVaDamageAdd", "MagicHitProbAdd", "MagicVaProbAdd", "StiDamageMul", "StiDamageAdd"},
+	{"MagicHit", "MagicVa", "JujDef", "AIJujDefAdd", "MagicVaDamageAdd", "MagicHitProbAdd", "MagicVaProbAdd", "JujDamageMul", "JujDamageAdd"},
+	{"MagicHit", "MagicVa", "NegDef", "AINegDefAdd", "MagicVaDamageAdd", "MagicHitProbAdd", "MagicVaProbAdd", "NegDamageMul", "NegDamageAdd"},
+	{"MagicHit", "MagicVa", "MasDef", "AIMasDefAdd", "MagicVaDamageAdd", "MagicHitProbAdd", "MagicVaProbAdd", "MasDamageMul", "MasDamageAdd"},
+}
+
+// armorPiercePerPoint 1 点破防忽视多少点防御（攻略 §九：1:10——100 破防忽视 1000 外防）。
+const armorPiercePerPoint = 10
+
+// panelTotal 面板上某属性的总量：X 位＋XAdd 位（面板 map 的键是位名；没有加成位的
+// 名字只有它自己）。
+func panelTotal(props map[string]float64, name string) float64 {
+	return props[name] + props[name+"Add"]
+}
+
+// applyDamageSchool 按伤害系预选对抗值与结算管线的外部加成（M5）。内功系（刚 / 柔 /
+// 阴 / 阳）的分系防御面板上没有时回落通用内防 MagicDef（NPC 战斗行只有通用内防）。
+// 比例类属性在面板上是百分数（5＝5%），这里换成小数。
+func applyDamageSchool(ctx *script.HitContext, attacker, target map[string]float64, damageType int) {
+	if damageType < 0 || damageType >= len(damageSchools) {
+		damageType = 0
 	}
-	ctx.Accuracy = ctx.Attacker["MagicHit"] + ctx.Attacker["MagicHitAdd"]
-	ctx.CritValue = ctx.Attacker["MagicVa"] + ctx.Attacker["MagicVaAdd"]
-	ctx.Defense = ctx.Target["MagicDef"]
+	school := damageSchools[damageType]
+	ctx.Accuracy = panelTotal(attacker, school.hit)
+	ctx.CritValue = panelTotal(attacker, school.va)
+	ctx.Defense = panelTotal(target, school.def)
+	if damageType != 0 && ctx.Defense == 0 {
+		ctx.Defense = panelTotal(target, "MagicDef")
+	}
+	ctx.Evasion = panelTotal(target, "Dodge")
+	ctx.Resilience = panelTotal(target, "VaDef")
+	ctx.HitBonus = attacker[school.hitProb] / 100
+	ctx.DodgeBonus = target["DodgeProbAdd"] / 100
+	ctx.CritBonus = attacker[school.vaProb] / 100
+	ctx.CritReduction = target["VaDefProbAdd"] / 100
+	ctx.CritDamageBonus = attacker[school.vaDamage] / 100
+	ctx.CritDamageReduction = target["VaDamageDefAdd"] / 100
+	ctx.Pierce = attacker[school.pierce] * armorPiercePerPoint
+	// 伤害倍率：面板两位之和（倍率槽基值 1.0）；面板上没有这一位时按 1 计。
+	ctx.DamageMul = panelTotal(attacker, school.mul)
+	if ctx.DamageMul == 0 {
+		ctx.DamageMul = 1
+	}
+}
+
+// applyDamageType 按伤害系（外功/刚柔阴阳）换对抗值。
+func applyDamageType(ctx *script.HitContext, damageType int) {
+	applyDamageSchool(ctx, ctx.Attacker, ctx.Target, damageType)
 }
 
 // playerCombatProps 玩家战斗属性视图：登录面板数值 + 运行态生存值。

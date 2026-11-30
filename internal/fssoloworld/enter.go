@@ -233,6 +233,8 @@ func (s *Server) storeLoadEnter(id1 uint32, p []byte) bool {
 	// 身份登录准备：补全激活=目录全集并落档（origin.go；四表整表重放在
 	// ClientReady 尾）。
 	s.originLoginPrepare(pl)
+	// 异宝登录自愈：存量宝物缺权威行重掷一次、战斗轨按权威行对齐（treasure.go）。
+	s.treasureLoginPrepare(pl)
 	if nativeEnterEnabled() && pl.haveRoleState {
 		// 重登序对齐 2433 fork 官服（2026-11-22 晚五轮终案，capture 对拍
 		// 61036）：`09→0a→0b→0d→0x11 海`——**不发 0x0C/0x0E 拆除批**

@@ -78,7 +78,7 @@ func moneyFrame(pl *Player) ([]byte, error) {
 func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 	s := e.srv
 	if len(fields) < 2 {
-		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|items|mail|dummy|scene|guide|rage|move|livepoint|holdfaculty|livespeed|actratio|five|jingmai|title|origin|ngpoint|save> <who> [args]\r>end\r")
+		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|items|equiptmpl|treasure|mail|dummy|scene|guide|rage|move|livepoint|holdfaculty|livespeed|actratio|five|jingmai|title|origin|ngpoint|binglu|save> <who> [args]\r>end\r")
 		return
 	}
 	sub, who := fields[0], fields[1]
@@ -289,6 +289,14 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		s.sendRoleSave(pl)
 		fmt.Fprintf(nc, ">gm item %s: %s x%d → view %d slot %d (0x19+0x18, saved)\r",
 			who, configID, amount, viewID, item.Slot)
+	case "equiptmpl":
+		// GM 定制（模板）装备生成：60501 家族＋词条（weapon 厨师/铁匠、
+		// armor 八部位固定红词条、wrist 徒手/暗器招式口径）。
+		s.gmEquipTemplate(pl, nc, fields)
+	case "treasure":
+		// 异宝：发放宝物（入包掷词条）/ 开火浣台窗 / 发火浣台 / 看行 / 重掷
+		//（treasure.go）。
+		s.gmTreasure(pl, nc, fields)
 	case "items":
 		// 物品目录检索：gm items <query> [viewID 0-4] [limit]——面板「货币
 		// 与物品」子页的发放搜索共用。行协议 `>configID|name|view|
@@ -383,6 +391,10 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		// gm ngpoint <who> [configID [level]]：内功点数计算器（逐书＋总
 		// 点数＋分阵营聚合；单门可查未学书，neigonguse.go）。
 		s.gmNeiGongPointCommand(nc, pl, who, fields)
+	case "binglu":
+		// gm binglu <who> <list|set <行|名> <等级> <进度> [上限]|max [行|名]>：
+		// 兵录读数与测试设置（binglu.go）。
+		s.gmBingluCommand(nc, pl, who, fields)
 	case "save":
 		if !s.sendRoleSave(pl) {
 			fmt.Fprint(nc, ">gm save: store not connected, save not sent\r")

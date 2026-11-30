@@ -215,7 +215,7 @@ func TestSitcrossTickRecoversHPAndMP(t *testing.T) {
 // 在未满时照常隔拍累积，回满那一拍清零。
 func TestCombatTickStandingMPRegenDoesNotBankCredit(t *testing.T) {
 	f := newSkillFixture(t)
-	f.pl.roleState.Spi = 25 // 0.2·25/5 = 1 MP/秒
+	f.pl.roleState.Spi = 25 // 0.6 保底 + 0.2·25/5 = 1.6 MP/秒
 	st := &f.pl.combat
 	st.mu.Lock()
 	maxMP := playerMaxMP(f.pl) // 白板 55 + 系数 25 = 80
@@ -231,13 +231,14 @@ func TestCombatTickStandingMPRegenDoesNotBankCredit(t *testing.T) {
 	f.s.combatTick()
 	assertSitFrames(t, f.take(), "MP=71")
 
-	// 慢速率（Spi 5 = 0.2/秒）隔拍累积：第 5 拍才 +1。
+	// 慢速率（Spi 5 = 保底 0.6 + 0.2/秒 = 0.8/秒）小数累积：首拍不满 1，
+	// 之后每拍 +1。
 	f.pl.roleState.Spi = 5
 	f.pl.roleState.MP = 10 // 上限 = 10 + 系数 5 = 15
 	st.mu.Lock()
 	st.mp, st.mpCredit = 8, 0
 	st.mu.Unlock()
-	for _, want := range []string{"", "", "", "", "MP=9"} {
+	for _, want := range []string{"", "MP=9", "MP=10", "MP=11", "MP=12"} {
 		f.s.combatTick()
 		assertSitFrames(t, f.take(), want)
 	}

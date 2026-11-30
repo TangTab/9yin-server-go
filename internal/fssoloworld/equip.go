@@ -230,6 +230,7 @@ func (s *Server) itemTypeWithCatalog(have int, configID string) int {
 // 整刷 + 裸身模型单推（官服方言）+ PhyDef。
 func (s *Server) moveUnequip(pl *Player, srcSlot, dstView, dstSlot int32) {
 	st := &pl.roleState
+	s.ensurePanelBaseline(pl) // 面板 diff 要有基线（没经过整推的会话：以改动前的面板为基线）
 	viewID := bagViewIDOfWire(dstView)
 	if viewID == 0 {
 		s.trace("equip move: 未知背包页 %d client=%d", dstView, pl.Conn1)
@@ -284,6 +285,7 @@ func (s *Server) moveUnequip(pl *Player, srcSlot, dstView, dstSlot int32) {
 // 槽表校验（显式槽不符/类型未收录拒收；0=自动槽）。
 func (s *Server) moveEquip(pl *Player, srcView, srcSlot, dstSlot int32) {
 	st := &pl.roleState
+	s.ensurePanelBaseline(pl) // 面板 diff 要有基线（没经过整推的会话：以改动前的面板为基线）
 	viewID := bagViewIDOfWire(srcView)
 	if viewID == 0 {
 		s.trace("equip move: 未知背包页 %d client=%d", srcView, pl.Conn1)
@@ -369,11 +371,13 @@ func (s *Server) moveEquip(pl *Player, srcView, srcSlot, dstSlot int32) {
 		ItemTraits: item.ItemTraits,
 	}
 	st.Equips = append(st.Equips, worn)
-	// 穿戴帧组（2433 参考端 pushWearFrames 序）：槽位清 → 纸娃娃行 →
-	// appearance 整刷。
+	// 穿戴帧组（2433 参考端 pushWearFrames 序）：槽位清 → 纸娃娃行（含
+	// 词条记录行） → appearance 整刷。
 	s.sendToClient(pl, entergen.ViewRemoveFrame(uint16(equipViewWire), uint16(slot)))
-	if row, err := entergen.EquipRowFrame(worn); err == nil {
-		s.sendToClient(pl, row)
+	if push, err := entergen.EquipRowPushFrames(worn); err == nil {
+		for _, frame := range push {
+			s.sendToClient(pl, frame)
+		}
 	} else {
 		s.trace("equip move: 纸娃娃行编码失败 %s: %v", worn.ConfigID, err)
 	}

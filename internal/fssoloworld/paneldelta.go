@@ -30,7 +30,12 @@ func currentPanelSnapshot(pl *Player) *entergen.PanelSnapshot {
 // 当前快照（调用方随后把帧发出去；事件循环单协程，生成与发送之间不会有别的
 // 修改）。derivedFirst＝推导位段在前（经脉激活的帧序），否则加成位段在前
 // （215 换书 / 书升级）。没有变化的位返回 nil。
+//
+// 面板变了（穿脱装备、buff 挂摘、换书…），战斗侧的面板视图（pl.panel）随之作废：
+// 下次 playerPanel 按当前帧重建。此前它只在换书 / 升级 / 经脉激活时作废，穿脱装备、
+// buff 挂摘后伤害公式读到的还是旧面板。
 func (s *Server) panelDeltaFrames(pl *Player, derivedFirst bool) [][]byte {
+	pl.panel = nil
 	cur := currentPanelSnapshot(pl)
 	adds, derived := entergen.PanelDelta(pl.panelSynced, cur)
 	pl.panelSynced = cur

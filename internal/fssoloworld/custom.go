@@ -20,7 +20,9 @@ package fssoloworld
 //	    每秒回复结算；sitcross.go）；
 //	972 单机引导步骤 [972, 4|5]（新手副本黑幕窗点选：初出茅庐／再战江湖，
 //	    guide.go）；
-//	950 新手帮助步骤完成 [950, 0, "<下一步>"]（回写 HelpStepID，guide.go）。
+//	950 新手帮助步骤完成 [950, 0, "<下一步>"]（回写 HelpStepID，guide.go）；
+//	943 兵录修改 [943, sub, item_id, "<兵器名>", num]（子消息 0 扩充上限，
+//	    binglu.go）。
 //
 // 帧下发与内存态优先于持久化：写 roleState 后尽力 sendRoleSave
 //（store 0x04），失败仅告警不断会话。
@@ -49,6 +51,7 @@ const (
 	clientCustomSingleStep      int32 = 972
 	clientCustomHelpStep        int32 = 950
 	clientCustomUseNeiGong      int32 = 215
+	clientCustomTersure         int32 = 688
 )
 
 // customizingConfigLimit / keybindValueLimit 引擎侧串宽上限（Java
@@ -134,6 +137,12 @@ func (s *Server) dispatchCustom(pl *Player, message entergen.CustomInbound) {
 		// handleDeleteItemCustom 同源）。
 		if s.requireRoleState(pl, id) {
 			s.handleDeleteItem(pl, message)
+		}
+	case clientCustomTersure:
+		// msg688 异宝火浣台（CLIENT_CUSTOMMSG_TERSURE）：重制/洗炼/锁定/精炼/
+		// 技能洗炼/套路指定/副套路（treasure.go）。
+		if s.requireRoleState(pl, id) {
+			s.handleTersureCustom(pl, message)
 		}
 	case clientCustomMovementUpload:
 		s.handleMovementUpload(pl, message)
@@ -241,6 +250,11 @@ func (s *Server) dispatchCustom(pl *Player, message entergen.CustomInbound) {
 	case clientCustomLivepoint:
 		// msg235 潜能赎回：询价/黄金赎回（faculty.go 历练层）。
 		s.handleLivepoint(pl, message)
+	case clientCustomModifyBinglu:
+		// msg943 兵录修改：子消息 0 扩充上限（binglu.go；1 提灌加级 / 2 回收未接）。
+		if s.requireRoleState(pl, id) {
+			s.handleModifyBinglu(pl, message)
+		}
 	default:
 		s.trace("custom message unhandled client=%d id=%d values=%d", pl.Conn1, id, len(message.Values))
 	}

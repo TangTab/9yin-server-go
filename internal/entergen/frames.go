@@ -190,14 +190,22 @@ func RecordNullString() RecordCell      { return RecordCell{NullText: true} }
 // 指定行号加一行（带值）用 RecordAddRowFrame，只插空行用
 // RecordInsertRowFrame。
 func RecordAddCellsFrame(objectID, ownerID uint32, recordIndex uint16, cells []RecordCell) ([]byte, error) {
-	return recordAddRowFrame(objectID, ownerID, recordIndex, 0, cells)
+	return recordAddRowFrame(0, objectID, ownerID, recordIndex, 0, cells)
+}
+
+// RecordAddCellsTargetFrame 0x11 整行加、带 target 位（帧 +1）。target=0 是
+// 玩家对象记录（任务/引导族现用）；target=1 是**物品行**记录——objectID 为
+// 线视图、ownerID 为背包/装备槽位（装备词条行 PropModifyPackRec/
+// SkillModifyPackRec 的方言，参考服真机跑通形态）。target 只认 0..3。
+func RecordAddCellsTargetFrame(target byte, objectID, ownerID uint32, recordIndex uint16, cells []RecordCell) ([]byte, error) {
+	return recordAddRowFrame(target, objectID, ownerID, recordIndex, 0, cells)
 }
 
 // RecordAddRowFrame 0x11 在 row 处加一行并写入各列（按官方 schema 列型
 // 写满；缺尾列补零/空串，超宽报错）。官服任务记录方言：已接表/目标表按
 // 下标逐行加（引导抓包 Task_Record row=0..3、Task_Accepted row=1）。
 func RecordAddRowFrame(objectID, ownerID uint32, recordIndex, row uint16, cells []RecordCell) ([]byte, error) {
-	return recordAddRowFrame(objectID, ownerID, recordIndex, row, cells)
+	return recordAddRowFrame(0, objectID, ownerID, recordIndex, row, cells)
 }
 
 // RecordInsertRowFrame 0x11 在 row 处插入一行（各列按官方 schema 线型写
@@ -206,12 +214,15 @@ func RecordAddRowFrame(objectID, ownerID uint32, recordIndex, row uint16, cells 
 //
 //	11 00 [obj][own] 6d 00 | 行号 u16 | 01 00 | 各列零值
 func RecordInsertRowFrame(objectID, ownerID uint32, recordIndex, row uint16) ([]byte, error) {
-	return recordAddRowFrame(objectID, ownerID, recordIndex, row, nil)
+	return recordAddRowFrame(0, objectID, ownerID, recordIndex, row, nil)
 }
 
-// recordAddRowFrame 0x11 行加帧：[11][00][obj u32][own u32][rec u16]
-// [起始行 u16][行数 u16=1][行内各列]。
-func recordAddRowFrame(objectID, ownerID uint32, recordIndex, row uint16, cells []RecordCell) ([]byte, error) {
+// recordAddRowFrame 0x11 行加帧：[11][target][obj u32][own u32][rec u16]
+// [起始行 u16][行数 u16=1][行内各列]。target 见 RecordAddCellsTargetFrame。
+func recordAddRowFrame(target byte, objectID, ownerID uint32, recordIndex, row uint16, cells []RecordCell) ([]byte, error) {
+	if target > 3 {
+		return nil, fmt.Errorf("record target %d is invalid", target)
+	}
 	schema, ok := clientdata.RecordSchemaByIndex(int(recordIndex))
 	if !ok {
 		return nil, fmt.Errorf("record index %d outside official table", recordIndex)
@@ -222,7 +233,7 @@ func recordAddRowFrame(objectID, ownerID uint32, recordIndex, row uint16, cells 
 	}
 	msg := make([]byte, 16)
 	msg[0] = 0x11
-	msg[1] = 0
+	msg[1] = target
 	binary.LittleEndian.PutUint32(msg[2:], objectID)
 	binary.LittleEndian.PutUint32(msg[6:], ownerID)
 	binary.LittleEndian.PutUint16(msg[10:], recordIndex)

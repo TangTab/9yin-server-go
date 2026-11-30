@@ -137,6 +137,9 @@ type Player struct {
 	// jingMai 经脉结算的会话态（jingmai.go；连接生命周期，不落库）：真气
 	// 零头累积、「修到当前上限」提示水位与进度存档节流。
 	jingMai jingMaiSession
+	// treasure 异宝火浣台预览态（treasure.go；连接生命周期，不落库）：属性洗炼 /
+	// 属性值重制 / 技能洗炼三套待确认预览。
+	treasure treasureSession
 }
 
 // jingMaiSession 经脉每秒结算的会话态。

@@ -6,6 +6,7 @@ package entergen
 
 import (
 	"bytes"
+	"math"
 	"strings"
 	"testing"
 
@@ -144,20 +145,27 @@ func TestCurrentVitalsClampAndRatio(t *testing.T) {
 	}
 }
 
-// TestStandingRegenFormula 站立回复五维公式（官方逐点表：体魄每 5 秒
-// +0.07 生命、罡气每 5 秒 +0.2 蓝）——每秒小数速率，与面板 Add 列同速。
+// TestStandingRegenFormula 站立回复＝保底 3/5s ＋ 五维公式（官方逐点表：
+// 体魄每 5 秒 +0.07 生命、罡气每 5 秒 +0.2 蓝；2026-12-01 用户口径白板
+// 保底 3/5s）——每秒小数速率，与面板 Add 列同速。
 func TestStandingRegenFormula(t *testing.T) {
-	if got := HPRegenPerSecond(34); got != 34.0*7/500 {
+	if got := HPRegenPerSecond(34); got != 0.6+34.0*7/500 {
 		t.Fatalf("HPRegenPerSecond(34)=%v", got)
 	}
-	if got := MPRegenPerSecond(16); got != 16.0/25 {
+	if got := MPRegenPerSecond(16); got != 0.6+16.0/25 {
 		t.Fatalf("MPRegenPerSecond(16)=%v", got)
 	}
-	if per5 := HPRegenPerSecond(34) * 5; per5 != 2.38 {
-		t.Fatalf("Sta34 每 5 秒回血 %v, want 2.38", per5)
+	if per5 := HPRegenPerSecond(34) * 5; math.Abs(per5-5.38) > 1e-9 {
+		t.Fatalf("Sta34 每 5 秒回血 %v, want 5.38", per5)
 	}
-	if per5 := MPRegenPerSecond(16) * 5; per5 != 3.2 {
-		t.Fatalf("Spi16 每 5 秒回蓝 %v, want 3.2", per5)
+	if per5 := MPRegenPerSecond(16) * 5; math.Abs(per5-6.2) > 1e-9 {
+		t.Fatalf("Spi16 每 5 秒回蓝 %v, want 6.2（3 保底 + 0.2·16）", per5)
+	}
+	if per5 := MPRegenPerSecond(0) * 5; per5 != 3 {
+		t.Fatalf("白板（五维 0）每 5 秒回蓝 %v, want 3（保底）", per5)
+	}
+	if per5 := HPRegenPerSecond(0) * 5; per5 != 3 {
+		t.Fatalf("白板（五维 0）每 5 秒回血 %v, want 3（保底）", per5)
 	}
 }
 
@@ -168,7 +176,7 @@ func TestStandingRegenFormula(t *testing.T) {
 // round(0.2×43) = 9；总量 2277 / 877 与旧口径（X 位只留白板、推导进 Add 位：
 // 70 + 2207 / 40 + 837）相同。
 // 旧注释引的「52626 帧 2207 = 577 + 1630」在 16 份官服抓包里没有对应，已证伪
-//（设计书 v5 §3.5）。本线建号白板是官服建号口径 3×5，锚点用合成 30×5 态。
+// （设计书 v5 §3.5）。本线建号白板是官服建号口径 3×5，锚点用合成 30×5 态。
 func TestDerivedResourceAddsOfficialAnchor(t *testing.T) {
 	state := rolestate.RoleState{HP: 70, MP: 40, Str: 30, Sta: 30, Dex: 30, Ing: 30, Spi: 30}
 	book := rolestate.NeiGongBook{ConfigID: "ng_wd_001", Level: 30,

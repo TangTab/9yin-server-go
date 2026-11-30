@@ -310,8 +310,12 @@ func equipSource(equip rolestate.EquipItem) attrspace.Source {
 		for name, value := range attrs.Direct {
 			out.AddNamed(name, value)
 		}
-		for _, pid := range attrs.Packs {
-			give(pid)
+		// 实例权威：实例已烙属性词条（生成时含模板默认包）就不再叠模板包，
+		// 防双计；旧档实例空串才走模板包（§3.2 原口径）。
+		if len(equip.Props) == 0 {
+			for _, pid := range attrs.Packs {
+				give(pid)
+			}
 		}
 	})
 }
@@ -539,6 +543,10 @@ var fixedAddNames = []string{
 	"VaDefAdd", "MaxHPAdd", "MaxMPAdd", "MaxParryAdd", "MinMagicDefAdd",
 }
 
+// fixedXNames 登录整推固定位里、运行时会随装备 / buff 变的 X 位：外防、武器区间。
+// 不论有没有来源贡献记录（装备目录缺席时外防走白板回落）都按值检查。
+var fixedXNames = []string{"PhyDef", "MinMeleeDamage", "MaxMeleeDamage", "MinShotDamage", "MaxShotDamage"}
+
 // derivedNames 随五维总量推导的 X 位（换书 / 书升级 / 经脉激活后要跟着重推）。
 // MaxHP / MaxMP 的白板在 rolestate，其余白板 0。
 var derivedNames = []string{
@@ -701,7 +709,10 @@ func PanelDelta(prev, cur *attrspace.Snapshot) (adds, derived []PanelChange) {
 	for _, name := range fixedAddNames {
 		emit(name)
 	}
-	union := append(contributedNamesOf(prev, true), contributedNamesOf(cur, true)...) // 含固定位里的 X 位（外防、武器区间）
+	for _, name := range fixedXNames {
+		emit(name)
+	}
+	union := append(contributedNamesOf(prev, true), contributedNamesOf(cur, true)...) // 含固定位里的其它 X 位
 	sort.Slice(union, func(i, j int) bool { return slotIndex(union[i]) < slotIndex(union[j]) })
 	for _, name := range union {
 		emit(name)

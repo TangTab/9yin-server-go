@@ -217,6 +217,23 @@ type RoleState struct {
 	OriginGotten    []int32 `json:"originGotten,omitempty"`    // 已领取身份（705）
 	OriginPrized    []int32 `json:"originPrized,omitempty"`    // 已领奖（702 去重键）
 	OriginShowID    int32   `json:"originShowID,omitempty"`    // 展示中身份（701）
+
+	// ---- 兵录域（fssoloworld/binglu.go：击杀累计 / C2S 943 扩上限；行帧 =
+	// binglu_rank_rec 三列 u16，entergen/binglurec.go 编码；规则面在
+	// internal/bingludata）----
+
+	// BingLu 兵录行（下标＝兵器类型行号，稠密 0..11；len 不足的行按全零）。
+	// nil＝无档——初始号官服帧即 12 行全 0。
+	BingLu []BingLuRow `json:"bingLu,omitempty"`
+}
+
+// BingLuRow 一行兵录（binglu_rank_rec 三列 u16）：等级 / 进度 / 上限。
+// Max=0＝未扩充（客户端回落 BingLuBaseInfo.ini 的 MaxLevel），非 0＝
+// BingLuExpandInfo.ini 扩充后的上限。
+type BingLuRow struct {
+	Level int `json:"level"`
+	Fill  int `json:"fill"`
+	Max   int `json:"max,omitempty"`
 }
 
 // Letter 一封邮件（2433 线 letterEntry 同源）：Serial 是读信(353)/领附件
@@ -292,6 +309,71 @@ type ItemTraits struct {
 	MaxBuildCount int `json:"maxBuildCount,omitempty"`
 	// Bind 绑定状态（0 未绑定；后置玩法）。
 	Bind int `json:"bind,omitempty"`
+	// Level 实例等级档（0＝未记，行帧回落目录真值）；宝物精炼后写 QLV。
+	Level int `json:"level,omitempty"`
+	// Treasure 宝物（异宝）权威显示轨与养成态；nil＝不是宝物 / 未掷词条。
+	// 指针＋omitempty：旧档没有这个键。战斗轨仍是本结构的 Props / Skills。
+	Treasure *TreasureState `json:"treasure,omitempty"`
+}
+
+// TreasureState 宝物实例的权威态（异宝系统，自参考服 9yin-go-server2 移植）。
+// RandomPropRec / RandomSkillRec 记录行的数据源：ID 是 propstore.ini /
+// skillstore.ini 的节号（不是 proppack / skillpack id——客户端按节号渲染文案）。
+type TreasureState struct {
+	// RandomProps 属性行（RandomPropRec，源表序）：ID=propstore 节号，Value=显示数值。
+	RandomProps []TreasureProp `json:"randomProps,omitempty"`
+	// RandomSkills 招式行（RandomSkillRec，源表序）：ID=skillstore 节号；SkillID
+	// 必须为 0（非 0 整行被客户端 tooltip 跳过）；TaoLuType 0=主套路、>0=副套路槽号。
+	RandomSkills []TreasureSkill `json:"randomSkills,omitempty"`
+	// Temp 预览行（TempTersureRec）：会话级，不落盘（视图重建时随记录行重发）。
+	Temp []TreasureTemp `json:"-"`
+	// SecondTaoLuCounts / SecondTaoLuActive / SecondTaoLuDisabled 副套路已开槽数 /
+	// 当前激活槽（0=未激活）/ 封存标记。
+	SecondTaoLuCounts   int32 `json:"secondCounts,omitempty"`
+	SecondTaoLuActive   int32 `json:"secondActive,omitempty"`
+	SecondTaoLuDisabled int32 `json:"secondDisabled,omitempty"`
+	// TersureLevel 精炼进程档（sdupgradetersure.ini Step）；TersureReqLevel 精炼后
+	// 实力限制（ReqLevel）——客户端 tooltip「实力限制」行读它。
+	TersureLevel    int32 `json:"tersureLevel,omitempty"`
+	TersureReqLevel int32 `json:"tersureReqLevel,omitempty"`
+	// TersureTaoLuValue 套路值（技能洗炼每消耗一个火浣台 +1，套路指定消耗）。
+	TersureTaoLuValue int32 `json:"taoluValue,omitempty"`
+	// TaoluID 主套路名（第一条主套路招式行所在套路的 ConfigID；视图属性 TaoLuID）、
+	// Star 稀有度（视图属性 CurGrandPropCounts，副套路费用的分档键）——两者都由
+	// 权威行派生，treasure.SyncCombat 每次改动后重算。
+	TaoluID string `json:"taoluId,omitempty"`
+	Star    int32  `json:"star,omitempty"`
+}
+
+// TreasureProp 一条 RandomPropRec 属性行。Lock/Flag/ReviseLevel/RevisePower 是洗炼
+// 表单的列：Lock=1 锁定（洗炼保留）、其余预留。
+type TreasureProp struct {
+	ID          int32   `json:"id"`
+	Value       float64 `json:"value"`
+	Lock        int32   `json:"lock,omitempty"`
+	Flag        int32   `json:"flag,omitempty"`
+	ReviseLevel int32   `json:"reviseLevel,omitempty"`
+	RevisePower int32   `json:"revisePower,omitempty"`
+}
+
+// TreasureSkill 一条 RandomSkillRec 招式行。Value 是「每击伤害+N」的 N。
+type TreasureSkill struct {
+	ID        int32   `json:"id"`
+	SkillID   int32   `json:"skillId,omitempty"`
+	Value     float64 `json:"value"`
+	TaoLuType int32   `json:"taoluType,omitempty"`
+}
+
+// TreasureTemp 一条 TempTersureRec 预览行：Type 1=属性、0=招式；Flag 在副套路
+// 指定的招式行上是目标槽号（客户端按 col7 筛行）。
+type TreasureTemp struct {
+	Type        int32   `json:"type"`
+	ID          int32   `json:"id"`
+	Value       float64 `json:"value"`
+	SkillID     int32   `json:"skillId,omitempty"`
+	Flag        int32   `json:"flag,omitempty"`
+	ReviseLevel int32   `json:"reviseLevel,omitempty"`
+	RevisePower int32   `json:"revisePower,omitempty"`
 }
 
 // EquipItem 装备行（2433 线 equipRow 精简口径）：Slot=身体槽位（hat=1/

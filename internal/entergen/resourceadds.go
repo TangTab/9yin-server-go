@@ -61,11 +61,16 @@ func DerivedResourceAdds(state rolestate.RoleState, book rolestate.NeiGongBook) 
 	}
 }
 
-// HPRegenPerSecond / MPRegenPerSecond 站立回复速率（官方逐点表：体魄
-// 每 5 秒 +0.07 生命、罡气每 5 秒 +0.2 蓝 → 每秒小数速率，服务端小数
-// 累积进整数；面板 Add 列 round 同源公式，两端同速）。
-func HPRegenPerSecond(sta int32) float64 { return float64(sta) * 7 / 500 }
-func MPRegenPerSecond(spi int32) float64 { return float64(spi) / 25 }
+// regenBasePerSecond 站立回复保底（官服默认 5 秒回 3，生命/内力同值——
+// 2026-12-01 用户口径；建号五维=3 时纯公式只有 0.2/5s，官服白板号也有
+// 3/5s 底。公式分量叠在保底之上：官服抓包初始号 ~5/5s ≈ 3+0.2·Spi(≈10)）。
+const regenBasePerSecond = 0.6
+
+// HPRegenPerSecond / MPRegenPerSecond 站立回复速率（保底 3/5s ＋ 官方
+// 逐点表：体魄每 5 秒 +0.07 生命、罡气每 5 秒 +0.2 蓝 → 每秒小数速率，
+// 服务端小数累积进整数；面板 Add 列 round 同源公式，两端同速）。
+func HPRegenPerSecond(sta int32) float64 { return regenBasePerSecond + float64(sta)*7/500 }
+func MPRegenPerSecond(spi int32) float64 { return regenBasePerSecond + float64(spi)/25 }
 
 // DerivedMaxHP/MP 总上限（X 位 + XAdd 位）——战斗生存态与帧内 HP/MP 满值
 // 口径共用。

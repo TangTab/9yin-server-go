@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/itemdata"
 	"github.com/lizhanyin/9yin-server-go/internal/npcfeed"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
@@ -33,6 +34,12 @@ var (
 
 // itemCatalogOf 物品目录（进程级缓存，shopCatalogOf 同款模式）。
 func (s *Server) itemCatalogOf() *itemdata.Catalog {
+	return resolveItemCatalog(s.trace)
+}
+
+// resolveItemCatalog 目录解析主体（包级：entergen.ItemPackSource 钩子无
+// Server 实例也要能查——trace 传 nil 静音）。
+func resolveItemCatalog(trace func(format string, args ...any)) *itemdata.Catalog {
 	itemXML, itemDir := strings.TrimSpace(os.Getenv("NINEYIN_ITEM_XML")), strings.TrimSpace(os.Getenv("NINEYIN_ITEM_DIR"))
 	root := npcfeed.ResolveRoot()
 	key := root + "\x00" + itemXML + "\x00" + itemDir
@@ -42,6 +49,11 @@ func (s *Server) itemCatalogOf() *itemdata.Catalog {
 		return itemCatalogCached
 	}
 	itemCatalogTried, itemCatalogCached = key, nil
+	quiet := trace
+	if quiet == nil {
+		quiet = func(string, ...any) {}
+	}
+	s := &Server{opt: Options{Logf: quiet}}
 	if itemXML != "" {
 		catalog, err := itemdata.LoadXML(filepath.Clean(itemXML))
 		return s.adoptItemCatalog(catalog, err, "NINEYIN_ITEM_XML")
@@ -61,6 +73,24 @@ func (s *Server) itemCatalogOf() *itemdata.Catalog {
 	}
 	catalog, err := itemdata.LoadDir(filepath.Join(root, "share", "item"))
 	return s.adoptItemCatalog(catalog, err, "share/item")
+}
+
+// init 把目录联查接进 entergen 行构造：背包行带 LogicPack/FuncPack（官服
+// ViewAdd 十项口径）——客户端 custom_delete_item 前的删除闸门查行对象
+// LogicPack→CantDelete，缺属性＝拦不住「不能丢弃」件、服务端静默拒收；
+// 装备域 Level 取目录真值（描述键 desc_<ConfigID>_<Level>，玉匣子=8）。
+func init() {
+	entergen.ItemStaticSource = func(configID string) (logic, funcPack, level int) {
+		catalog := resolveItemCatalog(nil)
+		if catalog == nil {
+			return 0, 0, 0
+		}
+		def, ok := catalog.Definition(configID)
+		if !ok {
+			return 0, 0, 0
+		}
+		return def.Int("LogicPack"), def.Int("FuncPack"), def.Int("Level")
+	}
 }
 
 // resetItemCatalog 清目录缓存（测试缝：换环境变量/夹具后强制重解析）。

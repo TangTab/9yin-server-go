@@ -7,7 +7,8 @@
 -- MeleePower=3 直接套公式取整即得实测值——普攻 ⌊(5+0.3)/2⌋=2、锁定
 -- ⌊25.9/3⌋=8（暴击 ×2=16）、⌊16.99/2⌋=8、⌊33.17⌋=33。
 --
--- 掷骰次序：公式求值 → 防御减免 → 未命中 → 取整 → 暴击（整伤翻倍）→ 招架 → 保底 1 点。
+-- 掷骰次序：公式求值 → 乘区（招式加成 / 伤害倍率 / 匹配）→ 防御减免 → 未命中 → 取整
+-- → 暴击（整伤翻倍）→ 防御后平加 → 招架 → 保底 1 点。
 -- 随机数由宿主预掷（ctx.rand，脚本不掷骰），保证可测试。
 --
 -- M.install(formulas, bindings)：装载期注入
@@ -53,11 +54,25 @@ function M.miss_chance(accuracy, evasion, hit_bonus, dodge_bonus)
   return clamp(dodge - hit_bonus, 0, 1)
 end
 
--- 暴击率：5% + 10%×(暴击值−坚韧)/(暴击值+1)，夹 15% 上限。
+-- 暴击率：5% + 10%×(暴击值−坚韧)/(暴击值+1)，夹 15% 上限；再加暴击率加成 / 减免
+--（外部比例，小数）。
 function M.crit_chance(crit_value, resilience, bonus, reduction)
   local ratio = (crit_value - resilience) / (crit_value + 1)
   local base = clamp(CRIT_BASE + CRIT_SLOPE * ratio, 0, MAX_BASE_CRIT)
   return clamp(base + bonus - reduction, 0, 1)
+end
+
+-- 暴击倍率：1 + max(0, 1 + Σ爆伤加成 − Σ暴伤减免)——基础 2.0，爆伤 / 暴免按
+-- 百分比加法叠进倍率（攻略 §6.3 实测：+49% 爆伤 → 倍率 2.49，848 → 1056）。
+-- 乘数是本次普通伤害（已含一切基础伤害放大）。
+function M.crit_multiplier(bonus, reduction)
+  return 1 + math.max(0, 1.0 + (bonus or 0) - (reduction or 0))
+end
+
+-- 入减伤曲线的防御：先扣破防（攻略 §九：1 破防＝10 外防；宿主已换算成点数），
+-- 下限 0。
+function M.effective_defense(defense, pierce)
+  return math.max(0, (defense or 0) - (pierce or 0))
 end
 
 -- ── 公式装载 ─────────────────────────────────────────────────────────────
@@ -141,24 +156,38 @@ local function lookup(ctx, name)
   return value or 0
 end
 
--- M.settle_hit(ctx, raw)：只走结算管线（技能脚本 get_damage 给出原值时
--- 用——脚本算伤害，引擎管未命中/暴击/招架/保底）。
-function M.settle_hit(ctx, raw)
-  if type(raw) ~= "number" or raw ~= raw then
-    return { fallback = true }
-  end
+-- settle 结算管线（公式原值 → 每击每目标一次；M5 第二批起按部件分组，设计书
+-- §3.6.3 / 攻略 §十八「伤害组成」）：
+--   乘区前：原值 × (1＋Σ招式加成) × 伤害倍率 × (1＋匹配乘区) ＋ 平加 × 倍率
+--   → 防御减免（先扣破防）× (1−Σ减伤) → 未命中（命中率 / 闪避率加成）→ 取整
+--   → 暴击（倍率含爆伤 / 暴免；只乘这一段）→ ＋ 防御后平加 ＋ max(0, 娃娃−抵消)
+--   → × (1−对手最终减伤) → 招架 → 保底 1 点。
+-- 各部件位缺省（0 / 倍率 1）时与分组前的管线逐点相同。
+-- 招架仍是固定 ×0.10：官服女号抓包 225.883「NPC 打玩家 8 点 → 招架后 1 点」；攻略的
+-- 「基础 50% 减免」与之冲突（8 → 4），两模型并存待裁决（设计书 §3.6.2）。
+local function settle(ctx, raw)
+  local mul = (ctx.damage_mul or 1) * (1 + (ctx.match_bonus or 0))
+  local pre = raw * (1 + (ctx.additive_bonus or 0)) * mul + (ctx.flat_damage or 0) * mul
+  pre = pre * (1 - M.defense_reduction(M.effective_defense(ctx.defender and ctx.defender.defense or 0, ctx.pierce or 0)))
+  pre = pre * (1 - (ctx.damage_reduction or 0))
   local defender = ctx.defender or {}
-  raw = raw * (1 - M.defense_reduction(defender.defense or 0))
   local seq = ctx.rand or {}
-  if seq[1] and seq[1] < M.miss_chance(ctx.accuracy or 0, defender.evasion or 0, 0, 0) then
+  if seq[1] and seq[1] < M.miss_chance(ctx.accuracy or 0, defender.evasion or 0,
+                                      ctx.hit_bonus or 0, defender.dodge_bonus or 0) then
     return { damage = 0, miss = true, crit = false, parried = false }
   end
-  local damage = math.floor(raw)
+  -- 先取整再暴击（抓包：锁定 8 → 暴击 16，是整伤翻倍而非原值翻倍再取整）。
+  local damage = math.floor(pre)
   local crit = false
-  if seq[2] and seq[2] < M.crit_chance(ctx.crit_value or 0, defender.resilience or 0, 0, 0) then
-    damage = damage * CRIT_MULTIPLIER
+  if seq[2] and seq[2] < M.crit_chance(ctx.crit_value or 0, defender.resilience or 0,
+                                       ctx.crit_bonus or 0, defender.crit_reduction or 0) then
+    damage = math.floor(damage * M.crit_multiplier(ctx.crit_damage_bonus or 0, defender.crit_damage_reduction or 0))
     crit = true
   end
+  -- 防御后平加不吃暴伤倍率；娃娃与抵消取差、不为负；对手最终减伤在最末。每一步都
+  -- 取整（兵录按段数分摊会出小数）。
+  damage = math.floor(damage + (ctx.post_defense_add or 0) + math.max(0, (ctx.doll_add or 0) - (ctx.doll_reduce or 0)))
+  damage = math.floor(damage * (1 - (ctx.final_reduction or 0)))
   local parried = false
   if ctx.parrying then
     damage = math.floor(damage * PARRY_FACTOR)
@@ -166,6 +195,15 @@ function M.settle_hit(ctx, raw)
   end
   if damage < 1 then damage = 1 end
   return { damage = damage, miss = false, crit = crit, parried = parried }
+end
+
+-- M.settle_hit(ctx, raw)：只走结算管线（技能脚本 get_damage 给出原值时
+-- 用——脚本算伤害，引擎管未命中/暴击/招架/保底）。
+function M.settle_hit(ctx, raw)
+  if type(raw) ~= "number" or raw ~= raw then
+    return { fallback = true }
+  end
+  return settle(ctx, raw)
 end
 
 -- eval_raw 只算公式的原值：按 BINDINGS 解析 P1..Pn → 调公式闭包。公式缺席、
@@ -216,28 +254,7 @@ function M.calc_hit(ctx)
   if raw == nil then
     return { fallback = true }
   end
-
-  -- 结算：防御减免 → 未命中 → 暴击 → 招架 → 保底。
-  local defender = ctx.defender or {}
-  raw = raw * (1 - M.defense_reduction(defender.defense or 0))
-  local seq = ctx.rand or {}
-  if seq[1] and seq[1] < M.miss_chance(ctx.accuracy or 0, defender.evasion or 0, 0, 0) then
-    return { damage = 0, miss = true, crit = false, parried = false }
-  end
-  -- 先取整再暴击（抓包：锁定 8 → 暴击 16，是整伤翻倍而非原值翻倍再取整）。
-  local damage = math.floor(raw)
-  local crit = false
-  if seq[2] and seq[2] < M.crit_chance(ctx.crit_value or 0, defender.resilience or 0, 0, 0) then
-    damage = damage * CRIT_MULTIPLIER
-    crit = true
-  end
-  local parried = false
-  if ctx.parrying then
-    damage = math.floor(damage * PARRY_FACTOR)
-    parried = true
-  end
-  if damage < 1 then damage = 1 end
-  return { damage = damage, miss = false, crit = crit, parried = parried }
+  return settle(ctx, raw)
 end
 
 __nx_combat = M

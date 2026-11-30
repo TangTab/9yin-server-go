@@ -264,23 +264,30 @@ func JingMaiViewFrames(state rolestate.RoleState) ([][]byte, error) {
 // QingGongViewFrames View46 轻功容器（b-line grantStarterQingGong：
 // 建视图 + 每实例一行 ConfigID@场景域 idx7 + IsActive）。
 func QingGongViewFrames(state rolestate.RoleState) ([][]byte, error) {
-	configEntry, ok := clientdata.SceneProperty("ConfigID")
-	if !ok {
-		configEntry = clientdata.MustPlayerProperty("ConfigID")
-	}
-	activeEntry := clientdata.MustPlayerProperty("IsActive")
 	frames := [][]byte{mustCreateView(ViewportQingGong, qingGongViewCapacity)}
 	for index, id := range state.QingGongSkills {
-		frame, err := ViewAddFrame(ViewportQingGong, uint16(index+1), []ViewProperty{
-			{configEntry.Index, StringValue(id)},
-			{activeEntry.Index, ByteValue(1)},
-		})
+		frame, err := QingGongRowFrame(index+1, id)
 		if err != nil {
 			return nil, err
 		}
 		frames = append(frames, frame)
 	}
 	return frames, nil
+}
+
+// QingGongRowFrame View46 单行（登录行族与轻功书使用追加行同形：
+// ConfigID@场景域 idx7 + IsActive=1；2433 appendQingGongViewRows 同源，
+// 该端追加行不带 IsActive——此处保持与登录行一致，重登复现同一视图）。
+func QingGongRowFrame(index int, id string) ([]byte, error) {
+	configEntry, ok := clientdata.SceneProperty("ConfigID")
+	if !ok {
+		configEntry = clientdata.MustPlayerProperty("ConfigID")
+	}
+	activeEntry := clientdata.MustPlayerProperty("IsActive")
+	return ViewAddFrame(ViewportQingGong, uint16(index), []ViewProperty{
+		{configEntry.Index, StringValue(id)},
+		{activeEntry.Index, ByteValue(1)},
+	})
 }
 
 // emptyContainerViews 官方登录簇的空容器视图（初始账号 30 视图集减

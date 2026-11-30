@@ -32,6 +32,15 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 )
 
+// ensurePanelBaseline 面板 diff 的基线（客户端认定的面板）还没建立时，以此刻的面板
+// 为基线——要在改动装备之前调。登录整推与切图重入都会建基线；没经过整推的会话
+// （测试夹具、异常路径）此前相对 nil 推送，脱下装备后 PhyDef=0 这类「归零」的位不推。
+func (s *Server) ensurePanelBaseline(pl *Player) {
+	if pl.panelSynced == nil {
+		s.markPanelSynced(pl)
+	}
+}
+
 // pushEquipPanel 穿 / 脱 / 换装后的面板推送：相对客户端认定的面板只推变化的位
 // （官服脱掉布衣推 PhyDef=0；带属性的装备还会推武器区间、五维 Add、受推导影响的位）。
 func (s *Server) pushEquipPanel(pl *Player) {
@@ -84,12 +93,16 @@ func (s *Server) equipCatalogOf() *equipdata.Catalog {
 	return equipCatalogCached
 }
 
-// resetEquipCatalog 清装备目录缓存（测试缝；连带撤销面板登记面）。
+// resetEquipCatalog 清装备目录缓存（测试缝；连带撤销面板登记面与模板装备
+// 的词条池/兵器闸门缓存）。
 func resetEquipCatalog() {
 	equipCatalogMu.Lock()
 	equipCatalogTried, equipCatalogCached = "", nil
 	skillPacksCached, condEvalCached = nil, nil
 	equipCatalogMu.Unlock()
+	equipTmplMu.Lock()
+	equipTmplTried, seniorRandCached, equipSkillGateCchd = "", nil, nil
+	equipTmplMu.Unlock()
 }
 
 // registerEquipPanel 给面板登记装备的三个取值面：装备属性、套装 / 特效 buff、行级条件。
@@ -209,11 +222,15 @@ func (s *Server) skillPacksOf() *modifypack.Set {
 
 // equippedSkillPacks 已穿装备引用的招式加成包：模板 @SkillModifyPackRec＋实例词条
 // Skills；同一包重复引用重复出现（累加按引用次数）。次序稳定（按穿戴顺序）。
+// 实例权威：实例已烙招式词条（生成时含模板默认包）就不再叠模板包，防双计。
 func (s *Server) equippedSkillPacks(st *rolestate.RoleState) []string {
 	s.equipCatalogOf()
 	var out []string
 	for _, equip := range st.Equips {
 		out = append(out, equip.Skills...)
+		if len(equip.Skills) > 0 {
+			continue
+		}
 		if item, ok := equipCatalogCached.Item(equip.ConfigID); ok {
 			out = append(out, item.SkillPacks...)
 		}

@@ -8,6 +8,8 @@ package entergen
 // 行源分级：
 //   - RoleState 有数据（Task_Completed/Task_Accepted/Task_Record/
 //     QingGongRec）→ 原生行推（挂载后紧跟）；
+//   - binglu_rank_rec 兵录：恒发 12 行整表（无档即全零，官服初始号同形；
+//     binglurec.go）；
 //   - 其余 → mount-only（数据源接入后在本文件 rowGenerators 注册即可
 //     自动生效）。
 //
@@ -35,11 +37,12 @@ type mountRowGenerator func(ctx Context, recordIndex uint16) ([][]byte, error)
 
 // rowGenerators 记录名 → 行推生成器（RoleState 可计算子集）。
 var rowGenerators = map[string]mountRowGenerator{
-	"Task_Completed": taskCompletedRows,
-	"Task_Accepted":  taskAcceptedRows,
-	"Task_Record":    taskRecordRows,
-	"Repute_Record":  reputeRows,
-	"QingGongRec":    qingGongRows,
+	"Task_Completed":  taskCompletedRows,
+	"Task_Accepted":   taskAcceptedRows,
+	"Task_Record":     taskRecordRows,
+	"Repute_Record":   reputeRows,
+	"QingGongRec":     qingGongRows,
+	"binglu_rank_rec": bingluRows,
 }
 
 // reputeRows Repute_Record 声望行：角色态的声望记录逐行显式行号加（行序

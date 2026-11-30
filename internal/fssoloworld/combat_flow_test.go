@@ -129,9 +129,12 @@ func TestCombatKillEmitsDeathCluster(t *testing.T) {
 	f.pump(467 * time.Millisecond)
 
 	got := f.pump(533 * time.Millisecond)
+	// 首杀另发兵录行 0x13（binglu_test.go bingluFirstKillDesc：参考服形态，官服
+	// 击杀抓包无此帧）。
 	want := "me:FP=4 | me:SP=4 | me:rec114[0.1]=T | " + hitNormal +
 		" | me:rec114-row0 | m24(npc,i:29,me,s:test_monster,s:) | m18(npc,s:hurt_half,i:0,me)" +
-		" | m24(me,i:10,i:2) | me:MaxHits=2 | m205(me,s:zs_normal_00,npc) | me:CurSkillID="
+		" | m24(me,i:10,i:2) | me:MaxHits=2 | " + bingluFirstKillDesc() +
+		" | m205(me,s:zs_normal_00,npc) | me:CurSkillID="
 	if strings.Join(got, " | ") != want {
 		t.Fatalf("击杀帧序不符:\n got: %s\nwant: %s", strings.Join(got, " | "), want)
 	}

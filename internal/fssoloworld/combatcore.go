@@ -124,7 +124,9 @@ func (s *Server) playerPanel(pl *Player) map[string]float64 {
 	}
 	// roleContext 而非 enterContext：ensureLiveLocked 持 combatState.mu 调到这里，
 	// 进不了那把锁。面板里的 SP 无人消费（生存值一律读 live），取不到会话怒气无妨。
-	pl.panel = entergen.NumericPanel(s.roleContext(pl))
+	// CombatPanel：两帧属性表之上再叠容器快照的全部位——官服没推过、只进快照的
+	// 位（爆伤加成、概率加成…）结算时也读得到（M5）。
+	pl.panel = entergen.CombatPanel(s.roleContext(pl))
 	return pl.panel
 }
 

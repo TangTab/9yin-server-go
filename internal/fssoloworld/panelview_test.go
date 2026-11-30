@@ -98,12 +98,13 @@ func TestNumericPanelMatchesWire(t *testing.T) {
 	}
 }
 
-// TestPlayerPanelReadsPropertyTable playerPanel 直接取属性表（不再编码再解码），
-// 结果与旧 wire 回读一致；缓存行为不变。
+// TestPlayerPanelReadsPropertyTable playerPanel 直接取属性表（不再编码再解码）：
+// wire 回读里的每个键值都相同，另外多出快照里官服没推的位（M5：结算要读得到）；
+// 缓存行为不变。
 func TestPlayerPanelReadsPropertyTable(t *testing.T) {
 	s, pl := newCustomTestServer(t)
 	ctx := s.roleContext(pl)
-	assertSamePanel(t, "playerPanel", s.playerPanel(pl), wirePanel(ctx))
+	assertPanelCoversWire(t, "playerPanel", s.playerPanel(pl), wirePanel(ctx), ctx)
 	cached := pl.panel
 	if cached == nil {
 		t.Fatal("playerPanel 应缓存到 pl.panel")
@@ -117,7 +118,8 @@ func TestPlayerPanelReadsPropertyTable(t *testing.T) {
 		StrAdd: 2, StaAdd: 3, DexAdd: 2, IngAdd: 2, SpiAdd: 2, MaxHPAdd: 40, MaxMPAdd: 10}}
 	pl.roleState.CurNeiGong = "ng_jh_001"
 	pl.panel = nil
-	assertSamePanel(t, "换书后", s.playerPanel(pl), wirePanel(s.roleContext(pl)))
+	ctx = s.roleContext(pl)
+	assertPanelCoversWire(t, "换书后", s.playerPanel(pl), wirePanel(ctx), ctx)
 }
 
 // TestPanelSyncedBaseline 客户端认定面板的基线（paneldelta.go）：登录整推后建立，
@@ -129,9 +131,10 @@ func TestPanelSyncedBaseline(t *testing.T) {
 	if pl.panelSynced != nil {
 		t.Fatal("未经整推不该有基线")
 	}
-	// 没经过整推：非 0 的位全推（推导位 12 个全非 0；加成位全 0 不推）。
-	if frames := s.panelDeltaFrames(pl, false); len(frames) != 12 {
-		t.Fatalf("未整推会话首次推送 = %d 帧, want 12（非 0 的推导位）: %s", len(frames), strings.Join(jmText(t, frames), " | "))
+	// 没经过整推：非 0 的位全推（推导位 12 个全非 0；空手武器区间 20 / 35 是白板基值也推；
+	// 加成位、外防全 0 不推）。
+	if frames := s.panelDeltaFrames(pl, false); len(frames) != 14 {
+		t.Fatalf("未整推会话首次推送 = %d 帧, want 14（推导位 12 ＋ 武器区间 2）: %s", len(frames), strings.Join(jmText(t, frames), " | "))
 	}
 	// 登录整推：基线建立，且与进场帧同源（基线里的值＝NumericPanel 的值）。
 	if !s.storeLoadEnter(0, storeEnterPayload(pl)) {

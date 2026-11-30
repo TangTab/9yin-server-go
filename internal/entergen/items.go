@@ -73,13 +73,31 @@ func BagRowRemoveFrames(view, slot uint16) [][]byte {
 // BagWireViewOf 分类页 → 线上的视图号（bagViewOf 的导出名：宿主回放穿脱时用）。
 func BagWireViewOf(viewID int) uint16 { return bagViewOf(viewID) }
 
-// bagItemViewRow 背包行属性集（itemCommonProps 六项；Amount 下发实际
-// 堆叠数、UniqueID 实例身份——强化/随机属性键控位，空串可省）。
+// ItemStaticSource 物品目录静态联查钩子（宿主注入 itemdata Definition 的
+// LogicPack/FuncPack/Level 映射）。官服背包行带 LogicPack/FuncPack（初始
+// 账号抓包 ViewAdd 十项：…Amount MaxAmount LogicPack FuncPack）：客户端
+// 删除闸门 game_hand.lua 在 custom_delete_item 前查行对象
+// QueryProp("LogicPack") → STATIC_DATA_ITEM_LOGIC 的 CantDelete——行缺
+// LogicPack 时客户端拦不住「不能丢弃」件，上行后服务端静默拒收＝看起来
+// 「删不掉且无提示」。Level 是装备域描述键位（tips_func_equip
+// get_desc_info 拼 desc_<ConfigID>_<Level>，目录真值——玉匣子 8；行发 0
+// ＝描述键变 desc_…_0）。nil/未命中＝行不带 LogicPack/FuncPack、Level
+// 回落 0（旧行为）。
+var ItemStaticSource func(configID string) (logic, funcPack, level int)
+
+// bagItemViewRow 背包行属性集（itemCommonProps 六项＋官服 LogicPack/
+// FuncPack；Amount 下发实际堆叠数、UniqueID 实例身份——强化/随机属性
+// 键控位，空串可省）。
 func bagItemViewRow(item rolestate.BagItem) []ViewProperty {
 	uid := item.UID
 	if uid == "" {
 		uid = itemUIDOf(item.Seq, item.Slot)
 	}
+	var logic, funcPack, level int
+	if ItemStaticSource != nil {
+		logic, funcPack, level = ItemStaticSource(item.ConfigID)
+	}
+	level = itemLevelOf(item.ItemTraits, level)
 	props := []ViewProperty{
 		{playerIdx("ConfigID"), StringValue(item.ConfigID)},
 		{playerIdx("ItemType"), Int32Value(int32(item.ItemType))},
@@ -87,6 +105,12 @@ func bagItemViewRow(item rolestate.BagItem) []ViewProperty {
 		{playerIdx("MaxAmount"), Int32Value(int32(maxAmountOf(item)))},
 		{playerIdx("BindStatus"), Int32Value(int32(item.Bind))},
 		{playerIdx("UniqueID"), StringValue(uid)},
+	}
+	if logic > 0 {
+		props = append(props, ViewProperty{playerIdx("LogicPack"), Int32Value(int32(logic))})
+	}
+	if funcPack > 0 {
+		props = append(props, ViewProperty{playerIdx("FuncPack"), Int32Value(int32(funcPack))})
 	}
 	// 装备页行补装备域（2433 bagRowViewAdd 同款：EquipType 必须真值
 	// 否则不渲染；其余缺省 MaxBuild/CurBuild=2、Hardiness 族=100、
@@ -105,7 +129,7 @@ func bagItemViewRow(item rolestate.BagItem) []ViewProperty {
 			ViewProperty{playerIdx("ColorLevel"), Int32Value(int32(colorLevel))},
 			ViewProperty{playerIdx("Hardiness"), Int32Value(hardiness)},
 			ViewProperty{playerIdx("MaxHardiness"), Int32Value(maxHardiness)},
-			ViewProperty{playerIdx("Level"), ByteValue(0)},
+			ViewProperty{playerIdx("Level"), ByteValue(byte(level))},
 		)
 		if item.Photo != "" {
 			props = append(props, ViewProperty{playerIdx("Photo"), StringValue(item.Photo)})
@@ -113,8 +137,23 @@ func bagItemViewRow(item rolestate.BagItem) []ViewProperty {
 		if built := propBuiltOf(item.ItemTraits); built != "" {
 			props = append(props, ViewProperty{playerIdx("PropBuilt"), StringValue(built)})
 		}
+		if item.Treasure != nil && IsTreasureRow(item.ConfigID, item.EquipType, item.ItemType) {
+			props = append(props, treasureViewProps(item.ConfigID, item.Treasure)...)
+		}
 	}
 	return props
+}
+
+// itemLevelOf 行帧 Level：实例等级（宝物精炼后写 QLV）> 目录真值 > 0；钳 0..255。
+func itemLevelOf(t rolestate.ItemTraits, catalog int) int {
+	level := catalog
+	if t.Level > 0 {
+		level = t.Level
+	}
+	if level < 0 || level > 255 {
+		return 0
+	}
+	return level
 }
 
 // propBuiltOf 实例词条在行帧上的串（物品行的 PropBuilt）：属性词条 "1,<proppack>;"、
@@ -184,7 +223,9 @@ func maxAmountOf(item rolestate.BagItem) int {
 
 // BagItemPushFrames 单件入包推送（三元组：0x19 预清 + 0x18 行 + 0x19
 // 镜像页清位——2433 线 pushBagItemFrames 同款，镜像清位防客户端计数器
-// 误删 add 行；GM 发放/后续拾取链共用；slot=行 objectIndex）。
+// 误删 add 行；GM 发放/后续拾取链共用；slot=行 objectIndex）。带词条的件
+// 追加词条记录行（0x11 target=1，登录整推/穿脱回包同路——行对象每次重建
+// 记录行都要重挂）。
 func BagItemPushFrames(item rolestate.BagItem) ([][]byte, error) {
 	view := bagViewOf(item.ViewID)
 	slot := uint16(item.Slot)
@@ -192,7 +233,12 @@ func BagItemPushFrames(item rolestate.BagItem) ([][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return [][]byte{ViewRemoveFrame(view, slot), row, ViewRemoveFrame(bagMirrorOf(view), slot)}, nil
+	out := [][]byte{ViewRemoveFrame(view, slot), row, ViewRemoveFrame(bagMirrorOf(view), slot)}
+	records, err := itemRecordFrames(uint32(view), slot, item.ConfigID, item.EquipType, item.ItemType, item.ItemTraits)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, records...), nil
 }
 
 // BagItemViewFrames 全背包行推送（Ready 段空容器族之后；空背包零帧）。
@@ -209,7 +255,8 @@ func BagItemViewFrames(state rolestate.RoleState) ([][]byte, error) {
 }
 
 // equipItemViewRow View1 纸娃娃行属性集（2433 线 equipmentViewAdd 同款：
-// 通用 6 项 + EquipType 真值 + 精炼/耐久/品阶族；行号=身体槽位）。
+// 通用 6 项 + EquipType 真值 + 精炼/耐久/品阶族；行号=身体槽位）。Level
+// 取目录真值（bagItemViewRow 同口径：描述键 desc_<ConfigID>_<Level>）。
 func equipItemViewRow(item rolestate.EquipItem) []ViewProperty {
 	uid := item.UID
 	if uid == "" {
@@ -219,6 +266,11 @@ func equipItemViewRow(item rolestate.EquipItem) []ViewProperty {
 	if colorLevel <= 0 {
 		colorLevel = 1
 	}
+	var level int
+	if ItemStaticSource != nil {
+		_, _, level = ItemStaticSource(item.ConfigID)
+	}
+	level = itemLevelOf(item.ItemTraits, level)
 	build, maxBuild, hardiness, maxHardiness := instanceValues(item.ItemTraits)
 	props := []ViewProperty{
 		{playerIdx("ConfigID"), StringValue(item.ConfigID)},
@@ -234,10 +286,13 @@ func equipItemViewRow(item rolestate.EquipItem) []ViewProperty {
 		{playerIdx("ColorLevel"), Int32Value(int32(colorLevel))},
 		{playerIdx("Hardiness"), Int32Value(hardiness)},
 		{playerIdx("MaxHardiness"), Int32Value(maxHardiness)},
-		{playerIdx("Level"), ByteValue(0)},
+		{playerIdx("Level"), ByteValue(byte(level))},
 	}
 	if built := propBuiltOf(item.ItemTraits); built != "" {
 		props = append(props, ViewProperty{playerIdx("PropBuilt"), StringValue(built)})
+	}
+	if item.Treasure != nil && IsTreasureRow(item.ConfigID, item.EquipType, item.ItemType) {
+		props = append(props, treasureViewProps(item.ConfigID, item.Treasure)...)
 	}
 	return props
 }
@@ -247,16 +302,30 @@ func EquipRowFrame(item rolestate.EquipItem) ([]byte, error) {
 	return ViewAddFrame(equipDollView, uint16(item.Slot), equipItemViewRow(item))
 }
 
+// EquipRowPushFrames 单件纸娃娃行＋词条记录行（穿戴帧组用：0x19 槽位清 +
+// 0x18 行 + 0x11 target=1 词条行——行对象重建后记录行都要重挂）。
+func EquipRowPushFrames(item rolestate.EquipItem) ([][]byte, error) {
+	row, err := EquipRowFrame(item)
+	if err != nil {
+		return nil, err
+	}
+	records, err := itemRecordFrames(uint32(equipDollView), uint16(item.Slot), item.ConfigID, item.EquipType, item.ItemType, item.ItemTraits)
+	if err != nil {
+		return nil, err
+	}
+	return append([][]byte{row}, records...), nil
+}
+
 // EquipViewFrames 全纸娃娃行推送（登录整推——2433 线 inventoryFrames
 // 序：纸娃娃行先于背包行；空装备零帧）。
 func EquipViewFrames(state rolestate.RoleState) ([][]byte, error) {
 	frames := make([][]byte, 0, len(state.Equips))
 	for _, item := range state.Equips {
-		row, err := EquipRowFrame(item)
+		push, err := EquipRowPushFrames(item)
 		if err != nil {
 			return nil, err
 		}
-		frames = append(frames, row)
+		frames = append(frames, push...)
 	}
 	return frames, nil
 }

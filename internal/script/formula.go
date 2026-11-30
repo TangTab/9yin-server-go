@@ -52,7 +52,38 @@ type HitContext struct {
 	Accuracy, CritValue          float64
 	Defense, Evasion, Resilience float64
 	Parrying                     bool
-	Rand                         []float64 // [0,1) 预掷序列：[1] 未命中、[2] 暴击、其后区间掷值
+	// 结算管线的外部加成（设计书 §3.6.2，M5）：宿主按伤害系从面板的两位之和预选，
+	// 比例一律是小数（5%＝0.05）。
+	//
+	// HitBonus / DodgeBonus       命中率 / 闪避率加成（PhyHitProbAdd / DodgeProbAdd）
+	// CritBonus / CritReduction   暴击率加成 / 减免（PhyVaProbAdd / VaDefProbAdd）
+	// CritDamageBonus / Reduction 爆伤加成 / 暴伤减免（PhyVaDamageAdd / VaDamageDefAdd）
+	// Pierce                      破防：入减伤曲线前从防御里扣掉的点数（1 破防＝10 防御，
+	//                              宿主已乘好）
+	HitBonus, DodgeBonus                 float64
+	CritBonus, CritReduction             float64
+	CritDamageBonus, CritDamageReduction float64
+	Pierce                               float64
+	// 分组管线（设计书 §3.6.3，M5 第二批）：按攻略 §十八「伤害组成」的部件分组——
+	//   (原值 × (1＋AdditiveBonus) ＋ FlatDamage) × DamageMul × (1＋MatchBonus)
+	//   → × (1−防御减免) × (1−DamageReduction) → 取整 → 暴击（只乘这一段）
+	//   → ＋ PostDefenseAdd ＋ max(0, DollAdd−DollReduce) → × (1−FinalReduction) → 招架 → 保底
+	// 全零 / DamageMul＝1 时与第一批管线逐点相同。
+	//
+	// AdditiveBonus     Σ招式威力（skillpack 行 <系>DamageMul：直加行的比例值＋百分比行/100）
+	// DamageMul         伤害倍率：面板 <系>DamageMul 两位之和（基值 1.0）；招式威力行不叠进来
+	// MatchBonus        匹配乘区（内功 × 招式五行：同阵 +20%、太极 +16%、异阵 0；小数）
+	// FlatDamage        每击伤害平加（skillpack 行 <系>DamageAdd；宝物「每击伤害＋N」）
+	// DamageReduction   Σ减伤（小数，乘法叠 (1−Σ)）
+	// PostDefenseAdd    防御后平加（兵录「增加伤害」÷ 段数，不吃暴伤倍率）
+	// DollAdd / DollReduce 娃娃平加 / 对方抵消（max(0, 加−抵)）
+	// FinalReduction    对手最终减伤（小数；平加之后再乘，攻略通式的最末一项）
+	AdditiveBonus, DamageMul, MatchBonus float64
+	FlatDamage, DamageReduction          float64
+	PostDefenseAdd                       float64
+	DollAdd, DollReduce                  float64
+	FinalReduction                       float64
+	Rand                                 []float64 // [0,1) 预掷序列：[1] 未命中、[2] 暴击、其后区间掷值
 }
 
 // HitResult 每击结算结果。
@@ -273,6 +304,23 @@ func hitTable(L *lua.LState, ctx HitContext) *lua.LTable {
 	t.RawSetString("accuracy", lua.LNumber(ctx.Accuracy))
 	t.RawSetString("crit_value", lua.LNumber(ctx.CritValue))
 	t.RawSetString("parrying", lua.LBool(ctx.Parrying))
+	t.RawSetString("hit_bonus", lua.LNumber(ctx.HitBonus))
+	t.RawSetString("crit_bonus", lua.LNumber(ctx.CritBonus))
+	t.RawSetString("crit_damage_bonus", lua.LNumber(ctx.CritDamageBonus))
+	t.RawSetString("pierce", lua.LNumber(ctx.Pierce))
+	t.RawSetString("additive_bonus", lua.LNumber(ctx.AdditiveBonus))
+	mul := ctx.DamageMul // 零值＝没取倍率（NPC 攻方 / 直接构造的上下文），按 1 计
+	if mul == 0 {
+		mul = 1
+	}
+	t.RawSetString("damage_mul", lua.LNumber(mul))
+	t.RawSetString("match_bonus", lua.LNumber(ctx.MatchBonus))
+	t.RawSetString("flat_damage", lua.LNumber(ctx.FlatDamage))
+	t.RawSetString("damage_reduction", lua.LNumber(ctx.DamageReduction))
+	t.RawSetString("post_defense_add", lua.LNumber(ctx.PostDefenseAdd))
+	t.RawSetString("doll_add", lua.LNumber(ctx.DollAdd))
+	t.RawSetString("doll_reduce", lua.LNumber(ctx.DollReduce))
+	t.RawSetString("final_reduction", lua.LNumber(ctx.FinalReduction))
 	if len(ctx.Params) > 0 {
 		params := L.NewTable()
 		for i, p := range ctx.Params {
@@ -293,6 +341,9 @@ func hitTable(L *lua.LState, ctx HitContext) *lua.LTable {
 	defender.RawSetString("defense", lua.LNumber(ctx.Defense))
 	defender.RawSetString("evasion", lua.LNumber(ctx.Evasion))
 	defender.RawSetString("resilience", lua.LNumber(ctx.Resilience))
+	defender.RawSetString("dodge_bonus", lua.LNumber(ctx.DodgeBonus))
+	defender.RawSetString("crit_reduction", lua.LNumber(ctx.CritReduction))
+	defender.RawSetString("crit_damage_reduction", lua.LNumber(ctx.CritDamageReduction))
 	t.RawSetString("defender", defender)
 	if ctx.SelfBuffLevel != nil {
 		t.RawSetString("self_buff", L.NewFunction(func(L *lua.LState) int {

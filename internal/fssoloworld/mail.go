@@ -295,12 +295,19 @@ func (s *Server) reorderLetterRow(pl *Player, idx int, letter rolestate.Letter) 
 // 模板行数据随目录入档（物品目录可用时）：ItemType/MaxAmount 与装备行
 // 渲染属性——使用链（itemuse.go）与行帧都取自这里。
 func (s *Server) grantBagItem(pl *Player, configID string, amount, viewID int) (rolestate.BagItem, [][]byte, error) {
+	traits := s.itemTraitsOf(configID) // 品质 / 耐久 / 开光取装备模板（share 目录）
+	return s.grantBagItemTraits(pl, configID, amount, viewID, traits, nil)
+}
+
+// grantBagItemTraits 入包（词条面可指定版）：traits 由调用方烙好（GM 模板
+// 装备把默认包＋生成词条写进实例）；fill 在推帧前补行数据（装备模板目录
+// 有而物品目录缺的列——60501 族 ItemType/EquipType）。满页 errBagPageFull。
+func (s *Server) grantBagItemTraits(pl *Player, configID string, amount, viewID int, traits rolestate.ItemTraits, fill func(*rolestate.BagItem)) (rolestate.BagItem, [][]byte, error) {
 	slot := pl.roleState.FreeBagSlot(viewID)
 	if slot == 0 {
 		return rolestate.BagItem{}, nil, errBagPageFull
 	}
 	now := time.Now().Unix()
-	traits := s.itemTraitsOf(configID) // 品质 / 耐久 / 开光取装备模板（share 目录）
 	item := rolestate.BagItem{
 		Slot:       slot,
 		ConfigID:   configID,
@@ -317,6 +324,12 @@ func (s *Server) grantBagItem(pl *Player, configID string, amount, viewID int) (
 			item.ColorLevel = entry.ColorLevel
 		}
 	}
+	if fill != nil {
+		fill(&item)
+	}
+	// 异宝：宝物件首次入包掷一套权威行（显示轨 RandomProp/SkillRec + 战斗轨，
+	// treasure.go）；入包推帧随后自动带记录行。
+	s.treasureStamp(&item)
 	push, err := entergen.BagItemPushFrames(item)
 	if err != nil {
 		return rolestate.BagItem{}, nil, err

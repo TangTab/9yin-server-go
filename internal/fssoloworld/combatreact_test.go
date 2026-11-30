@@ -223,7 +223,8 @@ func TestCombatKillStripsBuffs(t *testing.T) {
 	want := wantText([]string{"view41.1:CurTargetCount=1", "me:FP=8", "me:SP=8", "me:rec114[0.1]=T",
 		f.hit17(basicAttack, "SkillNormal", hp-f.hp()),
 		"m169(i:1,s:buf_CS_jh_cqgf01,npc,me,s:test_monster,s:,i:T64,i:73)", "me:rec114-row0",
-		"m24(npc,i:29,me,s:test_monster,s:)", "m18(npc,s:hurt_half,i:0,me)", "m205(me,s:zs_normal_00,npc)"})
+		"m24(npc,i:29,me,s:test_monster,s:)", "m18(npc,s:hurt_half,i:0,me)", bingluFirstKillDesc(),
+		"m205(me,s:zs_normal_00,npc)"})
 	if wantText(got) != want {
 		t.Fatalf("击杀帧序不符:\n got: %s\nwant: %s", wantText(got), want)
 	}
@@ -249,7 +250,8 @@ func TestCombatDeathMarkSkillEmitsCorpseState(t *testing.T) {
 	got := wantText(combatText(f.s, f.pl, f.monster, f.take()))
 	want := wantText([]string{"view41.1:CurTargetCount=1", "me:FP=2", "me:SP=2", f.aggro(),
 		f.hit17(skill, "SkillLock", 50), "me:rec114-row0", "m24(npc,i:29,me,s:test_monster,s:)",
-		"m18(npc,s:hurt_half,i:0,me)", "me:MaxHits=1", "m24(npc,i:13)", "m205(me,s:" + skill + ",npc)",
+		"m18(npc,s:hurt_half,i:0,me)", "me:MaxHits=1", "m24(npc,i:13)", bingluFirstKillDesc(),
+		"m205(me,s:" + skill + ",npc)",
 		"me:CurSkillID=", "me:CurSkillTarget=o:0/0", "m189(me)"})
 	if got != want {
 		t.Fatalf("死亡标记技能的击杀帧序不符:\n got: %s\nwant: %s", got, want)

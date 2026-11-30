@@ -66,6 +66,9 @@ type Item struct {
 	TaozhuangID string
 	// EquipConditionID 穿戴条件（rule/condition.ini）。
 	EquipConditionID string
+	// TersureType 宝物类型（equipment.ini TersureType，兼容旧拼写 ReasureType；
+	// 火浣台宝物=4；非宝物 0）——宝物行视图属性 TersureType 的数据源。
+	TersureType int
 }
 
 // Grade 等级（品级）：Level ≥ 11 时 (Level−1)/10；新手档（1 / 4 / 7）与缺省为 0。
@@ -338,6 +341,8 @@ func (c *Catalog) onEquipment(section, key, value string) {
 		item.TaozhuangID = value
 	case "EquipConditionID":
 		item.EquipConditionID = value
+	case "TersureType", "ReasureType":
+		item.TersureType = atoi(value)
 	default:
 		if directNames[key] {
 			if v, err := strconv.ParseFloat(value, 64); err == nil {
