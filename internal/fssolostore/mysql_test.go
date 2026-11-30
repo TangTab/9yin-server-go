@@ -11,6 +11,7 @@ import (
 
 	"github.com/lizhanyin/9yin-server-go/internal/dbconn"
 	"github.com/lizhanyin/9yin-server-go/internal/dbconn/dbconntest"
+	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 )
 
 // ---- 假库单测（无需真库）：库重启窗口内的 store 行为 ----
@@ -122,9 +123,9 @@ func TestQueryAccountNoDuplicatesOnRetry(t *testing.T) {
 	f.Liveness = false
 	names := []string{"甲", "乙", "丙"}
 	f.On("SELECT name, uid, role_index", func(c *dbconntest.Call) (*dbconntest.Rows, error) {
-		r := &dbconntest.Rows{Cols: []string{"name", "uid", "role_index", "sys_flags", "save_para1"}}
+		r := &dbconntest.Rows{Cols: []string{"name", "uid", "role_index", "sys_flags", "save_para1", "role_state_json"}}
 		for i, n := range names {
-			r.Vals = append(r.Vals, []driver.Value{n, "uid-" + n, int64(i), int64(0), ""})
+			r.Vals = append(r.Vals, []driver.Value{n, "uid-" + n, int64(i), int64(0), "", nil})
 		}
 		if c.N == 1 {
 			r.FailAfter = 1 // 交出第一行后库挂
@@ -140,6 +141,50 @@ func TestQueryAccountNoDuplicatesOnRetry(t *testing.T) {
 	}
 	if f.Hits("SELECT name, uid, role_index") != 2 {
 		t.Fatal("应重发 1 次")
+	}
+}
+
+// TestQueryAccountPowerProjection 清单的实力点数投影：role_state_json
+// jingMaiState.powerLevel → RoleBrief.Power（PWL1 尾段源）；NULL / 畸形 /
+// 空档一律 0（选角界面回落新手档）。
+func TestQueryAccountPowerProjection(t *testing.T) {
+	s, f := fakeStore(t)
+	rst, err := rolestate.MarshalRoleState(rolestate.RoleState{
+		JingMaiState: rolestate.JingMaiState{PowerLevel: 151},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.On("SELECT name, uid, role_index", func(*dbconntest.Call) (*dbconntest.Rows, error) {
+		return &dbconntest.Rows{
+			Cols: []string{"name", "uid", "role_index", "sys_flags", "save_para1", "role_state_json"},
+			Vals: [][]driver.Value{
+				{"大侠", "uid-1", int64(0), int64(0), "book1", rst},
+				{"旧档", "uid-2", int64(1), int64(0), "book2", nil},
+				{"坏档", "uid-3", int64(2), int64(0), "book4", "{oops"},
+			},
+		}, nil
+	})
+	briefs, err := s.QueryAccount("acct", 11)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(briefs) != 3 {
+		t.Fatalf("名册 %d 人: %+v", len(briefs), briefs)
+	}
+	for _, want := range []struct {
+		name  string
+		power int32
+	}{{"大侠", 151}, {"旧档", 0}, {"坏档", 0}} {
+		var hit *RoleBrief
+		for i := range briefs {
+			if briefs[i].Name == want.name {
+				hit = &briefs[i]
+			}
+		}
+		if hit == nil || hit.Power != want.power {
+			t.Fatalf("%s 实力投影 = %+v，要 %d", want.name, hit, want.power)
+		}
 	}
 }
 

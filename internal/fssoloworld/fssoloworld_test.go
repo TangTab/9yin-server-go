@@ -933,7 +933,7 @@ func TestCreateRoleEndToEnd(t *testing.T) {
 	fields := strings.Split(vl.Values[3].Text, ",")
 	if len(fields) != 36 || fields[0] != "1" || fields[1] != "" ||
 		fields[32] != "book1" || fields[24] != "ChushengCJ000001" ||
-		fields[25] != "introduction_qdz01_title" {
+		fields[25] != "introduction_qdz01_title" || fields[23] != "title001" {
 		t.Fatalf("rolePara %q", vl.Values[3].Text)
 	}
 	if p := s.Players().FindByConnect(7, 1); p == nil || p.State != PlLogged ||
@@ -941,7 +941,8 @@ func TestCreateRoleEndToEnd(t *testing.T) {
 		t.Fatalf("logged state %+v", p)
 	}
 
-	// 重登清单：0x0D 带 1 角色（para 往返）→ 有角 0x04
+	// 重登清单：0x0D 带 1 角色（para 往返 + PWL1 实力尾段 151）→ 有角
+	// 0x04（f23 实力称号随档走阶梯——2433 线 151 实力校准锚点 title027）
 	lr := make([]byte, 0, 64)
 	lr = append(lr, h...)
 	lr = binary.LittleEndian.AppendUint32(lr, 1)
@@ -950,6 +951,9 @@ func TestCreateRoleEndToEnd(t *testing.T) {
 	lr = append(lr, 0)
 	lr = appendArchWideTest(lr, "王五")
 	lr = appendArchWideTest(lr, joinAppearance(appearance))
+	lr = binary.LittleEndian.AppendUint32(lr, pwL1Magic)
+	lr = binary.LittleEndian.AppendUint32(lr, 1)
+	lr = binary.LittleEndian.AppendUint32(lr, 151)
 	st.send(commStoreMin, 0, 0x0D, lr)
 	f = en.recvClientFrame(t)
 	if f[0] != 0x04 || binary.LittleEndian.Uint32(f[0x25:]) != 1 {
@@ -958,6 +962,9 @@ func TestCreateRoleEndToEnd(t *testing.T) {
 	vl, err = proto.DecodeVarList(f[0x29:])
 	if err != nil || len(vl.Values) != 6 || vl.Values[2].Text != "王五" {
 		t.Fatalf("reload varlist err=%v vals=%d", err, len(vl.Values))
+	}
+	if got := strings.Split(vl.Values[3].Text, ",")[23]; got != "title027" {
+		t.Fatalf("reload rolePara f23 = %q，要 title027（实力 151）", got)
 	}
 
 	// 删角：op06（uid arch-str）→ PlDeleting + 0x0B → 0x07 → 名册移除
@@ -1162,7 +1169,7 @@ func TestParseCreateRoleBody(t *testing.T) {
 // 6 值 TVarList（rolePara 36 字段官方口径：f1 门派恒 0）。
 func TestRolesFrameGolden(t *testing.T) {
 	now := time.Date(2026, 11, 21, 10, 0, 0, 0, time.Local)
-	f := rolesFrame(0, now, []roleEntry{{name: "赵六"}})
+	f := rolesFrame(0, now, []roleEntry{{name: "赵六"}}, nil)
 	if f[0] != 0x04 || binary.LittleEndian.Uint32(f[0x25:]) != 1 || len(f) <= 0x29 {
 		t.Fatalf("head len=%d", len(f))
 	}

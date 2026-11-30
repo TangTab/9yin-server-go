@@ -274,7 +274,7 @@ func TestNpcCatalogSceneIdent(t *testing.T) {
 func TestRolesFrameSessionSerial(t *testing.T) {
 	now := time.Date(2026, 11, 21, 10, 0, 0, 0, time.Local)
 	for _, roles := range [][]roleEntry{nil, {{name: "赵六"}}} {
-		f := rolesFrame(0x94B, now, roles)
+		f := rolesFrame(0x94B, now, roles, nil)
 		if f[0] != 0x04 {
 			t.Fatalf("op=%#x", f[0])
 		}

@@ -1,5 +1,7 @@
 package fssolostore
 
+import "github.com/lizhanyin/9yin-server-go/internal/rolestate"
+
 // Backend 是官方 CAccess 线程面（IDBSystem 之下、96 个 Message* 处理器
 // 之上的语义收敛）——五通道 SQL 语义（docs §五）的 Go 投影。
 //
@@ -129,6 +131,20 @@ type RoleBrief struct {
 	Deleted bool
 	Index   int32
 	Para    string // save_para1 投影（外观逗号串；QueryAccount/建角链用）
+	Power   int32  // 实力点数（role_state_json jingMaiState.powerLevel 投影；0x0D PWL1 尾段源，选角界面实力称号档）
+}
+
+// powerOfRoleState 实力点数投影：role_state_json jingMaiState.powerLevel。
+// 空档 / 畸形 JSON 一律 0——选角界面回落新手档 title001（扩展前口径）。
+func powerOfRoleState(js string) int32 {
+	if js == "" {
+		return 0
+	}
+	st, err := rolestate.UnmarshalRoleState(js)
+	if err != nil {
+		return 0
+	}
+	return st.JingMaiState.PowerLevel
 }
 
 // RoleMeta 官方 save 元数据列（UPDATE nx_roles SET total_sec=…）。

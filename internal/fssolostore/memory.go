@@ -150,7 +150,13 @@ func (m *MemoryStore) SaveRole(name string, meta RoleMeta, saveData []byte) erro
 		r = &memRole{}
 		m.roles[name] = r
 	}
-	r.brief = RoleBrief{Name: name, UID: meta.UID}
+	// brief 随 meta 重建（Index/Para 是清单回执列——SQL 侧 UPDATE 保留
+	// 库内值，此处 meta 即合并后的行）；软删位不在 save 载荷里，保留原值。
+	deleted := false
+	if r.brief.Deleted {
+		deleted = true
+	}
+	r.brief = RoleBrief{Name: name, UID: meta.UID, Deleted: deleted, Index: meta.Index, Para: meta.SavePara1}
 	r.meta = meta
 	r.saveData = append([]byte(nil), saveData...)
 	return nil
@@ -221,7 +227,10 @@ func (m *MemoryStore) QueryAccount(account string, serverID int) ([]RoleBrief, e
 	var out []RoleBrief
 	for _, name := range m.byAcct[acctKey(account, serverID)] {
 		if r := m.roles[name]; r != nil && !r.brief.Deleted {
-			out = append(out, r.brief)
+			// 实力点数从 meta.RoleStateJSON 现取（SaveRole 重建 brief 不带）
+			b := r.brief
+			b.Power = powerOfRoleState(r.meta.RoleStateJSON)
+			out = append(out, b)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Index < out[j].Index })

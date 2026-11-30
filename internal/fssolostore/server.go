@@ -888,6 +888,18 @@ func (s *Server) dispatch(serial, msg uint32, payload []byte) {
 			body = appendArchWide(body, br.Name)
 			body = appendArchWide(body, br.Para)
 		}
+		// PWL1 实力点数尾段（Go 内网扩展，官方 0x0D 只有 uid/name/para
+		// 三件；与 0x02 回执 RST1 尾段同款手法）：{'PWL1', u32 n, n×u32
+		// power}——role_state_json jingMaiState.powerLevel 投影，world 端
+		// 选角 0x04 的 f23 实力称号档源。缺席时 world 回落新手档
+		// title001（旧 world / 官方形态混跑不炸）。
+		if len(briefs) > 0 {
+			body = binary.LittleEndian.AppendUint32(body, 0x314C5750) // 'PWL1'
+			body = appendU32(body, uint32(len(briefs)))
+			for _, br := range briefs {
+				body = appendU32(body, uint32(br.Power))
+			}
+		}
 		s.emit(serial, back, body)
 	case 0x0B: // delete（solo ==0xAC）：与 create 同头 + uid@0x71 →
 		// MessageDelete（软删 UPDATE deleted=1, delete_time=NOW()

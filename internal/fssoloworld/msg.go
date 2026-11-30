@@ -6,6 +6,10 @@ import (
 	"time"
 )
 
+// pwL1Magic 0x0D 角色清单回执的实力点数尾段标识（'PWL1'，fssolostore
+// server.go 0x10 Go 内网扩展；与 0x02 回执 'RST1' 尾段同款手法）。
+const pwL1Magic uint32 = 0x314C5750
+
 // ProcessEntryMsg 官方 id2 0..5 分发表（§5.1 跳表 @0x10084D78；编号与
 // fsserver/wire.go EntryMsgType* 同源钉死：0=register/1=accept/2=closed/
 // 3=message/4=illegal/5=close。旧载 "0=accept/1=closed" 为误读——accept
@@ -460,6 +464,11 @@ func (s *Server) buildRoleInfoPayload() []byte {
 // storeRolesList：QueryAccount 回执 0x0D {client_id, serial, count@8,
 // {uid, name wchar, para wchar}...} → PlGetting + 下行有角 0x04（重登
 // 角色列表；无角色时登录链已发无角 0x04，不再重发）。
+//
+// 帧尾可选 PWL1 扩展尾段（fssolostore Go 内网方言，官方三件之外）：
+// {'PWL1', u32 n, n×u32 power}——逐角色实力点数（role_state_json
+// jingMaiState.powerLevel 投影），选角 0x04 的 f23 实力称号档源。缺席
+// 回落 0（新手档 title001，官方方言 / 旧 store 混跑兼容）。
 func (s *Server) storeRolesList(id1 uint32, p []byte) bool {
 	if len(p) < 12 {
 		return false
@@ -483,6 +492,14 @@ func (s *Server) storeRolesList(id1 uint32, p []byte) bool {
 		para, _, r3 := readArchiveWidestr(r2)
 		roles = append(roles, roleEntry{name: name, appearance: splitAppearance(para)})
 		rest = r3
+	}
+	// PWL1 实力点数尾段：角色数与元组数一致才认（畸形帧整段忽略）。
+	if len(rest) >= 8 && binary.LittleEndian.Uint32(rest[0:]) == pwL1Magic {
+		if m := int(binary.LittleEndian.Uint32(rest[4:])); m == len(roles) && 8+m*4 <= len(rest) {
+			for i := range roles {
+				roles[i].power = int32(binary.LittleEndian.Uint32(rest[8+i*4:]))
+			}
+		}
 	}
 	// 无条件下行：有角→角色列表；空→无角 0x04 基座（count=0）——
 	// 删角后 0x10 刷新依赖空清单也回帧（客户端界面回建角页）

@@ -675,20 +675,23 @@ func (s *MySQLStore) DeleteRole(account, name string, serverID int) (bool, error
 }
 
 func (s *MySQLStore) QueryAccount(account string, serverID int) ([]RoleBrief, error) {
-	// 官方列角 SELECT（docs §五；+uid 供 0x0D 回执路由）
+	// 官方列角 SELECT（docs §五；+uid 供 0x0D 回执路由；+role_state_json
+	// 供 PWL1 实力点数尾段——选角界面实力称号档源）
 	var out []RoleBrief
 	err := s.db.Query(func(rows *sql.Rows) error {
 		out = out[:0] // 重发时整表重建
 		for rows.Next() {
 			var b RoleBrief
 			var sysFlags int
-			if err := rows.Scan(&b.Name, &b.UID, &b.Index, &sysFlags, &b.Para); err != nil {
+			var roleState sql.NullString
+			if err := rows.Scan(&b.Name, &b.UID, &b.Index, &sysFlags, &b.Para, &roleState); err != nil {
 				return err
 			}
+			b.Power = powerOfRoleState(roleState.String)
 			out = append(out, b)
 		}
 		return rows.Err()
-	}, "SELECT name, uid, role_index, sys_flags, save_para1"+
+	}, "SELECT name, uid, role_index, sys_flags, save_para1, role_state_json"+
 		" FROM nx_roles WHERE account = ? AND server_id = ? AND deleted = 0 ORDER BY role_index",
 		account, serverID)
 	if err != nil {

@@ -10,12 +10,13 @@ package fssoloworld
 // scene_name_017 与 rolePara f24 回退值互证。
 
 import (
-	"math"
 	"encoding/binary"
+	"math"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/lizhanyin/9yin-server-go/internal/neigongdata"
 	"github.com/lizhanyin/9yin-server-go/internal/proto"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 )
@@ -325,10 +326,12 @@ var bookIntroKeys = map[string]string{
 // rolePara 36 字段对拍：f6=0、f9/f10/f11=布衣三件模型路径、f24 位为
 // 场景/出生地段）。官方口径（2026-11-26 建号.pcapng 0x04 实证）：出生地
 // 段发**节名**（ChushengCJ000002）非场景中文名、剧本段发 book key
-//（book2）。f1 门派空串（School=""，归纳文档 §2）；f25 剧本标题映射客户
-// 端本地化键（b-line 同源，未知 book 回退原值）。位次沿用 52626 抓包
+//（book2）。f1 门派空串（School=""，归纳文档 §2）；f23 实力称号随存档
+// 实力点数走 facultylevel 阶梯（title 由调用方按 0x0D PWL1 尾段解出，
+// 客户端 GetText("desc_"..f23) 本地化）；f25 剧本标题映射客户端本地
+// 化键（b-line 同源，未知 book 回退原值）。位次沿用 52626 抓包
 //（fork/official 方言位次差异待真机专项对拍，勿轻改）。
-func roleParaFields(appearance []string, book, birthSection string) []string {
+func roleParaFields(appearance []string, book, birthSection, title string) []string {
 	get := func(index int, fallback string) string {
 		if index >= 0 && index < len(appearance) && appearance[index] != "" {
 			return appearance[index]
@@ -355,7 +358,7 @@ func roleParaFields(appearance []string, book, birthSection string) []string {
 	fields[7] = visual.hair
 	fields[9], fields[10], fields[11] = visual.cloth, visual.pants, visual.shoes
 	fields[21], fields[22] = "stand", "127.0.0.1"
-	fields[23] = "title001"      // 新手实力档（faculty 接入后按实力阶梯；b-line title027 为 151 实力私服口径）
+	fields[23] = title           // 实力称号键（0x0D PWL1 实力点数 → facultylevel 阶梯；缺档=title001）
 	fields[24] = birthSection    // 出生地节名（官服口径 ChushengCJ000002；建号态角色恒在出生地语义下）
 	fields[25] = intro
 	fields[31] = "0"
@@ -369,6 +372,7 @@ func roleParaFields(appearance []string, book, birthSection string) []string {
 type roleEntry struct {
 	name       string
 	appearance []string
+	power      int32 // 实力点数（store 0x0D PWL1 尾段；缺席 0=新手档）
 }
 
 // rolesFrame 生成 0x04 ServerPlayerRoles（有角/无角同形）：41B 基座
@@ -377,7 +381,14 @@ type roleEntry struct {
 // widestr 名字 · widestr rolePara · int32 0 · double 0）。单角色
 // 形态与 internal/login.oneRoleLoginSuccessFrame golden 一致；多角色
 // 按 docs/fork-era/id-system-analysis.md 推导（真机校准点）。
-func rolesFrame(serial uint32, now time.Time, roles []roleEntry) []byte {
+//
+// titleFor 实力点数→称号键（f23）：宿主传 facultylevel 目录版
+//（powerlevel.go powerTitle，与进场 0x0D 的 LevelTitle 同源）；nil＝
+// neigongdata.DefaultTitleFor 算式回落（纯函数对拍用）。
+func rolesFrame(serial uint32, now time.Time, roles []roleEntry, titleFor func(int32) string) []byte {
+	if titleFor == nil {
+		titleFor = neigongdata.DefaultTitleFor
+	}
 	msg := make([]byte, 0x29)
 	msg[0] = 0x04
 	put := func(off int, v uint32) { binary.LittleEndian.PutUint32(msg[off:], v) }
@@ -398,7 +409,7 @@ func rolesFrame(serial uint32, now time.Time, roles []roleEntry) []byte {
 			AddInt32(0).
 			AddInt32(0).
 			AddWide(r.name).
-			AddWide(strings.Join(roleParaFields(r.appearance, book, rolestate.BirthSectionOf(book)), ",")).
+			AddWide(strings.Join(roleParaFields(r.appearance, book, rolestate.BirthSectionOf(book), titleFor(r.power)), ",")).
 			AddInt32(0).
 			AddDouble(0)
 		msg = append(msg, body.Encode()...)
@@ -406,7 +417,8 @@ func rolesFrame(serial uint32, now time.Time, roles []roleEntry) []byte {
 	return msg
 }
 
-// sendRolesFrame 下行 0x04：serial 取会话连接键（Conn2）。
+// sendRolesFrame 下行 0x04：serial 取会话连接键（Conn2）。实力称号取
+// facultylevel 目录（与人物面板 LevelTitle 同源），缺表按算式回落。
 func (s *Server) sendRolesFrame(pl *Player, roles []roleEntry) {
-	s.sendToClient(pl, rolesFrame(pl.Conn2, time.Now(), roles))
+	s.sendToClient(pl, rolesFrame(pl.Conn2, time.Now(), roles, s.powerTitle))
 }

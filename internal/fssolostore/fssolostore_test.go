@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf16"
+
+	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 )
 
 func TestStoreAnnounceFrameGolden(t *testing.T) {
@@ -595,6 +597,7 @@ func TestFullLinkCreateRoleAndQuery(t *testing.T) {
 	}
 
 	// 0x10 query_account → 0x0D {client,serial,count,{uid,name,para}}
+	//（+Go 内网 PWL1 实力尾段）
 	q := make([]byte, 72)
 	binary.LittleEndian.PutUint32(q[0:], 7)
 	binary.LittleEndian.PutUint32(q[4:], 41)
@@ -619,6 +622,53 @@ func TestFullLinkCreateRoleAndQuery(t *testing.T) {
 	if got := wideNameOfNext(&item); got != "book1,hair1" {
 		t.Fatalf("query para %q", got)
 	}
+	// PWL1 尾段：建号态实力 0（入江湖前无档）。
+	if pw, ok := pwl1Tail(item); !ok || pw[0] != 0 {
+		t.Fatalf("fresh role PWL1 = %v ok=%v，要 [0]", pw, ok)
+	}
+
+	// 存档带实力后清单随档：SaveRole（RST1 powerLevel=151）→ 再查 0x0D。
+	rst, err := rolestate.MarshalRoleState(rolestate.RoleState{
+		JingMaiState: rolestate.JingMaiState{PowerLevel: 151},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, meta, ok, _ := store.LoadRole("hero", "王五", 11); ok {
+		meta.RoleStateJSON = rst
+		if err := store.SaveRole("王五", meta, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wc.send(commWorld, 44, 0x10, q)
+	_, _, id2, p = wc.recv()
+	if id2 != 0x0D {
+		t.Fatalf("requery reply id2=%#x", id2)
+	}
+	item = p[12:]
+	item = item[4+binary.LittleEndian.Uint32(item):]
+	wideNameOfNext(&item)
+	wideNameOfNext(&item)
+	if pw, ok := pwl1Tail(item); !ok || len(pw) != 1 || pw[0] != 151 {
+		t.Fatalf("saved role PWL1 = %v ok=%v，要 [151]", pw, ok)
+	}
+}
+
+// pwl1Tail 解 0x0D 回执帧尾的 PWL1 实力尾段（server.go 0x10 扩展）：缺席
+// ok=false；n 与元组数由调用方比对。
+func pwl1Tail(tail []byte) ([]int32, bool) {
+	if len(tail) < 8 || binary.LittleEndian.Uint32(tail[0:]) != 0x314C5750 {
+		return nil, false
+	}
+	n := int(binary.LittleEndian.Uint32(tail[4:]))
+	if 8+n*4 > len(tail) {
+		return nil, false
+	}
+	out := make([]int32, n)
+	for i := range out {
+		out[i] = int32(binary.LittleEndian.Uint32(tail[8+i*4:]))
+	}
+	return out, true
 }
 
 // wideNameOf UTF-16LE 字节解码（测试断言用）。
