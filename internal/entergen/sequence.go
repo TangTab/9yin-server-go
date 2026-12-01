@@ -213,6 +213,13 @@ func ReadyFrames(ctx Context, now time.Time) ([][]byte, error) {
 		return nil, err
 	}
 	frames = append(frames, bagItems...)
+	// 扩容锚点行（背包行后：扩展页 3/122/124/126 的行集，客户端按
+	// BeginPos..EndPos 渲染背包中段扩展格；过期锚点不下发）。
+	anchors, err := BagAnchorFrames(ctx.State, now.Unix())
+	if err != nil {
+		return nil, err
+	}
+	frames = append(frames, anchors...)
 	skills, err := SkillViewFrames(ctx.State)
 	if err != nil {
 		return nil, err

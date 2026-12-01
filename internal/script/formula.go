@@ -181,6 +181,18 @@ func NewEngine(vm *VM, specs []FormulaSpec) *Engine {
 	return e
 }
 
+// NewEvalEngine 属性包公式行（mode 2）的求值引擎：自带一台独立的 Lua 状态与锁，
+// 不与宿主 VM 共享。
+//
+// 属性面板在任何语境下都可能被重算，包括宿主回调里——脚本持 VM 锁时经
+// nx_query_property / nx_add_buffer 回到宿主，触发面板重建；那里若再向宿主 VM 加锁
+// 就是同协程自锁（VM 锁不可重入，事件循环整个挂死）。公式闭包是纯函数（只用
+// PV / R / Q / MIN / MAX 与 ctx.props），不需要世界、nx_* 与脚本根，独立状态即可。
+// specs 与 NewEngine 用同一份，两台引擎的公式内容不会漂移。
+func NewEvalEngine(specs []FormulaSpec, logf func(string, ...any)) *Engine {
+	return NewEngine(New(nil, Options{Logf: logf}), specs)
+}
+
 // Installed 已装载公式数 / 装载期跳过数。
 func (e *Engine) Installed() (int, int) { return e.installed, e.unsupported }
 
@@ -210,6 +222,9 @@ func (e *Engine) CalcHit(ctx HitContext) HitResult {
 // 保底都不介入。公式缺席、不可转译或闭包抛错返回 false，不禁用引擎（与 CalcHit
 // 对待公式自身错误同策略）；Lua 层出错才禁用。ctx.Rand 为空时 R[a,b] 取 0.5
 // （间中值）——属性求值要确定性。
+//
+// 属性面板的求值一律走 NewEvalEngine 建的引擎：它会加本引擎所属 VM 的锁，建在
+// 宿主 VM 上的引擎从宿主回调里调到就自锁。
 func (e *Engine) EvalFormula(ctx HitContext) (float64, bool) {
 	if e == nil || e.eval == nil || e.broken.Load() {
 		return 0, false

@@ -66,9 +66,11 @@ func DerivedResourceAdds(state rolestate.RoleState, book rolestate.NeiGongBook) 
 // 3/5s 底。公式分量叠在保底之上：官服抓包初始号 ~5/5s ≈ 3+0.2·Spi(≈10)）。
 const regenBasePerSecond = 0.6
 
-// HPRegenPerSecond / MPRegenPerSecond 站立回复速率（保底 3/5s ＋ 官方
-// 逐点表：体魄每 5 秒 +0.07 生命、罡气每 5 秒 +0.2 蓝 → 每秒小数速率，
-// 服务端小数累积进整数；面板 Add 列 round 同源公式，两端同速）。
+// HPRegenPerSecond / MPRegenPerSecond 站立回复速率（服务端权威：保底
+// 3/5s ＋ 官方逐点表：体魄每 5 秒 +0.07 生命、罡气每 5 秒 +0.2 蓝 → 每秒
+// 小数速率，服务端小数累积进整数）。⚠️ 面板不同速：playerdata.go 的
+// HPUpSpeed/MPUpSpeed 基础列按官服帧发 0、Add 列只含公式分量——面板显示
+// 比实际回复少保底 3/5s（显示位，未对齐）。
 func HPRegenPerSecond(sta int32) float64 { return regenBasePerSecond + float64(sta)*7/500 }
 func MPRegenPerSecond(spi int32) float64 { return regenBasePerSecond + float64(spi)/25 }
 

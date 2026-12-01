@@ -24,11 +24,16 @@ import (
 
 // combatLua 战斗用的 Lua 宿主与数据目录（每 Server 一份，首次用到时建）。
 type combatLua struct {
-	vm      *script.VM
-	engine  *script.Engine
-	skills  *skilldata.Catalog
-	actions *actiondata.Catalog
-	logf    func(format string, args ...any)
+	vm     *script.VM
+	engine *script.Engine // 结算引擎：建在宿主 VM 上（calc_hit / settle_hit）
+	// attrEngine 属性包公式行（mode 2）的求值引擎：独立的 Lua 状态与锁
+	// （script.NewEvalEngine）。面板在宿主回调里也会重算（脚本持 VM 锁时经
+	// nx_query_property / nx_add_buffer 回到宿主），求值若再向宿主 VM 加锁就是
+	// 同协程自锁、事件循环整个挂死——公式闭包是纯函数，另起一台状态即可。
+	attrEngine *script.Engine
+	skills     *skilldata.Catalog
+	actions    *actiondata.Catalog
+	logf       func(format string, args ...any)
 }
 
 // combatLuaRoot 官方脚本根：NINEYIN_LUA_DIR > <数据根>/lua。
@@ -71,6 +76,9 @@ func (s *Server) combatLua() *combatLua {
 		}
 		lua.engine = script.NewEngine(lua.vm, specs)
 		installed, skipped := lua.engine.Installed()
+		// 属性公式行的求值引擎与结算引擎用同一份 specs（内容不漂移），各在各的
+		// Lua 状态里（attrformula.go 只在它上面调 EvalFormula）。
+		lua.attrEngine = script.NewEvalEngine(specs, s.trace)
 		if catalog, err := actiondata.Load(); err == nil {
 			lua.actions = catalog
 		}

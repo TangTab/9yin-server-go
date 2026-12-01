@@ -6,6 +6,10 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 )
 
+// roleSaveObserver 存档载荷观测缝（测试断言「落库瞬间的角色态」用；nil 不
+// 触发——与 clientSendObserver 同款）。
+var roleSaveObserver func(payload []byte)
+
 // sendRoleSave 0x04 存档（gm save 命令 / 下线 entryClientClosed / 位置
 // 2s 节流三源）：roleState 内存态（GM 热改后的权威）Marshal 成 RST1 json
 // 发 store。store 端 merge 库内 meta 后落 nx_roles（role_state_json 覆盖）。
@@ -23,6 +27,9 @@ func (s *Server) sendRoleSave(pl *Player) bool {
 		return false
 	}
 	payload := buildSaveStore(pl.Conn1, pl.Conn2, pl.Account, pl.Name, pl.roleState.Position, []byte(rst1))
+	if roleSaveObserver != nil {
+		roleSaveObserver(payload)
+	}
 	return s.inner.SendToStore(0, 0, 0x04, payload)
 }
 

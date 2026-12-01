@@ -19,18 +19,29 @@ import (
 type gmPropSpec struct {
 	apply func(pl *Player, v int64)
 	frame func(pl *Player) ([]byte, error)
+	// after 改到面板输入的项（五维 / 招架上限 / 血蓝白板）发完自己的帧之后要跟的
+	// 面板帧（gmPanelFollowUp）；nil＝不涉及面板（货币）。
+	after func(s *Server, pl *Player) [][]byte
 }
 
 var gmPropWhiteList = map[string]gmPropSpec{
-	"str":   {apply: func(pl *Player, v int64) { pl.roleState.Str = int(v) }, frame: propFrameInt32("Str", func(pl *Player) int32 { return int32(pl.roleState.Str) })},
-	"dex":   {apply: func(pl *Player, v int64) { pl.roleState.Dex = int(v) }, frame: propFrameInt32("Dex", func(pl *Player) int32 { return int32(pl.roleState.Dex) })},
-	"ing":   {apply: func(pl *Player, v int64) { pl.roleState.Ing = int(v) }, frame: propFrameInt32("Ing", func(pl *Player) int32 { return int32(pl.roleState.Ing) })},
-	"spi":   {apply: func(pl *Player, v int64) { pl.roleState.Spi = int(v) }, frame: propFrameInt32("Spi", func(pl *Player) int32 { return int32(pl.roleState.Spi) })},
-	"sta":   {apply: func(pl *Player, v int64) { pl.roleState.Sta = int(v) }, frame: propFrameInt32("Sta", func(pl *Player) int32 { return int32(pl.roleState.Sta) })},
-	"parry": {apply: func(pl *Player, v int64) { pl.roleState.Parry = int(v) }, frame: propFrameInt32("MaxParry", func(pl *Player) int32 { return int32(pl.roleState.Parry) })},
+	"str":      {apply: func(pl *Player, v int64) { pl.roleState.Str = int(v) }, frame: propFrameInt32("Str", func(pl *Player) int32 { return int32(pl.roleState.Str) }), after: gmPanelFollowUp},
+	"dex":      {apply: func(pl *Player, v int64) { pl.roleState.Dex = int(v) }, frame: propFrameInt32("Dex", func(pl *Player) int32 { return int32(pl.roleState.Dex) }), after: gmPanelFollowUp},
+	"ing":      {apply: func(pl *Player, v int64) { pl.roleState.Ing = int(v) }, frame: propFrameInt32("Ing", func(pl *Player) int32 { return int32(pl.roleState.Ing) }), after: gmPanelFollowUp},
+	"spi":      {apply: func(pl *Player, v int64) { pl.roleState.Spi = int(v) }, frame: propFrameInt32("Spi", func(pl *Player) int32 { return int32(pl.roleState.Spi) }), after: gmPanelFollowUp},
+	"sta":      {apply: func(pl *Player, v int64) { pl.roleState.Sta = int(v) }, frame: propFrameInt32("Sta", func(pl *Player) int32 { return int32(pl.roleState.Sta) }), after: gmPanelFollowUp},
+	"parry":    {apply: func(pl *Player, v int64) { pl.roleState.Parry = int(v) }, frame: propFrameInt32("MaxParry", func(pl *Player) int32 { return int32(pl.roleState.Parry) }), after: gmPanelFollowUp},
 	"money":    {apply: func(pl *Player, v int64) { pl.roleState.Money = v }, frame: moneyFrame},
 	"official": {apply: func(pl *Player, v int64) { pl.roleState.OfficialSilver = v }, frame: officialSilverFrame},
 	"gold":     {apply: func(pl *Player, v int64) { pl.roleState.Gold = v }, frame: goldFrame},
+}
+
+// gmPanelFollowUp gm set 改了面板输入之后跟的面板帧：当前血蓝（钳进新上限，保留不
+// 回满）→ 相对客户端认定面板变化的位（MaxHP / 威力 / 命中 / 闪避……这些推导位随五维
+// 总量变；换书、书升级同一套 paneldelta）。战斗侧的面板缓存一并作废（playerPanel
+// 下次按当前面板重建）——此前 gm set str 之后伤害公式读的还是旧面板。
+func gmPanelFollowUp(s *Server, pl *Player) [][]byte {
+	return append(s.syncVitals(pl), s.panelDeltaFrames(pl, false)...)
 }
 
 // hp/mp：值与 Max 同步（0x10 一帧两属性）。怒气（sp）不在这里：它是会话值
@@ -54,6 +65,7 @@ func init() {
 					entergen.NamedProperty(max, entergen.Int32Value(int32(*field(pl)))),
 				})
 			},
+			after: gmPanelFollowUp,
 		}
 	}
 }
@@ -152,11 +164,17 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 			fmt.Fprintf(nc, ">gm set: bad value %q\r", fields[3])
 			return
 		}
+		if spec.after != nil {
+			s.ensurePanelBaseline(pl) // 面板 diff 要有基线：以改动前的面板为基线
+		}
 		spec.apply(pl, v)
 		if frame, ferr := spec.frame(pl); ferr != nil {
 			fmt.Fprintf(nc, ">frame error: %v\r", ferr)
 		} else {
 			s.sendToClient(pl, frame)
+		}
+		if spec.after != nil {
+			s.sendFrames(pl, spec.after(s, pl))
 		}
 		fmt.Fprintf(nc, ">gm set %s %s=%d sent (0x10)\r", who, prop, v)
 	case "money":

@@ -213,10 +213,12 @@ func finalize(def *attrdef.Def, v float64) float64 {
 	return math.Round(v)
 }
 
-// deferredRow 一条待求行的修改行与它的来源。
+// deferredRow 一条待求行的修改行与它的来源。pairX＝同一来源在该属性 X 位上也写了
+// 百分比（成对写：加成位上的百分比行乘加成位自身，K27）。
 type deferredRow struct {
-	src SourceID
-	row modifypack.Row
+	src   SourceID
+	row   modifypack.Row
+	pairX bool
 }
 
 // compute 合成流水线（设计书 §3.3）。
@@ -235,20 +237,55 @@ func compute(base Base, eval *EvalContext, order []SourceID, sources map[SourceI
 		sn.stats.Sources++
 		sn.stats.Skipped += m.skipped
 		sn.sources = append(sn.sources, id)
+		// 常量值的条件行在这里判：成立就按 mode 归位，与无条件的行走同一条分类路
+		//（mode 1 的百分比语义、成对写的判定都不少）。此前带条件的行一律延后，条件
+		// 成立后被当成直加——`ParryUpSpeedAdd,-100,1` 得到 −100 而不是「X 位的 −100%」。
+		// 不成立或求不了计 Deferred。值表达式 / 公式行仍延后（值要等前面的槽合成完）。
+		var late []modifypack.Row
+		latePct := map[attrdef.Slot]bool{} // 本来源延后行里写在 X 位上的百分比行（成对写的另一半）
+		for _, row := range m.rows {
+			if row.Cond == "" || row.Expr != nil || row.Mode == modifypack.ModeFormula {
+				late = append(late, row)
+				if ref, ok := attrdef.Resolve(row.Prop); ok && row.Mode == modifypack.ModePercent && !isAddSlot(ref.Def) {
+					latePct[ref.Def.Slot] = true
+				}
+				continue
+			}
+			if eval == nil || eval.Cond == nil || !eval.Cond(row.Cond) {
+				sn.stats.Deferred++
+				continue
+			}
+			if ref, ok := attrdef.Resolve(row.Prop); ok {
+				if row.Mode == modifypack.ModePercent {
+					m.pct[ref.Def.Slot] += row.Value
+				} else {
+					m.flat[ref.Def.Slot] += row.Value
+				}
+			} else {
+				sn.stats.Skipped++
+			}
+		}
+		for _, row := range late {
+			pair := false
+			if ref, ok := attrdef.Resolve(row.Prop); ok {
+				if x := xSlotOf(ref.Def); x != attrdef.NoSlot {
+					pair = m.pct[x] != 0 || latePct[x]
+				}
+			}
+			deferred = append(deferred, deferredRow{src: id, row: row, pairX: pair})
+		}
 		for slot, v := range m.flat {
 			flat[slot] += v
 			sn.addPart(id, slot, v)
 		}
 		for slot, v := range m.pct {
-			if def, ok := attrdef.BySlot(slot); ok && isAddSlot(def) && m.pct[xSlotOf(def)] == 0 {
+			if def, ok := attrdef.BySlot(slot); ok && isAddSlot(def) &&
+				m.pct[xSlotOf(def)] == 0 && !latePct[xSlotOf(def)] {
 				relPct[slot] += v
 			} else {
 				pct[slot] += v
 			}
 			pctSrc[slot] = append(pctSrc[slot], id)
-		}
-		for _, row := range m.rows {
-			deferred = append(deferred, deferredRow{src: id, row: row})
 		}
 	}
 
@@ -334,6 +371,7 @@ func compute(base Base, eval *EvalContext, order []SourceID, sources map[SourceI
 			sn.stats.Skipped++
 			continue
 		}
+		slot := ref.Def.Slot
 		var v float64
 		switch {
 		case row.Cond != "" && (eval == nil || eval.Cond == nil || !eval.Cond(row.Cond)):
@@ -357,11 +395,22 @@ func compute(base Base, eval *EvalContext, order []SourceID, sources map[SourceI
 			}
 			v = value
 		default:
-			v = row.Value // 带条件的直加行，条件成立
+			v = row.Value // 常量值的条件行已在第 2 步归位；万一走到这里也按 mode 落位
 		}
-		flat[ref.Def.Slot] += v
-		sn.addPart(item.src, ref.Def.Slot, v)
-		touched[ref.Def.Slot] = true
+		if row.Mode == modifypack.ModePercent {
+			// 百分比行按第 2 步同一套落位（K27）：加成位上的单写取该属性 X 位的 p%
+			//（relPct），成对写与 X 位上的行乘槽自身（pct）。
+			if isAddSlot(ref.Def) && !item.pairX {
+				relPct[slot] += v
+			} else {
+				pct[slot] += v
+			}
+			pctSrc[slot] = append(pctSrc[slot], item.src)
+		} else {
+			flat[slot] += v
+			sn.addPart(item.src, slot, v)
+		}
+		touched[slot] = true
 	}
 	for pass := 0; pass < 2; pass++ {
 		for slot := range touched {

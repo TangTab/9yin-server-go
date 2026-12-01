@@ -81,10 +81,11 @@ type itemUseFlow struct {
 
 // itemUsePlan 一次使用的效果预检产物。
 type itemUsePlan struct {
-	learn    []rolestate.StarterSkill // 学会的招式（View40 追加行）
-	books    []bookLearn              // 生效的内功书目标（View43 追加行 / 抬上限）
-	qinggong []string                 // 习得的轻功类别（QingGongRec 行 + View46 行）
-	capital  int64                    // 入账碎银（钱袋）
+	learn     []rolestate.StarterSkill // 学会的招式（View40 追加行）
+	books     []bookLearn              // 生效的内功书目标（View43 追加行 / 抬上限）
+	qinggong  []string                 // 习得的轻功类别（QingGongRec 行 + View46 行）
+	bagExpand int                      // 扩容包落的背包页（锚点行；0=无）
+	capital   int64                    // 入账碎银（钱袋）
 }
 
 // handleUseItem C2S 31 [31, view, slot, count]：官服一次使用恒扣 1 件
@@ -143,8 +144,11 @@ func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
 		s.trace("item use: %s 打坐中拒绝 client=%d", item.ConfigID, pl.Conn1)
 		return
 	}
-	funcPack, ok := def.FuncPack()
-	if !ok {
+	funcPack, hasPack := def.FuncPack()
+	// 扩容包（script=Bag）无功能包也受理：右击使用是 desc 官方口径
+	//（「右击或者拖入空闲扩展格中使用」），瞬时生效不读条。
+	expand := s.bagPackBoostOf(def) > 0
+	if !hasPack && !expand {
 		s.trace("item use: %s 不可使用（无功能包）client=%d", item.ConfigID, pl.Conn1)
 		return
 	}
@@ -169,14 +173,18 @@ func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
 
 	// ---- 受理：效果/冷却/扣件同步落定，尾段帧备好 ----
 	tail := newFrameBuilder(pl)
-	s.applyItemUse(pl, &plan, tail)
+	s.applyItemUse(pl, def, &plan, tail)
 	if category > 0 && coolDownMS > 0 {
 		tail.frames = append(tail.frames, s.startItemCooldown(pl, category, coolDownMS, nowMS)...)
 	}
 	tail.frames = append(tail.frames, s.consumeItemFrame(pl, index, view, slot)...)
 	s.sendRoleSave(pl)
+	prepareMS := 0
+	if hasPack {
+		prepareMS = funcPack.PrepareTimeMS
+	}
 	s.trace("item use: %s（%s）读条 %dms 学会 %d 件/内功 %d 本/轻功 %d 项/入账 %d client=%d", item.ConfigID, def.Str("Name"),
-		funcPack.PrepareTimeMS, len(plan.learn), len(plan.books), len(plan.qinggong), plan.capital, pl.Conn1)
+		prepareMS, len(plan.learn), len(plan.books), len(plan.qinggong), plan.capital, pl.Conn1)
 
 	// 帮助窗正指向这件物品（玩家照着「右键点击…」的提示用了它）：推进一格
 	// 关窗。现行客户端技能书右键走预览窗分支，开完窗不推进，书用掉后箭头
@@ -192,7 +200,7 @@ func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
 		}
 	}
 
-	if funcPack.PrepareTimeMS <= 0 {
+	if !hasPack || funcPack.PrepareTimeMS <= 0 {
 		// 瞬时使用（功能包无 PrepareTime）：无读条流，效果帧即发。推进帧排在
 		// 最前——要先于同批的学会提示起跑，才推进的是旧帮助窗。
 		if advance != nil {
@@ -272,6 +280,13 @@ func (s *Server) planItemUse(pl *Player, def *itemdata.Definition) (itemUsePlan,
 			return itemUsePlan{}, false
 		}
 		return itemUsePlan{capital: int64(value)}, true
+	}
+	// 扩容包（script=Bag，无功能包瞬时生效）：扩哪页＝包行 ViewID；
+	// 扩展格满且无同包锚点可叠加 → 不可生效（防扣件白吃）。
+	if s.bagPackBoostOf(def) > 0 {
+		if page := bagPackPageOf(def); s.bagAnchorFeasible(pl, def, page) {
+			return itemUsePlan{bagExpand: page}, true
+		}
 	}
 	return itemUsePlan{}, false
 }
@@ -354,7 +369,7 @@ func qingGongKnown(st *rolestate.RoleState, id string) bool {
 // MaxLevel → CanUse → m141 → m1）。引导链武学学完紧跟引导提示
 // m98 860 → m371（官服 #2447..#2452；内功的 gong_help 在学会簇之前，
 // taskhint.go）。
-func (s *Server) applyItemUse(pl *Player, plan *itemUsePlan, b *frameBuilder) {
+func (s *Server) applyItemUse(pl *Player, def *itemdata.Definition, plan *itemUsePlan, b *frameBuilder) {
 	st := &pl.roleState
 	single := pl.haveRoleState && pl.roleState.GameStep == guideStepSingle
 	for _, skill := range plan.learn {
@@ -398,6 +413,12 @@ func (s *Server) applyItemUse(pl *Player, plan *itemUsePlan, b *frameBuilder) {
 	}
 	for _, id := range plan.qinggong {
 		s.applyQingGongLearn(pl, id, b)
+	}
+	if plan.bagExpand > 0 {
+		// 扩容包落锚（可行性已在预检 bagAnchorFeasible 把关：扩展格满、永久
+		// 同包已落锚都不受理不扣件）。applyBagAnchor 只改内存态，存档由
+		// handleUseItem 在扣件之后统一做。
+		b.frames = append(b.frames, s.applyBagAnchor(pl, def, plan.bagExpand)...)
 	}
 	if len(plan.books) > 0 {
 		// 新书的 varprop 点数改三才等级/实力点数（并可能满足开穴规则）：状态

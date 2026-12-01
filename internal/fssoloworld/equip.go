@@ -116,6 +116,9 @@ func (s *Server) handleMoveItem(pl *Player, message entergen.CustomInbound) {
 		s.moveUnequip(pl, srcSlot, dstView, dstSlot)
 	case srcView != equipViewWire && dstView == equipViewWire:
 		s.moveEquip(pl, srcView, srcSlot, dstSlot)
+	case srcView != equipViewWire && entergen.BagExtPageOf(uint16(dstView)) != 0:
+		// 拖入扩展页（3/122/124/126）＝扩容包落锚（bagtoolbox.go）。
+		s.moveBagPackToExt(pl, srcView, srcSlot, dstView, dstSlot)
 	case srcView != equipViewWire && dstView != equipViewWire:
 		s.moveInsideBag(pl, srcView, srcSlot, dstView, dstSlot)
 	default:

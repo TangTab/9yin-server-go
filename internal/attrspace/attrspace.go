@@ -9,8 +9,9 @@
 //
 // 来源（Source）把贡献交给容器，两种给法：Add / AddNamed 给已经算好的槽值
 // （来源内部的求值——如经脉公式行——由来源自己做），Row 给属性包的修改行（容
-// 器按行语义归集：mode 0 直加、mode 1 百分比；mode 2 / 值表达式 / 带条件的行
-// 延后到 EvalContext 求值，没有回调的不计入、计 Deferred）。
+// 器按行语义归集：mode 0 直加、mode 1 百分比；mode 2 / 值表达式延后到
+// EvalContext 求值，带条件的行先判条件再按 mode 归位，没有回调 / 条件不成立
+// 的不计入、计 Deferred）。
 //
 // 重算是标脏后的全量纯函数：来源增删与 MarkDirty 递增版本号，Snapshot() 发现
 // 版本变了才重算。Space 不自带锁——宿主在事件循环里改来源与标脏，快照用原子
@@ -152,7 +153,11 @@ func (m *Mutations) AddNamed(name string, value float64) bool {
 //	mode 1                   → 百分比：X 位上的行乘自己的 X 位；加成位上的行取该
 //	                            属性 X 位的 p%（同一来源也在 X 位写了百分比的成对
 //	                            写则乘加成位自身），见 space.go compose
-//	mode 2 / 值表达式 / 带条件 → 延后到 EvalContext 求值
+//	mode 2 / 值表达式        → 延后到 EvalContext 求值（值要等前面的槽合成完），
+//	                            求出来的值同样按 mode 落位
+//	带条件                   → 条件在合成第 2 步判（EvalContext.Cond）：成立就按
+//	                            mode 归位，与无条件的行同一条分类路；不成立或求
+//	                            不了计 Deferred。值表达式 / 公式行带条件的仍延后
 func (m *Mutations) Row(row modifypack.Row) {
 	ref, ok := attrdef.Resolve(row.Prop)
 	if !ok {

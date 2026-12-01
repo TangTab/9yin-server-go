@@ -188,8 +188,9 @@ type RoleState struct {
 	// ---- 物品域（2433 线 bagRow/equipRow 口径建模；下发帧/C2S 操作链
 	// （30 移动穿戴/31 使用/34 丢弃/36 整理）后续接入）----
 
-	BagItems []BagItem   `json:"bagItems,omitempty"` // 背包行（分类页 slot 1..90）
-	Equips   []EquipItem `json:"equips,omitempty"`   // 装备行（纸娃娃 View1 槽位 1..52）
+	BagItems   []BagItem   `json:"bagItems,omitempty"`   // 背包行（分类页 slot 1..90）
+	BagAnchors []BagAnchor `json:"bagAnchors,omitempty"` // 背包扩容锚点（扩展页行；script=Bag 扩容包使用/拖入）
+	Equips     []EquipItem `json:"equips,omitempty"`     // 装备行（纸娃娃 View1 槽位 1..52）
 	// EquipsSeeded 初始布衣种子闸（omitempty 下「功能上线前旧档」与
 	//「玩家主动全脱」的 Equips 都缺席——建号/补建置位一次，此后全脱
 	// 不再复穿）。
@@ -267,6 +268,20 @@ type TitleRow struct {
 	ID       int32 `json:"id"`
 	Type     int32 `json:"type,omitempty"`     // 1=江湖 2=门派 3=生活 4=临时 5..8 其它
 	ExpireMs int64 `json:"expireMs,omitempty"` // 0=永久
+}
+
+// BagAnchor 背包扩容锚点：script=Bag 扩容包（优质物品包/玉匣子族）使用或
+// 拖入扩展格后落在扩展页的行。Page=背包分类页 1..4（包行 ViewID 即扩的
+// 页）、Slot=扩展格 1..AddToolBoxCap（newtoolbox.ini，2）、Boost=扩容格数
+// （[BagCapacity] 按包行 Level 档）、Expires=到期 unix 秒（0=永久；包行
+// ValidTime×ValidType 计，无 ValidTime＝永久）。客户端按锚点行 BeginPos..EndPos 渲染背包中段
+// 扩展格；过期锚点登录不下发。
+type BagAnchor struct {
+	Page     int    `json:"page"`
+	Slot     int    `json:"slot"`
+	ConfigID string `json:"configID"`
+	Boost    int    `json:"boost"`
+	Expires  int64  `json:"expires,omitempty"`
 }
 
 // BagItem 背包行（2433 线 bagRow 精简口径）：ViewID 分类页 1 道具/2 装备/

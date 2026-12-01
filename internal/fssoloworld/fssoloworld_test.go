@@ -3,6 +3,7 @@ package fssoloworld
 import (
 	"github.com/lizhanyin/9yin-server-go/internal/auth"
 	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
+	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/proto"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 
@@ -1312,13 +1313,25 @@ func TestEchoGmCommands(t *testing.T) {
 		t.Fatalf("gm state: %q", body)
 	}
 
-	// set str 99：0x10 热发 + 内存生效（state 复核）
+	// set str 99：0x10 热发 + 内存生效（state 复核）。改五维会牵动推导位：自己的帧之后
+	// 跟当前血蓝 4 帧（HPRatio → HP → MPRatio → MP）与相对基线变化的位（gmPanelFollowUp，
+	// gmcmd.go）——这里按面板算出该跟几帧，显式消费掉，后面的帧序断言才对得齐。
+	panelOf := func() *entergen.PanelSnapshot {
+		return entergen.PanelOf(pl.roleState, rolestate.NeiGongBook{}).Snapshot()
+	}
+	before := panelOf()
 	lines = gm("gm set 测试侠 str 99")
 	if !strings.Contains(join(lines), "sent (0x10)") {
 		t.Fatalf("gm set: %q", join(lines))
 	}
 	if f := en.recvClientFrame(t); f[0] != 0x10 {
 		t.Fatalf("set hot frame %#x", f[0])
+	}
+	adds, derived := entergen.PanelDelta(before, panelOf())
+	for i := 0; i < 4+len(adds)+len(derived); i++ {
+		if f := en.recvClientFrame(t); f[0] != 0x10 {
+			t.Fatalf("gm set 的面板后续帧 %#x（第 %d 帧）", f[0], i)
+		}
 	}
 	if lines = gm("gm state acct"); !strings.Contains(join(lines), "str=99") {
 		t.Fatalf("set not applied: %q", join(lines))
