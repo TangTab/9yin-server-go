@@ -20,7 +20,7 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/taskdata"
 )
 
-var recordRepute = clientdata.MustRecordIndexByName("Repute_Record")
+var RecordRepute = clientdata.MustRecordIndexByName("Repute_Record")
 
 // TaskReputeFlag 声望记录行的标志列（官服行恒 1）。
 const TaskReputeFlag int32 = 1
@@ -42,14 +42,14 @@ func TaskOfficialSilverFrame(player Identity, officialSilver int64) ([]byte, err
 
 // TaskReputeRowFrame 新声望加行 0x11 Repute_Record row=<行>。
 func TaskReputeRowFrame(objectID, ownerID uint32, row uint16, name string, count int32) ([]byte, error) {
-	return RecordAddRowFrame(objectID, ownerID, recordRepute, row, []RecordCell{
+	return RecordAddRowFrame(objectID, ownerID, RecordRepute, row, []RecordCell{
 		RecordString(name), RecordInt(uint32(count)), RecordInt(uint32(TaskReputeFlag)),
 	})
 }
 
 // TaskReputeCountFrame 已有声望逐格写数值（列 1）。
 func TaskReputeCountFrame(objectID, ownerID uint32, row uint16, count int32) ([]byte, error) {
-	return RecordGridFrame(objectID, ownerID, recordRepute, row, GridInt(1, uint32(count)))
+	return RecordGridFrame(objectID, ownerID, RecordRepute, row, GridInt(1, uint32(count)))
 }
 
 // TaskLiveGrooveFrame 历练余额帧 0x10 LiveGroove_<下标>=<余额>（下标 1..5）。

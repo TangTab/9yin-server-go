@@ -1,0 +1,398 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--九阴逻辑类树（黑金 logic_class.xml 同构：嵌套 class 即继承，根节点带引擎类型；
+    类名＝数据表里的 script / Script 值）。分派方沿类的继承链找最近登记的处理，
+    子类天然继承父类的处理（internal/logicclass）。
+
+    叶子按数据登记（部署根 Res 实测，2026-12-01）：
+      item   ini/Item 模板行 script 125 个（+2 行无 script）
+      npc    ini/Npc/NpcConfig 的 script 列 162 个
+      scene  ini/scenes.ini 的 Script 9 个
+      Skill  share/skill 各表的 script 9 个；Buffer = buff_new.ini
+    数据里大小写不统一（scene/Scene、CloneScene/cloneScene、ZhenFa/Zhenfa、
+    MineNpc/Minenpc）：这里只登记规范拼写，查找不分大小写。
+
+    族（根的直接子类）是行为分组：使用链、战斗判定按族挂处理。接了处理的族在
+    desc 里注明；没注明的是未接（登记只为分类与诊断）。新增 script 时补到对应
+    族下——internal/logicclass 的一致性测试会报出数据里有、树里没有的类名。-->
+<logicclass>
+    <class id="player" type="TYPE_PLAYER" desc="角色">
+        <class id="role" desc="建号时系统内部调用的对象定义"/>
+    </class>
+    <class id="scene" type="TYPE_SCENE" desc="场景（ini/scenes.ini 的 Script）；Script=scene / Scene 即本类：大世界与一般场景">
+        <class id="CloneScene" desc="副本（Clonable=1）"/>
+        <class id="WarScene" desc="战场">
+            <class id="WorldWarScene" desc="势力战"/>
+            <class id="WorldWarCenterScene" desc="势力战中心"/>
+        </class>
+        <class id="TeamFacultyScene" desc="门派团队副本"/>
+        <class id="RobScene" desc="劫镖场景"/>
+    </class>
+    <class id="npc" type="TYPE_NPC" desc="NPC（ini/Npc/NpcConfig 的 script 列）">
+        <class id="AttackNpc" desc="战斗 NPC：可攻击、会反击（combatClass 按本族判定）">
+            <class id="BossNpc" desc="首领"/>
+        </class>
+        <class id="FunctionNpc" desc="功能 NPC：对话 / 商店 / 任务 / 传送 / 生活服务">
+            <class id="CommonNpc" desc="通用 NPC（带 ShopID / TaskCanAccept 等服务标记）"/>
+            <class id="TeamLeaderNpc" desc="队伍leader"/>
+            <class id="GuildFuncNpc" desc="帮会功能"/>
+            <class id="GuildBuildingNpc" desc="帮会建筑"/>
+            <class id="GuildDepotNpc" desc="帮会仓库"/>
+            <class id="GuildAwardNpc" desc="帮会发奖"/>
+            <class id="GuildRecruitNpc" desc="帮会招募"/>
+            <class id="GuildReliveNpc" desc="帮会复活"/>
+            <class id="HireShopNpc" desc="雇佣商店"/>
+            <class id="HireShopStallNpc" desc="雇佣摊位"/>
+            <class id="PostNpc" desc="邮件"/>
+            <class id="TransToolNpc" desc="传送工具"/>
+            <class id="TransBookDiscipleNpc" desc="传送（徒弟）"/>
+            <class id="DockNpc" desc="码头船夫"/>
+            <class id="DriveNpc" desc="车夫"/>
+            <class id="StableNpc" desc="马厩"/>
+            <class id="DocileHorse" desc="坐骑马"/>
+            <class id="FlyNpc" desc="飞行 NPC"/>
+            <class id="OffAbductNpc" desc="下马绑架"/>
+            <class id="RidePetNpc" desc="骑宠"/>
+            <class id="RideDriveNpc" desc="骑宠驾驶"/>
+            <class id="OffPetNpc" desc="下马"/>
+            <class id="RoadSignNpc" desc="路牌"/>
+            <class id="ActivityNpc" desc="活动"/>
+            <class id="LeitaiRewardNpc" desc="擂台发奖"/>
+            <class id="LeitaiBocaiNpc" desc="擂台博彩"/>
+            <class id="LeitaiAnyWhereNpc" desc="随处擂台"/>
+            <class id="EnhanceNpc" desc="强化"/>
+            <class id="SuperBookFacultyNpc" desc="武学升级"/>
+            <class id="FarmManageNpc" desc="农场管理"/>
+            <class id="HomeFuncNpc" desc="家园功能"/>
+            <class id="HomeNpc" desc="家园管家"/>
+            <class id="HomeOrderNpc" desc="家园订单"/>
+            <class id="HomeDepotNpc" desc="家园仓库"/>
+            <class id="HomeToolBoxNpc" desc="家园工具箱"/>
+            <class id="HomeLifeNpc" desc="家园生活"/>
+            <class id="HomeLeiTaiNpc" desc="家园擂台"/>
+            <class id="HomeMineNpc" desc="家园矿"/>
+            <class id="HomeFarmNpc" desc="家园农田"/>
+            <class id="HomeGatherNpc" desc="家园采集"/>
+            <class id="HomeWorkshopNpc" desc="家园工坊"/>
+            <class id="HomeWuXueNpc" desc="家园武学"/>
+            <class id="HomeQinNpc" desc="家园琴"/>
+            <class id="HomeQiNpc" desc="家园棋"/>
+            <class id="PetHomeNpc" desc="宠物窝"/>
+            <class id="HomePetNpc" desc="家园宠物"/>
+            <class id="ContributeNpc" desc="捐献"/>
+            <class id="ForceNpc" desc="门派"/>
+            <class id="SwornSeremonyNpc" desc="结拜仪式"/>
+            <class id="MarryFeastNpc" desc="婚宴"/>
+            <class id="FleeBachelorNpc" desc="逃离单身"/>
+            <class id="BeCuredNpc" desc="治疗"/>
+            <class id="FightGainNpc" desc="战斗收益"/>
+            <class id="SweetPetNpc" desc="甜宠"/>
+            <class id="JHGNpcManager" desc="江湖管家"/>
+        </class>
+        <class id="ConvoyNpc" desc="护送 / 镖">
+            <class id="EscortNpc" desc="镖师"/>
+            <class id="EscortTreasureNpc" desc="护宝"/>
+            <class id="EscortTreasureBox" desc="护宝箱"/>
+            <class id="EscortObserver" desc="护送观察者"/>
+            <class id="EscortFindNpc" desc="护送寻人"/>
+            <class id="ForceEscortNpc" desc="门派护送"/>
+            <class id="SandseaConvoyNpc" desc="沙海运镖"/>
+            <class id="WorldWarEscortNpc" desc="势力战护送"/>
+            <class id="XTBConvoyNpc" desc="XTB 护送"/>
+            <class id="CrossProvoNpc" desc="押镖挑衅"/>
+        </class>
+        <class id="Door" desc="门 / 传送">
+            <class id="AdventureDoor" desc="奇遇门"/>
+            <class id="GotoDoor" desc="传送门"/>
+            <class id="CloneDoor" desc="副本门"/>
+        </class>
+        <class id="MineNpc" desc="采集 / 种植">
+            <class id="CropNpc" desc="农作物"/>
+            <class id="VegetablePlant" desc="菜"/>
+            <class id="GardenPlant" desc="花园"/>
+            <class id="PoultryNpc" desc="家禽"/>
+            <class id="KaleyardNpc" desc="菜园"/>
+            <class id="GardenNpc" desc="园丁"/>
+        </class>
+        <class id="BoxNpc" desc="宝箱 / 盒子">
+            <class id="SeekBoxNpc" desc="寻宝箱"/>
+            <class id="GuardTreasureBox" desc="守宝箱"/>
+            <class id="GuardTreasureNpc" desc="守宝战斗 NPC（600 行带 SkillPackID；战斗链未按 AttackNpc 族接）"/>
+            <class id="MvpBoxNpc" desc="MVP 宝箱"/>
+            <class id="TreasureBoxRetrieveNpc" desc="宝箱回收"/>
+        </class>
+        <class id="HomeFurnNpc" desc="家园陈设">
+            <class id="FurnitureNpc" desc="家具"/>
+            <class id="InterFurnNpc" desc="可交互家具"/>
+            <class id="SaveFurnNpc" desc="收纳家具"/>
+            <class id="ShareFurnitureNpc" desc="共享家具"/>
+            <class id="InterBuildingNpc" desc="可交互建筑"/>
+            <class id="ClothespressNpc" desc="衣柜"/>
+            <class id="ClothesHangerNpc" desc="衣架"/>
+            <class id="ClothesRackNpc" desc="衣帽架"/>
+            <class id="WeaponRackNpc" desc="兵器架"/>
+            <class id="ChairNpc" desc="座椅"/>
+            <class id="HomeMannequinNpc" desc="人台"/>
+            <class id="SkinableNpc" desc="可换肤"/>
+        </class>
+        <class id="MechanismNpc" desc="机关">
+            <class id="SpringMachineNpc" desc="机关弹簧"/>
+            <class id="MachineNpc" desc="机关"/>
+            <class id="BlockNpc" desc="阻挡"/>
+            <class id="TrapNpc" desc="陷阱"/>
+            <class id="OcTowerNpc" desc="塔"/>
+            <class id="SecC4Npc" desc="C4"/>
+            <class id="BombNpc" desc="炸弹"/>
+            <class id="BulletNpc" desc="弹射"/>
+            <class id="BurnPointNpc" desc="燃烧点"/>
+        </class>
+        <class id="EventTrigger" desc="触发器 / 事件">
+            <class id="EventNpc" desc="事件 NPC（多隐形）"/>
+            <class id="TriggerNpc" desc="触发器"/>
+            <class id="SceneEventTrigger" desc="场景事件触发"/>
+            <class id="WorldAdvanceBossTrigger" desc="世界首领刷新触发"/>
+            <class id="FuncItem" desc="功能物件"/>
+        </class>
+        <class id="GuildNpc" desc="帮会 / 据点">
+            <class id="GuildFlagNpc" desc="帮会旗"/>
+            <class id="GuildSideFlagNpc" desc="帮会侧旗"/>
+            <class id="LuanDouFlagNpc" desc="乱斗旗"/>
+            <class id="ApexFlagNpc" desc="巅峰旗"/>
+            <class id="BannerNpc" desc="旗帜"/>
+            <class id="SchoolFightStrongPoint" desc="门派战据点"/>
+            <class id="NewSchoolFightStrongPoint" desc="新版门派战据点"/>
+            <class id="SchoolFightStone" desc="门派战石"/>
+        </class>
+        <class id="PetNpc" desc="宠物 / 召唤 / 化身">
+            <class id="MagicSlaveNpc" desc="魔法奴隶"/>
+            <class id="AvatarNpc" desc="化身"/>
+        </class>
+        <class id="WarNpc" desc="战场 / 活动玩法（多带 SkillPackID；战斗链未按 AttackNpc 族接）">
+            <class id="NewWorldBossNpc" desc="世界首领"/>
+            <class id="QianJiuWarNpc" desc="千军战"/>
+            <class id="QianJiuWarProtectNpc" desc="千军战保护"/>
+            <class id="JPiratesGameNpc" desc="海盗玩法"/>
+            <class id="JPiratesCenterNpc" desc="海盗中心"/>
+            <class id="IslandPlunderNpc" desc="岛屿掠夺"/>
+            <class id="ZLCLPlunderNpc" desc="掠夺"/>
+            <class id="CommonSeizeNpc" desc="通用夺取"/>
+            <class id="BeStrivedNpc" desc="被争夺"/>
+            <class id="RidingBattleBattleNpc" desc="骑战"/>
+            <class id="RidingBattleArcherNpc" desc="骑战弓手"/>
+            <class id="DefendYGNpc" desc="烟雨庄防守"/>
+            <class id="TaohuaMassFightBoss" desc="桃花群战首领"/>
+            <class id="BadGuyVallyNpc" desc="恶人谷"/>
+            <class id="DoubleLDPuTuanNpc" desc="拉镖铺团"/>
+            <class id="YanGeJiaoNpc" desc="雁门关"/>
+            <class id="ChaoticYanyuNpc" desc="乱烟雨"/>
+            <class id="GewDragonNpc" desc="格物龙"/>
+            <class id="CoopNpc" desc="协作"/>
+            <class id="LYBSNpc" desc="琉璃宝社"/>
+            <class id="WaterTaskNpc" desc="水任务"/>
+            <class id="BurnTaskNpc" desc="燃烧任务"/>
+            <class id="NewBurnTaskNpc" desc="新版燃烧任务"/>
+            <class id="PenanceNpc" desc="赎罪"/>
+            <class id="HuaShanJianBeiNpc" desc="华山剑碑"/>
+        </class>
+        <class id="LifeNpc" desc="生活 / 游艺">
+            <class id="PlayActNpc" desc="表演"/>
+            <class id="ChineseChessNpc" desc="中国象棋"/>
+            <class id="ChessBoardNpc" desc="棋盘"/>
+            <class id="TableNpc" desc="桌子"/>
+            <class id="PaintingDepotNpc" desc="画室"/>
+            <class id="StatueNpc" desc="雕像"/>
+            <class id="SomeHaloNpc" desc="光环"/>
+            <class id="SiXiangNpc" desc="四象"/>
+            <class id="BonFireNpc" desc="篝火"/>
+            <class id="PushBoxNpc" desc="推箱"/>
+            <class id="YaoshiNpc" desc="钥匙"/>
+            <class id="SkillHideNpc" desc="技能隐藏"/>
+            <class id="NewCompositeNpc" desc="合成"/>
+            <class id="TaoShaNpc" desc="桃花"/>
+        </class>
+    </class>
+    <class id="item" type="TYPE_ITEM" desc="物品（ini/Item 模板行的 script）">
+        <class id="Equip" desc="可装备：EquipType 非空（槽位按 EquipType，见 rule/equipbox.ini）">
+            <class id="Equipment" desc="武器 / 防具 / 饰品 / 时装 / 宝物——script=Equipment 一类覆盖，细分看 EquipType"/>
+            <class id="ShotWeapon" desc="暗器"/>
+            <class id="FacultyPaint" desc="门派武学涂装"/>
+            <class id="FacultyBook" desc="门派武学书（装备形态）"/>
+        </class>
+        <class id="BagExpand" desc="容器扩充">
+            <class id="Bag" desc="背包 / 材料箱 / 任务包（ItemType 31 ADDBAG）：msg31 使用＝扩容（bagtoolbox）"/>
+        </class>
+        <class id="Box" desc="礼盒 / 宝箱：开包走 DropID → 掉落包（官服掉落包体未随客户端发布，使用链未接）">
+            <class id="BoxItem" desc="礼盒"/>
+            <class id="ChoiceBoxItem" desc="自选礼盒"/>
+            <class id="CompensateItem" desc="补偿包"/>
+            <class id="GCBoxItem" desc="GC 礼盒"/>
+            <class id="FurnitureBox" desc="家具礼盒"/>
+            <class id="TreasureChest" desc="宝箱"/>
+            <class id="RoyalTreasure" desc="皇家宝藏"/>
+            <class id="RoyalTreasurePatch" desc="皇家宝藏碎片"/>
+            <class id="WuQingActivityItem" desc="无清活动礼盒"/>
+        </class>
+        <class id="Book" desc="武学书 / 谱 / 录">
+            <class id="LearnBook" desc="带 LearnSkillPack：msg31 使用＝学会目标（招式 / 内功 / 轻功，按目标 id 分流）">
+                <class id="SkillBook" desc="武学书"/>
+                <class id="SkillPage" desc="书页"/>
+                <class id="SkillScroll" desc="手卷"/>
+            </class>
+            <class id="SkillBookTag" desc="武学书标签"/>
+            <class id="SuperBook" desc="高级书"/>
+            <class id="LifeExpBook" desc="生活经验书"/>
+            <class id="XueWeiItem" desc="穴位书"/>
+            <class id="WuJiItem" desc="武技书"/>
+            <class id="BingLu" desc="兵录"/>
+            <class id="Qipu" desc="棋谱"/>
+            <class id="SetWuXueLevelItem" desc="武学等级设置书"/>
+            <class id="FacultySkillItem" desc="门派技能书"/>
+            <class id="GuildLeagueBook" desc="帮会联赛书"/>
+            <class id="SiNeiItem" desc="四内书"/>
+            <class id="TeamFacultyToolItem" desc="门派团队工具书"/>
+        </class>
+        <class id="Consumable" desc="消耗品：UseSkillPack＝使用技能（依赖技能命中 / 效果结算，使用链未接）">
+            <class id="CaiYaoItem" desc="草药 / 菜肴"/>
+            <class id="Poison" desc="毒药"/>
+            <class id="Wine" desc="酒"/>
+            <class id="Tonic" desc="补品"/>
+            <class id="SsfItem" desc="生活技能产物"/>
+            <class id="SsgYjpItem" desc="生活技能产物（玉卷）"/>
+            <class id="TrySmeltItem" desc="试炼冶炼"/>
+            <class id="Robe" desc="长袍"/>
+            <class id="GatherVip" desc="采集会员"/>
+        </class>
+        <class id="Capital" desc="货币 / 点数">
+            <class id="CapitalItem" desc="钱袋（CapitalType 1 碎银：msg31 使用＝入账；其余类型未建模）"/>
+            <class id="CarryMoneyItem" desc="携带金钱"/>
+            <class id="DropMoneyItem" desc="掉落金钱显示物"/>
+            <class id="ChargeItem" desc="充值"/>
+            <class id="FinancialItem" desc="理财"/>
+            <class id="ActivityPointItem" desc="活动点"/>
+            <class id="FriendPointItem" desc="友情点"/>
+            <class id="OutlandValueItem" desc="外域值"/>
+            <class id="IncValueItem" desc="增值"/>
+            <class id="PointItem" desc="点数"/>
+            <class id="PropPointItem" desc="属性点"/>
+            <class id="FightScoreItem" desc="战功"/>
+            <class id="WangHuiPriceItem" desc="往回价格"/>
+            <class id="ShijiaHonourItem" desc="世家荣誉"/>
+            <class id="LivePropItem" desc="生活属性"/>
+        </class>
+        <class id="MountItem" desc="坐骑道具">
+            <class id="Mount" desc="坐骑"/>
+            <class id="Sable" desc="鞍鞯"/>
+            <class id="Saddle" desc="马鞍"/>
+        </class>
+        <class id="Enchase" desc="镶嵌（宝石；ItemTypeRec＝可镶嵌部位）"/>
+        <class id="Exchange" desc="兑换 / 功能开启">
+            <class id="ExchangeItem" desc="兑换物"/>
+            <class id="PrizeExchangeItem" desc="奖励兑换"/>
+            <class id="FunctionItem" desc="功能物"/>
+            <class id="UnlockFormStyleItem" desc="解锁形态"/>
+            <class id="CommonIncPropItem" desc="通用属性提升"/>
+            <class id="MutualActItem" desc="互动"/>
+        </class>
+        <class id="Title" desc="称号 / 卡牌 / 收集">
+            <class id="AddPlayerTitle" desc="授予称号"/>
+            <class id="TitleItem" desc="称号道具"/>
+            <class id="CardItem" desc="卡牌"/>
+            <class id="CharmItem" desc="魅力"/>
+            <class id="MarryItem" desc="婚姻"/>
+            <class id="XingchuiInteItem" desc="星锤"/>
+            <class id="ChessSkinItem" desc="棋皮肤"/>
+        </class>
+        <class id="Task" desc="任务物（多在任务页 ViewID=4）">
+            <class id="CallItem" desc="召唤"/>
+            <class id="CallMvpNpcItem" desc="召唤 MVP"/>
+            <class id="CureNpcItem" desc="治疗 NPC"/>
+            <class id="DareSchoolTask" desc="门派挑战任务"/>
+            <class id="GeneralTaskItem" desc="通用任务物"/>
+            <class id="GuildItem" desc="帮会任务物"/>
+            <class id="HongChenCollectItem" desc="红尘收集"/>
+            <class id="HongChenCollectSuitItem" desc="红尘套装收集"/>
+            <class id="IttItem" desc="师徒信物"/>
+            <class id="IttRemoveItem" desc="割袍刀"/>
+            <class id="LanternItem" desc="灯笼"/>
+            <class id="MatchItem" desc="比武"/>
+            <class id="PresentToNpcItem" desc="赠礼"/>
+            <class id="SecCardItem" desc="秘卡"/>
+            <class id="SetTaskItem" desc="任务设置物"/>
+            <class id="SkillItem" desc="技能任务物"/>
+            <class id="SpyItem" desc="密探"/>
+            <class id="WarItem" desc="战场任务物"/>
+            <class id="WxjInsectItem" desc="虫"/>
+            <class id="XunBaoItem" desc="寻宝"/>
+            <class id="YouLiItem" desc="游历"/>
+            <class id="form_func_item" desc="功能物"/>
+            <class id="CompleteTaskItem" desc="完成任务物"/>
+            <class id="VipItem" desc="VIP"/>
+            <class id="AvengeItem" desc="复仇"/>
+            <class id="EscortItem" desc="护送"/>
+            <class id="HuaShanJianBeiItem" desc="华山剑碑"/>
+            <class id="ShiTuItem" desc="师徒"/>
+            <class id="YYTaskItem" desc="游历任务物"/>
+        </class>
+        <class id="Home" desc="家园">
+            <class id="HireHomePointItem" desc="雇佣家园点"/>
+            <class id="HomeBJ" desc="家园摆件"/>
+            <class id="HomeBuilding" desc="家园建筑"/>
+            <class id="HomeCF" desc="家园厨房"/>
+            <class id="HomeCW" desc="家园宠物窝"/>
+            <class id="HomePointItem" desc="家园点"/>
+            <class id="HomeSystem" desc="家园系统"/>
+            <class id="HomeTrap" desc="家园陷阱"/>
+            <class id="HomeWXBack" desc="家园武学背景"/>
+            <class id="HomeXL" desc="家园行李"/>
+            <class id="HomeZM" desc="家园桌面"/>
+            <class id="HomeZS" desc="家园装饰"/>
+        </class>
+        <class id="Guild" desc="帮会">
+            <class id="BannerCreateItem" desc="建旗"/>
+            <class id="GuildDomainDataItem" desc="帮会领地数据"/>
+            <class id="ForceSchoolItem" desc="门派"/>
+        </class>
+        <class id="Life" desc="生活技能">
+            <class id="AlchemyStove" desc="炼丹炉"/>
+            <class id="FarmTools" desc="农具"/>
+            <class id="FortuneTellingItem" desc="占卜"/>
+            <class id="GardenManure" desc="花园肥料"/>
+            <class id="GardenSeed" desc="花园种子"/>
+            <class id="LifeTool" desc="生活工具"/>
+            <class id="PoultryItem" desc="家禽"/>
+            <class id="Seed" desc="种子"/>
+            <class id="VegetableSeed" desc="菜种"/>
+            <class id="TableItem" desc="桌子"/>
+            <class id="fish" desc="鱼"/>
+            <class id="FixItem" desc="修理"/>
+        </class>
+        <class id="Leitai" desc="擂台">
+            <class id="LeiTaiItem" desc="擂台道具"/>
+            <class id="LeitaiResItem" desc="擂台资源"/>
+        </class>
+        <class id="ToolItem" desc="通用道具（约 2 万行：含任务物 / 材料 / 药品——细类看 FuncPack / UseSkillPack / ViewID）"/>
+        <class id="CallMagicSlaveItem" desc="召唤魔法奴隶"/>
+        <class id="LuckItem" desc="幸运"/>
+        <class id="Mark" desc="标记"/>
+        <class id="MassacreItem" desc="屠杀"/>
+        <class id="TrainPatItem" desc="训练"/>
+        <class id="WXStone" desc="武学石"/>
+        <class id="WorldBossRefreshItem" desc="世界首领刷新"/>
+        <class id="gmp_con_item" desc="GMP 消耗物"/>
+    </class>
+    <class id="Skill" type="TYPE_ITEM" desc="技能（share/skill 各表的 script）">
+        <class id="SkillNormal" desc="招式（skill_new.ini）：可出招"/>
+        <class id="SkillLock" desc="锁定招式（skill_new.ini）：可出招，命中带锁"/>
+        <class id="NeiGong" desc="内功（neigong/neigong.ini）"/>
+        <class id="JingMai" desc="经脉（jingmai/jingmai.ini）"/>
+        <class id="XueWei" desc="穴位（xuewei/xuewei.ini）"/>
+        <class id="QGSkill" desc="轻功（qinggong/qgskill.ini）"/>
+        <class id="ZhenFa" desc="阵法（zhenfa.ini）"/>
+        <class id="ShouFa" desc="手法（shoufa/shoufa.ini）"/>
+    </class>
+    <class id="Buffer" type="TYPE_ITEM" desc="buff（buff_new.ini）"/>
+    <class id="container" type="TYPE_ITEM" desc="玩家可操作容器（线视图号；不为数据表引用，供代码按类判定）">
+        <class id="ToolBox" desc="背包：道具页 2 / 装备页 121 / 材料页 123 / 任务页 125"/>
+        <class id="EquipBox" desc="装备栏：纸娃娃 22 槽，宝物 25–29，娃娃 30–34"/>
+        <class id="DepotBox" desc="仓库"/>
+    </class>
+</logicclass>

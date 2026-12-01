@@ -166,8 +166,8 @@ func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
 	// 效果预检：不成立不读条不扣件。
 	plan, ok := s.planItemUse(pl, def)
 	if !ok {
-		s.trace("item use: %s（script=%s FuncPack=%d）效果面未接或无可生效目标 client=%d",
-			item.ConfigID, def.Script(), funcPack.ID, pl.Conn1)
+		s.trace("item use: %s（script=%s FuncPack=%d 类=%s）效果面未接或无可生效目标 client=%d",
+			item.ConfigID, def.Script(), funcPack.ID, classPath(def.Script()), pl.Conn1)
 		return
 	}
 
@@ -269,26 +269,20 @@ func (s *Server) finishItemUse(pl *Player, flow *itemUseFlow) {
 	s.sendFrames(pl, frames)
 }
 
-// planItemUse 效果预检：按模板行数据给出读条结束时落定的效果。
+// planItemUse 效果预检：按逻辑类分派（itemclass.go）——类树在且 script 已登记
+// 时沿继承链取族上挂的预检（武学书 / 钱袋 / 扩容包），族上没挂＝效果面未接；
+// 类树缺席或 script 未登记按模板行数据形态判定。
 func (s *Server) planItemUse(pl *Player, def *itemdata.Definition) (itemUsePlan, bool) {
-	if targets := def.LearnTargets(); len(targets) > 0 {
-		return s.planLearnSkill(pl, def, targets)
+	s.traceItemUseMiss()
+	reg := itemUseRegistry()
+	if reg == nil || !reg.Tree().Has(def.Script()) {
+		return s.planItemUseByData(pl, def)
 	}
-	if def.Script() == scriptCapitalItem && def.Int("CapitalType") == capitalTypeSilver {
-		value := def.Int("CapitalValue")
-		if value <= 0 {
-			return itemUsePlan{}, false
-		}
-		return itemUsePlan{capital: int64(value)}, true
+	planner, _, ok := reg.Resolve(def.Script())
+	if !ok {
+		return itemUsePlan{}, false
 	}
-	// 扩容包（script=Bag，无功能包瞬时生效）：扩哪页＝包行 ViewID；
-	// 扩展格满且无同包锚点可叠加 → 不可生效（防扣件白吃）。
-	if s.bagPackBoostOf(def) > 0 {
-		if page := bagPackPageOf(def); s.bagAnchorFeasible(pl, def, page) {
-			return itemUsePlan{bagExpand: page}, true
-		}
-	}
-	return itemUsePlan{}, false
+	return planner(s, pl, def)
 }
 
 // planLearnSkill 武学书预检：学习包目标里挑出「招式且未学」者、「内功且

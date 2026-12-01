@@ -77,14 +77,26 @@ func (s *Server) bingluWeaponItemType(pl *Player) int {
 	return 0
 }
 
+// bingluWrite 兵录写行的唯一入口（行操作驱动）：rolestate.BingLuSet 让记录表
+// 写三列（按官方列型校验）并把行投回档，帧由操作日志翻出——与
+// BingLuRowGridFrame 同字节（0x13 写三列）。
+func (s *Server) bingluWrite(id wireIdent, st *rolestate.RoleState, row int, entry rolestate.BingLuRow) ([][]byte, error) {
+	ops, err := st.BingLuSet(row, entry)
+	if err != nil {
+		return nil, err
+	}
+	return entergen.RecordOpsFrames(0, id.objectID, id.ownerID, entergen.RecordBingLuRank, ops)
+}
+
 // pushBingLuRow 兵录单行原位更新（0x13 写三列）。
 func (s *Server) pushBingLuRow(pl *Player, row int, entry rolestate.BingLuRow) error {
-	id := pl.wireIdent()
-	frame, err := entergen.BingLuRowGridFrame(id.objectID, id.ownerID, row, entry)
+	frames, err := s.bingluWrite(pl.wireIdent(), &pl.roleState, row, entry)
 	if err != nil {
 		return err
 	}
-	s.sendToClient(pl, frame)
+	for _, frame := range frames {
+		s.sendToClient(pl, frame)
+	}
 	return nil
 }
 
@@ -112,9 +124,14 @@ func (s *Server) bingluKillProgress(pl *Player, sink *frameSink) bool {
 		entry.Level++
 		entry.Fill = 0
 	}
-	pl.roleState.SetBingLuRow(row, entry)
-	id := sink.ident
-	sink.pri(entergen.BingLuRowGridFrame(id.objectID, id.ownerID, row, entry))
+	frames, err := s.bingluWrite(sink.ident, &pl.roleState, row, entry)
+	if err != nil {
+		s.trace("binglu row %d write failed client=%d: %v", row, pl.Conn1, err)
+		return false
+	}
+	for _, frame := range frames {
+		sink.pri(frame, nil)
+	}
 	if leveled {
 		s.sendRoleSave(pl)
 		s.trace("binglu level up client=%d row=%d(%s) level=%d/%d", pl.Conn1, row, bingludata.RowName(row), entry.Level, maxLevel)

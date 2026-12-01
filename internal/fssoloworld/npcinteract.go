@@ -219,9 +219,8 @@ func (s *Server) handleNPCObjectRequest(pl *Player, req npcObjectRequest) bool {
 		s.trace("npc interact: 未知对象 id=%d owner=%d scene=%s", req.ObjectID, req.OwnerID, scene)
 		return true
 	}
-	// attack/boss 类：战斗选靶通道（LastObject），绝不弹虚构对话。
-	switch strings.ToLower(strings.TrimSpace(spawn.Script)) {
-	case "attacknpc", "bossnpc":
+	// 战斗类（AttackNpc 族）：战斗选靶通道（LastObject），绝不弹虚构对话。
+	if combatClass(spawn.Script) {
 		s.trace("npc interact: %s (%s) 战斗类仅选中", spawn.ConfigID, spawn.Script)
 		return true
 	}

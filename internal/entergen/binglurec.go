@@ -24,24 +24,10 @@ import (
 // RecordBingLuRank binglu_rank_rec 的官方表下标（导出供 fssoloworld 侧断言同源）。
 var RecordBingLuRank = clientdata.MustRecordIndexByName("binglu_rank_rec")
 
-// bingLuWord 列值钳到 u16（负值归零）。
-func bingLuWord(v int) uint16 {
-	if v <= 0 {
-		return 0
-	}
-	if v > 0xFFFF {
-		return 0xFFFF
-	}
-	return uint16(v)
-}
-
-// BingLuRowCells 一行兵录的三格（等级 / 进度 / 上限）。
+// BingLuRowCells 一行兵录的三格（等级 / 进度 / 上限）；格的构造在 rolestate
+// （行操作驱动的写入口 BingLuSet 与这里同源）。
 func BingLuRowCells(entry rolestate.BingLuRow) []RecordCell {
-	return []RecordCell{
-		RecordInt(uint32(bingLuWord(entry.Level))),
-		RecordInt(uint32(bingLuWord(entry.Fill))),
-		RecordInt(uint32(bingLuWord(entry.Max))),
-	}
+	return rolestate.BingLuRowCells(entry)
 }
 
 // BingLuRowsFrame binglu_rank_rec 整表：一张 0x11 多行帧（起始行 0、12 行）。
@@ -63,9 +49,9 @@ func BingLuRowGridFrame(objectID, ownerID uint32, row int, entry rolestate.BingL
 		return nil, fmt.Errorf("binglu row %d outside 0..%d", row, rolestate.BingLuRowCount-1)
 	}
 	return RecordGridFrame(objectID, ownerID, RecordBingLuRank, uint16(row),
-		GridWord(0, bingLuWord(entry.Level)),
-		GridWord(1, bingLuWord(entry.Fill)),
-		GridWord(2, bingLuWord(entry.Max)))
+		GridWord(0, rolestate.BingLuWord(entry.Level)),
+		GridWord(1, rolestate.BingLuWord(entry.Fill)),
+		GridWord(2, rolestate.BingLuWord(entry.Max)))
 }
 
 // bingluRows 挂载计划的行推：无档也发 12 行全零（客户端按行号 QueryRecord，

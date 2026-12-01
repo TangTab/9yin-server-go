@@ -232,7 +232,7 @@ func LiveGrooveGainFrames(player Identity, index int, amount, total int32) ([][]
 // 取调用方给值：任务完成奖励官服恒 1，跳过引导的再战江湖奖励是 2——男号
 // #1720）。
 func ReputeRowFrameWithFlag(objectID, ownerID uint32, row uint16, name string, count, flag int32) ([]byte, error) {
-	return RecordAddRowFrame(objectID, ownerID, recordRepute, row, []RecordCell{
+	return RecordAddRowFrame(objectID, ownerID, RecordRepute, row, []RecordCell{
 		RecordString(name), RecordInt(uint32(count)), RecordInt(uint32(flag)),
 	})
 }

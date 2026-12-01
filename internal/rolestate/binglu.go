@@ -15,15 +15,13 @@ func (st *RoleState) BingLuRowAt(row int) BingLuRow {
 	return st.BingLu[row]
 }
 
-// SetBingLuRow 写一行兵录（切片按需增长到 row+1，中间补零行）。
+// SetBingLuRow 写一行兵录、不要行操作与帧的简写（行操作驱动的正式入口是
+// BingLuSet）。行号越界（稠密 12 行外）忽略。
 func (st *RoleState) SetBingLuRow(row int, entry BingLuRow) {
 	if row < 0 || row >= BingLuRowCount {
 		return
 	}
-	for len(st.BingLu) <= row {
-		st.BingLu = append(st.BingLu, BingLuRow{})
-	}
-	st.BingLu[row] = entry
+	_, _ = st.BingLuSet(row, entry)
 }
 
 // BingLuRows 全部稠密行（len=12；无档即 12 行全零——官服初始号帧形态）。

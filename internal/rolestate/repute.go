@@ -10,17 +10,12 @@ package rolestate
 // LiveGrooveCap 历练槽上限（毫历练：999 点 ×1000；2433 线 grooveCap 同值）。
 const LiveGrooveCap int32 = 999_000
 
-// AddRepute 声望累加：已有同名记录累加数值（added=false，返回行下标与新
-// 数值）；没有则追加一条（added=true）。
+// AddRepute 声望累加、不要行操作与帧的简写（标志列取任务奖励的 1；行操作
+// 驱动的正式入口是 ReputeAdd）：已有同名记录累加数值（added=false，返回行
+// 下标与新数值）；没有则追加一条（added=true）。
 func (s *RoleState) AddRepute(name string, count int32) (row int, total int32, added bool) {
-	for i := range s.Reputes {
-		if s.Reputes[i].Name == name {
-			s.Reputes[i].Count += count
-			return i, s.Reputes[i].Count, false
-		}
-	}
-	s.Reputes = append(s.Reputes, Repute{Name: name, Count: count})
-	return len(s.Reputes) - 1, count, true
+	row, total, added, _, _ = s.ReputeAdd(name, count, ReputeFlagTask)
+	return
 }
 
 // AddLiveGroove 历练累加（下标 1..5，毫历练；钳槽上限 999 点），返回新

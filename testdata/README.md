@@ -49,6 +49,15 @@ go run ./tools/datagen -client <解压根>     # 别的机器：指定客户端�
 写出时行尾跟随层里的同名现有文件，所以内容没变的文件重建后与层里逐字节相同，
 并入时会被去重（`patrol` 是字节透传，本就与源逐字节相同）。
 
+数据根另有两份「模型标志」散文件（都在根下，服务端启动期读）：
+
+- `logic_class.xml` —— 九阴逻辑类树（黑金同构：嵌套 class 即继承；类名＝数据表的
+  script / Script 值）。叶子按数据登记（物品 / NPC / 场景 / 技能），**手维护**：新数据的
+  script 挂到对应族下，`internal/logicclass` 的一致性测试会在没登记时先红。黑金原树
+  在 `ini/logic_class.xml`（层里，fsgame 单测用）。
+- `property_flags.xml` —— 属性同步标志（官方 0x09 属性名 + realtime）：`go run ./tools/datagen
+  propflag` 生成初值（官服 0x10 可推面），**手改后不要重新生成覆盖**。
+
 本目录层里没有 `text/chineses`（任务文案），所以任务域在这里缺省走 XML 产物；
 要验任务域直读，把文案目录指到客户端树：
 `NINEYIN_TASK_TEXT_DIR=<客户端资源根>/text/chineses go test ./internal/... -run Parity`。

@@ -13,7 +13,7 @@ func assemble(t *testing.T) (*Kernel, []Module) {
 	t.Helper()
 	// testdata 根（官方 Res 副本；testdata/struct/player/player.xml 为 schema）。
 	td := filepath.Join("..", "..", "testdata")
-	lc, err := res.ReadFile(filepath.Join(td, "logic_class.xml"))
+	lc, err := res.ReadFile(filepath.Join(td, "ini", "logic_class.xml"))
 	if err != nil {
 		t.Fatalf("读 logic_class.xml: %v", err)
 	}

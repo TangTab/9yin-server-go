@@ -1,0 +1,159 @@
+package fssoloworld
+
+// itemclass.go 按类分派（九阴逻辑类树 logic_class.xml，internal/logicclass）：
+// 行为处理挂在族上，取用时沿 script 的继承链找最近登记的处理——族上挂一次
+// 全族生效（BossNpc 继承 AttackNpc 的战斗判定、SkillPage 继承 LearnBook 的
+// 使用预检），族上没挂的落缺省。类树缺席（数据根没有 logic_class.xml）或
+// script 未登记时按原字符串 / 数据形态判定回落，行为不变。
+//
+// 新增一类物品的行为＝在类树里把它挂到对应族下（数据改动，不改代码）；
+// internal/logicclass 的一致性测试会在新数据的 script 没登记时先红。
+
+import (
+	"strings"
+	"sync"
+
+	"github.com/lizhanyin/9yin-server-go/internal/itemdata"
+	"github.com/lizhanyin/9yin-server-go/internal/logicclass"
+)
+
+// logicTreeOf 类树来源（进程级缓存；测试可换）。
+var logicTreeOf = logicclass.Resolve
+
+// classIsA script 是否属于 ancestor 族：类树在且 script 已登记 → 类树（不分
+// 大小写）；否则 legacy（原字符串判定）。
+func classIsA(script, ancestor string, legacy func(string) bool) bool {
+	script = strings.TrimSpace(script)
+	if tree := logicTreeOf(); tree != nil && tree.Has(script) {
+		return tree.IsA(script, ancestor)
+	}
+	return legacy(script)
+}
+
+// classPath script 的继承链（自身→根，"SkillPage/LearnBook/item"）——诊断用；
+// 类树缺席或未登记时就是 script 本身。
+func classPath(script string) string {
+	if tree := logicTreeOf(); tree != nil {
+		if chain := tree.Chain(script); chain != nil {
+			return strings.Join(chain, "/")
+		}
+	}
+	return script
+}
+
+// ---- NPC 战斗类 ----
+
+// combatClass 可进入战斗的 NPC 逻辑类：AttackNpc 族（含 BossNpc）。
+func combatClass(scriptClass string) bool {
+	return classIsA(scriptClass, "AttackNpc", func(script string) bool {
+		switch strings.ToLower(script) {
+		case "attacknpc", "bossnpc":
+			return true
+		}
+		return false
+	})
+}
+
+// ---- 物品使用效果预检 ----
+
+// itemUsePlanner 一个类的使用效果预检：给出读条结束时落定的效果；不成立 false。
+type itemUsePlanner func(s *Server, pl *Player, def *itemdata.Definition) (itemUsePlan, bool)
+
+// itemUsePlannerClasses 效果预检挂的类（类树里的族名）：顺序即挂载序。
+var itemUsePlannerClasses = []struct {
+	class   string
+	planner itemUsePlanner
+}{
+	{"LearnBook", planLearnBookItems}, // SkillBook / SkillPage / SkillScroll：学会目标
+	{"CapitalItem", planCapitalItems}, // 钱袋：碎银入账
+	{"BagExpand", planBagExpandItems}, // Bag：背包扩容
+}
+
+var (
+	itemUseOnce   sync.Once
+	itemUsePlans  *logicclass.Registry[itemUsePlanner]
+	itemUseMiss   []string // 类树里没有的族（数据与代码脱节）：首次使用时 trace 一次
+	itemUseTraced bool
+)
+
+// itemUseRegistry 效果预检处理表（进程级，挂在类树的族上）；类树缺席 → nil。
+func itemUseRegistry() *logicclass.Registry[itemUsePlanner] {
+	itemUseOnce.Do(func() {
+		tree := logicTreeOf()
+		if tree == nil {
+			return
+		}
+		reg := logicclass.NewRegistry[itemUsePlanner](tree)
+		for _, entry := range itemUsePlannerClasses {
+			if err := reg.On(entry.class, entry.planner); err != nil {
+				itemUseMiss = append(itemUseMiss, entry.class)
+			}
+		}
+		itemUsePlans = reg
+	})
+	return itemUsePlans
+}
+
+// resetItemUseRegistry 清处理表（测试缝：换了类树后强制重建）。
+func resetItemUseRegistry() {
+	itemUseOnce = sync.Once{}
+	itemUsePlans, itemUseMiss, itemUseTraced = nil, nil, false
+}
+
+// traceItemUseMiss 类树里缺族时提示一次（不改行为：该族物品按未接拒收）。
+func (s *Server) traceItemUseMiss() {
+	if itemUseTraced || len(itemUseMiss) == 0 {
+		return
+	}
+	itemUseTraced = true
+	s.trace("logic class: 类树 %s 缺族 %v，对应物品的使用按效果面未接拒收（类树与代码脱节）",
+		logicTreeOf().Source(), itemUseMiss)
+}
+
+// planLearnBookItems 武学书族：学习包目标里有可生效的（招式 / 内功 / 轻功）才成立。
+func planLearnBookItems(s *Server, pl *Player, def *itemdata.Definition) (itemUsePlan, bool) {
+	targets := def.LearnTargets()
+	if len(targets) == 0 {
+		return itemUsePlan{}, false
+	}
+	return s.planLearnSkill(pl, def, targets)
+}
+
+// planCapitalItems 钱袋：碎银币种（CapitalType=1）且面值 > 0。
+func planCapitalItems(s *Server, pl *Player, def *itemdata.Definition) (itemUsePlan, bool) {
+	if def.Int("CapitalType") != capitalTypeSilver {
+		return itemUsePlan{}, false
+	}
+	value := def.Int("CapitalValue")
+	if value <= 0 {
+		return itemUsePlan{}, false
+	}
+	return itemUsePlan{capital: int64(value)}, true
+}
+
+// planBagExpandItems 扩容包（无功能包瞬时生效）：扩哪页＝包行 ViewID；扩展格
+// 满且无同包锚点可叠加 → 不可生效（防扣件白吃）。
+func planBagExpandItems(s *Server, pl *Player, def *itemdata.Definition) (itemUsePlan, bool) {
+	if s.bagPackBoostOf(def) <= 0 {
+		return itemUsePlan{}, false
+	}
+	if page := bagPackPageOf(def); s.bagAnchorFeasible(pl, def, page) {
+		return itemUsePlan{bagExpand: page}, true
+	}
+	return itemUsePlan{}, false
+}
+
+// planItemUseByData 类树缺席 / script 未登记时的效果预检：按模板行数据形态
+// 判定（原口径，顺序：学习包 → 钱袋 → 扩容包）。
+func (s *Server) planItemUseByData(pl *Player, def *itemdata.Definition) (itemUsePlan, bool) {
+	if targets := def.LearnTargets(); len(targets) > 0 {
+		return s.planLearnSkill(pl, def, targets)
+	}
+	if plan, ok := planCapitalItems(s, pl, def); ok && def.Script() == scriptCapitalItem {
+		return plan, true
+	}
+	if plan, ok := planBagExpandItems(s, pl, def); ok {
+		return plan, true
+	}
+	return itemUsePlan{}, false
+}

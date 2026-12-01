@@ -1,0 +1,121 @@
+package fssoloworld
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/lizhanyin/9yin-server-go/internal/logicclass"
+	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+)
+
+// withLogicTree 换掉进程级类树并重建使用预检处理表（测试缝）。
+func withLogicTree(t *testing.T, xml string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "logic_class.xml")
+	if err := os.WriteFile(path, []byte(xml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tree, err := logicclass.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := logicTreeOf
+	logicTreeOf = func() *logicclass.Tree { return tree }
+	resetItemUseRegistry()
+	t.Cleanup(func() {
+		logicTreeOf = old
+		resetItemUseRegistry()
+	})
+}
+
+// 钱袋族的分派：同一个 script（SilverNote），在仓内类树里未登记 → 按数据形态
+// 回落（不是 CapitalItem 字面量 → 拒收）；换一棵把它挂在 CapitalItem 族下的
+// 类树 → 族上的预检生效，不改代码就入账。
+func TestItemUseDispatchByFamily(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("path_config.xml", `<Object><Property ID="1" Type="ItemUse" Path="ItemUse.xml"/></Object>`)
+	write("ItemUse.xml", `<Object>
+	<Property ID="silver_note" script="SilverNote" ItemType="37" ViewID="1" Name="银票" FuncPack="2" CapitalType="1" CapitalValue="300"/>
+</Object>`)
+	write("item_func_static.xml", `<Object><Property ID="2"/></Object>`)
+	t.Setenv("NINEYIN_ITEM_XML", dir)
+	resetItemCatalog()
+
+	f := newItemUseFixture(t)
+	st := &f.pl.roleState
+	st.BagItems = []rolestate.BagItem{{Slot: 3, ConfigID: "silver_note", ItemType: 37, ViewID: 1, Amount: 1, Seq: 1}}
+
+	// 仓内类树：SilverNote 未登记 → 数据形态回落 → 拒收。
+	f.s.dispatchCustom(f.pl, useMsg(2, 3, 1))
+	if frames := f.take(); len(frames) != 0 || st.Money != 0 || len(st.BagItems) != 1 {
+		t.Fatalf("未登记类应按数据形态拒收：frames=%d money=%d bag=%d", len(frames), st.Money, len(st.BagItems))
+	}
+
+	// 挂到 CapitalItem 族下：族上的预检生效（瞬时使用＝入账帧 + 扣件对）。
+	withLogicTree(t, `<logicclass>
+	<class id="item" type="TYPE_ITEM">
+		<class id="CapitalItem" desc="货币">
+			<class id="SilverNote" desc="银票"/>
+		</class>
+		<class id="Box" desc="礼盒"><class id="BoxItem"/></class>
+		<class id="BagExpand" desc="扩容"><class id="Bag"/></class>
+		<class id="LearnBook" desc="书"><class id="SkillPage"/></class>
+	</class>
+</logicclass>`)
+	f.s.dispatchCustom(f.pl, useMsg(2, 3, 1))
+	frames := f.take()
+	if st.Money != 300 || len(st.BagItems) != 0 {
+		t.Fatalf("族上挂的预检应入账：money=%d bag=%+v", st.Money, st.BagItems)
+	}
+	if len(frames) != 3 {
+		t.Fatalf("瞬时钱袋应 3 帧（入账 + 扣件对），得 %d: % x", len(frames), frames)
+	}
+
+	// 族上没挂处理（Box 族）：登记了但效果面未接 → 拒收，不回落。
+	st.BagItems = []rolestate.BagItem{{Slot: 3, ConfigID: "silver_note", ItemType: 37, ViewID: 1, Amount: 1, Seq: 1}}
+	if tree := logicTreeOf(); tree == nil {
+		t.Fatal("类树应已换")
+	}
+	if _, _, ok := itemUseRegistry().Resolve("SkillPage"); !ok {
+		t.Fatal("LearnBook 族应挂有预检")
+	}
+	if _, _, ok := itemUseRegistry().Resolve("BoxItem"); ok {
+		t.Fatal("Box 族不该有预检")
+	}
+}
+
+// NPC 战斗类：类树在就按 AttackNpc 族（含 BossNpc、不分大小写）；类树缺席按
+// 原两个字面量回落。
+func TestCombatClassByTree(t *testing.T) {
+	withLogicTree(t, `<logicclass>
+	<class id="npc" type="TYPE_NPC">
+		<class id="AttackNpc"><class id="BossNpc"/></class>
+		<class id="GuardTreasureNpc"/>
+	</class>
+</logicclass>`)
+	for script, want := range map[string]bool{
+		"AttackNpc": true, "BossNpc": true, "bossnpc": true, " attacknpc ": true,
+		"GuardTreasureNpc": false, "CommonNpc": false,
+	} {
+		if got := combatClass(script); got != want {
+			t.Errorf("combatClass(%q) = %v，期望 %v", script, got, want)
+		}
+	}
+	old := logicTreeOf
+	logicTreeOf = func() *logicclass.Tree { return nil }
+	t.Cleanup(func() { logicTreeOf = old })
+	for script, want := range map[string]bool{"attacknpc": true, "BOSSNPC": true, "GuardTreasureNpc": false} {
+		if got := combatClass(script); got != want {
+			t.Errorf("类树缺席 combatClass(%q) = %v，期望 %v", script, got, want)
+		}
+	}
+	if got := classPath("AttackNpc"); got != "AttackNpc" {
+		t.Errorf("类树缺席 classPath = %q", got)
+	}
+}

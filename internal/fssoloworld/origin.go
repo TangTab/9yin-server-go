@@ -30,6 +30,7 @@ import (
 
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/origindata"
+	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 	"github.com/lizhanyin/9yin-server-go/internal/titledata"
 )
 
@@ -337,19 +338,20 @@ func (s *Server) grantOriginPrize(pl *Player, originID int32) error {
 			continue
 		}
 		name := strings.TrimPrefix(prop.Name, "repute_")
-		row, total, added := pl.roleState.AddRepute(name, prop.Value)
-		var frame []byte
-		var err error
-		if added {
-			frame, err = entergen.TaskReputeRowFrame(ident.objectID, ident.ownerID, uint16(row), name, total)
-		} else {
-			frame, err = entergen.TaskReputeCountFrame(ident.objectID, ident.ownerID, uint16(row), total)
+		// 行操作驱动：新声望加行（0x11）、已有声望写数值格（0x13），帧由操作日志翻出。
+		_, _, _, ops, err := pl.roleState.ReputeAdd(name, prop.Value, rolestate.ReputeFlagTask)
+		if err != nil {
+			s.trace("%s: 声望 %s 加行失败: %v", what, name, err)
+			continue
 		}
+		frames, err := entergen.RecordOpsFrames(0, ident.objectID, ident.ownerID, entergen.RecordRepute, ops)
 		if err != nil {
 			s.trace("%s: 声望 %s 行帧失败: %v", what, name, err)
 			continue
 		}
-		s.sendToClient(pl, frame)
+		for _, frame := range frames {
+			s.sendToClient(pl, frame)
+		}
 		if notice, nerr := entergen.TaskReputeNotice(name, prop.Value); nerr == nil {
 			s.sendToClient(pl, notice)
 		}

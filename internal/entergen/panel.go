@@ -679,12 +679,20 @@ func ChangeProperty(name string, v float64) PropertyValue {
 //	derived  推导位——随五维总量变的 MaxHP / MaxMP、威力 / 命中 / 闪避 / 暴击值、
 //	         VaDef / MinMagicDef（derivedNames）
 //
-// 只推官服 0x10 推过的属性（attrdef.Pushable）。prev 为 nil＝客户端一无所知（没经
-// 过整推的会话），非 0 的位全推。官服就是这么推的：运行内功后只推变化的位（取证
-// 文档 §7.2）。
+// 只推标了 realtime 的属性（attrdef.Pushable：官服 0x10 推过的白名单，或数据根
+// property_flags.xml 里的标志）。prev 为 nil＝客户端一无所知（没经过整推的会
+// 话），非 0 的位全推。官服就是这么推的：运行内功后只推变化的位（取证文档
+// §7.2）。
 func PanelDelta(prev, cur *attrspace.Snapshot) (adds, derived []PanelChange) {
+	adds, derived, _ = PanelDeltaDetail(prev, cur)
+	return adds, derived
+}
+
+// PanelDeltaDetail 同 PanelDelta，另返回 skipped：加成位里「变了但没推」的属性
+// 名（未标 realtime）——宿主据此提示哪些位要在标志文件里加行。
+func PanelDeltaDetail(prev, cur *attrspace.Snapshot) (adds, derived []PanelChange, skipped []string) {
 	if cur == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	changed := func(name string) (PanelChange, bool) {
 		after := cur.Slot(name)
@@ -695,13 +703,19 @@ func PanelDelta(prev, cur *attrspace.Snapshot) (adds, derived []PanelChange) {
 	}
 	seen := map[string]bool{}
 	emit := func(name string) {
-		if seen[name] || !attrdef.Pushable(name) {
+		if seen[name] {
 			return
 		}
 		seen[name] = true
-		if v, ok := changed(name); ok {
-			adds = append(adds, v)
+		v, ok := changed(name)
+		if !ok {
+			return
 		}
+		if !attrdef.Pushable(name) {
+			skipped = append(skipped, name)
+			return
+		}
+		adds = append(adds, v)
 	}
 	for _, name := range fiveAddProps[:] { // 五维加成位在前（与登录整推的加成位单帧族同序）
 		emit(name)
@@ -722,5 +736,5 @@ func PanelDelta(prev, cur *attrspace.Snapshot) (adds, derived []PanelChange) {
 			derived = append(derived, v)
 		}
 	}
-	return adds, derived
+	return adds, derived, skipped
 }

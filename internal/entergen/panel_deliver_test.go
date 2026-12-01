@@ -173,3 +173,50 @@ func appearanceFrame(t *testing.T, ctx Context) []byte {
 	}
 	return frame
 }
+
+// TestPanelDeltaDetailReportsSkipped 变了但没推的位（PhyVaDamageAdd 未标 realtime）
+// 出现在 skipped 里；推了的位不在其中；PanelDelta 的前两返回值与 Detail 一致。
+func TestPanelDeltaDetailReportsSkipped(t *testing.T) {
+	h := newRealNeiGongHost(t)
+	plain := runningContext(t, h, "ng_jh_001", 1).State
+	liuhe := runningContext(t, h, "ng_tm_002", 6).State
+	prev, cur := PanelOf(plain, RunningBook(plain)).Snapshot(), PanelOf(liuhe, RunningBook(liuhe)).Snapshot()
+	adds, derived, skipped := PanelDeltaDetail(prev, cur)
+	if !containsChange(adds, "MagicVaDamageAdd", 20) {
+		t.Fatalf("推的变化位缺 MagicVaDamageAdd=20")
+	}
+	if !containsString(skipped, "PhyVaDamageAdd") {
+		t.Errorf("变了但没推的 PhyVaDamageAdd 应在 skipped 里: %v", skipped)
+	}
+	for _, c := range adds {
+		if containsString(skipped, c.Name) {
+			t.Errorf("推了的位 %s 不该在 skipped 里", c.Name)
+		}
+	}
+	for _, name := range skipped {
+		if attrdef.Pushable(name) {
+			t.Errorf("skipped 里的 %s 是可推的", name)
+		}
+	}
+	adds2, derived2 := PanelDelta(prev, cur)
+	if len(adds2) != len(adds) || len(derived2) != len(derived) {
+		t.Fatalf("PanelDelta 与 Detail 的前两返回值应一致")
+	}
+	for i := range adds {
+		if adds[i] != adds2[i] {
+			t.Fatalf("adds[%d] 不一致: %+v vs %+v", i, adds[i], adds2[i])
+		}
+	}
+	if _, _, none := PanelDeltaDetail(prev, nil); none != nil {
+		t.Fatal("cur 为 nil 应全空")
+	}
+}
+
+func containsString(list []string, want string) bool {
+	for _, name := range list {
+		if name == want {
+			return true
+		}
+	}
+	return false
+}

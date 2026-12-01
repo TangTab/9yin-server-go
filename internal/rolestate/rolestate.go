@@ -255,10 +255,13 @@ type Letter struct {
 	Read      bool   `json:"read,omitempty"`
 }
 
-// Repute 一条声望记录（Repute_Record 行：名称、数值）。
+// Repute 一条声望记录（Repute_Record 行：名称、数值、标志）。
 type Repute struct {
 	Name  string `json:"name"`
 	Count int32 `json:"count"`
+	// Flag 行的标志列：只对新加行有意义（任务完成奖励 1、再战江湖跳过引导
+	// 奖励 2）；累加已有行只写数值格，标志不动。旧档无此键＝0。
+	Flag int32 `json:"flag,omitempty"`
 }
 
 // TitleRow 一条已拥有称号（official2433 title_rec 三列 [i32,u8,i64] 的服务端

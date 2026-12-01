@@ -119,10 +119,10 @@ func atoiPositive(value string, fallback int) int {
 	return n
 }
 
-// bagPackBoostOf 扩容包的格数（script=Bag 且 Level 档在 [BagCapacity] 表内；
-// 非扩容包 0）。
+// bagPackBoostOf 扩容包的格数（逻辑类 Bag 且 Level 档在 [BagCapacity] 表内；
+// 非扩容包 0）。类判定走类树（itemclass.go），类树缺席按 script=Bag 回落。
 func (s *Server) bagPackBoostOf(def *itemdata.Definition) int {
-	if def.Script() != "Bag" {
+	if !classIsA(def.Script(), "Bag", func(script string) bool { return script == "Bag" }) {
 		return 0
 	}
 	slots, _ := bagToolboxOf()

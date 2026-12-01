@@ -212,15 +212,6 @@ func decodePropertyFrame(frame []byte, countOffset int) map[string]float64 {
 
 // ---- NPC 战斗体 ----
 
-// combatClass 可进入战斗的 NPC 逻辑类。
-func combatClass(scriptClass string) bool {
-	switch strings.ToLower(strings.TrimSpace(scriptClass)) {
-	case "attacknpc", "bossnpc":
-		return true
-	}
-	return false
-}
-
 // attackable 是否可被攻击（战斗类且模板未标 CantBeAttack）。
 func attackable(spawn npcfeed.Spawn) bool {
 	return combatClass(spawn.Script) && strings.TrimSpace(spawn.Template["CantBeAttack"]) != "1"

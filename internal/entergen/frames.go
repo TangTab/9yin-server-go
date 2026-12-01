@@ -9,6 +9,7 @@ import (
 	"math"
 
 	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
+	"github.com/lizhanyin/9yin-server-go/internal/prop"
 )
 
 // IndexedProperty 一条带表索引的属性值（0x10/0x0D/视图行共用载体）。
@@ -165,18 +166,10 @@ func LocationFrame(objectID, ownerID uint32, x, y, z, orient float32) []byte {
 
 // ---- 记录族 ----
 
-// RecordCell 0x11 行的一格（六型载体，b-line recordCell 同构）。
-type RecordCell struct {
-	Int      *uint32
-	Int64    *int64
-	Byte     *uint32
-	Double   *float64
-	Text     *string
-	IsObject bool
-	// NullText 长度为 0 的窄串（区别于「长度 1、仅 NUL」的空串）：官服
-	// Task_Record 行里缺席的串列是 0 长度（task_record.go）。
-	NullText bool
-}
+// RecordCell 0x11 行的一格（六型载体，b-line recordCell 同构）。本类型是
+// prop.Cell 的别名：记录表行镜像（prop.Record）的行操作日志与帧编码共用同一个
+// 格类型。
+type RecordCell = prop.Cell
 
 func RecordInt(v uint32) RecordCell     { return RecordCell{Int: &v} }
 func RecordInt64(v int64) RecordCell    { return RecordCell{Int64: &v} }

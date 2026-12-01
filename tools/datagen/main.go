@@ -9,6 +9,7 @@
 //	item    物品配置 ini/Item
 //	skill   技能配置 ini/Skill
 //	action  招式判定节拍 ini/Action
+//	propflag 属性同步标志 property_flags.xml
 //
 // 2026-11-25 起只有 item / skill 必须构建（模型重建）。NPC、任务域、任务文案、
 // 巡逻路线的装载器可以直接读数据根里的客户端 share 树（开关
@@ -39,6 +40,7 @@ import (
 	"github.com/lizhanyin/9yin-server-go/tools/datagen/item"
 	"github.com/lizhanyin/9yin-server-go/tools/datagen/npc"
 	"github.com/lizhanyin/9yin-server-go/tools/datagen/patrol"
+	"github.com/lizhanyin/9yin-server-go/tools/datagen/propflag"
 	"github.com/lizhanyin/9yin-server-go/tools/datagen/skill"
 )
 
@@ -67,6 +69,7 @@ var builders = []builder{
 	{"item", "物品配置 ini/Item", buildItem},
 	{"skill", "技能配置 ini/Skill", buildSkill},
 	{"action", "招式判定节拍 ini/Action", buildAction},
+	{"propflag", "属性同步标志 property_flags.xml", buildPropFlag},
 }
 
 func main() {
@@ -259,6 +262,12 @@ func buildSkill(in inputs) error {
 		ReportPath: filepath.Join(in.Repo, "artifacts", "local", "skillgen-report.json"),
 		Verify:     in.Verify,
 	})
+}
+
+// buildPropFlag 数据根 property_flags.xml：属性同步标志（realtime 初值＝官服
+// 0x10 可推面内嵌白名单；线型取官方 0x09 表）。不读客户端资源根。
+func buildPropFlag(in inputs) error {
+	return propflag.Run(propflag.Options{Out: in.Out, Verify: in.Verify})
 }
 
 // buildAction ini/Action：客户端招式表（ini/action/zhaoshi_*.ini）离线编译为

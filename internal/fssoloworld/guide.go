@@ -428,11 +428,11 @@ func (s *Server) guideSkipFrames(pl *Player, place rolestate.Birthplace) {
 		total, _ := pl.roleState.AddLiveGroove(int(gain[0]), gain[1])
 		out.addAll(entergen.LiveGrooveGainFrames(id, int(gain[0]), gain[1], total))
 	}
-	row, total, added := pl.roleState.AddRepute(guideSkipRepute, guideSkipReputeCount)
-	if added {
-		out.add(entergen.ReputeRowFrameWithFlag(id.ObjectID, id.OwnerID, uint16(row), guideSkipRepute, total, guideSkipReputeFlag))
+	// 行操作驱动：新声望加行（标志列 2）、已有声望写数值格，帧由操作日志翻出。
+	if _, _, _, ops, err := pl.roleState.ReputeAdd(guideSkipRepute, guideSkipReputeCount, guideSkipReputeFlag); err != nil {
+		s.trace("guide skip repute add failed client=%d: %v", pl.Conn1, err)
 	} else {
-		out.add(entergen.TaskReputeCountFrame(id.ObjectID, id.OwnerID, uint16(row), total))
+		out.addAll(entergen.RecordOpsFrames(0, id.ObjectID, id.OwnerID, entergen.RecordRepute, ops))
 	}
 	out.add(entergen.FunctionOpenNoticeFrame(177))
 	out.add(entergen.TaskReputeNotice(guideSkipRepute, guideSkipReputeCount))

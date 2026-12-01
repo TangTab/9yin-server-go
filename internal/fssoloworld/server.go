@@ -128,6 +128,7 @@ func New(opt Options) *Server {
 		}
 		s.scenes.AddScene(sc.Index, sc.Member, typ, sc.Script, sc.Config)
 	}
+	s.loadPushFlags()
 	return s
 }
 

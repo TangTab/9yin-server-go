@@ -128,11 +128,12 @@ func (s *Server) npcTaskCompleteReward(pl *Player, out *taskFrames, task taskdat
 		out.add(entergen.TaskOfficialSilverFrame(id, pl.roleState.OfficialSilver))
 	}
 	if name, count := task.PrizeRepute(); count > 0 {
-		row, total, added := pl.roleState.AddRepute(name, count)
-		if added {
-			out.add(entergen.TaskReputeRowFrame(id.ObjectID, id.OwnerID, uint16(row), name, total))
+		// 行操作驱动：新声望加行（0x11）、已有声望写数值格（0x13），帧由操作日志翻出。
+		_, _, _, ops, err := pl.roleState.ReputeAdd(name, count, rolestate.ReputeFlagTask)
+		if err != nil {
+			s.trace("repute %s add failed client=%d: %v", name, pl.Conn1, err)
 		} else {
-			out.add(entergen.TaskReputeCountFrame(id.ObjectID, id.OwnerID, uint16(row), total))
+			out.addAll(entergen.RecordOpsFrames(0, id.ObjectID, id.OwnerID, entergen.RecordRepute, ops))
 		}
 		out.add(entergen.TaskReputeNotice(name, count))
 	}

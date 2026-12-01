@@ -37,7 +37,8 @@ func currentPanelSnapshot(pl *Player) *entergen.PanelSnapshot {
 func (s *Server) panelDeltaFrames(pl *Player, derivedFirst bool) [][]byte {
 	pl.panel = nil
 	cur := currentPanelSnapshot(pl)
-	adds, derived := entergen.PanelDelta(pl.panelSynced, cur)
+	adds, derived, skipped := entergen.PanelDeltaDetail(pl.panelSynced, cur)
+	s.tracePanelSkipped(skipped)
 	pl.panelSynced = cur
 	encode := func(values []entergen.PanelChange) [][]byte {
 		frames := make([][]byte, 0, len(values))

@@ -9,7 +9,7 @@ import (
 func assemble6(t *testing.T) (*Kernel, []Module) {
 	t.Helper()
 	td := filepath.Join("..", "..", "testdata")
-	lc := mustRead(t, filepath.Join(td, "logic_class.xml"))
+	lc := mustRead(t, filepath.Join(td, "ini", "logic_class.xml"))
 	px := mustRead(t, filepath.Join(td, "struct", "player", "player.xml"))
 	ex := mustRead(t, filepath.Join(td, "struct", "player", "exp.xml"))
 	nb := mustRead(t, filepath.Join(td, "struct", "container", "npcdropbox.xml"))
