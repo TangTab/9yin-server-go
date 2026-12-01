@@ -22,6 +22,7 @@ import (
 
 	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
+	"github.com/lizhanyin/9yin-server-go/internal/itemdata"
 	"github.com/lizhanyin/9yin-server-go/internal/npcfeed"
 	"github.com/lizhanyin/9yin-server-go/internal/npcshop"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
@@ -244,6 +245,44 @@ func (s *Server) grantShopItemUnits(pl *Player, configID string, total int32) bo
 	})
 }
 
+// bagStackRoom 容量预检用：同 configID 同分类页的未满行还能叠多少件（至多
+// want）。上限取行 MaxAmount，行未标取模板行 MaxAmount，都未标＝不设限。
+// 纯读，不动背包（grantItemUnits 入包前同一口径）。
+func bagStackRoom(st *rolestate.RoleState, configID string, entry itemdata.Entry, want int) int {
+	room := 0
+	for i := range st.BagItems {
+		if room >= want {
+			break
+		}
+		row := &st.BagItems[i]
+		if row.ConfigID != configID || row.ViewID != entry.ViewID {
+			continue
+		}
+		capacity := row.MaxAmount
+		if capacity <= 0 {
+			capacity = entry.MaxAmount
+		}
+		if capacity > 0 {
+			room += max(min(want-room, capacity-row.Amount), 0)
+		} else {
+			room = want
+		}
+	}
+	return min(room, want)
+}
+
+// bagRowsFor 数量 amount 开新行要占几个空位：模板行 MaxAmount（未标＝不设限，
+// 一行）。
+func bagRowsFor(entry itemdata.Entry, amount int) int {
+	if amount <= 0 {
+		return 0
+	}
+	if entry.MaxAmount <= 0 {
+		return 1
+	}
+	return (amount + entry.MaxAmount - 1) / entry.MaxAmount
+}
+
 // grantItemUnits 发放 total 件：同 configID 同分类页的未满行先叠堆
 // （上限 = 模板行 MaxAmount；目录缺席/未标不设限），满了开新行——不可堆叠
 // 物（MaxAmount=1）逐件成行；新行查物品目录取 ItemType 真值、页标与
@@ -258,36 +297,14 @@ func (s *Server) grantItemUnits(pl *Player, configID string, total int, what str
 		return false
 	}
 	// 预检：现有行还能叠多少、余量要开几个新行。
-	remaining := int(total)
-	for i := range st.BagItems {
-		row := &st.BagItems[i]
-		if remaining == 0 || row.ConfigID != configID || row.ViewID != entry.ViewID {
-			continue
-		}
-		capacity := row.MaxAmount
-		if capacity <= 0 {
-			capacity = entry.MaxAmount
-		}
-		room := remaining
-		if capacity > 0 {
-			room = max(min(room, capacity-row.Amount), 0)
-		}
-		remaining -= room
-	}
-	newRows := 0
-	if remaining > 0 {
-		newRows = 1
-		if entry.MaxAmount > 0 {
-			newRows = (remaining + entry.MaxAmount - 1) / entry.MaxAmount
-		}
-	}
+	newRows := bagRowsFor(entry, int(total)-bagStackRoom(st, configID, entry, int(total)))
 	if free := st.FreeBagSlots(entry.ViewID); free < newRows {
 		s.trace("%s: %s x%d 分类页 %d 空位不足（需 %d 行，余 %d）",
 			what, configID, total, entry.ViewID, newRows, free)
 		return false
 	}
 	// 落包：先补未满行，再开新行。
-	remaining = int(total)
+	remaining := int(total)
 	for i := range st.BagItems {
 		row := &st.BagItems[i]
 		if remaining == 0 || row.ConfigID != configID || row.ViewID != entry.ViewID {

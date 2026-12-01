@@ -80,15 +80,14 @@ var (
 // maxRows 行数的线型上限（0x11/0x12/0x13 的行号都是 u16）。
 const maxRows = 0x10000
 
-// New 按官方表名建空表：schema 取 clientdata 的 0x0A 表；缺名、或表的列型
-// 无法编码（float32 列没有线型）报错。
+// New 按官方表名建空表：schema 取 clientdata 的 0x0A 表（按名查，不扫全表——
+// 每次行变更都会建表）；缺名、或表的列型无法编码（float32 列没有线型）报错。
 func New(name string) (*Record, error) {
-	for _, schema := range clientdata.OfficialRecordSchemas() {
-		if schema.Name == name {
-			return NewWithSchema(schema)
-		}
+	schema, ok := clientdata.RecordSchemaByName(name)
+	if !ok {
+		return nil, fmt.Errorf("prop: 记录表 %q 不在官方 0x0A 表里", name)
 	}
-	return nil, fmt.Errorf("prop: 记录表 %q 不在官方 0x0A 表里", name)
+	return NewWithSchema(schema)
 }
 
 // NewWithSchema 按给定 schema 建空表。
@@ -197,7 +196,8 @@ func (r *Record) Set(row, col int, cell Cell) error {
 	return r.SetCells(row, []int{col}, []Cell{cell})
 }
 
-// SetCells 写多格：cols 与 cells 对位（一帧逐格写）。
+// SetCells 写多格：cols 与 cells 对位（一帧逐格写）。同一列出现两次报错
+// （两次写同列的格帧没有意义，多半是调用方拼错了列号）。
 func (r *Record) SetCells(row int, cols []int, cells []Cell) error {
 	if err := r.rowRange(row); err != nil {
 		return err
@@ -205,7 +205,12 @@ func (r *Record) SetCells(row int, cols []int, cells []Cell) error {
 	if len(cols) == 0 || len(cols) != len(cells) {
 		return fmt.Errorf("%w: 列数 %d / 格数 %d（须等长且非空）", ErrCells, len(cols), len(cells))
 	}
+	written := map[int]bool{}
 	for i, col := range cols {
+		if written[col] {
+			return fmt.Errorf("%w: 列 %d 重复", ErrColumn, col)
+		}
+		written[col] = true
 		if err := r.checkCell(col, cells[i]); err != nil {
 			return err
 		}

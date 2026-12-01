@@ -1,0 +1,198 @@
+package fssoloworld
+
+// itembox.go 礼盒 / 补偿包使用效果（Box 族）：开包发物。2433 线
+// useItemEffect 的 BOX 分支同源（cmd/protocol-probe/item_use.go），数据改读
+// internal/itembox 配置：箱内容对照（按箱子描述重建，固定全发，优先）→
+// 模板行 DropID / CompensateItemRec 的 ref 各 roll 一次（包不在配置里 →
+// 兜底阶梯；兜底空表＝未配置的箱拒收）→ 同物品合并。
+//
+// 与 2433 的两处差异（本线「预检不成立不读条不扣件」纪律）：
+//   - 容量整单预检：放不下整单拒收，不「部分发放后照样消耗」；
+//   - 开出物不在物品目录的跳过不发，全部不在 → 拒收。
+//
+// 不发获得提示（2433 同口径，帧即反馈）。不在本面：ChoiceBoxItem 自选箱
+// （view 155 + C2S 389）、GCBoxItem 的 DropItemID、DropID2 条件掉落、
+// UseCondition / ValidTime 过期门。
+//
+// 配置是数据根的 ini/Item/item_boxes.xml，没有内置回落：缺档 / 解不动时
+// 开包一律拒收——启动期 traceItemBoxes 记一笔，每次使用再留一笔痕。
+
+import (
+	"errors"
+	"math"
+	"math/rand/v2"
+	"slices"
+	"strings"
+
+	"github.com/lizhanyin/9yin-server-go/internal/entergen"
+	"github.com/lizhanyin/9yin-server-go/internal/itembox"
+	"github.com/lizhanyin/9yin-server-go/internal/itemdata"
+	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+)
+
+var (
+	// itemBoxTable 礼盒内容物配置表（数据根 ini/Item/item_boxes.xml，进程级
+	// 缓存；缺档返回错误；测试可换）。
+	itemBoxTable = itembox.Resolve
+	// boxRoll 开包掷点（权重 / 数量各一掷；测试可换）。
+	boxRoll = rand.Float64
+)
+
+// traceItemBoxes 启动期记一笔礼盒内容物配置。没有内置回落：缺档 / 解不动时
+// 开包一律拒收，这里把原因说清楚。
+func (s *Server) traceItemBoxes() {
+	table, err := itemBoxTable()
+	if table == nil {
+		if err == nil {
+			err = errItemBoxEmpty
+		}
+		s.trace("item box: 礼盒内容物配置不可用，开包一律拒收: %v", err)
+		return
+	}
+	size := table.Size()
+	s.trace("item box: 礼盒内容物配置 %s（%d 箱 / %d 包 / 兜底 %d 条）",
+		table.Source(), size.Boxes, size.Packages, size.FallbackLen)
+}
+
+// errItemBoxEmpty 配置表为 nil 且没给原因。
+var errItemBoxEmpty = errors.New("配置表为 nil")
+
+// dropRefsOf 模板行的掉落引用：BoxItem 的 DropID；没有则 CompensateItemRec 的
+// ref 列表（`<条件Id>,<ref>;…`，去重保序）。条件门控（func-56 等玩家状态）
+// 未接——2433 同口径按 ref 全发。
+func dropRefsOf(def *itemdata.Definition) []string {
+	if id := strings.TrimSpace(def.Str("DropID")); id != "" {
+		return []string{id}
+	}
+	var refs []string
+	for _, pair := range strings.Split(def.Str("CompensateItemRec"), ";") {
+		comma := strings.Index(pair, ",")
+		if comma < 0 {
+			continue
+		}
+		if ref := strings.TrimSpace(pair[comma+1:]); ref != "" && !slices.Contains(refs, ref) {
+			refs = append(refs, ref)
+		}
+	}
+	return refs
+}
+
+// planBoxItems Box 族：开出清单 → 目录过滤 → 容量整单预检。配置不可用
+// （缺档 / 解不动）→ 拒收留痕，不读条不扣件。
+func planBoxItems(s *Server, pl *Player, def *itemdata.Definition) (itemUsePlan, bool) {
+	table, err := itemBoxTable()
+	if table == nil {
+		if err == nil {
+			err = errItemBoxEmpty // 配置缝给了 nil 又没给原因（只可能是测试缝 / 代码缺陷）
+		}
+		s.trace("item use box: %s 开包拒收——礼盒内容物配置不可用: %v client=%d", def.ID(), err, pl.Conn1)
+		return itemUsePlan{}, false
+	}
+	var grants []itembox.Grant
+	if fixed := table.Contents(def.ID()); len(fixed) > 0 {
+		grants = itembox.Fixed(fixed)
+	} else {
+		for _, dropID := range dropRefsOf(def) {
+			entries := table.Pack(dropID)
+			if len(entries) == 0 {
+				entries = table.Fallback() // 缺包兜底（空表＝这个引用发不出东西）
+			}
+			grants = itembox.Merge(grants, itembox.Roll(entries, boxRoll)...)
+		}
+	}
+	if len(grants) == 0 {
+		return itemUsePlan{}, false
+	}
+	catalog := s.itemCatalogOf()
+	var plan itemUsePlan
+	for _, grant := range grants {
+		if strings.EqualFold(grant.Item, def.ID()) {
+			// 生成器已剔除成环条目；这里兜住手改配置：开出箱子自身＝开了扣 1 件
+			// 又发回自身，无限刷。
+			s.trace("item use box: %s 开出物是箱子自身（配置成环），跳过不发", def.ID())
+			continue
+		}
+		if _, ok := catalog.Lookup(grant.Item); !ok {
+			s.trace("item use box: %s 开出物 %s 无目录条目，跳过不发", def.ID(), grant.Item)
+			continue
+		}
+		plan.grants = append(plan.grants, grant)
+	}
+	if len(plan.grants) == 0 {
+		return itemUsePlan{}, false
+	}
+	if !boxGrantsFit(&pl.roleState, catalog, plan.grants) {
+		s.trace("item use box: %s 开出 %d 件背包放不下（整单预检）client=%d", def.ID(), len(plan.grants), pl.Conn1)
+		return itemUsePlan{}, false
+	}
+	return plan, true
+}
+
+// boxGrantsFit 容量整单预检：按 grantItemUnits 逐件落包的口径空推一遍——先
+// 叠未满行，余量开新行占分类页空位。同件先后共用余量：背包现有行的余量
+// （existing，被前面同件占掉的扣掉）与本次新开行剩的余量（created）分开记。
+// 放不下整单 → false。纯读。
+//
+// 余量口径与 grantItemUnits 自身的预检同源（行 MaxAmount 优先，行未标取模板
+// 行）；它和落包循环（模板行 MaxAmount 优先）在两者不一致时本就有偏差（旧
+// 档行 / 模板改过），这里不另立口径。
+func boxGrantsFit(st *rolestate.RoleState, catalog *itemdata.Catalog, grants []itembox.Grant) bool {
+	type stackRoom struct{ existing, created int }
+	rooms := map[string]*stackRoom{} // configID → 未满行余量
+	free := map[int]int{}            // 分类页 → 剩余空位
+	for _, grant := range grants {
+		entry, ok := catalog.Lookup(grant.Item)
+		if !ok {
+			continue
+		}
+		room := rooms[grant.Item]
+		if room == nil {
+			room = &stackRoom{}
+			rooms[grant.Item] = room
+		}
+		if _, seen := free[entry.ViewID]; !seen {
+			free[entry.ViewID] = st.FreeBagSlots(entry.ViewID)
+		}
+		remaining := grant.Amount
+		roomNow := bagStackRoom(st, grant.Item, entry, remaining+room.existing) - room.existing
+		stacked := min(max(roomNow, 0), remaining)
+		room.existing += stacked
+		remaining -= stacked
+		created := min(room.created, remaining) // 本次前面同件新开行剩的余量
+		room.created -= created
+		remaining -= created
+		need := 0
+		if remaining > 0 {
+			need = 1
+			room.created = 0
+			if entry.MaxAmount > 0 {
+				need = (remaining + entry.MaxAmount - 1) / entry.MaxAmount
+				if partial := remaining % entry.MaxAmount; partial > 0 {
+					room.created = entry.MaxAmount - partial
+				}
+			} else {
+				room.created = math.MaxInt // 不设限：后面同件整件叠进这一行
+			}
+		}
+		if need > free[entry.ViewID] {
+			return false
+		}
+		free[entry.ViewID] -= need
+	}
+	return true
+}
+
+// applyBoxGrants 开包发放：逐件 grantItemUnits（预检已过，目录/容量不会再
+// 拒发），入包帧攒进 b——读条结束后排在扣件帧之前下发。
+func (s *Server) applyBoxGrants(pl *Player, grants []itembox.Grant, b *frameBuilder) {
+	for _, grant := range grants {
+		s.grantItemUnits(pl, grant.Item, grant.Amount, "item use box", func(row rolestate.BagItem, _ string) {
+			push, err := entergen.BagItemPushFrames(row)
+			if err != nil {
+				s.trace("item use box: 物品 %s 入包帧编码失败: %v", grant.Item, err)
+				return
+			}
+			b.frames = append(b.frames, push...)
+		})
+	}
+}

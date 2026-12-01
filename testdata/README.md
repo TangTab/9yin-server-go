@@ -58,6 +58,11 @@ go run ./tools/datagen -client <解压根>     # 别的机器：指定客户端�
 - `property_flags.xml` —— 属性同步标志（官方 0x09 属性名 + realtime）：`go run ./tools/datagen
   propflag` 生成初值（官服 0x10 可推面），**手改后不要重新生成覆盖**。
 
+另有一份服务端自用配置落在 `ini/Item/item_boxes.xml`（与物品模板档同目录，服务端启动期
+读）：礼盒内容物配置——`go run ./tools/gen_item_boxes` 从 2433 线的开包三源生成，**不要
+手改**，源数据换代后重跑。服务端经资源仓读它、**没有内置回落**：缺档或解不动时礼盒开包
+一律拒收，启动期记一笔、每次使用再留一笔痕。
+
 本目录层里没有 `text/chineses`（任务文案），所以任务域在这里缺省走 XML 产物；
 要验任务域直读，把文案目录指到客户端树：
 `NINEYIN_TASK_TEXT_DIR=<客户端资源根>/text/chineses go test ./internal/... -run Parity`。

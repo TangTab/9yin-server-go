@@ -36,18 +36,23 @@ const PushFlagsFileName = "property_flags.xml"
 const unencodableNote = "官方表列为 f64（线型 6），本仓无编码，不可推"
 
 // LoadPushFlagsFile 解析并校验属性同步标志文件，返回 realtime=1 的属性名集合。
-// 任一行不合法整体报错（不半份生效）。
+// 任一行不合法（含同名重复——两行标志不同时无从判定该听谁的）整体报错，不
+// 半份生效。
 func LoadPushFlagsFile(path string) (map[string]bool, error) {
 	doc, err := config.LoadObjectFile(path)
 	if err != nil {
 		return nil, err
 	}
-	set := map[string]bool{}
+	set, seen := map[string]bool{}, map[string]bool{}
 	for i, row := range doc.Rows {
 		name := strings.TrimSpace(row.Str("name", ""))
 		if name == "" {
 			return nil, fmt.Errorf("%s: 第 %d 行缺 name", path, i+1)
 		}
+		if seen[name] {
+			return nil, fmt.Errorf("%s: 第 %d 行属性 %q 重复", path, i+1, name)
+		}
+		seen[name] = true
 		code, ok := propertyTypeCode(name)
 		if !ok {
 			return nil, fmt.Errorf("%s: 第 %d 行属性 %q 不在官方 0x09 表", path, i+1, name)

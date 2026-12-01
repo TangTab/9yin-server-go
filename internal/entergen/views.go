@@ -247,6 +247,32 @@ func JingMaiMaxLevelFrame(index int, m rolestate.Meridian) ([]byte, error) {
 		[]IndexedProperty{NamedProperty("MaxLevel", Int32Value(JingMaiMaxLevelOf(m)))})
 }
 
+// JingMaiOpenedFrames 一条经脉开通的帧簇（官服建号-04 再战江湖簇里每脉的
+// 形状，#468..#679）：View45 追加行 → 0x10 [View45, 行] MaxLevel →（notice）
+// m98 [860] → m141 [id,"JingMai"] → m1 [2,"8303",id]。m98 860 是功能开启
+// 提示，属引导解锁经脉功能那一刻（guideOpenMeridians 传 true）；引导之外的
+// 开通（触发器行为 jingmai open，fssoloworld/trigger.go）传 false——功能已
+// 开，再弹一次提示没有官服依据。index＝该脉在 roleState.JingMai 里的 0 基下标。
+func JingMaiOpenedFrames(index int, m rolestate.Meridian, notice bool) ([][]byte, error) {
+	builders := []func() ([]byte, error){
+		func() ([]byte, error) { return JingMaiRowFrame(index, m) },
+		func() ([]byte, error) { return JingMaiMaxLevelFrame(index, m) },
+	}
+	if notice {
+		builders = append(builders, func() ([]byte, error) {
+			return CustomMessageFrame(98, CustomInt(860))
+		})
+	}
+	builders = append(builders,
+		func() ([]byte, error) {
+			return CustomMessageFrame(141, CustomString(m.ConfigID), CustomString("JingMai"))
+		},
+		func() ([]byte, error) {
+			return CustomMessageFrame(1, CustomInt(2), CustomString("8303"), CustomString(m.ConfigID))
+		})
+	return buildFrames(builders...)
+}
+
 // JingMaiViewFrames View45：建视图 + 每脉一行（登录/切图重入整推——
 // 0x0C 清场后随 View40/43/46 族一起重建）。
 func JingMaiViewFrames(state rolestate.RoleState) ([][]byte, error) {

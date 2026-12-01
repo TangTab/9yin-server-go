@@ -115,7 +115,7 @@ func (a *SceneIdent) Alloc(units int) (objectID, ownerID uint32, ok bool) {
 }
 
 // eligible 注册闸门（2433 npcSpawnEligible 同款，判据取摆放行原始属性
-// 与模板类名）。
+// 与模板类名）。战斗类判据走 IsCombatScript（AttackNpc 族，类树驱动）。
 func eligible(p Placement, scriptClass string) bool {
 	if strings.EqualFold(strings.TrimSpace(scriptClass), "EventNpc") {
 		return false
@@ -123,11 +123,8 @@ func eligible(p Placement, scriptClass string) bool {
 	if v := strings.TrimSpace(p.Attrs["TaskSubId"]); v != "" {
 		return false
 	}
-	if v := strings.TrimSpace(p.Attrs["SubSceneNo"]); v != "" {
-		switch strings.ToLower(strings.TrimSpace(scriptClass)) {
-		case "attacknpc", "bossnpc":
-			return false
-		}
+	if v := strings.TrimSpace(p.Attrs["SubSceneNo"]); v != "" && IsCombatScript(scriptClass) {
+		return false
 	}
 	return true
 }

@@ -190,7 +190,13 @@ internal/fsgame/            // 已落码（2648 行 / go test 9 用例全绿）
                  触发接线：append=1/modify=2/delete=3/clear 倒序逐行）+ Archive 存档面
   eventbus.go    六类注册面总线：类回调/事件/整型命令/心跳/临界/记录钩子
                  （FireRecHook 由内核物化时逐对象接线；类继承链上溯多播——
-                 role 事件 player 类收）
+                 role 事件 player 类收）。**2026-12-01 总线与宿主解耦**：类型本体
+                 （PersistID / Var / VarList / Bus[K] / StageTrigger 词汇）迁入
+                 internal/eventbus，这里留 K=*Kernel 的别名——宿主耦合两处改成
+                 构造参数 New[K](parent, objects)（类链上溯原 k.Class(c).Parent、
+                 心跳对象枚举原遍历 k.objects）；九阴世界服 fssoloworld 另建一条
+                 Bus[*Server]，把 stagemodule 触发器管线挂到九阴玩家事件上
+                 （docs/combat/九阴事件总线与触发器.md）。fsgame 全量测试抽取前后一致。
   kernel.go      Kernel：类表（含 MergedClass 祖先链 schema 合并）/对象表/
                  场景表/存档出口 SaveOut/资源根/Lua 桥占位
   module.go      Module 五槽 + Creator + Registry.Assemble（Init 序=§8 表）

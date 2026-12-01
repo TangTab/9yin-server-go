@@ -93,6 +93,13 @@ func RecordSchemaByIndex(index int) (RecordSchema, bool) {
 	return officialRecords.entries[index], true
 }
 
+// RecordSchemaByName 按名取官方 schema（首现，与 MustRecordIndexByName 同口径）；
+// 缺名 false。当前方言下的表（golden / 官方）。
+func RecordSchemaByName(name string) (RecordSchema, bool) {
+	schema, ok := officialRecords.byName[name]
+	return schema, ok
+}
+
 // MustRecordIndexByName 按名取官方下标（首现）；缺名 panic——
 // 编码期暴露而非线上错绑。
 func MustRecordIndexByName(name string) uint16 {

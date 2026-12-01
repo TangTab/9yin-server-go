@@ -173,14 +173,16 @@ func (t *Tree) Roots() []string {
 // ---- 解析（进程级缓存） ----
 
 var (
-	mu     sync.Mutex
-	tried  string
-	cached *Tree
+	mu      sync.Mutex
+	tried   string
+	cached  *Tree
+	loadErr error // 最近一次解析的失败原因（有档但解不动；缺档 / 成功为 nil）
 )
 
 // Resolve 类树（进程级缓存）：NINEYIN_LOGIC_CLASS 显式覆盖 > 各数据根候选下
 // 的 logic_class.xml（首个有档的胜出）。缺档负面缓存（类树静态，不重试）；
-// 缓存键 = 两个环境变量。
+// 缓存键 = 两个环境变量。有档但解不动同样负面缓存并返回 nil——原因留给
+// ResolveError，宿主启动期要记日志：nil 的后果是分派整套回落。
 func Resolve() *Tree {
 	explicit, dataRoot := env("NINEYIN_LOGIC_CLASS"), env("NINEYIN_DATA_ROOT")
 	key := explicit + "\x00" + dataRoot
@@ -189,7 +191,7 @@ func Resolve() *Tree {
 	if key == tried {
 		return cached
 	}
-	tried, cached = key, nil
+	tried, cached, loadErr = key, nil, nil
 	var candidates []string
 	if explicit != "" {
 		candidates = []string{explicit}
@@ -202,16 +204,24 @@ func Resolve() *Tree {
 		if _, err := res.Stat(path); err != nil {
 			continue
 		}
-		cached, _ = Load(path) // 有档但解不动：负面缓存，不逐次重读
+		cached, loadErr = Load(path) // 有档但解不动：负面缓存，不逐次重读
 		return cached
 	}
 	return nil
 }
 
+// ResolveError 最近一次 Resolve 的失败原因：类树文件在但解析失败时非 nil
+// （已含路径）；缺档或解析成功为 nil。
+func ResolveError() error {
+	mu.Lock()
+	defer mu.Unlock()
+	return loadErr
+}
+
 // reset 清缓存（测试缝：换环境变量 / 夹具后强制重解析）。
 func reset() {
 	mu.Lock()
-	tried, cached = "", nil
+	tried, cached, loadErr = "", nil, nil
 	mu.Unlock()
 }
 

@@ -563,10 +563,10 @@ func (s *Server) sendFacultyBookUpdate(pl *Player, slot uint16) {
 	}
 	s.sendToClient(pl, frame)
 	// 内功升级可能满足穴位开通规则（xuewei_activerule [内功] r=<层>;<穴>；
-	// jingmai.go）——静默开穴。
-	s.jingMaiOnNeiGongChanged(pl)
-	// 实力点数 / 称号（PowerLevel / LevelTitle）随单门最高点数重算（powerlevel.go）。
-	s.syncPowerLevel(pl)
+	// jingmai.go）——静默开穴；实力点数 / 称号（PowerLevel / LevelTitle）随
+	// 单门最高点数重算（powerlevel.go）；点数四件变了发 player:
+	// OnNeiGongPointsChanged（events.go neiGongChangedEvents）。
+	s.neiGongChangedEvents(pl, nil)
 }
 
 // exactCustomInt double 值的精确整型判定（现网客户端把枚举以 double

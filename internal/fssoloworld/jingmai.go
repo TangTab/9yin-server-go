@@ -238,28 +238,39 @@ func (s *Server) jingMaiActivate(pl *Player, id string, on bool) {
 	s.sendRoleSave(pl)
 }
 
-// jingMaiOpen 开通经脉（GM）：View45 追加行 + MaxLevel 帧（官服引导簇同形）。
-// 不存档——调用方一次动作（可连开多条）结束后存。
-func (s *Server) jingMaiOpen(pl *Player, id string) {
+// jingMaiOpen 开通经脉：View45 追加行 + MaxLevel 帧（官服引导簇同形；notify
+// 另带 m141 [id,"JingMai"] + m1 [2,"8303",id]——触发器行为 jingmai open 用，
+// GM open 保持两帧）→ 总等级帧。返回是否新开通。不存档——调用方一次动作
+// （可连开多条）结束后存。
+func (s *Server) jingMaiOpen(pl *Player, id string, notify bool) bool {
 	sys := s.jingMaiSystemOf()
 	if sys == nil {
-		return
+		return false
 	}
 	st := &pl.roleState
 	added, err := sys.Open(st, id)
 	if err != nil || !added {
 		s.trace("jingmai open: %v（%s）added=%v", err, id, added)
-		return
+		return false
 	}
 	index := len(st.JingMai) - 1
 	m := st.JingMai[index]
-	if frame, ferr := entergen.JingMaiRowFrame(index, m); ferr == nil {
-		s.sendToClient(pl, frame)
-	}
-	if frame, ferr := entergen.JingMaiMaxLevelFrame(index, m); ferr == nil {
-		s.sendToClient(pl, frame)
+	if notify {
+		if frames, ferr := entergen.JingMaiOpenedFrames(index, m, false); ferr == nil {
+			s.sendFrames(pl, frames)
+		} else {
+			s.trace("jingmai open: %s 开通帧簇编码失败: %v", id, ferr)
+		}
+	} else {
+		if frame, ferr := entergen.JingMaiRowFrame(index, m); ferr == nil {
+			s.sendToClient(pl, frame)
+		}
+		if frame, ferr := entergen.JingMaiMaxLevelFrame(index, m); ferr == nil {
+			s.sendToClient(pl, frame)
+		}
 	}
 	s.jingMaiPushTotalLevel(pl)
+	return true
 }
 
 // jingMaiOpenXueWei 打通穴位（GM / 内功开穴规则）：每穴一条 View44 追加行，
@@ -804,11 +815,11 @@ func (s *Server) gmJingMaiCommand(nc net.Conn, pl *Player, who string, fields []
 		before := len(st.JingMai)
 		if id == "all" {
 			sys.Cat.EachMeridian(func(m *jingmaidata.Meridian) bool {
-				s.jingMaiOpen(pl, m.ConfigID)
+				s.jingMaiOpen(pl, m.ConfigID, false)
 				return true
 			})
 		} else {
-			s.jingMaiOpen(pl, id)
+			s.jingMaiOpen(pl, id, false)
 		}
 		s.sendRoleSave(pl)
 		fmt.Fprintf(nc, ">gm jingmai open %s: 新开通 %d 条（共 %d 条，总等级 %d）\r",

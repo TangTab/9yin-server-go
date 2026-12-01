@@ -15,16 +15,32 @@ import (
 
 	"github.com/lizhanyin/9yin-server-go/internal/itemdata"
 	"github.com/lizhanyin/9yin-server-go/internal/logicclass"
+	"github.com/lizhanyin/9yin-server-go/internal/npcfeed"
 )
 
 // logicTreeOf 类树来源（进程级缓存；测试可换）。
 var logicTreeOf = logicclass.Resolve
 
-// classIsA script 是否属于 ancestor 族：类树在且 script 已登记 → 类树（不分
-// 大小写）；否则 legacy（原字符串判定）。
+// traceLogicClass 启动期记一笔类树来源。类树缺席或解不动时按类分派整套回落
+// 原判定——行为不坏，但要看得见是哪一种。
+func (s *Server) traceLogicClass() {
+	if tree := logicTreeOf(); tree != nil {
+		s.trace("logic class: 类树 %s（%d 类，根 %v）", tree.Source(), tree.Len(), tree.Roots())
+		return
+	}
+	if err := logicclass.ResolveError(); err != nil {
+		s.trace("logic class: 类树解析失败，按类分派回落数据形态判定: %v", err)
+		return
+	}
+	s.trace("logic class: 数据根无 logic_class.xml，按类分派回落数据形态判定")
+}
+
+// classIsA script 是否属于 ancestor 族：类树在、script 与族都已登记 → 类树
+// （不分大小写）；否则 legacy（原字符串判定）。族本身不在树里也回落——类树
+// 被手改缺了 AttackNpc 时，不能让「少一个类」变成整族 NPC 不可攻击。
 func classIsA(script, ancestor string, legacy func(string) bool) bool {
 	script = strings.TrimSpace(script)
-	if tree := logicTreeOf(); tree != nil && tree.Has(script) {
+	if tree := logicTreeOf(); tree != nil && tree.Has(script) && tree.Has(ancestor) {
 		return tree.IsA(script, ancestor)
 	}
 	return legacy(script)
@@ -43,15 +59,11 @@ func classPath(script string) string {
 
 // ---- NPC 战斗类 ----
 
-// combatClass 可进入战斗的 NPC 逻辑类：AttackNpc 族（含 BossNpc）。
+// combatClass 可进入战斗的 NPC 逻辑类：AttackNpc 族（含 BossNpc 与并入的
+// 守宝 / 世界首领等）。判据只有一处——npcfeed.IsCombatScript，注册闸门与
+// 巡逻互斥同用；类树缺席或缺族时那边按原两个字面量回落。
 func combatClass(scriptClass string) bool {
-	return classIsA(scriptClass, "AttackNpc", func(script string) bool {
-		switch strings.ToLower(script) {
-		case "attacknpc", "bossnpc":
-			return true
-		}
-		return false
-	})
+	return npcfeed.IsCombatScript(scriptClass)
 }
 
 // ---- 物品使用效果预检 ----
@@ -67,6 +79,7 @@ var itemUsePlannerClasses = []struct {
 	{"LearnBook", planLearnBookItems}, // SkillBook / SkillPage / SkillScroll：学会目标
 	{"CapitalItem", planCapitalItems}, // 钱袋：碎银入账
 	{"BagExpand", planBagExpandItems}, // Bag：背包扩容
+	{"Box", planBoxItems},             // BoxItem / CompensateItem：开包发物（itembox 配置；itembox.go）
 }
 
 var (
@@ -76,7 +89,9 @@ var (
 	itemUseTraced bool
 )
 
-// itemUseRegistry 效果预检处理表（进程级，挂在类树的族上）；类树缺席 → nil。
+// itemUseRegistry 效果预检处理表（进程级，挂在类树的族上）。类树缺席、或类树
+// 缺任一要挂的族 → nil：此时整套回落数据形态判定（不半套生效——半套会把缺族
+// 那一边的物品整族拒收）。
 func itemUseRegistry() *logicclass.Registry[itemUsePlanner] {
 	itemUseOnce.Do(func() {
 		tree := logicTreeOf()
@@ -89,6 +104,9 @@ func itemUseRegistry() *logicclass.Registry[itemUsePlanner] {
 				itemUseMiss = append(itemUseMiss, entry.class)
 			}
 		}
+		if len(itemUseMiss) > 0 {
+			return
+		}
 		itemUsePlans = reg
 	})
 	return itemUsePlans
@@ -100,13 +118,13 @@ func resetItemUseRegistry() {
 	itemUsePlans, itemUseMiss, itemUseTraced = nil, nil, false
 }
 
-// traceItemUseMiss 类树里缺族时提示一次（不改行为：该族物品按未接拒收）。
+// traceItemUseMiss 类树缺族时提示一次（行为：整套回落数据形态判定）。
 func (s *Server) traceItemUseMiss() {
 	if itemUseTraced || len(itemUseMiss) == 0 {
 		return
 	}
 	itemUseTraced = true
-	s.trace("logic class: 类树 %s 缺族 %v，对应物品的使用按效果面未接拒收（类树与代码脱节）",
+	s.trace("logic class: 类树 %s 缺族 %v，物品使用预检整套回落数据形态判定（类树与代码脱节）",
 		logicTreeOf().Source(), itemUseMiss)
 }
 

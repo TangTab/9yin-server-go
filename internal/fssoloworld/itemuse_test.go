@@ -299,7 +299,7 @@ func TestUseItemMoneyBagAndCooldown(t *testing.T) {
 	f.finish(t)
 	f.take()
 
-	// 拒绝面：金袋（币种未建模）/礼盒（效果面未接）/无行/畸形——零应答。
+	// 拒绝面：金袋（币种未建模）/礼盒（开出物不在目录）/无行/畸形——零应答。
 	for _, msg := range []entergen.CustomInbound{useMsg(2, 5, 1), useMsg(2, 6, 1), useMsg(2, 9, 1),
 		useMsg(999, 3, 1), useMsg(2, 0, 1), useMsg(2, 3, 0)} {
 		f.s.dispatchCustom(f.pl, msg)

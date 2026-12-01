@@ -539,7 +539,7 @@ func BindPatrol(spawns []Spawn, routes map[string]*Route, epochMs int64) PatrolB
 	var stats PatrolBindStats
 	for i := range spawns {
 		spawn := &spawns[i]
-		if isCombatScript(spawn.Script) {
+		if IsCombatScript(spawn.Script) {
 			stats.Stand++
 			continue
 		}
@@ -602,11 +602,4 @@ func patrolClampedSpeed(raw string, fallback float32) float32 {
 		return patrolSpeedMax
 	}
 	return speed
-}
-
-// isCombatScript 敌对脚本类（巡逻与战斗互斥——敌对 AI 另期；与
-// join.eligible 的 SubSceneNo 战斗类判据同源）。
-func isCombatScript(script string) bool {
-	normalized := strings.ToLower(strings.TrimSpace(script))
-	return normalized == "attacknpc" || normalized == "bossnpc"
 }

@@ -33,10 +33,13 @@ var pushable = func() map[string]bool {
 	return set
 }()
 
+// pushWhitelistSource 内嵌白名单作为可推面时的来源描述。
+const pushWhitelistSource = "push_whitelist.txt（内嵌；官服 16 份抓包）"
+
 var (
 	pushMu     sync.RWMutex
 	pushActive = pushable
-	pushSource = "push_whitelist.txt（内嵌；官服 16 份抓包）"
+	pushSource = pushWhitelistSource
 )
 
 // Pushable 这个属性是否 realtime（面板变了就推 0x10 单属性帧；按协议名精确匹配）。
@@ -73,13 +76,18 @@ func PushableSource() string {
 }
 
 // UsePushable 换掉当前可推面（set=nil 回落到内嵌白名单）。source 是来源描述
-// （日志用）。宿主在启动期调一次；测试换完要换回。
+// （日志用）。宿主在启动期调一次；测试换完要换回。set 会拷一份——调用方之后
+// 改动自己的 map 不影响可推面。
 func UsePushable(set map[string]bool, source string) {
 	pushMu.Lock()
 	defer pushMu.Unlock()
 	if set == nil {
-		pushActive, pushSource = pushable, "push_whitelist.txt（内嵌；官服 16 份抓包）"
+		pushActive, pushSource = pushable, pushWhitelistSource
 		return
 	}
-	pushActive, pushSource = set, source
+	active := make(map[string]bool, len(set))
+	for name := range set {
+		active[name] = true
+	}
+	pushActive, pushSource = active, source
 }

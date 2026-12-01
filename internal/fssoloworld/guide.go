@@ -442,7 +442,8 @@ func (s *Server) guideSkipFrames(pl *Player, place rolestate.Birthplace) {
 	//     （View45 行 → 0x10 MaxLevel=180 → m98 860 → m141 → m1）。
 	//     运行内功静默切到坐忘功——官服不在簇内发 CurNeiGong/资源帧，由
 	//     随后 0x0B 切出副本的整批属性重建携带。
-	s.guideLearnZuoWangGong(pl, out, id)
+	pointsSynced := pl.jingMai.points
+	zuoWangLearned := s.guideLearnZuoWangGong(pl, out, id)
 	s.guideOpenMeridians(pl, out)
 	// 4.6 默认授予打坐调息技能行（本服跳线方言，官服不推；随随后
 	//     0x0B 切出副本的整批重建下发，簇内不发帧）。
@@ -463,6 +464,14 @@ func (s *Server) guideSkipFrames(pl *Player, place rolestate.Birthplace) {
 	out.addAll(entergen.EnterWorldFrames(id))
 	out.add(entergen.InputLockFrame(id, false))
 	s.sendTaskFrames(pl, out)
+	// 引导簇按官服逐帧定版，事件在整簇下发完之后才发（触发器管线挂在总线
+	// 上，events.go）：新学坐忘功 → player:OnLearnNeiGong；点数四件变了 →
+	// OnNeiGongPointsChanged。缺省触发器不含坐忘功，这里零帧。调用方持 taskMu。
+	var learned []string
+	if zuoWangLearned {
+		learned = append(learned, guideZuoWangGong)
+	}
+	s.neiGongEvents(pl, learned, pointsSynced)
 }
 
 // guideLearnZuoWangGong 再战江湖学坐忘功（官服建号-04 #455..#459：View43
@@ -470,8 +479,9 @@ func (s *Server) guideSkipFrames(pl *Player, place rolestate.Birthplace) {
 // [2,"9491",id]）。书行数值 StarterSet 旧档同源（StaticData=1/Level=1/
 // MaxLevel=36/Total=750），五维 Add 随 neigongdata 目录档行重取（档缺保
 // 兜底 2/3/2/2/2——官服抓包原值）。已学（重复点选/gm 补发）只重发学会
-// 簇，不再入档。调用方持 taskMu。
-func (s *Server) guideLearnZuoWangGong(pl *Player, out *taskFrames, id entergen.Identity) {
+// 簇，不再入档；返回本次是否新学（guideSkipFrames 据此在簇后发
+// OnLearnNeiGong）。调用方持 taskMu。
+func (s *Server) guideLearnZuoWangGong(pl *Player, out *taskFrames, id entergen.Identity) (learned bool) {
 	st := &pl.roleState
 	if equipBookOf(st, guideZuoWangGong) == nil {
 		st.NeiGong = append(st.NeiGong, rolestate.NeiGongBook{
@@ -500,6 +510,7 @@ func (s *Server) guideLearnZuoWangGong(pl *Player, out *taskFrames, id entergen.
 		if sys := s.jingMaiSystemOf(); sys != nil {
 			sys.ApplyOpenRules(st)
 		}
+		learned = true
 	}
 	if st.CurNeiGong == "" {
 		st.CurNeiGong = guideZuoWangGong
@@ -550,6 +561,7 @@ func (s *Server) guideLearnZuoWangGong(pl *Player, out *taskFrames, id entergen.
 	out.add(entergen.ObjectPropertyFrame(id.ObjectID, id.OwnerID, 0, append(facultyProps, facultyProgressProps(st)...)))
 	s.trace("npc task guide: 再战江湖学坐忘功 %s（运行 %s 修炼 %s）client=%d",
 		guideZuoWangGong, st.CurNeiGong, st.FacultyName, pl.Conn1)
+	return learned
 }
 
 // guideGrantSitcross 再战江湖默认授予打坐调息（zs_default_01）技能行：
@@ -589,13 +601,9 @@ func (s *Server) guideOpenMeridians(pl *Player, out *taskFrames) {
 		}
 		index := len(st.JingMai)
 		st.JingMai = append(st.JingMai, m)
-		out.add(entergen.JingMaiRowFrame(index, m))
-		out.add(entergen.JingMaiMaxLevelFrame(index, m))
-		out.add(entergen.CustomMessageFrame(98, entergen.CustomInt(860)))
-		out.add(entergen.CustomMessageFrame(141,
-			entergen.CustomString(m.ConfigID), entergen.CustomString("JingMai")))
-		out.add(entergen.CustomMessageFrame(1,
-			entergen.CustomInt(2), entergen.CustomString("8303"), entergen.CustomString(m.ConfigID)))
+		// 每脉帧簇（View45 行 → MaxLevel → m98 860 → m141 → m1）在 entergen.
+		// JingMaiOpenedFrames；引导之外的开通（触发器）走同一个函数、不带 m98。
+		out.addAll(entergen.JingMaiOpenedFrames(index, m, true))
 		opened++
 	}
 	if opened > 0 {

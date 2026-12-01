@@ -53,7 +53,8 @@ func ReputeCells(r Repute) []prop.Cell {
 }
 
 // BingLuSet 写一行兵录（行操作驱动）：一条 OpSet 写三列，行同时写回 BingLu。
-// 行号须在稠密 12 行内（0..11）。
+// 行号须在稠密 12 行内（0..11）。三列线上是 u16：写回档的值按 u16 钳位
+// （负值归零、超 65535 取 65535），写后 BingLu 恒为稠密 12 行。
 func (st *RoleState) BingLuSet(row int, entry BingLuRow) ([]prop.RowOp, error) {
 	rows := make([][]prop.Cell, BingLuRowCount)
 	for i, cur := range st.BingLuRows() {
@@ -88,7 +89,7 @@ func (st *RoleState) ReputeAdd(name string, count, flag int32) (row int, total i
 				continue
 			}
 			sum := int32(*cells[1].Int) + count
-			if err := rec.Set(i, 1, prop.Cell{Int: uint32p(sum)}); err != nil {
+			if err := rec.Set(i, 1, int32Cell(sum)); err != nil {
 				return err
 			}
 			row, total, added = i, sum, false
@@ -104,6 +105,7 @@ func (st *RoleState) ReputeAdd(name string, count, flag int32) (row int, total i
 	if err != nil {
 		return 0, 0, false, nil, fmt.Errorf("Repute_Record %s: %w", name, err)
 	}
+	// 投回切片：表里的行都经 ReputeCells / Append 进来，三格载体恒非空。
 	st.Reputes = make([]Repute, rec.Len())
 	for i := range st.Reputes {
 		cells := rec.Row(i)
@@ -112,7 +114,8 @@ func (st *RoleState) ReputeAdd(name string, count, flag int32) (row int, total i
 	return row, total, added, rec.DrainOps(), nil
 }
 
-func uint32p(v int32) *uint32 { u := uint32(v); return &u }
+// int32Cell int32 列的一格（线上按 u32 位型写，读回还原成 int32）。
+func int32Cell(v int32) prop.Cell { u := uint32(v); return prop.Cell{Int: &u} }
 
 // recordChange 以 rows 为底建表、fn 变更；返回含操作日志的表。fn 中途出错
 // 即整体失败（调用方不投回，切片不动）。

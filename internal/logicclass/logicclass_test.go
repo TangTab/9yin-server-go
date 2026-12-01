@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -200,10 +201,26 @@ func TestResolveExplicitOverride(t *testing.T) {
 	reset()
 	defer reset()
 
-	// 缺档：负面缓存，nil。
+	// 缺档：负面缓存，nil；缺档不算解析错误。
 	t.Setenv("NINEYIN_LOGIC_CLASS", filepath.Join(t.TempDir(), "none.xml"))
 	if tree := Resolve(); tree != nil {
 		t.Fatalf("缺档应为 nil，得 %s", tree.Source())
+	}
+	if err := ResolveError(); err != nil {
+		t.Fatalf("缺档时 ResolveError 应为 nil，得 %v", err)
+	}
+
+	// 有档但解不动：nil + ResolveError 带路径（宿主据此记日志）。
+	broken := filepath.Join(t.TempDir(), "broken.xml")
+	if err := os.WriteFile(broken, []byte("<logicclass><class id=\"a\"></logicclass>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NINEYIN_LOGIC_CLASS", broken)
+	if tree := Resolve(); tree != nil {
+		t.Fatalf("坏档应为 nil，得 %s", tree.Source())
+	}
+	if err := ResolveError(); err == nil || !strings.Contains(err.Error(), "broken.xml") {
+		t.Fatalf("坏档 ResolveError 应带路径，得 %v", err)
 	}
 
 	// 显式覆盖指向夹具。

@@ -166,6 +166,9 @@ type RoleState struct {
 	// 影像）结束时发，再战江湖线在落到出生地后的第一次就绪收尾发
 	//（fssoloworld/guide.go npcOperateModeGuide）。
 	OperateGuideShown bool `json:"operateGuideShown,omitempty"`
+	// TriggerFired 已触发过的单发触发器 ID（fssoloworld/trigger.go：once 触发器
+	// 每角色一次，行为链全部成功才记；空＝没触发过）。
+	TriggerFired []string `json:"triggerFired,omitempty"`
 	// RelivePositon 复活点串（"<场景>,<x>,<y>,<z>,<朝向>,<键>"；跳过引导
 	// 进江湖时落到鸡鸣驿）。空＝未设（档案取外服常量）。
 	RelivePositon string `json:"relivePositon,omitempty"`

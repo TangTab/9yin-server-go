@@ -235,6 +235,9 @@ func (s *Server) storeLoadEnter(id1 uint32, p []byte) bool {
 	s.originLoginPrepare(pl)
 	// 异宝登录自愈：存量宝物缺权威行重掷一次、战斗轨按权威行对齐（treasure.go）。
 	s.treasureLoginPrepare(pl)
+	// player:OnEntry（官方 player 类生命周期；档装载完、进场帧未发）——静默
+	// 发射：行为的帧丢弃，效果随进场 / 就绪簇整推（events.go firePlayerEntry）。
+	s.firePlayerEntry(pl)
 	if nativeEnterEnabled() && pl.haveRoleState {
 		// 重登序对齐 2433 fork 官服（2026-11-22 晚五轮终案，capture 对拍
 		// 61036）：`09→0a→0b→0d→0x11 海`——**不发 0x0C/0x0E 拆除批**
@@ -326,6 +329,9 @@ func (s *Server) clientReady(pl *Player) {
 		origins := s.pushOriginRecords(pl)
 		s.trace("ready native %d frames client=%d letters=%d titles=%d origins=%d",
 			len(frames), pl.Conn1, letters, titles, origins)
+		// player:OnReady（就绪簇尾；切图重入的 reentryReady 不发）：登录类
+		// 触发器在这里落——邮件 / 入包 / 开脉的帧都在整表重放之后直推。
+		s.firePlayerEvent(pl, eventOnReady, nil)
 		// NPC 物化挂账：等客户端首条上行活动消息（stage_main lua
 		// scene_obj:RegisterCallBack 注册完成的就绪屏障——逻辑层
 		// game_client 才收对象）触发；30s 兜底强制。

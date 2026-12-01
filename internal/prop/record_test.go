@@ -128,6 +128,9 @@ func TestInsertModifySetDelete(t *testing.T) {
 	if err := rec.SetCells(0, []int{0}, nil); !errors.Is(err, ErrCells) {
 		t.Fatalf("列数/格数不等应报 ErrCells：%v", err)
 	}
+	if err := rec.SetCells(0, []int{0, 1, 0}, []Cell{str("a"), i32(1), str("b")}); !errors.Is(err, ErrColumn) {
+		t.Fatalf("同列重复应报 ErrColumn：%v", err)
+	}
 	ops := rec.DrainOps()
 	if len(ops) != 2 || ops[0].Op != OpSet || ops[0].Cols[0] != 1 || ops[1].Cols[1] != 2 {
 		t.Fatalf("操作日志 = %+v", ops)

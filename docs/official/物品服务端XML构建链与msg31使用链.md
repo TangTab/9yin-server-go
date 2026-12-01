@@ -260,13 +260,55 @@ MaxAmount/EquipType/ColorLevel/Photo/Name/Script）。分类页以行内 `ViewID
 | 武学书（LearnSkillPack → 招式） | **已接** | 目标为 SkillNormal/SkillLock 且未学者逐个学会：View40 追加行 + MaxLevel + CanUse + m141 + m1[2,"9491",技能]。目标全已学或都不是招式 → 拒、不扣件 |
 | 钱袋（CapitalItem，CapitalType=1 碎银） | **已接** | CapitalValue 入账 + 碎银帧；带冷却的写冷却行。CapitalType=2 未建模 → 拒 |
 | 瞬时使用（功能包无 PrepareTime） | **已接** | 无读条流，效果帧即发 |
-| 礼盒（BoxItem/CompensateItem，DropID → 掉落包） | 未接 | 官方掉落包体未随客户端发布；`share/drop/drops_mvp.json` 是参考端自制片，不当官方数据接 |
+| 礼盒（BoxItem/CompensateItem，DropID → 掉落包） | **已接**（2026-12-01，未真机） | 按仓内配置 `internal/itembox` 开包发物：箱内容对照（固定全发）→ DropID / CompensateItemRec 各 roll 一次 → 缺包兜底阶梯；整单容量预检、开出物不在目录的跳过，全部不可发 → 拒、不扣件（`itembox.go`，配置来源见下节） |
 | 药品（UseSkillPack → 回血/回蓝技能） | 未接 | 依赖技能命中/效果结算 |
 | 内功书（LearnSkillPack → 内功目录 QName，View43） | **已接**（2026-11-29，未真机） | 未学 → 建书：View43 追加行 + m141[内功,"NeiGong"] + m1[2,"9491",内功] + 点数/实力跟推；已学 → 抬修炼上限（行级增量）。门槛只判 `UseCondition` 的 Type3 NeiGongContainer/MaxLevel 区间（逐篇解锁），其余类型放行；传承心法直升层未接（`itembook.go`） |
 | 轻功书（QingGongRec / View46） | 未接 | 官服 #9 样本已取证，对应容器行生成未做 |
 | 任务道具（任务完成簇） | 未接 | 官服 #8：`m24[player,40,"task_ok"]` + Task_Record 改格 |
 | 带 LuaScript 的物品（1,489 件） | 未接 | 官服物品脚本本体缺失 |
 | 武学书附带帧 | 未发 | `note_wuxue_rec` 来历行、`m98[860]`、`m371` 帮助窗（键规无数据源） |
+
+### 六·补 礼盒内容物配置（2026-12-01，internal/itembox）
+
+官方掉落包体从未随客户端发布（数据根 `ini/Drop` 是黑金命名空间，不覆盖九阴
+DropID），礼盒内容物只有 2433 线（`official-2433-b-line`）那份自制数据。按
+「不当官方数据接、作自有配置文件」的口径把它搬进仓库：`tools/gen_item_boxes`
+读部署数据根（两分支共用）→ 数据根 `ini/Item/item_boxes.xml`（仓内先落
+`testdata/` 散文件，验证后并入 `b006.rep` 层；与物品模板档同目录）。服务端经
+资源仓读它（`itembox.Resolve`：`NINEYIN_ITEM_BOXES` 显式覆盖 > 数据根候选，
+`logicclass` 同款），运行时零对 `share/drop` 的依赖。**没有内置回落**：缺档 /
+解不动 → `Resolve` 返回错误并负面缓存，开包一律拒收——启动期
+`traceItemBoxes` 记一笔，每次使用再留一笔痕。
+
+| 2433 来源 | 入表 | 规模 |
+|---|---|---|
+| `share/drop/box_contents.json`（按箱子描述文案重建，生成器在参考树 `9yin-server/tools/boxgen_rebuild.py`） | `<Box>` 箱 → 固定全发 | 3,052 箱 / 8,614 条（源表 3,053 / 8,616，剔除 2 条箱子互含成环） |
+| `share/drop/drops_mvp.json`，只保留被箱类行引用到的包（`ItemBox.xml` 的 `DropID` ∪ `CompensateItemRec` ref） | `<Package>` DropID → 带权条目 | 16,984 个引用命中 40 包 / 330 条，其余 16,944 个缺包 |
+| 2433 Go 常量 `dropFallbackLadder` | `<Fallback>` 缺包兜底阶梯 | 4 条（yaopin_00100/00300/00500/00700，50/30/15/5） |
+
+- 键一律小写（ItemBox 行 ID 1,231 个含大写；box_contents 有 5 个键仅大小写
+  不同）；开出物 ID 按模板行规范大小写（244 处，目录查找是精确匹配）。1,296
+  种开出物全部在模板档内（207 种只在 ItemBox.xml，是嵌套箱）。
+- 箱 → DropID 的映射不入表：模板行自带，运行时经 `itemdata.Definition` 取。
+- 箱条目数量照录源表：2433 装载器把 >999 的 43 条静默丢弃（演武丹×2000、
+  暗器弹药×100000 等正经内容），本表不截断，放不放得下由使用链整单预检判。
+- **箱子互含成环的条目剔除**（生成器 `dropBoxCycles`，图上判定，不只自环）：
+  2433 重建表里有 2 个箱子把自身列进了内容物——`box_20240919_dmfs_fc_001`
+  大明祈福奖励包（1）只含自身×10（模板未标堆叠上限，开了扣 1 件发回 10 件
+  叠在同一行，十来次溢出 int32）；`box_201900124_goldpiggift` 金猪送福礼包
+  内含自身 + 稀世珍宝箱（无限刷珍宝）。前者剔空整箱删（运行时走 DropID →
+  兜底），后者只剩珍宝箱。运行时另有自含守卫（`planBoxItems` 跳过开出物是
+  箱子自身的条目）兜手改配置；2433 线的 `box_contents.json` 本身仍带着这两条。
+- 输出按键排序，同一份源两次生成逐字节一致（小写撞键：箱合并、包先到者胜，
+  均计数）；`ItemBox.xml` 缺席时权重包不按引用过滤（保留全量）并提示。
+- XML 头带三份源的 md5（`drops_mvp.json` 为 `0d55ea8b…`，与 2433 文档记的
+  四副本值一致）；源数据换代后重跑生成器。
+- 行为：`planBoxItems` 挂 `Box` 族。对照命中优先于 DropID；CompensateItem
+  的 ref 各 roll 一次、同物品合并（条件门控未接，2433 同口径全发）；引用
+  非空但包不在配置 → `<Fallback>`（空表＝未配置的箱拒收）。与 2433 的差异：
+  容量整单预检（不部分发放后照样消耗）、开出物不在目录跳过/全不在拒收、
+  目录里既无 DropID 也无 CompensateItemRec 的箱拒收（2433 会掉进 itemType
+  回血阶梯白吃）。不发获得提示（2433 同口径，帧即反馈）。
 
 ## 七、未覆盖与开放项
 
@@ -278,18 +320,32 @@ MaxAmount/EquipType/ColorLevel/Photo/Name/Script）。分类页以行内 `ViewID
   Type1 门派、Type19 功能态）未门控。（2026-11-29 订正：内功书的 Type3 修炼
   上限区间已门控，见 `itembook.go`；武学书与 Type1/Type19 仍未门控。）
 - 部署：`go2 Res/ini/Item` 已同步，但 exe 未重编——需 build + 重启才走新链。
+- 礼盒：自选箱 ChoiceBoxItem（view 155 + C2S 389）、GCBoxItem 的 `DropItemID`、
+  `DropID2` 条件掉落（383 行）、`UseCondition`/`ValidTime` 过期门、宝物鉴定域
+  均未接（2433 同样未接）；`drops_mvp.json` 里 99.7% 的箱类引用缺包，实际开出
+  的是兜底阶梯药——真实内容只在有对照的箱。部署根 `Res/logic_class.xml`
+  的 Box 族 desc 与仓内 testdata 同源，需手动同步（只影响注释文字）。
+- **礼盒的门一个都没接是上线前要想清楚的**：BoxItem 14,825 行里带 DropID 的
+  14,527 行全部可开——过期活动箱照开，条件箱不门控（ItemBox.xml 里
+  `ExpiredTime` 965 行 / `ValidTime` 3,816 行 / `UseCondition` 2,883 行）。上线
+  前至少接过期门，或把 `<Fallback/>` 清空、只放有对照的箱。
+- `grantItemUnits` 的容量预检与落包循环口径本就不一致（预检看行自带
+  MaxAmount，落包看模板行 MaxAmount；旧档行 / 模板改过时才分叉），
+  `bagStackRoom` / `boxGrantsFit` 沿用预检口径，没有另立。
 
 ## 八、工具索引
 
 | 工具 | 用途 |
 |---|---|
 | `tools/itemgen` | 设计态 ini → 黑金格式服务端 XML，审计报告 + `-verify` |
+| `tools/gen_item_boxes` | 2433 线开包三源 → 数据根 `ini/Item/item_boxes.xml`（礼盒内容物配置；`-root <Res>` 缺省 go2，`-out` 缺省 `testdata/ini/Item/`） |
 | `tools/pcapitem` | 抓包 msg31 取证：以每条 C2S 消息为锚的时间窗，按官服 0x09 属性表解视图行/属性名（`-time0/-time1` 任意窗） |
 
 复跑：
 
 ```sh
 go run ./tools/itemgen -verify
+go run ./tools/gen_item_boxes
 go run ./tools/pcapitem "<女号.pcapng>" 8032 0.6 2.4 31
-go test ./tools/itemgen ./internal/itemdata ./internal/fssoloworld
+go test ./tools/itemgen ./internal/itemdata ./internal/itembox ./internal/fssoloworld
 ```

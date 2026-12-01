@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lizhanyin/9yin-server-go/internal/eventbus"
 	"github.com/lizhanyin/9yin-server-go/internal/fskit"
 	"github.com/lizhanyin/9yin-server-go/internal/sharedata"
 )
@@ -39,32 +40,17 @@ type TriggerDataModule struct {
 	events []string
 }
 
-// StageTrigger 触发器定义（运行时注入面——官方经 Lua 脚本组装）。
-type StageTrigger struct {
-	ID         string           // 触发器号
-	Source     string           // 源事件（player/npc/scene/area/buffer/item 六族 + 事件名）
-	Once       bool             // 单发
-	Fires      int              // 已触发次数
-	Conditions []StageCondition // 条件链（全过才触发）
-	Behaviors  []StageBehavior  // 行为链（按序执行）
-}
-
-// StageCondition 条件（八 Processor 的 Condition/Comparision 方言词汇）。
-type StageCondition struct {
-	Kind  string // prop/record/level/count…
-	Prop  string
-	Op    string // = != > >= < <=
-	Value int32
-}
-
-// StageBehavior 行为（八 Processor 方言词汇）。
-type StageBehavior struct {
-	Kind  string // ai/clone/common/record/property/object/notice/buff
-	Op    string // 子操作（如 set/add/summon/notice）
-	Prop  string
-	Value int32
-	Text  string
-}
+// 触发器词汇（StageTrigger / StageCondition / StageBehavior）在
+// internal/eventbus/trigger.go（2026-12-01 与总线一起抽出，九阴世界服
+// fssoloworld/trigger.go 挂自己的条件 / 行为处理器）；这里是别名。
+type (
+	// StageTrigger 触发器定义（运行时注入面——官方经 Lua 脚本组装）。
+	StageTrigger = eventbus.StageTrigger
+	// StageCondition 条件（八 Processor 的 Condition/Comparision 方言词汇）。
+	StageCondition = eventbus.StageCondition
+	// StageBehavior 行为（八 Processor 方言词汇）。
+	StageBehavior = eventbus.StageBehavior
+)
 
 // Name 模块名。
 func (m *TriggerDataModule) Name() string { return "TriggerDataModule" }
@@ -160,14 +146,15 @@ func (m *TriggerPlayerEvent) Init(k *Kernel) error {
 	return nil
 }
 
-// dispatch 源匹配派发（Source 方言「<族>」或「<族>:<事件>」精确）。
+// dispatch 源匹配派发（Source 方言「<族>」或「<族>:<事件>」精确；
+// eventbus.SourceMatches）。
 func (m *TriggerPlayerEvent) dispatch(k *Kernel, source, event string, self PersistID, args VarList) {
 	tdm, _ := k.GetLogicModule("TriggerDataModule").(*TriggerDataModule)
 	if tdm == nil {
 		return
 	}
 	for _, t := range tdm.triggers {
-		if t.Source == source || t.Source == source+":"+event {
+		if eventbus.SourceMatches(t.Source, source, event) {
 			m.Fire(k, t, self, NullPersistID, args)
 		}
 	}

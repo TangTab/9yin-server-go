@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lizhanyin/9yin-server-go/internal/eventbus"
 	"github.com/lizhanyin/9yin-server-go/internal/reactor"
 )
 
@@ -96,6 +97,13 @@ type Server struct {
 	// dynamic 运行时生成的场景对象登记表（GM 训练木桩；gmdummy.go）。零值
 	// 可用，不经 New 装配。
 	dynamic dynamicRegistry
+
+	// eventBus 九阴侧事件总线（events.go：官方回调总线的 Go 面，internal/
+	// eventbus）与挂在它上面的触发器管线（trigger.go triggerHost）。New 装配
+	// 总线；零值 Server 首次用到时懒建。
+	eventsMu sync.Mutex
+	eventBus *eventbus.Bus[*Server]
+	trigger  triggerHost
 }
 
 // New 创建 Server（ctor 缺省对齐 DefaultConfig）。
@@ -120,6 +128,7 @@ func New(opt Options) *Server {
 		fighters:      map[uint64]*npcFighter{},
 		aux:           map[uint64]*auxObject{},
 		session:       uint32(time.Now().Unix()), // 本实例会话号（dc_accounts.logged 域）
+		eventBus:      newEventBus(),             // 九阴侧事件总线（events.go）
 	}
 	for _, sc := range opt.Scenes {
 		typ := 0
@@ -129,6 +138,9 @@ func New(opt Options) *Server {
 		s.scenes.AddScene(sc.Index, sc.Member, typ, sc.Script, sc.Config)
 	}
 	s.loadPushFlags()
+	s.traceLogicClass()
+	s.traceItemBoxes()
+	s.traceTriggerConfig()
 	return s
 }
 

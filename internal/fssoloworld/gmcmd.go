@@ -90,7 +90,7 @@ func moneyFrame(pl *Player) ([]byte, error) {
 func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 	s := e.srv
 	if len(fields) < 2 {
-		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|items|equiptmpl|treasure|mail|dummy|scene|guide|rage|move|livepoint|holdfaculty|livespeed|actratio|five|jingmai|title|origin|ngpoint|binglu|save> <who> [args]\r>end\r")
+		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|items|equiptmpl|treasure|mail|dummy|scene|guide|rage|move|livepoint|holdfaculty|livespeed|actratio|five|jingmai|title|origin|ngpoint|binglu|trigger|save> <who> [args]\r>end\r")
 		return
 	}
 	sub, who := fields[0], fields[1]
@@ -413,6 +413,10 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		// gm binglu <who> <list|set <行|名> <等级> <进度> [上限]|max [行|名]>：
 		// 兵录读数与测试设置（binglu.go）。
 		s.gmBingluCommand(nc, pl, who, fields)
+	case "trigger":
+		// gm trigger <who> list|fire <触发器号>|reset <触发器号|*>：触发器登记面
+		// 与单发台账读数、强制触发、清台账（trigger.go）。
+		s.gmTriggerCommand(nc, pl, who, fields)
 	case "save":
 		if !s.sendRoleSave(pl) {
 			fmt.Fprint(nc, ">gm save: store not connected, save not sent\r")

@@ -38,9 +38,11 @@ package fssoloworld
 //	         目标全已学 / 已至上限、都不是招式或内功（轻功/阵法…）→ 拒。
 //	钱袋     script=CapitalItem 且 CapitalType=1（碎银）：CapitalValue 入账
 //	         + 碎银帧；其余币种未建模 → 拒。
-//	其余     礼盒（DropID 掉落包体官方未随资源发布）、药品（UseSkillPack
-//	         回血结算未接）、带 LuaScript 的官服物品脚本（脚本本体缺失）等
-//	         效果面未接 → 拒 + trace。
+//	礼盒     Box 族（BoxItem 的 DropID / CompensateItem 的 ref）：按
+//	         internal/itembox 配置开包发物（箱内容对照 → 权重包 → 缺包兜底
+//	         阶梯），整单容量预检；见 itembox.go。
+//	其余     药品（UseSkillPack 回血结算未接）、带 LuaScript 的官服物品脚本
+//	         （脚本本体缺失）等效果面未接 → 拒 + trace。
 
 import (
 	"strings"
@@ -48,6 +50,7 @@ import (
 
 	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
+	"github.com/lizhanyin/9yin-server-go/internal/itembox"
 	"github.com/lizhanyin/9yin-server-go/internal/itemdata"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 	"github.com/lizhanyin/9yin-server-go/internal/skilldata"
@@ -86,6 +89,7 @@ type itemUsePlan struct {
 	qinggong  []string                 // 习得的轻功类别（QingGongRec 行 + View46 行）
 	bagExpand int                      // 扩容包落的背包页（锚点行；0=无）
 	capital   int64                    // 入账碎银（钱袋）
+	grants    []itembox.Grant          // 开包发放（Box 族礼盒 / 补偿包；itembox.go）
 }
 
 // handleUseItem C2S 31 [31, view, slot, count]：官服一次使用恒扣 1 件
@@ -183,8 +187,8 @@ func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
 	if hasPack {
 		prepareMS = funcPack.PrepareTimeMS
 	}
-	s.trace("item use: %s（%s）读条 %dms 学会 %d 件/内功 %d 本/轻功 %d 项/入账 %d client=%d", item.ConfigID, def.Str("Name"),
-		prepareMS, len(plan.learn), len(plan.books), len(plan.qinggong), plan.capital, pl.Conn1)
+	s.trace("item use: %s（%s）读条 %dms 学会 %d 件/内功 %d 本/轻功 %d 项/入账 %d/开包 %d 件 client=%d", item.ConfigID, def.Str("Name"),
+		prepareMS, len(plan.learn), len(plan.books), len(plan.qinggong), plan.capital, len(plan.grants), pl.Conn1)
 
 	// 帮助窗正指向这件物品（玩家照着「右键点击…」的提示用了它）：推进一格
 	// 关窗。现行客户端技能书右键走预览窗分支，开完窗不推进，书用掉后箭头
@@ -269,12 +273,12 @@ func (s *Server) finishItemUse(pl *Player, flow *itemUseFlow) {
 	s.sendFrames(pl, frames)
 }
 
-// planItemUse 效果预检：按逻辑类分派（itemclass.go）——类树在且 script 已登记
-// 时沿继承链取族上挂的预检（武学书 / 钱袋 / 扩容包），族上没挂＝效果面未接；
-// 类树缺席或 script 未登记按模板行数据形态判定。
+// planItemUse 效果预检：按逻辑类分派（itemclass.go）——类树在、族齐、script 已
+// 登记时沿继承链取族上挂的预检（武学书 / 钱袋 / 扩容包），族上没挂＝效果面
+// 未接；类树缺席、缺族或 script 未登记 → 整套按模板行数据形态判定。
 func (s *Server) planItemUse(pl *Player, def *itemdata.Definition) (itemUsePlan, bool) {
-	s.traceItemUseMiss()
 	reg := itemUseRegistry()
+	s.traceItemUseMiss()
 	if reg == nil || !reg.Tree().Has(def.Script()) {
 		return s.planItemUseByData(pl, def)
 	}
@@ -402,6 +406,9 @@ func (s *Server) applyItemUse(pl *Player, def *itemdata.Definition, plan *itemUs
 		st.Money += plan.capital
 		b.prop("CapitalType1", entergen.Int64Value(st.Money))
 	}
+	if len(plan.grants) > 0 {
+		s.applyBoxGrants(pl, plan.grants, b)
+	}
 	for _, learn := range plan.books {
 		s.applyBookLearn(pl, learn, b)
 	}
@@ -417,9 +424,16 @@ func (s *Server) applyItemUse(pl *Player, def *itemdata.Definition, plan *itemUs
 	if len(plan.books) > 0 {
 		// 新书的 varprop 点数改三才等级/实力点数（并可能满足开穴规则）：状态
 		// 在受理时落定，帧并入本批——排在书行/学会提示之后，不早于读条起跑。
+		// 新学的书随后发 player:OnLearnNeiGong / 点数变了发
+		// OnNeiGongPointsChanged（触发器管线挂在总线上，events.go）。
+		var learned []string
+		for _, learn := range plan.books {
+			if !learn.raised {
+				learned = append(learned, learn.configID)
+			}
+		}
 		b.frames = append(b.frames, s.collectFrames(pl, func() {
-			s.jingMaiOnNeiGongChanged(pl)
-			s.syncPowerLevel(pl)
+			s.neiGongChangedEvents(pl, learned)
 		})...)
 	}
 }

@@ -179,6 +179,16 @@ func builderNames() string {
 
 // checkInputs 开工前核对两类输入，报错时说清缺什么、该用哪个参数。
 func checkInputs(in inputs, selected []builder) error {
+	// propflag 只读仓内事实源（内嵌白名单 + 官方属性表），不要客户端资源根。
+	needsClient := false
+	for _, b := range selected {
+		if b.name != "propflag" {
+			needsClient = true
+		}
+	}
+	if !needsClient {
+		return nil
+	}
 	if info, err := os.Stat(in.Client); err != nil || !info.IsDir() {
 		return fmt.Errorf("客户端资源根不可用 %s（-client 指定；应含 share/、text/、lua64/）", in.Client)
 	}

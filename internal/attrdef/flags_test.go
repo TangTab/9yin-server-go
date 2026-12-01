@@ -40,6 +40,7 @@ func TestLoadPushFlagsFile(t *testing.T) {
 		"线型不符":             `<Object><Property name="PhyDef" type="7" realtime="1"/></Object>`,
 		"f64 列标了 realtime": `<Object><Property name="LastLoginDate" type="6" realtime="1"/></Object>`,
 		"缺 name":           `<Object><Property type="3" realtime="1"/></Object>`,
+		"同名重复":             `<Object><Property name="HP" realtime="1"/><Property name="HP"/></Object>`,
 	} {
 		if _, err := LoadPushFlagsFile(writeFlags(t, body)); err == nil {
 			t.Errorf("%s：应报错", name)
