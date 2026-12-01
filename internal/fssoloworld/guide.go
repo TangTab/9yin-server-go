@@ -15,9 +15,11 @@ package fssoloworld
 //	                          → 开场剧情演出（影像 473）结束收尾后发操作模式
 //	                          引导 m704（官服在选择窗那一拍发，本服按产品口径
 //	                          挪到演出后）
-//	C2S [972, 5]（再战江湖）   跳过簇（男号 #1612..#1989）：后续任务接取 → 复活点
-//	                          → 引导链逐个置完成位 → 奖励（item_skipsp_001、
-//	                          历练、江湖声望 700）→ 解锁 → 切出副本进鸡鸣驿
+//	C2S [972, 5]（再战江湖）   发 player:OnGuideChoice{5}；整簇由触发器 guide_skip 按配置
+//	                          发放（数据根 ini/event/trigger_default.xml，行为见
+//	                          triggerext.go：后续任务接取 → 复活点 → 引导链逐个置完成
+//	                          位 → 奖励 → 学坐忘功 / 十六经脉 / 打坐 → 入江湖解锁），
+//	                          帧序仍是男号 #1612..#1989；触发成功才切出副本进出生地
 //	                          → 落位后的就绪收尾发操作模式引导 m704（该线没有
 //	                          剧情演出）
 //	C2S [950, 0, 步骤]        新手帮助步骤链推进：回写 0x10 HelpStepID
@@ -35,8 +37,8 @@ import (
 	"time"
 
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
+	"github.com/lizhanyin/9yin-server-go/internal/eventbus"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
-	"github.com/lizhanyin/9yin-server-go/internal/taskdata"
 )
 
 // 引导阶段（客户端 SwitchManager 主步；C2S m972 回传同一值）。
@@ -59,9 +61,9 @@ const (
 	// RelivePositon；属地复活点走 rolestate.ReliveOfScene）。
 	guideSkipRelive = "4,693.908,24.694,404.35,3.611,ui_pos_ReliveCJ100101"
 
-	guideSkipItem       = "item_skipsp_001" // 再战江湖奖励物品（#1695..#1698）
-	guideSkipRepute     = "repute_jianghu"  // 江湖声望奖励（#1720..#1722）
-	guideSkipReputeFlag = int32(2)          // 跳过奖励的声望行标志列（任务完成奖励是 1）
+	// guideSkipReputeFlag 跳过奖励的声望行标志列（任务完成奖励是 1）。再战江湖
+	// 的物品 / 历练 / 声望值在 trigger_default.xml 的 guide_skip 里（triggerext.go）。
+	guideSkipReputeFlag = int32(2)
 
 	// guideZuoWangGong 坐忘功：再战江湖学习的江湖内功（官服建号-04
 	// 26.748s #455 View43 行 + m141 ["ng_jh_001","NeiGong"]）。
@@ -99,22 +101,6 @@ func guideHelpStepOf(resource string) string {
 	}
 	return "Freshman_End"
 }
-
-// guideSkipReputeCount 江湖声望奖励值。
-const guideSkipReputeCount int32 = 700
-
-// guideSkipTasks 跳过后承接的江湖任务（按已接表行序）：1647「初入江湖」车夫
-// 剧情、28111「近乡情怯」鸡鸣驿事件（男号 #1612..#1630）。
-var guideSkipTasks = []int{1647, 28111}
-
-// guideSkipDoneTasks 跳过时置完成位的任务（男号 #1674..#1694 逐位写序）：
-// 1339「江湖名俊」＋新手引导链 1340~1349、1597。
-var guideSkipDoneTasks = []int{1339, 1340, 1341, 1342, 1343, 1344, 1345, 1346, 1347, 1348, 1349, 1597}
-
-// guideSkipLiveGrooves 历练奖励：LiveGroove 下标 → 累加值（男号 #1700..#1719；
-// 提示点数＝累加值/1000）。官服第 5 档余额落到 33000 是因为新号登录基线已有
-// 1000（女 #1367 / 男 #1461）；本服建号基线是 0，余额相应少 1000。
-var guideSkipLiveGrooves = [][2]int32{{1, 5000}, {2, 5000}, {3, 10000}, {4, 15000}, {5, 32000}}
 
 // guideStartDelay m972 [4] 之后到引导链根接取簇的间隔（女号 31.924s 点选
 // → 32.969s 接取簇）。
@@ -346,14 +332,10 @@ func (s *Server) guideBeginSingle(pl *Player) {
 	})
 }
 
-// guideSkip 再战江湖：跳过簇 + 切出新手副本进出生地（books.ini 剧本 →
-// location.ini 出生地节；官服男号抓包 → 鸡鸣驿只是 book5 个案）。
-func (s *Server) guideSkip(pl *Player) {
-	if !pl.haveRoleState {
-		return
-	}
-	// 出生地：优先档内 Birth 字段（BuildRoleState 建档写入）；旧档缺席
-	// 按剧本（外观串）重解析；链尽头回落默认烟雨庄。
+// guideBirthplace 再战江湖落位：出生地（books.ini 剧本 → location.ini 节，
+// 2026-11-26 建号.pcapng 定版）。优先档内 Birth 字段（BuildRoleState 建档写
+// 入）；旧档缺席按剧本（外观串）重解析；链尽头回落默认烟雨庄。
+func (s *Server) guideBirthplace(pl *Player) rolestate.Birthplace {
 	place := rolestate.Birthplace{}
 	if pl.roleState.BirthScene != "" {
 		place.Section, place.Scene = pl.roleState.BirthSection, pl.roleState.BirthScene
@@ -364,6 +346,23 @@ func (s *Server) guideSkip(pl *Player) {
 	if place.Scene == "" {
 		place = rolestate.BirthplaceOf(rolestate.DefaultBook)
 	}
+	return place
+}
+
+// guideSkipID 再战江湖整簇的触发器号（数据根 ini/event/trigger_default.xml；
+// triggerext.go 列了行为词汇）。
+const guideSkipID = "guide_skip"
+
+// guideSkip 再战江湖：发 player:OnGuideChoice{5}，簇由触发器 guide_skip 按配置
+// 发放（任务接取 → 复活点 → 完成位 → 奖励 → 坐忘功 / 经脉 / 打坐 → 入江湖）；
+// 触发器触发成功才置阶段、存档、切出新手副本进出生地。预检没过（背包邮箱都
+// 满…）或触发器没登记 → 不置位、不切图，留痕，玩家可再点（黑幕窗关了就
+// gm guide <who> skip）。
+func (s *Server) guideSkip(pl *Player) {
+	if !pl.haveRoleState {
+		return
+	}
+	place := s.guideBirthplace(pl)
 	done := false
 	s.npcTaskLocked(pl, func() {
 		switch {
@@ -373,9 +372,18 @@ func (s *Server) guideSkip(pl *Player) {
 			s.trace("npc task guide: 再战江湖未受理（不在待选态）client=%d step=%d 引导进度 %d 条",
 				pl.Conn1, pl.roleState.GameStep, len(pl.roleState.TaskTracks))
 		default:
-			s.guideSkipFrames(pl, place)
-			pl.roleState.GameStep, pl.guidePending = guideStepSkip, false
-			done = true
+			// 整簇在同一把 taskMu 里走完（行为里的任务接取 / 完成位也要这把锁）。
+			report := s.firePlayerEventReported(pl, eventOnGuideChoice, eventbus.VarList{int32(guideStepSkip)})
+			switch {
+			case report.fired(guideSkipID):
+				pl.roleState.GameStep, pl.guidePending = guideStepSkip, false
+				done = true
+			case !report.attempted(guideSkipID):
+				s.trace("npc task guide: 触发器 %s 未登记，再战江湖未办（检查 ini/event/trigger_default.xml）client=%d",
+					guideSkipID, pl.Conn1)
+			default:
+				s.trace("npc task guide: 触发器 %s 未办：%s client=%d", guideSkipID, report.failure(guideSkipID), pl.Conn1)
+			}
 		}
 	})
 	if !done {
@@ -388,90 +396,6 @@ func (s *Server) guideSkip(pl *Player) {
 	if err := s.transferPlayer(pl, dest, "guide skip"); err != nil {
 		s.trace("npc task guide: 切出新手副本失败 client=%d: %v", pl.Conn1, err)
 	}
-}
-
-// guideSkipFrames 跳过簇（改状态、下发；调用方持 taskMu）。帧序按男号抓包：
-// 后续任务接取 → 复活点 → 引导链逐个置完成位 → 奖励 → 入江湖属性。
-func (s *Server) guideSkipFrames(pl *Player, place rolestate.Birthplace) {
-	id := pl.entergenIdentity()
-	out := s.taskFrameSink(pl)
-	// 1. 后续任务接取（行 + 接取通知，男号 #1612..#1630）。
-	for _, taskID := range guideSkipTasks {
-		s.npcTaskAcceptFrames(pl, out, taskID)
-	}
-	// 2. 复活点 → 出生地（#1631 官服男号=鸡鸣驿 ui_pos_ReliveCJ100101；
-	//    属地化按 location.ini 同场景 ReliveCJ 节组串，缺席保底抓包值）。
-	relive := guideSkipRelive
-	if r, ok := rolestate.ReliveOfScene(place.Scene); ok {
-		relive = r
-	}
-	pl.roleState.RelivePositon = relive
-	out.add(entergen.ReliveFrame(id, relive))
-	// 3. 引导链逐个置完成位（#1674..#1694；1346 置位后官服插一帧 m543）。
-	completed := append([]uint32(nil), pl.roleState.TaskCompleted...)
-	for n, taskID := range guideSkipDoneTasks {
-		if n == 8 {
-			out.add(entergen.SingleStepMarkFrame())
-		}
-		if pl.taskCompletedContains(uint32(taskID)) {
-			continue
-		}
-		out.addAll(entergen.TaskCompletedSetFrames(id.ObjectID, id.OwnerID, uint32(taskID), completed))
-		pl.roleState.TaskCompleted = append(pl.roleState.TaskCompleted, uint32(taskID))
-		completed = append(completed, uint32(taskID))
-	}
-	// 4. 奖励：item_skipsp_001（GiveItemRec 行 + 入包 + m1 9645，#1695..#1698）
-	//    → 历练（#1700..#1719）→ 江湖声望 700（#1720..#1727）。
-	out.add(entergen.GiveItemRowFrame(id.ObjectID, id.OwnerID, 0, guideSkipItem, 1))
-	s.npcTaskGrantItems(pl, out, []taskdata.PrizeItem{{ID: guideSkipItem, Num: 1}}, "npc task guide: 再战江湖奖励", false)
-	for _, gain := range guideSkipLiveGrooves {
-		total, _ := pl.roleState.AddLiveGroove(int(gain[0]), gain[1])
-		out.addAll(entergen.LiveGrooveGainFrames(id, int(gain[0]), gain[1], total))
-	}
-	// 行操作驱动：新声望加行（标志列 2）、已有声望写数值格，帧由操作日志翻出。
-	if _, _, _, ops, err := pl.roleState.ReputeAdd(guideSkipRepute, guideSkipReputeCount, guideSkipReputeFlag); err != nil {
-		s.trace("guide skip repute add failed client=%d: %v", pl.Conn1, err)
-	} else {
-		out.addAll(entergen.RecordOpsFrames(0, id.ObjectID, id.OwnerID, entergen.RecordRepute, ops))
-	}
-	out.add(entergen.FunctionOpenNoticeFrame(177))
-	out.add(entergen.TaskReputeNotice(guideSkipRepute, guideSkipReputeCount))
-	out.addAll(entergen.LifeHelpUnlockFrames())
-	// 4.5 学坐忘功＋开通十六经脉（官服建号-04 26.748s 簇：#455..#459
-	//     ng_jh_001（View43 行 → m371 → m141 → m1）→ #468..#679 每脉
-	//     （View45 行 → 0x10 MaxLevel=180 → m98 860 → m141 → m1）。
-	//     运行内功静默切到坐忘功——官服不在簇内发 CurNeiGong/资源帧，由
-	//     随后 0x0B 切出副本的整批属性重建携带。
-	pointsSynced := pl.jingMai.points
-	zuoWangLearned := s.guideLearnZuoWangGong(pl, out, id)
-	s.guideOpenMeridians(pl, out)
-	// 4.6 默认授予打坐调息技能行（本服跳线方言，官服不推；随随后
-	//     0x0B 切出副本的整批重建下发，簇内不发帧）。
-	s.guideGrantSitcross(pl)
-	// 5. 入江湖：帮助链切到出生地对应 freshmanhelp 链 → PowerLevel/
-	//    YinLevel → 解锁输入（#1946..#1948；官服男号=鸡鸣驿 jimingyi_00，
-	//    链名按出生地 resource 映射，未收录的出生地直接结链 Freshman_End
-	//    ——归纳文档 §5「非出生场景进入则置 Freshman_End」同义）。
-	step := guideHelpStepOf(place.Resource)
-	pl.roleState.HelpStepID = step
-	out.add(entergen.HelpStepFrame(id, step))
-	// 入江湖＝实力 1 级（PowerLevel 帧）。经脉域同步记档：每日真气配额按实力
-	// 等级查 zhenqi.ini（jingmai.go）。引导簇内不发经脉帧——随 0x0B 切出副本
-	// 的整批重建携带（JingMaiStateProps / JingMaiRecordFrames）。
-	if pl.roleState.JingMaiState.PowerLevel < 1 {
-		pl.roleState.JingMaiState.PowerLevel = 1
-	}
-	out.addAll(entergen.EnterWorldFrames(id))
-	out.add(entergen.InputLockFrame(id, false))
-	s.sendTaskFrames(pl, out)
-	// 引导簇按官服逐帧定版，事件在整簇下发完之后才发（触发器管线挂在总线
-	// 上，events.go）：新学坐忘功 → player:OnLearnNeiGong；点数四件变了 →
-	// OnNeiGongPointsChanged。缺省触发器不含坐忘功，这里零帧。调用方持 taskMu。
-	var learned []string
-	if zuoWangLearned {
-		learned = append(learned, guideZuoWangGong)
-	}
-	s.neiGongEvents(pl, learned, pointsSynced)
 }
 
 // guideLearnZuoWangGong 再战江湖学坐忘功（官服建号-04 #455..#459：View43

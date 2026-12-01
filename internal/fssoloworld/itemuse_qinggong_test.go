@@ -1,8 +1,15 @@
 package fssoloworld
 
-// 轻功书使用链测试（2026-11-30 接入；2433 item_skill_book.go qinggong 分支
-// 同源）：LearnSkillPack 目标 qinggong_N → QingGongRec 0x11 记录行 +
-// View46 追加行；不进 View40、无 m141/m1 学会提示；已习得 → 零应答不扣件。
+// 轻功书使用链测试（官服 2026-12-01 建号-05-轻功.pcapng，线路 7113，
+// +112.997..+114.663：book_qinggong_7_fc → qinggong_7）：
+//
+//	受理：m25[1500, flow_prepare, useitem_flow] → LockStatus=1 → State stand → State life_ss_01
+//	结束：m26 → State="" → LockStatus=0
+//	     → 0x11 QingGongRec 行 [c0]=类别号 → m98[860] → m141[类别,"QingGong"]
+//	     → m1[2,"9491",类别] → 扣件 0x19
+//
+// **不发 View46 行**、类别不进 QingGongSkills（View46 是登录才推的实例技能行，
+// 见大号抓包五行）。已习得 → 零应答不扣件。
 
 import (
 	"bytes"
@@ -15,7 +22,7 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 )
 
-// useQingGongBook 背包放一本轻功书并使用。
+// useQingGongBook 背包放一本轻功书并使用。（requireItemProducts 见 bagtoolbox_test.go）
 func useQingGongBook(t *testing.T, f *itemUseFixture, slot int) {
 	t.Helper()
 	f.pl.roleState.BagItems = append(f.pl.roleState.BagItems, rolestate.BagItem{
@@ -37,66 +44,79 @@ func TestUseItemQingGongBookLearns(t *testing.T) {
 	st := &f.pl.roleState
 	useQingGongBook(t, f, 6)
 	accept := f.take()
-	if len(accept) == 0 {
-		t.Fatal("轻功书使用应受理（读条流）")
+	// 受理＝读条流四帧（与武学书同形）：m25 → 行上锁 → State stand → State life_ss_01。
+	if len(accept) != 4 {
+		t.Fatalf("受理帧数 %d want 4: % x", len(accept), accept)
 	}
-	// 状态在受理时落定：类别与容器两集都记、扣件。
-	if !qingGongKnown(st, "qinggong_18") {
-		t.Fatalf("应习得 qinggong_18: 类别=%v 容器=%v", st.QingGongCategories, st.QingGongSkills)
+	if !bytes.Equal(accept[0], mustHex(t, officialUseFlow)) {
+		t.Errorf("m25 读条流不符官服: % x", accept[0])
 	}
-	if len(st.BagItems) != 0 {
-		t.Fatalf("应扣件: bag=%+v", st.BagItems)
+	// 状态在受理时落定：类别入集（只入类别集）、扣件、读条进行中。
+	if !qingGongKnown(st, "qinggong_18") || len(st.QingGongCategories) != 1 {
+		t.Fatalf("应习得 qinggong_18: 类别=%v", st.QingGongCategories)
+	}
+	if len(st.QingGongSkills) != 0 {
+		t.Fatalf("学类别书不应往 View46 实例集里写: %v", st.QingGongSkills)
+	}
+	if len(st.BagItems) != 0 || !f.busy() {
+		t.Fatalf("应扣件并置读条态: bag=%+v busy=%t", st.BagItems, f.busy())
 	}
 	f.finish(t)
 	tail := f.take()
 
-	// 尾段：QingGongRec 记录行 + View46 追加行；无 View40 行、无 m141/m1。
-	record := clientdata.MustRecordIndexByName("QingGongRec")
-	var recordRow, viewRow bool
-	for _, frame := range tail {
-		if frame[0] == 0x11 {
-			index := int(frame[10]) | int(frame[11])<<8
-			if index == int(record) && frameContains([][]byte{frame}, []byte("qinggong_18")) {
-				recordRow = true
-			}
-		}
-		if frame[0] == 0x18 {
-			view := int(frame[1]) | int(frame[2])<<8
-			if view == entergen.ViewportQingGong && frameContains([][]byte{frame}, []byte("qinggong_18")) {
-				viewRow = true
-			}
-		}
-		if frame[0] == 0x1E && frameContains([][]byte{frame}, []byte("Skill")) {
-			t.Fatalf("轻功习得不应发 m141 技能提示: % x", frame)
-		}
-	}
-	if !recordRow || !viewRow {
-		t.Fatalf("尾段应含 QingGongRec 记录行与 View46 行: rec=%t view=%t tail=% x", recordRow, viewRow, tail)
-	}
-	// View46 行与登录行同形（含 IsActive）——重登复现同一视图。
-	want, err := entergen.QingGongRowFrame(len(st.QingGongSkills), "qinggong_18")
+	// 尾段帧序（官服 +114.533..+114.663）：m26 → State="" → 行解锁 → QingGongRec 行
+	// → m98 → m141 → m1 → 扣件删行。（官服在 m98 前后另有 note_wuxue_rec /
+	// new_note_rec 两条九阴志笔记行，未接。）
+	ident := f.pl.wireIdent()
+	recRow, err := entergen.RecordAddCellsFrame(ident.objectID, ident.ownerID,
+		clientdata.MustRecordIndexByName("QingGongRec"),
+		[]entergen.RecordCell{entergen.RecordString("qinggong_18")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var same bool
-	for _, frame := range tail {
-		if bytes.Equal(frame, want) {
-			same = true
+	m98, _ := entergen.CustomMessageFrame(98, entergen.CustomInt(860))
+	m141, _ := entergen.CustomMessageFrame(141, entergen.CustomString("qinggong_18"), entergen.CustomString("QingGong"))
+	m1, _ := entergen.CustomMessageFrame(1, entergen.CustomInt(2), entergen.CustomString(tipsLearnedSkill), entergen.CustomString("qinggong_18"))
+	unlock, err := useItemLockFrame(2, 6, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := [][]byte{
+		mustHex(t, officialFlowEnd),
+		playerPropFrame(t, "State", entergen.StringValue("")),
+		unlock,
+		recRow, m98, m141, m1,
+	}
+	if len(tail) < len(want) {
+		t.Fatalf("尾段至少 %d 帧，实得 %d: % x", len(want), len(tail), tail)
+	}
+	for i := range want {
+		if !bytes.Equal(tail[i], want[i]) {
+			t.Fatalf("尾段第 %d 帧不符官服帧序:\n got % x\nwant % x", i, tail[i], want[i])
 		}
 	}
-	if !same {
-		t.Fatalf("View46 行应与登录行族同形: want % x", want)
+	for _, frame := range tail[len(want):] {
+		if frame[0] != 0x19 {
+			t.Fatalf("学会提示之后应只剩扣件删行: % x", tail[len(want):])
+		}
+	}
+	// 全程不碰 View46。
+	for _, frame := range append(append([][]byte{}, accept...), tail...) {
+		if frame[0] == 0x18 && int(frame[1])|int(frame[2])<<8 == entergen.ViewportQingGong {
+			t.Fatalf("学轻功不应发 View46 行: % x", frame)
+		}
+	}
+	// 登录整推：轻功视图只有建视图帧（实例集没动）。
+	loginRows, err := entergen.QingGongViewFrames(*st)
+	if err != nil || len(loginRows) != 1 || loginRows[0][0] != enterCreateViewOp {
+		t.Fatalf("登录轻功视图应只有建视图帧: %v % x", err, loginRows)
 	}
 }
 
+const enterCreateViewOp = 0x15
+
 func TestUseItemQingGongBookAlreadyKnown(t *testing.T) {
-	for _, path := range []string{
-		filepath.Join("..", "..", "testdata", "ini", "Item", "path_config.xml"),
-	} {
-		if _, err := res.Stat(path); err != nil {
-			t.Skipf("构建产物缺席: %v", err)
-		}
-	}
+	requireItemProducts(t)
 	f := newItemUseFixture(t)
 	st := &f.pl.roleState
 	st.QingGongCategories = []string{"qinggong_18"} // 已习得（种子或先学）

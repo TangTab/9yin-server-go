@@ -268,9 +268,28 @@ Lua 侧的对象是 `Handle{Kind, ID, Helper}`（场景 1 / 玩家 2 / NPC 4 / �
 | `buffer_active` / `buffer_deactive(self, buffer)` | buff 挂载 / 摘除 | 已接 |
 | `buffer_timer(self, buffer)`（计次型返回 0 = 本次不计） | 周期型 buff 每跳 | 已接 |
 | `get_damage(self, buffer, target)` | `nx_damage_target(sender, target, buffer)` 取 buff 伤害原值 | 已接 |
-| `refresh_property`、`skill_prepare` / `skill_after_prepare`、`skill_finish`、`skill_break`、`buffer_break`、`adjust_hit / dodge / defend_prob / parry`、`effecttype_compare_value_add`、`AddBuff` 脚本 | — | **未接**（契约见官方 `SKILL/BUFF 常用函数.txt`；`Res/bak1/lua` 语料里除 `skill_break` 一处外无实例，调用点与返回值语义无实证） |
+| `skill_prepare` / `skill_after_prepare(self, skill, usetype, target, x, y, z)` | 受理之后、命中登记之前（`luaskill.go skillLuaPrepare`；锁外调，随后对施放者发 600 SKILL_BEGIN 命令） | 2026-12-01 已接 |
+| `skill_finish(self, skill)` / `skill_break(self, skill)` | 自然收招 `finishCast`（按 `castSkill`，命中引擎清了 curSkill 也能找到技能）/ `nx_break_any_flow` 打断（`breakFlow`） | 2026-12-01 已接 |
+| `buffer_break(self, buffer)` / `on_buffer_remove(buffer, self)` | 受击控制摘 buff（`takeBuff`：先 break 后 remove）；到期 / 摘除（`expireBuff` / `detachBuffWhere`）发 remove | 2026-12-01 已接 |
+| `buffer_timer(self, buffer, sender, cmdid, target, damage, damagetype)`（命令驱动） | buff 对象 `EventEffectRec` 登记的命令号（`command_define.lua`）在 `applyDamage` 的 613/614/615 发射点触发（`luabuff.go fireBuffCommand`；嵌套里的命令不再发，防自触发）；EffectType 2 返回 1 计次、计满 `EffectTimer` 次到期 | 2026-12-01 已接 |
+| buff 属性记录表的非 HP 行（`Direct/Continue/RolePropertyRec`） | 进面板来源（`rolestate.ActiveBuff.ScriptRows` → `entergen.buffSource`，直加），随存档重挂 | 2026-12-01 已接 |
+| `refresh_property`、`adjust_hit / dodge / defend_prob / parry`、`effecttype_compare_value_add`、`AddBuff` 脚本、`skill_use_limit` 谓词 | — | **未接**（契约见官方 `SKILL/BUFF 常用函数.txt`；语料里无实例，调用点与返回值语义无实证） |
 
-### 4. `nx_*` 调用面（`api.go`，49 个入口）
+### 3a. 任务 / 物品钩子（2026-12-01）
+
+| 域 | 钩子 | 宿主调用点 | 状态 |
+|---|---|---|---|
+| 任务 | `Task_Accept_Condition(player, npc, taskid)` → 0 拒接 | `npcTaskAcceptFrames` 顶（`tasklua.go`；出错按放行） | 已接 |
+| 任务 | `Task_After_Accept(player, npc, taskid)` | 接取簇下发完之后（`npcTaskAccept` / `npcTaskCompleteFrames` 链式接取 / 触发器 `task accept` 行为） | 已接 |
+| 任务 | `on_complete_step(player, task_id, subFuncId, subFuncType, subFuncOrder)` | `npcTaskAdvanceStep` 一步记满之后（无 npc 参数） | 已接 |
+| 任务 | `Task_Complete_Condition` → 0 拒交 / `Task_After_Complete` | `completeNPCTask` 校验后 / `npcTaskCompleteFrames` 簇后 | 已接 |
+| 任务 | `on_task_giveup` / `on_task_failed` | 宿主没有放弃任务入口，暂无调用点（分派面已留） | 未接 |
+| 任务 | 脚本定位 | `task/task<id>` → `task/task_<id>` → `task/task_s_<id>` → `task/task_o_<id>`（脚本清单 `VM.HasScript`），都没有回落缺省模板 `task/task` | — |
+| 任务 | 玩家记录表（`task_define.lua` 列） | `Task_Accepted` / `Task_Record` / `Task_Completed` 镜像客户端三表（`luahost.go`；脚本写 `Task_Record` 的 curnum 落进度行并推 0x13，其余进会话覆盖表）；`Repute_Record` → `ReputeAdd`；临时数据五件；容器 `ToolBox` / `EquipBox` / `OtherSkillContainer`；任务流写入（`nx_accept_task` 等）经 `luaDefer` 推迟到钩子之后（taskMu 不可重入） | 已接 |
+| 物品 | `can_use(item, target)` → 0 拒用 / `on_use(item, target)` | 只在 Go 没有效果面时走（`itemclass.go` 类树预检优先）：`planItemUse` 回落 `planLuaItemUse`、`applyItemUse` 跑 `applyLuaItemUse`（帧进读条尾段、排在扣件前）；脚本自扣过的宿主不再扣；**带读条时 on_use 挪到读条结束才跑**（`itemUseFlow.luaUse`，自审修订③）；on_use 跑不起来或出错且没扣件 → 整次作废不扣件（`itemuselua.go`） | 已接 |
+| 物品 | 物品对象属性面 | `itemobject.go`：Amount / MaxAmount / ConfigID / ItemType / ViewID / Slot / CurrentUseNumber + 模板行属性 + 静态包列（`itemdata.ColumnOf`）；`nx_create_from_config` 对物品号建未放置对象，`nx_container_placeitem` / `nx_place` 入包 | 已接 |
+
+### 4. `nx_*` 调用面（`api.go` 战斗子集 51 个入口；2026-12-01 起另有 `api_ext*.go` 扩展面：记录表 / 临时数据 / 任务流 / 容器 / 场景 / 界面 / 杂项约 80 个，显式桩见 `api_stubs.go`——小游戏、入门派、坐骑、配方等宿主没有模型的名字按名字登记、留痕一次、返回失败；Lua 5.0 的 `table.getn/setn` 由 `compat.go` 垫片）
 
 | 类 | 入口 |
 |---|---|

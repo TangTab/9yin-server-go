@@ -94,6 +94,7 @@ type combatState struct {
 	cooldowns []cooldownRow
 	lastTaoLu string // 上一次受理技能的套路（换套路共享冷却闸）
 	curSkill  string // 进行中的技能（空 = 无）
+	castSkill string // 本次施放的技能号（命中引擎清了 curSkill 之后收招钩子还要它；luaskill.go）
 	curTarget uint64 // 最近一次下发的 CurSkillTarget（0 = None）
 	castSeq   int    // 施放序号（收招定时器防串）
 	locked    bool   // CantMove/CantParry 置位中（锁定义簇 / 冲锋在途）
@@ -645,7 +646,7 @@ func (s *Server) planSkillCast(pl *Player, def skilldata.Definition, cast skillC
 	if spec := hitSpecOf(def.ID).selfBuff; spec != nil && !isChannel {
 		s.grantSelfBuffLocked(b, st, pl, *spec)
 	}
-	st.lastTaoLu, st.curSkill, st.curTarget = def.TaoLu, def.ID, cast.targetKey()
+	st.lastTaoLu, st.curSkill, st.curTarget, st.castSkill = def.TaoLu, def.ID, cast.targetKey(), def.ID
 	st.castSeq++
 	seq := st.castSeq
 
@@ -687,6 +688,8 @@ func (s *Server) planSkillCast(pl *Player, def skilldata.Definition, cast skillC
 	s.trace("skill %s accepted dist=%.2f mp=%d client=%d", def.ID, distance, st.mp, pl.Conn1)
 	return b.frames, func() {
 		// 闪击通道技：波次由通道引擎驱动（逐波索敌 + c71），不走招式表判定帧。
+		// 技能脚本 prepare 钩子 + 600 SKILL_BEGIN 命令（luaskill.go）。
+		s.skillLuaPrepare(pl, def, cast)
 		if isChannel {
 			s.launchChannel(pl, def, cast, action, seq)
 			return
@@ -782,9 +785,20 @@ func (s *Server) finishCast(pl *Player, seq int, locked bool) {
 	}
 	// 施放期间的自身 buff 随收招摘掉（CurSkillID 之后；命中链若已摘过则空）。
 	b.frames = append(b.frames, s.releaseSelfBuffLocked(pl, st)...)
+	finished := st.castSkill // 命中引擎可能已清 curSkill，收招钩子按本次施放的技能号
+	st.castSkill = ""
 	st.curSkill, st.locked = "", false
 	st.mu.Unlock()
 	s.sendFrames(pl, b.frames)
+	if finished != "" {
+		// skill_finish（luaskill.go）：收招定时器在线上跑在定时器协程上，钩子
+		// 投回事件循环（VM 只在事件循环上用；事件循环没在跑时就地执行）。
+		s.onEventLoop(func() {
+			if def, ok := s.skillDefinition(pl, finished); ok {
+				s.skillLuaFinish(pl, def, false)
+			}
+		})
+	}
 }
 
 // combatTick 每秒站立回复（五维公式：MP=罡气 0.2·Spi/5s、HP=体魄
@@ -795,6 +809,13 @@ func (s *Server) combatTick() {
 	for _, pl := range s.players.Snapshot() {
 		if pl.State != PlOnline {
 			continue
+		}
+		// 扩容锚点到点（按天的 LeftTime／按小时的 Hardness 该推了）：清排期并投回
+		// 事件循环推单属性帧（bagtoolbox.go anchorTick；roleState 只在事件循环上碰）。
+		if deadline := pl.anchorDeadline.Load(); deadline != 0 && time.Now().Unix() >= deadline {
+			pl := pl
+			pl.anchorDeadline.Store(0)
+			s.onEventLoop(func() { s.anchorTick(pl, time.Now().Unix()) })
 		}
 		st := &pl.combat
 		st.mu.Lock()

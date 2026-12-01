@@ -225,6 +225,8 @@ func (s *Server) takeBuff(sink *frameSink, target script.Handle, id string) {
 		}
 	})
 	if removed != nil {
+		s.buffBreakHook(target, *removed) // 状态被打断：buffer_break → on_buffer_remove（luabuff.go）
+		s.buffRemoveHook(target, *removed)
 		m169, own := s.buffDetachCluster(target, *removed)
 		sink.pub(m169, nil)
 		for _, frame := range own {

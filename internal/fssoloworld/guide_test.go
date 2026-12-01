@@ -157,6 +157,13 @@ func newGuideTestPlayer(t *testing.T, conn uint32) (*Server, *Player, *guideSink
 	}
 	pl := newTaskTestPlayer(t, conn)
 	blankTasks(pl)
+	// 登记进在线表：再战江湖整簇经事件总线（player:OnGuideChoice → 触发器）发放，
+	// 派发按总线句柄查在线玩家（eventPlayer）——不在表里就没有触发器。
+	s.players.mu.Lock()
+	s.players.byKey[persistKey(conn, 1)] = pl
+	s.players.order = append(s.players.order, pl)
+	s.players.mu.Unlock()
+	t.Cleanup(func() { s.players.RemovePlayer(conn, 1) })
 	pl.roleState.Resource, pl.roleState.Scene = guideScene, `ini\scene\born_single_01`
 	pl.npcMu.Lock()
 	pl.npcScene = guideScene
@@ -531,9 +538,11 @@ func TestGuideChoiceSkipOfficialOrder(t *testing.T) {
 		"19 view=@mirror@ idx=@slot@",
 		`m1 1 "9645" "item_skipsp_001" 1`,
 	}
-	// 各档余额独立（本服建号基线 0：余额＝本档累加值）。
+	// 各档余额独立（本服建号基线 0：余额＝本档累加值）。历练 / 完成位的期望值
+	// 与 trigger_default.xml 的 guide_skip 同值（配置是事实源，这里照官服男号
+	// 抓包 #1674..#1719 写死）。
 	wantGrooves := [6]int32{}
-	for _, gain := range guideSkipLiveGrooves {
+	for _, gain := range [][2]int32{{1, 5000}, {2, 5000}, {3, 10000}, {4, 15000}, {5, 32000}} {
 		points := gain[1] / 1000
 		balance := gain[1]
 		wantGrooves[gain[0]] = balance
@@ -585,7 +594,7 @@ func TestGuideChoiceSkipOfficialOrder(t *testing.T) {
 	if st.GameStep != guideStepSkip || guidePendingFlag(pl) {
 		t.Fatalf("再战江湖后状态异常: step=%d pending=%v", st.GameStep, guidePendingFlag(pl))
 	}
-	for _, id := range guideSkipDoneTasks {
+	for _, id := range []int{1339, 1340, 1341, 1342, 1343, 1344, 1345, 1346, 1347, 1348, 1349, 1597} {
 		if !pl.taskCompletedContains(uint32(id)) {
 			t.Errorf("引导链 %d 未置完成位", id)
 		}

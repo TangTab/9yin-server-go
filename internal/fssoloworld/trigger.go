@@ -22,13 +22,16 @@ package fssoloworld
 // enabled="false" 的规则不生效。格式见 internal/config/trigger.go。
 //
 // 事件参数（OnLearnNeiGong {id}；OnNeiGongPointsChanged {points, yin, yang,
-// taiji}）。条件 kind：prop（玩家属性）/ arg（事件参数）/ book（事件携带的书）
-// / learned（已学书集里有满足的书）/ rule（rule/condition.ini 条件号）。行为
+// taiji}；OnLearnWuXue {kind, id}）。条件 kind：prop（玩家属性）/ arg（事件参数）/
+// book（事件携带的书）/ learned（已学书集里有满足的书）/ rule（rule/condition.ini
+// 条件号）/ chance（按概率过，value＝百分数）。行为 kind：jingmai open / item give /
+// mail send / common set|add / livepoint add（发历练＋提示＋特效）。
 // kind：jingmai open / item give / mail send / common set|add。词汇细节见各函数。
 
 import (
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net"
 	"os"
 	"path/filepath"
@@ -53,6 +56,10 @@ const triggerEnv = "NINEYIN_TRIGGER"
 // triggerRelPath 配置在数据根下的相对路径（ini\event\trigger_default.xml）：仓内
 // 先落散文件、并入资源层后经 res 读，两种布局同一相对路径。
 var triggerRelPath = filepath.Join("ini", "event", "trigger_default.xml")
+
+// triggerRoll chance 条件的掷点（rand.IntN 同义：返回 [0, n)）；变量是为了测试能
+// 确定化（npc_test.go 夹具换成永不命中）。
+var triggerRoll = rand.IntN
 
 // 行为缺省文案。
 const (
@@ -155,7 +162,7 @@ func stageTriggerOf(def *config.TriggerDef) *eventbus.StageTrigger {
 	}
 	for i := range def.Behaviors {
 		b := &def.Behaviors[i]
-		nb := eventbus.StageBehavior{Kind: b.Kind, Op: b.Op, Prop: b.Prop, Value: b.Value, Text: b.Text}
+		nb := eventbus.StageBehavior{Kind: b.Kind, Op: b.Op, Prop: b.Prop, Value: b.Value, Text: b.Text, Deliver: b.Deliver}
 		for _, it := range b.Items {
 			nb.Items = append(nb.Items, eventbus.StageItem{ID: it.ID, Num: it.Num})
 		}
@@ -189,6 +196,9 @@ type triggerHost struct {
 	// eval rule 类条件的求值器与「已建过」标记（见 triggerCondEvaluator）。
 	eval      *condrule.Evaluator
 	evalTried bool
+	// reports 进行中的「带结果回传」触发（firePlayerEventReported 的栈，triggerext.go）：
+	// fireTrigger 把每个触发器的结果记进栈顶。只在事件循环上用；mu 只保护栈本身。
+	reports []*triggerReport
 }
 
 // installTriggers 源触发器订阅（每服一次）：player 类的全部事件，加上触发器
@@ -304,15 +314,18 @@ func (s *Server) dispatchTrigger(class, event string, self eventbus.PersistID, a
 func (s *Server) fireTrigger(pl *Player, t *eventbus.StageTrigger, event string, args eventbus.VarList, force bool) bool {
 	st := &pl.roleState
 	if !force && t.Once && triggerFiredHas(st, t.ID) {
+		s.triggerRecord(pl, t.ID, "已触发过（单发闸）")
 		return false
 	}
 	if !s.triggerConditions(pl, t, event, args) {
+		s.triggerRecord(pl, t.ID, "条件未过")
 		return false
 	}
 	plan := newTriggerPlan(pl) // 资源账按行为顺序累计（邮箱封位 / 背包模拟）
 	for i := range t.Behaviors {
 		if err := s.stageCheck(pl, &t.Behaviors[i], plan); err != nil {
 			s.trace("trigger: %s 预检不过（%s.%s）：%v client=%d", t.ID, t.Behaviors[i].Kind, t.Behaviors[i].Op, err, pl.Conn1)
+			s.triggerRecord(pl, t.ID, fmt.Sprintf("预检不过（%s.%s）：%v", t.Behaviors[i].Kind, t.Behaviors[i].Op, err))
 			return false
 		}
 	}
@@ -339,7 +352,20 @@ func (s *Server) fireTrigger(pl *Player, t *eventbus.StageTrigger, event string,
 	if changed {
 		s.sendRoleSave(pl)
 	}
+	s.triggerRecord(pl, t.ID, failed)
 	return failed == ""
+}
+
+// triggerRecord 把本次触发结果记进进行中的回传报告（没有匹配的报告＝无事）。
+func (s *Server) triggerRecord(pl *Player, id, failed string) {
+	s.trigger.mu.Lock()
+	defer s.trigger.mu.Unlock()
+	for i := len(s.trigger.reports) - 1; i >= 0; i-- {
+		if r := s.trigger.reports[i]; r.pl == pl {
+			r.results = append(r.results, triggerResult{ID: id, Err: failed})
+			return
+		}
+	}
 }
 
 func eventLabel(event string) string {
@@ -380,6 +406,10 @@ func (s *Server) triggerCond(pl *Player, c eventbus.StageCondition, event string
 			}
 		}
 		return false
+	case "chance":
+		// 百分数（value 或 text，可带小数 / %）：掷 [0,100) 落在 [0, p) 才过。
+		pct, ok := triggerPercent(c)
+		return ok && float64(triggerRoll(triggerChanceScale)) < pct*triggerChanceScale/100
 	case "rule":
 		e := s.triggerCondEvaluator()
 		return e != nil && e.Satisfied(triggerView{s: s, pl: pl}, c.Prop)
@@ -458,6 +488,18 @@ func eventArg(event string, args eventbus.VarList, name string) (string, bool) {
 	case eventOnLearnNeiGong:
 		if name == "id" {
 			return args.String(0), true
+		}
+	case eventOnLearnWuXue:
+		switch name {
+		case "kind":
+			return args.String(0), true
+		case "id":
+			return args.String(1), true
+		}
+	case eventOnGuideChoice:
+		if name == "step" {
+			// 参数是 int32（VarList.String 只认字符串，数值要自己格式化）。
+			return strconv.FormatInt(args.Int64(0), 10), true
 		}
 	case eventOnNeiGongPointsChanged:
 		for i, key := range []string{"points", "yin", "yang", "taiji"} {
@@ -654,10 +696,20 @@ func (p *triggerPlan) mail(n int) bool {
 	return true
 }
 
-// give 模拟发放 total 件：背包放得下 → 在 sim 上落包（不占信位）；放不下 →
-// 转邮件（这件物品一封，与 stageExecute 同款），邮箱不够时 err。
-func (p *triggerPlan) give(configID string, entry itemdata.Entry, total int) error {
+// give 模拟发放 total 件（deliver 见 StageBehavior.Deliver）：mail → 只订一封信
+// 位；bag / auto → 背包放得下就在 sim 上落包；放不下时 bag 报错、auto 转邮件
+// （这件一封，与 stageExecute 同款），邮箱不够时 err。
+func (p *triggerPlan) give(configID string, entry itemdata.Entry, total int, deliver string) error {
+	if deliver == "mail" {
+		if !p.mail(1) {
+			return fmt.Errorf("物品 %s 走邮件、邮箱剩 %d 封位", configID, p.roomLeft())
+		}
+		return nil
+	}
 	if !bagFitsUnits(&p.sim, configID, entry, total) {
+		if deliver == "bag" {
+			return fmt.Errorf("物品 %s 背包放不下（deliver=bag 不转邮件）", configID)
+		}
 		if !p.mail(1) {
 			return fmt.Errorf("物品 %s 背包放不下、邮箱剩 %d 封位", configID, p.roomLeft())
 		}
@@ -712,6 +764,9 @@ func (s *Server) stageCheck(pl *Player, b *eventbus.StageBehavior, plan *trigger
 		if b.Op != "open" {
 			return fmt.Errorf("jingmai 不认识 op %q（只有 open）", b.Op)
 		}
+		if strings.EqualFold(b.Prop, "guide") {
+			return nil // prop=guide：按 rolestate.GuideMeridians 官服 16 行开通（triggerext.go）
+		}
 		ids := triggerIDs(b.Text)
 		if len(ids) == 0 {
 			return errors.New("jingmai open 没写经脉")
@@ -744,7 +799,7 @@ func (s *Server) stageCheck(pl *Player, b *eventbus.StageBehavior, plan *trigger
 			if !ok {
 				return fmt.Errorf("物品 %s 无目录条目", it.ID)
 			}
-			if err := plan.give(it.ID, entry, int(it.Num)); err != nil {
+			if err := plan.give(it.ID, entry, int(it.Num), b.Deliver); err != nil {
 				return err
 			}
 		}
@@ -776,8 +831,24 @@ func (s *Server) stageCheck(pl *Player, b *eventbus.StageBehavior, plan *trigger
 			return errors.New("值不能为负")
 		}
 		return nil
+	case "livepoint":
+		if b.Op == "groove" {
+			return s.stageCheckExt(pl, b, plan) // 按槽加历练（triggerext.go）
+		}
+		if b.Op != "add" {
+			return fmt.Errorf("livepoint 不认识 op %q（add / groove）", b.Op)
+		}
+		if b.Value <= 0 || b.Value > 999 {
+			return fmt.Errorf("历练 %d 点不在 1..999", b.Value)
+		}
+		for index := 1; index < len(st.LiveGrooves); index++ {
+			if st.LiveGrooves[index] < rolestate.LiveGrooveCap {
+				return nil
+			}
+		}
+		return errors.New("历练槽已满")
 	}
-	return fmt.Errorf("不认识的行为 kind %q", b.Kind)
+	return s.stageCheckExt(pl, b, plan)
 }
 
 // stageExecute 行为执行（预检已过）。返回是否有状态变化；报错即截断行为链、
@@ -785,6 +856,15 @@ func (s *Server) stageCheck(pl *Player, b *eventbus.StageBehavior, plan *trigger
 func (s *Server) stageExecute(pl *Player, triggerID string, b *eventbus.StageBehavior) (bool, error) {
 	switch b.Kind {
 	case "jingmai":
+		if strings.EqualFold(b.Prop, "guide") {
+			// 引导形：GuideMeridians 官服 16 行，每脉 View45 行 → MaxLevel → m98 860
+			// → m141 → m1（官服建号-04 #468..#679；triggerext.go）。
+			out := s.taskFrameSink(pl)
+			before := len(pl.roleState.JingMai)
+			s.guideOpenMeridians(pl, out)
+			s.sendTaskFrames(pl, out)
+			return len(pl.roleState.JingMai) > before, nil
+		}
 		// 每脉帧簇：View45 行 → MaxLevel → m141 → m1（官服引导簇每脉的形状，去
 		// m98 860；entergen.JingMaiOpenedFrames）→ 总等级帧（jingMaiOpen 自带）。
 		opened := 0
@@ -797,17 +877,32 @@ func (s *Server) stageExecute(pl *Player, triggerID string, b *eventbus.StageBeh
 	case "item":
 		given := false
 		for _, it := range b.Items {
-			if s.grantItemUnits(pl, it.ID, int(it.Num), "trigger "+triggerID, func(row rolestate.BagItem, _ string) {
-				if push, err := entergen.BagItemPushFrames(row); err == nil {
-					s.sendFrames(pl, push)
-				} else {
-					s.trace("trigger %s: 物品 %s 入包帧编码失败: %v", triggerID, row.ConfigID, err)
+			mail := b.Deliver == "mail"
+			if !mail {
+				// GiveItemRec 行（prop=record）只随真正入包的那一件发：放在入包帧之前、
+				// 入包成功的第一行上——放不下转邮件的不发（邮件走 0x11 信件行）。
+				preSent := false
+				if s.grantItemUnits(pl, it.ID, int(it.Num), "trigger "+triggerID, func(row rolestate.BagItem, _ string) {
+					if !preSent {
+						preSent = true
+						s.triggerItemPre(pl, b, it.ID, it.Num)
+					}
+					if push, err := entergen.BagItemPushFrames(row); err == nil {
+						s.sendFrames(pl, push)
+					} else {
+						s.trace("trigger %s: 物品 %s 入包帧编码失败: %v", triggerID, row.ConfigID, err)
+					}
+				}) {
+					given = true
+					s.triggerItemPost(pl, b, it.ID, it.Num)
+					continue
 				}
-			}) {
-				given = true
-				continue
+				if b.Deliver == "bag" {
+					// 只入包：预检已保证放得下，到这里＝实现问题，如实报错截链。
+					return given, fmt.Errorf("物品 %s 入包失败（deliver=bag 不转邮件）", it.ID)
+				}
 			}
-			// 背包放不下（预检已保证邮箱有位）：转邮件，每件一封。
+			// deliver=mail，或 auto 下背包放不下（预检已保证邮箱有位）：转邮件，每件一封。
 			if err := s.deliverLetterOnline(pl, NewGMLetter(triggerMailItemTag, triggerMailBagFull,
 				entergen.AppendixXML(it.ID, int(it.Num)))); err != nil {
 				return given, fmt.Errorf("物品 %s 入包失败、转邮件也失败: %w", it.ID, err)
@@ -854,8 +949,45 @@ func (s *Server) stageExecute(pl *Player, triggerID string, b *eventbus.StageBeh
 			s.sendFrames(pl, spec.after(s, pl))
 		}
 		return true, nil
+	case "livepoint":
+		if b.Op == "groove" {
+			return s.stageExecuteExt(pl, triggerID, b)
+		}
+		// 按序填槽（AddLivePoints：GM 历练 / 历练药同一条），每个变了的槽推一帧
+		// LiveGroove_N，随后提示与特效（官服顿悟帧序：建号-05-轻功 +114.663：
+		// LiveGroove_4=1000 → m1[1,"30516",1] → m24[玩家,1,1] → m24[玩家,40,"huodelilian"]）。
+		before := pl.roleState.LiveGrooves // 数组：赋值即拷贝
+		if pl.roleState.AddLivePoints(b.Value) == 0 {
+			return false, nil
+		}
+		id := pl.entergenIdentity()
+		for index := 1; index < len(before); index++ {
+			if total := pl.roleState.LiveGrooves[index]; total != before[index] {
+				if frame, err := entergen.TaskLiveGrooveFrame(id, index, total); err == nil {
+					s.sendToClient(pl, frame)
+				} else {
+					s.trace("trigger: LiveGroove_%d 帧编码失败: %v", index, err)
+				}
+			}
+		}
+		if b.Text != "" {
+			if frame, err := entergen.CustomMessageFrame(1, entergen.CustomInt(1), entergen.CustomString(b.Text), entergen.CustomInt(b.Value)); err == nil {
+				s.sendToClient(pl, frame)
+			}
+		}
+		if b.Text != "" || b.Prop != "" {
+			if frame, err := entergen.CustomMessageFrame(24, entergen.CustomObject(id.ObjectID, id.OwnerID), entergen.CustomInt(1), entergen.CustomInt(1)); err == nil {
+				s.sendToClient(pl, frame)
+			}
+		}
+		if b.Prop != "" {
+			if frame, err := entergen.CustomMessageFrame(24, entergen.CustomObject(id.ObjectID, id.OwnerID), entergen.CustomInt(40), entergen.CustomString(b.Prop)); err == nil {
+				s.sendToClient(pl, frame)
+			}
+		}
+		return true, nil
 	}
-	return false, fmt.Errorf("不认识的行为 kind %q", b.Kind)
+	return s.stageExecuteExt(pl, triggerID, b)
 }
 
 // triggerIDs 逗号清单（裁空白、去空项）。
@@ -942,4 +1074,20 @@ func (s *Server) gmTriggerCommand(nc net.Conn, pl *Player, who string, fields []
 	default:
 		fmt.Fprint(nc, usage)
 	}
+}
+
+// triggerChanceScale 掷点的刻度（百万分之一；0..999999）。
+const triggerChanceScale = 1_000_000
+
+// triggerPercent chance 条件的百分数：text 优先（可带 % 或小数），否则 value。
+func triggerPercent(c eventbus.StageCondition) (float64, bool) {
+	text := strings.TrimSpace(c.Text)
+	if text == "" {
+		text = strconv.Itoa(int(c.Value))
+	}
+	pct, err := strconv.ParseFloat(strings.TrimSuffix(text, "%"), 64)
+	if err != nil || pct < 0 {
+		return 0, false
+	}
+	return pct, true
 }

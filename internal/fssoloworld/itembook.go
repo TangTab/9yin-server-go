@@ -144,14 +144,29 @@ func bookNeiGongLevel(catalog *neigongdata.Catalog, book *rolestate.NeiGongBook)
 
 // ---- 门槛 ----
 
-// bookGate 一条内功修炼上限门槛（condition.ini Type 3 NeiGongContainer：
-// Para1=内功 ConfigID、Para2=MaxLevel、min/max=上限区间；Not=1 取反）。
+// 门槛种类（condition.ini 的 Type/Name）。
+const (
+	gateCap             = 1 // Type 3 NeiGongContainer：内功修炼上限区间
+	gateLearnedQingGong = 2 // Type 4 QingGongRec：须已学会某轻功类别
+)
+
+// bookGate 一条书门槛：
+//   - gateCap 内功修炼上限（Type 3 NeiGongContainer：Para1=内功 ConfigID、
+//     Para2=MaxLevel、min/max=上限区间；Not=1 取反）；
+//   - gateLearnedQingGong 轻功记录（Type 4 QingGongRec：Para2=须已学会的轻功
+//     类别；官服建号-05-轻功2.pcapng +219.266：没学 qinggong_4 时用
+//     book_qinggong_5 → 单帧 m1[1,"desc_condition_6422"]，不读条不扣件）。
+//
+// desc＝条件表 Desc 列的文案键。
 type bookGate struct {
-	target string
-	min    int
-	max    int
-	hasMax bool
-	not    bool
+	kind    int
+	target  string
+	min     int
+	max     int
+	hasMax  bool
+	not     bool
+	require string
+	desc    string
 }
 
 // allows 修炼上限 cap 是否落在门槛区间（两端含；缺 max 不设上界；Not 取反）。
@@ -171,7 +186,7 @@ var (
 )
 
 // bookGateOf 书门槛行（按数据根缓存；条件表只读一次）。ok=false：数据根
-// 没有 condition.ini，或这条条件不是内功上限类 → 放行。
+// 没有 condition.ini，或这条条件不是本链能判的两类 → 放行。
 func bookGateOf(cond int) (bookGate, bool) {
 	roots := skillDataRoots()
 	key := strings.Join(roots, "\x00")
@@ -199,25 +214,34 @@ func resetBookGates() {
 	bookGateMu.Unlock()
 }
 
-// condRow condition.ini 一节的原文（Type/Name/Para1/Para2/min/max/Not）。
-type condRow struct{ typ, name, para1, para2, min, max, not string }
+// condRow condition.ini 一节的原文（Type/Name/Para1/Para2/min/max/Not/Desc）。
+type condRow struct{ typ, name, para1, para2, min, max, not, desc string }
 
-// parseBookGates condition.ini → 内功上限门槛：只留 Type 3 NeiGongContainer
-// 且 Para2=MaxLevel 的节（其余类型不是本链能判的，不收＝放行）。
+// parseBookGates condition.ini → 本链能判的两类门槛：Type 3 NeiGongContainer
+// 且 Para2=MaxLevel（内功上限区间）、Type 4 QingGongRec（须已学会某轻功
+// 类别）。其余类型不收＝放行。
 func parseBookGates(raw []byte) map[string]bookGate {
 	gates := map[string]bookGate{}
 	id := ""
 	var row condRow
 	flush := func() {
-		if id == "" || row.typ != "3" || row.name != "NeiGongContainer" || !strings.EqualFold(row.para2, "MaxLevel") {
+		if id == "" {
 			return
 		}
-		gate := bookGate{
-			target: strings.TrimSpace(row.para1), min: gateInt(row.min),
-			hasMax: strings.TrimSpace(row.max) != "", not: strings.TrimSpace(row.not) == "1",
+		switch {
+		case row.typ == "3" && row.name == "NeiGongContainer" && strings.EqualFold(row.para2, "MaxLevel"):
+			gate := bookGate{
+				kind: gateCap, target: strings.TrimSpace(row.para1), min: gateInt(row.min),
+				hasMax: strings.TrimSpace(row.max) != "", not: strings.TrimSpace(row.not) == "1",
+				desc: strings.TrimSpace(row.desc),
+			}
+			gate.max = gateInt(row.max)
+			gates[id] = gate
+		case row.typ == "4" && row.name == "QingGongRec":
+			gates[id] = bookGate{
+				kind: gateLearnedQingGong, require: strings.TrimSpace(row.para2), desc: strings.TrimSpace(row.desc),
+			}
 		}
-		gate.max = gateInt(row.max)
-		gates[id] = gate
 	}
 	_ = fskit.ParseItems(raw, func(section, key, value string) error {
 		if section != id {
@@ -240,6 +264,8 @@ func parseBookGates(raw []byte) map[string]bookGate {
 			row.max = value
 		case "Not":
 			row.not = value
+		case "Desc":
+			row.desc = value
 		}
 		return nil
 	})
@@ -255,18 +281,35 @@ func gateInt(value string) int {
 	return n
 }
 
-// bookGatePass 内功书门槛（2433 线 checkSkillBookGate 的 Type 3 面）：书行
-// UseCondition 指向的条件是内功修炼上限区间时，目标内功的当前修炼上限须
-// 落在 [min, max]（缺 max 不设上界；未学＝0）。无 UseCondition / 条件表
-// 缺席 / 非上限类条件 → 放行。
-func (s *Server) bookGatePass(pl *Player, def *itemdata.Definition, target string) bool {
+// bookGateCheck 书门槛判定：过＝(true, "")；不过＝(false, 条件表 Desc 列的
+// 文案键，可空）。条件号先取物品行 UseCondition，没有再取学习包行的
+// ConditionID（轻功书的门槛写在那里）。
+//
+//   - Type 3 内功修炼上限区间（2433 线 checkSkillBookGate 的 Type 3 面）：
+//     目标内功的当前修炼上限须落在 [min, max]（缺 max 不设上界；未学＝0）。
+//     不过时调用方沿用零应答——官服内功书不过门槛的应答没有样本。
+//   - Type 4 轻功记录：须已学会 Para2 的轻功类别。官服不过时回单帧
+//     m1[1, Desc]（建号-05-轻功2.pcapng +219.266）。
+//
+// 无条件号 / 条件表缺席 / 其它类型 → 放行。
+func (s *Server) bookGateCheck(pl *Player, def *itemdata.Definition, target string) (bool, string) {
 	cond := def.Int("UseCondition")
 	if cond <= 0 {
-		return true
+		cond = def.LearnCondition()
+	}
+	if cond <= 0 {
+		return true, ""
 	}
 	gate, ok := bookGateOf(cond)
 	if !ok {
-		return true
+		return true, ""
+	}
+	if gate.kind == gateLearnedQingGong {
+		if qingGongKnown(&pl.roleState, gate.require) {
+			return true, ""
+		}
+		s.trace("item use: %s 门槛 %d 未满足：需先学会轻功 %s client=%d", target, cond, gate.require, pl.Conn1)
+		return false, gate.desc
 	}
 	if gate.target == "" {
 		gate.target = target
@@ -276,7 +319,7 @@ func (s *Server) bookGatePass(pl *Player, def *itemdata.Definition, target strin
 		cap = book.MaxLevel
 	}
 	if gate.allows(cap) {
-		return true
+		return true, ""
 	}
 	upper := "不设上界"
 	if gate.hasMax {
@@ -284,5 +327,11 @@ func (s *Server) bookGatePass(pl *Player, def *itemdata.Definition, target strin
 	}
 	s.trace("item use: 内功 %s 门槛 %d 未满足：修炼上限需在 [%d, %s]，当前 %d client=%d",
 		gate.target, cond, gate.min, upper, cap, pl.Conn1)
-	return false
+	return false, ""
+}
+
+// bookGatePass 门槛是否通过（只要判定的调用方用）。
+func (s *Server) bookGatePass(pl *Player, def *itemdata.Definition, target string) bool {
+	pass, _ := s.bookGateCheck(pl, def, target)
+	return pass
 }

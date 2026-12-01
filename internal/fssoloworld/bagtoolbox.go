@@ -1,28 +1,36 @@
 package fssoloworld
 
-// bagtoolbox.go 背包扩容包（script=Bag：优质物品包/玉匣子/材料包/任务包）
-// 受理链。扩容＝扩展页锚点行（entergen/baganchor.go），不是「背包数字
-// 变大」：
+// bagtoolbox.go 背包扩容包（script=Bag、ItemType=31：优质物品包/玉匣子/收藏箱/
+// 任务包）受理链。口径＝官服大号登录抓包（2026-12-01，资料\大号登陆.pcapng；
+// 模型与算术见 rolestate/baganchor.go，行见 entergen/baganchor.go）：
 //
 //   - 格数＝share/rule/newtoolbox.ini [BagCapacity] 按包行 **Level** 档
-//     （0=2..8=18..11=24——desc 文案「扩展出18格」与 Level=8 同源，
-//     desc_<id>_<Level> 键的档位后缀即此）；
-//   - 扩哪页＝包行 ViewID（ITEMBAG ViewID=1 扩道具页、EQUIPBAG=2 装备页、
-//     STUFF/TASK 同理——存放页与扩展页恒同页）；
-//   - 有效期＝包行 ValidTime×ValidType（2=天、1=小时）。**无 ValidTime＝
-//     永久包**（部署根 129 个 Bag 行里 100 多行如此：裁缝配方/商城的
-//     ITEMBAG/EQUIPBAG_001~006 等；Expires=0）。限时同包叠加有效期（desc
-//     「拖入到相同的包裹道具上可叠加」）；永久同包再吃无效果，不受理不消耗。
-//     一律绝对到期计时——「按小时计时包裹下线时不计算有效期」未实现
-//     （现表无 ValidType=1 的行）。
-//   - 两条入口：msg31 右击使用（itemuse.go）与 msg30 拖入扩展格
-//     （equip.go moveBagPackToExt——2433 标 not implemented 的缺口）。
+//     （0=2..8=18..11=24——desc 文案「扩展出18格」与 Level=8 同源）；
+//   - 扩哪页＝包行 ViewID（存取页与扩展页恒同页）；ItemType=48 的包官服走
+//     另一组扩展格视图（175…），本链不受理；
+//   - 计时两种：按天的包（ValidTime×ValidType=2）绝对到期；按小时的包（无
+//     ValidTime）总时长＝物品表 MaxHardiness 小时、**只算在线时间**（存档时
+//     折算、读档后重新起算；服务端崩溃丢当次在线时长）。**同页第二个包各占
+//     一个扩展格、不叠加**（官服建号-05-轻功 +74.816/+75.467：两个 SC_ITEMBAG
+//     落格 1=19..36、格 2=55..72；用户 12-01 真机裁决「放两个而不是叠加」）；
+//   - 过期锚点**不移除**：照发（Hardness 0）、继续占位；客户端把它显示成
+//     打叉的格子，里面的物品能拿出不能原地用；范围腾空后客户端自动发
+//     msg34 [34, 扩展页视图号, 格, 1]，本链据此删锚点腾位（未过期/范围内
+//     还有物品拒收）；
+//   - 两条落锚入口：msg31 右击使用（itemuse.go）与 msg30 拖入扩展格
+//     （equip.go → moveBagPackToExt）。官服右键放包走的也是 msg30（+74.780
+//     `30 2 12 3 1`、+75.467 `30 2 11 3 2`，0.7s 一个、目标格自动递增，周围
+//     没有任何别的上行）——客户端引擎对 ItemType=31 的包右键直接发移动；它
+//     认的是背包行上的 ViewID/Hardiness 等整行属性（BagPackSource 钩子），
+//     最小行右键零上行；
+//   - 背包页上的包行＝官服整行（S #2778：TextureType/ViewID/ColorLevel/ArtPack/
+//     ValidTime/ValidType/IsMarketItem/Level/Hardiness/MaxHardiness），四个分类页
+//     同形，由 entergen.bagPackViewRow 出。
 //
-// 未接余量：过期锚点仍占扩展格（让位/修理 repairaddbag.ini 都没做——过期
-// 锚点登录不下发，玩家看不见它却占着位，再放新包会「扩展格已满」零应答，
-// 怎么处置待裁决）；运行期到期整刷（登录滤除已过期锚点；到期当下仍在的
-// 扩展格到下次进场收回）；扩展格内物品的存放受理（msg30 目标格>BaseCap
-// 的移动仍按越界拒）。
+// 未接余量：过期包的修理（repairaddbag.ini；客户端 repair_new_byself）；
+// 扩展格内物品的存放受理（msg30 目标格>BaseCap 的移动仍按越界拒——过期包
+// 范围内物品「能拿出」靠的是客户端直接捡起，落到服务端就是背包页内/页间
+// 移动）；FreeBagSlot 仍按 1..90 分配（发放入基础 18 格之外不受锚点约束）。
 
 import (
 	"path/filepath"
@@ -35,6 +43,11 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/itemdata"
 	"github.com/lizhanyin/9yin-server-go/internal/mpq/res"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+)
+
+const (
+	bagPackItemType     = 31 // 扩容包的物品类型（ItemType=48 的「特制包」另走 175 视图族）
+	bagPackValidTypeDay = 2  // ValidType=2＝按天计时（下线仍计）
 )
 
 var (
@@ -119,14 +132,84 @@ func atoiPositive(value string, fallback int) int {
 	return n
 }
 
-// bagPackBoostOf 扩容包的格数（逻辑类 Bag 且 Level 档在 [BagCapacity] 表内；
-// 非扩容包 0）。类判定走类树（itemclass.go），类树缺席按 script=Bag 回落。
-func (s *Server) bagPackBoostOf(def *itemdata.Definition) int {
-	if !classIsA(def.Script(), "Bag", func(script string) bool { return script == "Bag" }) {
-		return 0
+// bagPackProfile 一个扩容包落锚要用的全部模板数据（随物品目录取，落锚时入档）。
+type bagPackProfile struct {
+	page, boost int
+
+	itemType, colorLevel, level     int
+	logicPack, artPack, textureType int
+	isMarketItem, maxHardiness      int
+	validTime, validType            int // 按天的包才非零
+}
+
+// bagPackProfileOf 受理范围内的扩容包模板（script=Bag、ItemType=31、Level 档
+// 在表内、页 1..4）；否则 ok=false。
+func (s *Server) bagPackProfileOf(def *itemdata.Definition) (bagPackProfile, bool) {
+	return bagPackProfileOfDef(def)
+}
+
+// bagPackProfileOfDef bagPackProfileOf 的无宿主版（钩子/行帧用）。
+func bagPackProfileOfDef(def *itemdata.Definition) (bagPackProfile, bool) {
+	var profile bagPackProfile
+	if def.Script() != "Bag" || def.Int("ItemType") != bagPackItemType {
+		return profile, false
 	}
 	slots, _ := bagToolboxOf()
-	return slots[def.Int("Level")]
+	page := def.Int("ViewID")
+	if page < 1 || page > 4 {
+		return profile, false
+	}
+	boost := slots[def.Int("Level")]
+	if boost <= 0 {
+		return profile, false
+	}
+	profile = bagPackProfile{
+		page: page, boost: boost,
+		itemType: bagPackItemType, colorLevel: def.Int("ColorLevel"), level: def.Int("Level"),
+		logicPack: def.Int("LogicPack"), artPack: def.Int("ArtPack"), textureType: def.Int("TextureType"),
+		isMarketItem: def.Int("IsMarketItem"), maxHardiness: def.Int("MaxHardiness"),
+	}
+	if def.Int("ValidType") == bagPackValidTypeDay && def.Int("ValidTime") > 0 {
+		// 按天的包：总时长按天数折小时（官服行 MaxHardiness=720＝30×24）。
+		profile.validTime, profile.validType = def.Int("ValidTime"), def.Int("ValidType")
+		if profile.maxHardiness <= 0 {
+			profile.maxHardiness = profile.validTime * 24
+		}
+	}
+	return profile, true
+}
+
+// bagPackRowSource entergen.BagPackSource 钩子：背包页上的扩容包行要带的模板
+// 字段（受理范围内的包才 ok——Level 档不在表内的包照最小行）。
+func bagPackRowSource(configID string) (entergen.BagPackStatic, bool) {
+	var static entergen.BagPackStatic
+	catalog := resolveItemCatalog(nil)
+	if catalog == nil {
+		return static, false
+	}
+	def, ok := catalog.Definition(configID)
+	if !ok {
+		return static, false
+	}
+	profile, ok := bagPackProfileOfDef(def)
+	if !ok {
+		return static, false
+	}
+	return entergen.BagPackStatic{
+		ItemType: profile.itemType, TextureType: profile.textureType, ViewID: profile.page, ColorLevel: profile.colorLevel,
+		LogicPack: profile.logicPack, ArtPack: profile.artPack,
+		ValidTime: profile.validTime, ValidType: profile.validType,
+		IsMarketItem: profile.isMarketItem, Level: profile.level, MaxHardiness: profile.maxHardiness,
+	}, true
+}
+
+// bagPackBoostOf 扩容包的格数（非受理范围的包 0）——itemuse.go 的受理闸。
+func (s *Server) bagPackBoostOf(def *itemdata.Definition) int {
+	profile, ok := s.bagPackProfileOf(def)
+	if !ok {
+		return 0
+	}
+	return profile.boost
 }
 
 // bagPackPageOf 扩容包扩哪页（包行 ViewID 1..4；0=无效）。
@@ -137,119 +220,161 @@ func bagPackPageOf(def *itemdata.Definition) int {
 	return 0
 }
 
-// bagPackValiditySeconds 包行有效期秒数（ValidTime×ValidType：1=小时、其余
-// =天）；无 ValidTime＝永久包，返回 0。
-func bagPackValiditySeconds(def *itemdata.Definition) int64 {
-	value := int64(def.Int("ValidTime"))
-	if value <= 0 {
-		return 0
-	}
-	if def.Int("ValidType") == 1 {
-		return value * 3600
-	}
-	return value * 86400
-}
-
-// bagAnchorIndex 同包锚点下标（页与 ConfigID 都同；无 -1）。
-func bagAnchorIndex(anchors []rolestate.BagAnchor, page int, configID string) int {
-	for i := range anchors {
-		if anchors[i].Page == page && anchors[i].ConfigID == configID {
-			return i
+// freeBagAnchorSlot 页内首个没被占的扩展格（过期锚点也算占——官服口径：要
+// 先腾空、由客户端发 msg34 删掉才让位）；全满 0。want>0 且空着就用它（拖入
+// 时客户端点的格），否则首个空格。
+func freeBagAnchorSlot(anchors []rolestate.BagAnchor, page, extCap, want int) int {
+	taken := map[int]bool{}
+	for _, anchor := range anchors {
+		if anchor.Page == page {
+			taken[anchor.Slot] = true
 		}
 	}
-	return -1
+	if want >= 1 && want <= extCap && !taken[want] {
+		return want
+	}
+	for slot := 1; slot <= extCap; slot++ {
+		if !taken[slot] {
+			return slot
+		}
+	}
+	return 0
 }
 
-// bagAnchorFeasible 扩容落锚可行性（效果预检用，防「受理后无效果＝扣件
-// 白吃」）：配置在场，且同包可叠加有效期或有空扩展格。
+// bagAnchorFeasible 落锚可行性（效果预检用，防「受理后无效果＝扣件白吃」）：
+// 该页有空扩展格（每个包各占一格，不叠加）。
 func (s *Server) bagAnchorFeasible(pl *Player, def *itemdata.Definition, page int) bool {
-	slots, extCap := bagToolboxOf()
-	if len(slots) == 0 || page <= 0 {
+	profile, ok := s.bagPackProfileOf(def)
+	if !ok || profile.page != page {
 		return false
 	}
-	taken := 0
-	for _, anchor := range pl.roleState.BagAnchors {
-		if anchor.Page != page {
-			continue
-		}
-		if anchor.ConfigID == def.ID() {
-			// 限时包叠加有效期；永久包已落锚＝再吃无效果。
-			return bagPackValiditySeconds(def) > 0
-		}
-		taken++ // 过期锚点也算占位（让位/修理未接，见文件头）
-	}
-	return taken < extCap
+	_, extCap := bagToolboxOf()
+	return freeBagAnchorSlot(pl.roleState.BagAnchors, page, extCap, 0) != 0
 }
 
-// applyBagAnchor 落锚（msg31/拖入共用）：限时同包叠加有效期，否则占首个
-// 空扩展格；满/页无效/无效果零帧。只改内存态并返回整刷帧——**不存档**，
-// 调用方把扣件等状态改完后再统一 sendRoleSave（落锚先于扣件存档会把
-// 包留在档里：重登后锚点与包并存）。调用方在事件循环上。
-func (s *Server) applyBagAnchor(pl *Player, def *itemdata.Definition, page int) [][]byte {
-	st := &pl.roleState
-	slots, extCap := bagToolboxOf()
-	if slots == nil {
-		s.trace("bag toolbox: newtoolbox.ini 缺席 client=%d", pl.Conn1)
-		return nil
+// applyBagAnchor 落锚（msg31/拖入共用）：占一个空扩展格（wantSlot＝客户端拖入
+// 时点的格，0＝首个空格）。ok=false＝无效果（页不符/扩展格已满/落位帧编码失败
+// 已回滚），调用方不扣件。UID/Bind 继承背包里的那个包（官服行 UniqueID＝实例号）。
+// 只改内存态并返回更新帧——**不存档**，调用方把扣件等状态改完后再统一
+// sendRoleSave（落锚先于扣件存档会把包留在档里）。调用方在事件循环上。
+//
+// 帧方言：官服建号-05-轻功抓包 +74.816 帧序（0x18 行 → BeginPos → EndPos →
+// 〔按天〕BeginTime → LeftTime，都是单属性帧，不预清）；格位窗口按扩展格号固定
+// （格 2 的包 55..72，官服 +75.467）。
+func (s *Server) applyBagAnchor(pl *Player, item rolestate.BagItem, def *itemdata.Definition, page, wantSlot int) ([][]byte, bool) {
+	profile, ok := s.bagPackProfileOf(def)
+	if !ok || profile.page != page {
+		return nil, false
 	}
-	boost := s.bagPackBoostOf(def)
-	if boost <= 0 || page <= 0 {
-		return nil
+	st := &pl.roleState
+	_, extCap := bagToolboxOf()
+	slot := freeBagAnchorSlot(st.BagAnchors, page, extCap, wantSlot)
+	if slot == 0 {
+		s.trace("bag toolbox: %s 扩展格已满（页 %d；过期包要先腾空由客户端删除）client=%d",
+			def.ID(), page, pl.Conn1)
+		return nil, false
 	}
 	now := time.Now().Unix()
-	validity := bagPackValiditySeconds(def)
-	configID := def.ID()
-	if index := bagAnchorIndex(st.BagAnchors, page, configID); index >= 0 {
-		if validity <= 0 {
-			return nil // 永久同包已落锚：无效果（预检已挡）
-		}
-		// 同包叠加有效期（已过期也续：从当前时刻起算）。
-		base := st.BagAnchors[index].Expires
-		if base < now {
-			base = now
-		}
-		st.BagAnchors[index].Expires = base + validity
-		s.trace("bag toolbox: %s 叠加有效期至 %d client=%d", configID, st.BagAnchors[index].Expires, pl.Conn1)
-	} else {
-		taken := map[int]bool{}
-		for _, anchor := range st.BagAnchors {
-			if anchor.Page == page {
-				taken[anchor.Slot] = true
-			}
-		}
-		free := 0
-		for slot := 1; slot <= extCap; slot++ {
-			if !taken[slot] {
-				free = slot
-				break
-			}
-		}
-		if free == 0 {
-			s.trace("bag toolbox: %s 扩展格已满（页 %d）client=%d", configID, page, pl.Conn1)
-			return nil
-		}
-		// 永久包 Expires=0（不能写 now+0＝当下即过期，登录会被滤掉）。
-		expires := int64(0)
-		if validity > 0 {
-			expires = now + validity
-		}
-		st.BagAnchors = append(st.BagAnchors, rolestate.BagAnchor{
-			Page: page, Slot: free, ConfigID: configID, Boost: boost, Expires: expires,
-		})
-		s.trace("bag toolbox: %s 落锚 页%d 格%d +%d 格 至 %d client=%d",
-			configID, page, free, boost, expires, pl.Conn1)
+	anchor := rolestate.BagAnchor{
+		Page: page, Slot: slot, ConfigID: def.ID(), Boost: profile.boost,
+		UID: item.UID, Bind: item.Bind,
+		ItemType: profile.itemType, ColorLevel: profile.colorLevel, Level: profile.level,
+		LogicPack: profile.logicPack, ArtPack: profile.artPack, TextureType: profile.textureType,
+		IsMarketItem: profile.isMarketItem, MaxHardiness: profile.maxHardiness,
+		ValidTime: profile.validTime, ValidType: profile.validType,
 	}
-	refresh, err := entergen.BagAnchorPageFrames(st.BagAnchors, page, now)
+	if anchor.UID == "" {
+		anchor.UID = st.NewItemUID(now)
+	}
+	if profile.validTime > 0 {
+		anchor.Begin, anchor.Expires = now, now+int64(profile.validTime)*86400
+	} else if profile.maxHardiness > 0 {
+		anchor.RemainSec, anchor.CountSince = int64(profile.maxHardiness)*3600, now
+	}
+	st.BagAnchors = append(st.BagAnchors, anchor)
+	index := len(st.BagAnchors) - 1
+	frames, err := entergen.BagAnchorPlaceFrames(st.BagAnchors[index], now)
 	if err != nil {
-		s.trace("bag toolbox: 锚点帧编码失败: %v", err)
-		return nil
+		st.BagAnchors = st.BagAnchors[:index] // 回滚：不留一个客户端看不到的锚点
+		s.trace("bag toolbox: 落位帧编码失败，已回滚 %s: %v", def.ID(), err)
+		return nil, false
 	}
-	return refresh
+	s.trace("bag toolbox: %s 落锚 页%d 格%d +%d 格 client=%d", def.ID(), page, slot, profile.boost, pl.Conn1)
+	s.scheduleAnchorTick(pl)
+	return frames, true
 }
 
-// moveBagPackToExt msg30 拖入扩展格（dstView∈{3,122,124,126}）：扩容包
-// 落锚＋扣件（删行对）；非扩容包/页不符/无效果零应答（与背包页间移动的
-// 拒收口径一致）。slot 报点不作锚位依据（首个空扩展格；同包叠加）。
+// deleteBagAnchor msg34 打在扩展页上（客户端在过期包范围腾空后自动发）：只有
+// **已过期且范围内没有物品**的锚点可删——删行帧 0x19，存档。
+func (s *Server) deleteBagAnchor(pl *Player, page, slot int) {
+	st := &pl.roleState
+	index := -1
+	for i := range st.BagAnchors {
+		if st.BagAnchors[i].Page == page && st.BagAnchors[i].Slot == slot {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		s.trace("bag toolbox: 扩展页 %d 格 %d 无锚点 client=%d", page, slot, pl.Conn1)
+		return
+	}
+	now := time.Now().Unix()
+	anchor := st.BagAnchors[index]
+	if !anchor.Expired(now) {
+		s.trace("bag toolbox: %s 未过期，扩展页删除拒收 client=%d", anchor.ConfigID, pl.Conn1)
+		return
+	}
+	for _, item := range st.BagItems {
+		if item.ViewID == page && anchor.Covers(item.Slot) {
+			s.trace("bag toolbox: %s 范围 %d..%d 内还有 %s（格 %d），扩展页删除拒收 client=%d",
+				anchor.ConfigID, anchor.BeginPos(), anchor.EndPos(), item.ConfigID, item.Slot, pl.Conn1)
+			return
+		}
+	}
+	st.BagAnchors = append(st.BagAnchors[:index], st.BagAnchors[index+1:]...)
+	s.scheduleAnchorTick(pl)
+	s.sendFrames(pl, [][]byte{entergen.BagAnchorRemoveFrames(page, slot)})
+	s.sendRoleSave(pl)
+	s.trace("bag toolbox: 删过期锚点 %s 页%d 格%d client=%d", anchor.ConfigID, page, slot, pl.Conn1)
+}
+
+// scheduleAnchorTick 记下「下一次该推属性更新」的时刻（全部锚点里最早的那个），
+// 供 combatTick 到点投回事件循环（anchorTick）。事件循环上调用。
+func (s *Server) scheduleAnchorTick(pl *Player) {
+	if !pl.haveRoleState {
+		pl.anchorDeadline.Store(0)
+		return
+	}
+	pl.anchorDeadline.Store(rolestate.NextBagAnchorChange(pl.roleState.BagAnchors, time.Now().Unix()))
+}
+
+// anchorTick 到点刷新：到了更新时刻的计时锚点各推一帧属性更新（按天＝LeftTime
+// 剩余秒，每 60 秒一次；按小时＝Hardness，剩余整小时变化时），再排下一次。
+// 事件循环上调用；now 显式传入（测试可定）。
+func (s *Server) anchorTick(pl *Player, now int64) {
+	if pl.State != PlOnline || !pl.haveRoleState {
+		return
+	}
+	var frames [][]byte
+	for _, anchor := range pl.roleState.BagAnchors {
+		if !anchor.Due(now) {
+			continue
+		}
+		updates, err := entergen.BagAnchorUpdateFrames(anchor, now)
+		if err != nil {
+			s.trace("bag toolbox: 锚点更新帧编码失败: %v", err)
+			continue
+		}
+		frames = append(frames, updates...)
+	}
+	s.sendFrames(pl, frames)
+	s.scheduleAnchorTick(pl)
+}
+
+// moveBagPackToExt msg30 拖入扩展格 / 右键放包（dstView∈{3,122,124,126}；官服
+// 右键也是这条上行）：扩容包落锚＋扣件；非扩容包/页不符/无效果零应答。锚位
+// 取客户端点的格（空着才用），否则首个空格；同页第二个包另占一格、不叠加。
 func (s *Server) moveBagPackToExt(pl *Player, srcView, srcSlot, dstView, dstSlot int32) {
 	st := &pl.roleState
 	srcPage := bagViewIDOfWire(srcView)
@@ -265,24 +390,30 @@ func (s *Server) moveBagPackToExt(pl *Player, srcView, srcSlot, dstView, dstSlot
 	}
 	item := st.BagItems[index]
 	def, ok := s.itemCatalogOf().Definition(item.ConfigID)
-	if !ok || s.bagPackBoostOf(def) <= 0 {
-		s.trace("bag toolbox: %s 非扩容包，扩展格拒收 client=%d", item.ConfigID, pl.Conn1)
+	if !ok {
+		s.trace("bag toolbox: %s 无模板行，扩展格拒收 client=%d", item.ConfigID, pl.Conn1)
 		return
 	}
-	if page := bagPackPageOf(def); page != dstPage {
-		s.trace("bag toolbox: %s 应扩页 %d，拖入页 %d 拒收 client=%d", item.ConfigID, page, dstPage, pl.Conn1)
+	profile, ok := s.bagPackProfileOf(def)
+	if !ok {
+		s.trace("bag toolbox: %s 非受理范围的扩容包（ItemType≠31 或 Level 档不在表内），扩展格拒收 client=%d",
+			item.ConfigID, pl.Conn1)
+		return
+	}
+	if profile.page != dstPage {
+		s.trace("bag toolbox: %s 应扩页 %d，拖入页 %d 拒收 client=%d", item.ConfigID, profile.page, dstPage, pl.Conn1)
 		return
 	}
 	if !s.bagAnchorFeasible(pl, def, dstPage) {
-		s.trace("bag toolbox: %s 无效果（永久同包已落锚/扩展格已满），拖入拒收 client=%d", item.ConfigID, pl.Conn1)
+		s.trace("bag toolbox: %s 无效果（扩展格已满），拖入拒收 client=%d", item.ConfigID, pl.Conn1)
 		return
 	}
-	refresh := s.applyBagAnchor(pl, def, dstPage)
-	if len(refresh) == 0 {
+	frames, ok := s.applyBagAnchor(pl, item, def, dstPage, int(dstSlot))
+	if !ok {
 		return
 	}
 	s.sendFrames(pl, s.consumeItemFrame(pl, index, srcView, srcSlot)) // 堆叠/删行对与 msg31 同一条扣件路径
-	s.sendFrames(pl, refresh)
+	s.sendFrames(pl, frames)
 	s.sendRoleSave(pl) // 扣件之后：档里锚点在、包不在
 	s.trace("bag toolbox: 拖入 %s → 扩展页 %d client=%d", item.ConfigID, dstPage, pl.Conn1)
 }

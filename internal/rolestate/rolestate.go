@@ -276,20 +276,6 @@ type TitleRow struct {
 	ExpireMs int64 `json:"expireMs,omitempty"` // 0=永久
 }
 
-// BagAnchor 背包扩容锚点：script=Bag 扩容包（优质物品包/玉匣子族）使用或
-// 拖入扩展格后落在扩展页的行。Page=背包分类页 1..4（包行 ViewID 即扩的
-// 页）、Slot=扩展格 1..AddToolBoxCap（newtoolbox.ini，2）、Boost=扩容格数
-// （[BagCapacity] 按包行 Level 档）、Expires=到期 unix 秒（0=永久；包行
-// ValidTime×ValidType 计，无 ValidTime＝永久）。客户端按锚点行 BeginPos..EndPos 渲染背包中段
-// 扩展格；过期锚点登录不下发。
-type BagAnchor struct {
-	Page     int    `json:"page"`
-	Slot     int    `json:"slot"`
-	ConfigID string `json:"configID"`
-	Boost    int    `json:"boost"`
-	Expires  int64  `json:"expires,omitempty"`
-}
-
 // BagItem 背包行（2433 线 bagRow 精简口径）：ViewID 分类页 1 道具/2 装备/
 // 3 材料/4 任务；Amount 堆叠数（客户端按 ConfigID 聚合显示）；Seq 行身份
 // （跨表移动携带）、UID 实例稳定身份（获取时生成，NewItemUID）。
@@ -606,8 +592,18 @@ type ActiveBuff struct {
 	Persistent bool `json:"persistent,omitempty"`
 	// LuaScript 钩子脚本路径（到期 / 周期触发的 buffer_* 钩子）。
 	LuaScript string `json:"luaScript,omitempty"`
+	// ScriptRows 脚本挂 buff 时写进属性记录表的行（Direct/Continue/RolePropertyRec
+	// 的非 HP 行：CantMove / DodgeProb…），随 buff 进面板来源（entergen.buffSource）；
+	// HP 行不在这里（挂载即改 / 周期改走 combatbuff.go）。
+	ScriptRows []BuffScriptRow `json:"scriptRows,omitempty"`
 	// Slot 会话内分到的 BufferInfo 槽号（0＝没有；不存档，登录重挂时重分）。
 	Slot int `json:"-"`
+}
+
+// BuffScriptRow 脚本写的 buff 属性行：属性名 + 直加值。
+type BuffScriptRow struct {
+	Prop  string  `json:"prop"`
+	Value float64 `json:"value"`
 }
 
 // NeiGongBook 初始内功书（View43 行 + 修为/五维加成来源）。

@@ -137,6 +137,17 @@ func (d *Definition) LearnTargets() []string {
 	return splitList(row["TragetID"])
 }
 
+// LearnCondition 学习包行的 ConditionID（整包一个条件；没有或非数字 0）。
+// 轻功/一些书的门槛写在这里而不是物品行的 UseCondition 上（官服
+// 建号-05-轻功2.pcapng：book_qinggong_5 → pack 5 → ConditionID=6422）。
+func (d *Definition) LearnCondition() int {
+	row, ok := d.Pack(packLearnSkill)
+	if !ok {
+		return 0
+	}
+	return atoiSafe(row["ConditionID"])
+}
+
 // ArtPack 美术静态包行（图标 + 男女模型 + 动作集）。
 type ArtPack struct {
 	ID                     int

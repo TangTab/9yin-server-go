@@ -35,6 +35,9 @@ import (
 type sceneIndexTables struct {
 	byResource map[string]uint32
 	byDir      map[string]uint32
+	// byIndex 段号 → Config 基名（Lua nx_switch_locate / nx_get_scene_config 的
+	// 反查；同段号多节取首现）。
+	byIndex map[uint32]string
 }
 
 var (
@@ -115,6 +118,7 @@ func parseSceneIndexTables(text string) *sceneIndexTables {
 	tables := &sceneIndexTables{
 		byResource: make(map[string]uint32, 300),
 		byDir:      make(map[string]uint32, 300),
+		byIndex:    make(map[uint32]string, 300),
 	}
 	section := -1
 	for _, line := range strings.Split(text, "\n") {
@@ -140,6 +144,9 @@ func parseSceneIndexTables(text string) *sceneIndexTables {
 		}
 		if _, exists := tables.byDir[strings.ToLower(base)]; !exists {
 			tables.byDir[strings.ToLower(base)] = uint32(section)
+		}
+		if _, exists := tables.byIndex[uint32(section)]; !exists {
+			tables.byIndex[uint32(section)] = base
 		}
 		key := SceneResourceOfBase(base)
 		if _, exists := tables.byResource[key]; !exists {

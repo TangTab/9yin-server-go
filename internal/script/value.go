@@ -34,6 +34,8 @@ const (
 	HelperNone Helper = iota
 	HelperSkill
 	HelperBuffer
+	HelperItem      // 物品（背包行 / 新建未放置的物品；Type 报 TYPE_ITEM）
+	HelperContainer // 容器（ToolBox / EquipBox / ShopBox …）
 )
 
 // Handle 对象句柄。

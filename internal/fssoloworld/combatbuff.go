@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
+	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 
 	"github.com/lizhanyin/9yin-server-go/internal/script"
 )
@@ -123,6 +124,7 @@ func (s *Server) expireBuff(target script.Handle, buff combatBuff) {
 	if fn := s.combatLua().vm.Function(buff.lua, "buffer_deactive"); fn != nil && buff.handle != 0 {
 		fn.Call(script.Ref(target), script.Ref(script.Handle{Kind: script.KindHelper, Helper: script.HelperBuffer, ID: buff.handle}))
 	}
+	s.buffRemoveHook(target, buff) // on_buffer_remove（luabuff.go）
 	m169, own := s.buffDetachCluster(target, buff)
 	s.deliverBuffFrames(target, append([][]byte{m169}, own...)...)
 }
@@ -232,10 +234,21 @@ func (s *Server) attachBuffAux(target, caster script.Handle, auxID uint64) bool 
 	level, life, effectType, timerMS := number("Level"), number("LifeTime"), number("EffectType"), number("EffectTimer")
 	var direct []propEffect
 	dot := 0.0
+	var rows []rolestate.BuffScriptRow
 	for _, record := range []string{"DirectPropertyRec", "ContinuePropertyRec"} {
 		for row := 0; row < len(aux.records[record]); row++ {
 			cells := aux.records[record][row]
-			if len(cells) < 5 || cells[3].Text != "HP" {
+			if len(cells) < 5 || cells[3].Text == "" {
+				continue
+			}
+			if cells[3].Text != "HP" && record == "DirectPropertyRec" {
+				// 非 HP 的持续属性行（CantMove / DodgeProb…）：进面板来源，随 buff 生效
+				// 与消失（luabuff.go；entergen.buffSource 的 ScriptRows）。ContinuePropertyRec
+				// 是「每次触发改一次」，不是持续属性——非 HP 的没有对应通路，不收。
+				rows = append(rows, rolestate.BuffScriptRow{Prop: cells[3].Text, Value: cells[4].Number()})
+				continue
+			}
+			if cells[3].Text != "HP" {
 				continue
 			}
 			if record == "DirectPropertyRec" {
@@ -243,6 +256,20 @@ func (s *Server) attachBuffAux(target, caster script.Handle, auxID uint64) bool 
 			} else {
 				dot += cells[4].Number()
 			}
+		}
+	}
+	// RolePropRec（官方 BUFF常用函数：BUFFER 持续改变的属性）：(属性名, 数值)。
+	for _, cells := range aux.records["RolePropRec"] {
+		if len(cells) >= 2 && cells[0].Text != "" && cells[0].Text != "HP" {
+			rows = append(rows, rolestate.BuffScriptRow{Prop: cells[0].Text, Value: cells[1].Number()})
+		}
+	}
+	// EventEffectRec：脚本登记的命令号（COMMAND_*，command_define.lua）——命令驱动
+	// 的 buffer_timer（luabuff.go fireBuffCommand）。
+	var cmds []int
+	for _, cells := range aux.records["EventEffectRec"] {
+		if len(cells) >= 1 && cells[0].Number() > 0 {
+			cmds = append(cmds, int(cells[0].Number()))
 		}
 	}
 	aux.owner = caster
@@ -258,7 +285,10 @@ func (s *Server) attachBuffAux(target, caster script.Handle, auxID uint64) bool 
 		life = def.LifeTimeMS
 	}
 	buff := combatBuff{id: config, level: level, category: def.Category, lua: scriptPath,
-		dotHP: dot, handle: auxID, caster: caster}
+		dotHP: dot, handle: auxID, caster: caster, scriptRows: rows, cmdSubs: cmds}
+	if effectType == 2 {
+		buff.cmdLimit = timerMS // X 秒内 Y 次事件有效：LifeTime 秒内计满 Y 次即失效
+	}
 	buffStaticOf(&buff, def)
 	_, buff.casterName, _ = s.identOf(caster)
 	// 本函数运行在 nx_add_buffer 的回调里（VM 锁已由外层脚本调用持有）：
@@ -327,6 +357,7 @@ func (s *Server) detachBuffWhere(target script.Handle, match func(combatBuff) bo
 		if removed == nil {
 			return
 		}
+		s.buffRemoveHook(target, *removed) // on_buffer_remove（luabuff.go）
 		m169, own := s.buffDetachCluster(target, *removed)
 		s.deliverBuffFrames(target, append([][]byte{m169}, own...)...)
 	}
@@ -375,13 +406,16 @@ func (s *Server) breakFlow(h script.Handle) {
 		}
 		st := &pl.combat
 		st.mu.Lock()
-		active := st.curSkill != ""
+		active, skillID := st.curSkill != "", st.curSkill
 		st.curSkill, st.castSeq = "", st.castSeq+1
 		st.mu.Unlock()
 		if active {
 			b := newFrameBuilder(pl)
 			b.prop("CurSkillID", entergen.StringValue(""))
 			s.sendFrames(pl, b.frames)
+			if def, ok := s.skillDefinition(pl, skillID); ok {
+				s.skillLuaFinish(pl, def, true) // skill_break（luaskill.go；锁外）
+			}
 		}
 	case script.KindNPC:
 		f := s.fighterByHandle(h.ID)

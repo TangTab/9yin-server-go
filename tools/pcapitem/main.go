@@ -17,6 +17,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -434,11 +435,78 @@ func readEvents(data []byte, port uint16) []event {
 	var events []event
 	for sk, segs := range streams {
 		dir := sk.dir
+		// 同一 seq 的重复分段只留**最长**的那份（同长留最先抓到的）。服务端会发
+		//「6 个零字节、仅 ACK」的保活探测段，seq 正好是下一个真实段的起点——客户端
+		// TCP 不把它当数据收（真实段仍从同一 seq 起）；丢段后的重传会把先前的小段
+		// 和后面的数据合并成一个大段重发。两种情况留最长的都对（长的那份包含短的
+		// 那份）。两份都收：保活被当数据拼进流、或后面的数据被重复拼接——2026-12-01
+		// 两份官服抓包里解帧器遇非法转义后半全丢／多解出 109 帧重复。注意不能留
+		//「最先抓到的」：那会留下保活、丢掉真实段，流里出现整帧缺口。
+		sort.SliceStable(segs, func(i, j int) bool { return segs[i].ts < segs[j].ts })
+		longest := map[uint32]int{} // seq → unique 里的下标
+		unique := segs[:0]
+		for _, s := range segs {
+			if j, ok := longest[s.seq]; ok {
+				if len(s.b) > len(unique[j].b) {
+					unique[j] = s
+				}
+				continue
+			}
+			longest[s.seq] = len(unique)
+			unique = append(unique, s)
+		}
+		segs = unique
 		sort.Slice(segs, func(i, j int) bool { return seqDelta(segs[i].seq, segs[j].seq) < 0 })
 		var stream []byte
 		var tsArr []float64
 		var expect uint32
-		first := true
+		first, resync := true, false
+		i := 0
+		// frameRun 把攒下的一段连续字节解成帧。抓包丢段时按缺口断开、各自解帧：
+		// 旧行为是用零字节填坑，帧流从此错位，解帧器一报错就静默丢掉整条流的
+		// 后半（2026-12-01 建号-05-轻功.pcapng +80s 之后 S2C 全丢）。缺口后的
+		// 那一段从第一个帧终止符 EE EE 之后重新对齐（跨缺口的残帧丢弃）。
+		frameRun := func() {
+			if resync {
+				resync = false
+				if k := bytes.Index(stream, []byte{0xEE, 0xEE}); k >= 0 {
+					stream, tsArr = stream[k+2:], tsArr[k+2:]
+				} else {
+					stream, tsArr = nil, nil
+				}
+			}
+			rd := &byteReader{b: stream}
+			f, err := net.NewEscapeFramer(rd, net.DefaultMaxFrameSize)
+			if err != nil {
+				return
+			}
+			cipher := net.NewXorCipher(net.NewKey(net.InitialKeyValue))
+			pos := 0
+			for {
+				wire, err := f.ReadFrame()
+				if err != nil {
+					if err != io.EOF {
+						fmt.Fprintf(os.Stderr, "stream cport=%d dir=%d: framer stopped at byte %d of %d: %v\n", sk.cport, dir, rd.off, len(stream), err)
+					}
+					break
+				}
+				wireLen := len(wire) + bytesCount(wire, 0xEE) + 2
+				end := pos + wireLen - 1
+				ts := 0.0
+				if end >= 0 && end < len(tsArr) {
+					ts = tsArr[end]
+				} else if len(tsArr) > 0 {
+					ts = tsArr[len(tsArr)-1]
+				}
+				plain := cipher.Decode(wire)
+				if len(plain) > 0 {
+					events = append(events, event{ts, dir, i, plain[0], plain})
+					i++
+				}
+				pos += wireLen
+			}
+			stream, tsArr = nil, nil
+		}
 		for _, s := range segs {
 			d := s.b
 			if first {
@@ -451,10 +519,8 @@ func readEvents(data []byte, port uint16) []event {
 						d = d[skip:]
 					}
 				} else {
-					for i := int32(0); i < dd; i++ {
-						stream = append(stream, 0)
-						tsArr = append(tsArr, s.ts)
-					}
+					frameRun() // 缺口：前一段到此为止，从这一段重新对齐
+					resync = true
 					expect = s.seq
 				}
 			}
@@ -464,33 +530,7 @@ func readEvents(data []byte, port uint16) []event {
 			}
 			expect += uint32(len(d))
 		}
-		f, err := net.NewEscapeFramer(&byteReader{b: stream}, net.DefaultMaxFrameSize)
-		if err != nil {
-			continue
-		}
-		cipher := net.NewXorCipher(net.NewKey(net.InitialKeyValue))
-		pos := 0
-		for i := 0; ; i++ {
-			wire, err := f.ReadFrame()
-			if err != nil {
-				break
-			}
-			wireLen := len(wire) + bytesCount(wire, 0xEE) + 2
-			end := pos + wireLen - 1
-			ts := 0.0
-			if end >= 0 && end < len(tsArr) {
-				ts = tsArr[end]
-			} else if len(tsArr) > 0 {
-				ts = tsArr[len(tsArr)-1]
-			}
-			plain := cipher.Decode(wire)
-			if len(plain) == 0 {
-				pos += wireLen
-				continue
-			}
-			events = append(events, event{ts, dir, i, plain[0], plain})
-			pos += wireLen
-		}
+		frameRun()
 	}
 	sort.SliceStable(events, func(i, j int) bool {
 		if events[i].ts != events[j].ts {

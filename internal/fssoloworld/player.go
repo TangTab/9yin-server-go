@@ -2,6 +2,7 @@ package fssoloworld
 
 import (
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/lizhanyin/9yin-server-go/internal/attrspace"
@@ -124,6 +125,11 @@ type Player struct {
 	// 的 msg31 读条；读条期间再按静默（官服连点零应答）。
 	itemUseMu sync.Mutex
 	itemUse   *itemUseFlow
+	// anchorDeadline 扩容锚点下一次属性更新（按天每分钟的 LeftTime／按小时的
+	// Hardness）的 unix 秒（bagtoolbox.go；0＝无排期）。combatTick（定时协程）
+	// 只读它、到点投回事件循环推更新帧；写入只在事件循环与到点清排期那一刻——
+	// 原子量免锁。
+	anchorDeadline atomic.Int64
 	// outSink 下行暂存（itemuse.go collectFrames；非 nil 时 sendToClient 把本
 	// 玩家的帧收进这里而不落线路）：受理时跑的状态钩子「状态＋帧」一体，帧
 	// 要并入调用方的帧序。只在事件循环上置/还原，不落库。
@@ -140,6 +146,9 @@ type Player struct {
 	// treasure 异宝火浣台预览态（treasure.go；连接生命周期，不落库）：属性洗炼 /
 	// 属性值重制 / 技能洗炼三套待确认预览。
 	treasure treasureSession
+	// lua Lua 宿主侧会话态（luahost.go；连接生命周期，不落库）：nx_*_data 临时
+	// 数据、脚本写的非镜像记录表（StateTaskRec 等）、脚本开过的菜单。
+	lua luaSession
 }
 
 // jingMaiSession 经脉每秒结算的会话态。

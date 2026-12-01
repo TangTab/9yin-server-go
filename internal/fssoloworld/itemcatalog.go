@@ -78,7 +78,8 @@ func resolveItemCatalog(trace func(format string, args ...any)) *itemdata.Catalo
 // init 把目录联查接进 entergen 行构造：背包行带 LogicPack/FuncPack（官服
 // ViewAdd 十项口径）——客户端 custom_delete_item 前的删除闸门查行对象
 // LogicPack→CantDelete，缺属性＝拦不住「不能丢弃」件、服务端静默拒收；
-// 装备域 Level 取目录真值（描述键 desc_<ConfigID>_<Level>，玉匣子=8）。
+// 装备域 Level 取目录真值（描述键 desc_<ConfigID>_<Level>，玉匣子=8）；
+// 扩容包在背包页上出官服整行（BagPackSource，右键放包靠它）。
 func init() {
 	entergen.ItemStaticSource = func(configID string) (logic, funcPack, level int) {
 		catalog := resolveItemCatalog(nil)
@@ -91,6 +92,7 @@ func init() {
 		}
 		return def.Int("LogicPack"), def.Int("FuncPack"), def.Int("Level")
 	}
+	entergen.BagPackSource = bagPackRowSource
 }
 
 // resetItemCatalog 清目录缓存（测试缝：换环境变量/夹具后强制重解析）。

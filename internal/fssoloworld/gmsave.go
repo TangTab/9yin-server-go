@@ -2,6 +2,7 @@ package fssoloworld
 
 import (
 	"encoding/binary"
+	"time"
 
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 )
@@ -21,6 +22,8 @@ func (s *Server) sendRoleSave(pl *Player) bool {
 	s.syncLiveVitals(pl)
 	state := pl.roleState
 	state.Buffs = persistedBuffs(pl.roleState.Buffs, combatNow())
+	// 按小时计时的扩容包：档里存折算后的剩余（离线不计时，读档重新起算）。
+	state.BagAnchors = rolestate.FoldBagAnchorsForSave(state.BagAnchors, time.Now().Unix())
 	rst1, err := rolestate.MarshalRoleState(state)
 	if err != nil {
 		s.trace("gm save marshal failed client=%d: %v", pl.Conn1, err)

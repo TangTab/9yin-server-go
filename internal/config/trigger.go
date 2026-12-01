@@ -51,12 +51,14 @@ type TriggerItem struct {
 
 // TriggerBehavior 行为（按序执行；Kind 见宿主词汇）。
 type TriggerBehavior struct {
-	Kind  string
-	Op    string
-	Prop  string
-	Value int32
-	Text  string
-	Items []TriggerItem
+	Kind   string
+	Op     string
+	Prop   string
+	Value  int32
+	Text   string
+	Items  []TriggerItem
+	// Deliver 物品发放方式（item give）：auto / bag / mail；空＝auto。
+	Deliver string
 }
 
 // TriggerDoc trigger.xml 整档（文件序）。
@@ -89,12 +91,13 @@ type xmlCondition struct {
 }
 
 type xmlBehavior struct {
-	Kind  string    `xml:"kind,attr"`
-	Op    string    `xml:"op,attr"`
-	Prop  string    `xml:"prop,attr"`
-	Value string    `xml:"value,attr"`
-	Text  string    `xml:"text,attr"`
-	Items []xmlItem `xml:"item"`
+	Kind    string    `xml:"kind,attr"`
+	Op      string    `xml:"op,attr"`
+	Prop    string    `xml:"prop,attr"`
+	Value   string    `xml:"value,attr"`
+	Text    string    `xml:"text,attr"`
+	Deliver string    `xml:"deliver,attr"`
+	Items   []xmlItem `xml:"item"`
 }
 
 type xmlItem struct {
@@ -176,6 +179,11 @@ func ParseTrigger(raw []byte) (*TriggerDoc, error) {
 			if b.Value, err = attrInt(xb.Value); err != nil {
 				return nil, fmt.Errorf("trigger.xml: %s 行为 %s.%s: %w", id, b.Kind, b.Op, err)
 			}
+			// deliver 只对 item 有意义：写错值装载期就拒（否则静默按 auto 发）。
+			b.Deliver = strings.ToLower(strings.TrimSpace(xb.Deliver))
+			if b.Deliver != "" && !triggerDelivers[b.Deliver] {
+				return nil, fmt.Errorf("trigger.xml: %s 行为 %s.%s: 不认识的 deliver %q（auto / bag / mail）", id, b.Kind, b.Op, b.Deliver)
+			}
 			for k, xi := range xb.Items {
 				item := TriggerItem{ID: strings.TrimSpace(xi.ID), Num: 1}
 				if item.ID == "" {
@@ -201,6 +209,9 @@ func ParseTrigger(raw []byte) (*TriggerDoc, error) {
 
 // triggerOps 条件比较符词汇（宿主 condCompare 同一套）。
 var triggerOps = map[string]bool{"=": true, "==": true, "!=": true, ">": true, ">=": true, "<": true, "<=": true}
+
+// triggerDelivers item give 的发放方式词汇。
+var triggerDelivers = map[string]bool{"auto": true, "bag": true, "mail": true}
 
 // attrTrue 布尔属性："false"/"0"/"no" 为假，其余（含缺省）取 def。
 func attrTrue(v string, def bool) bool {

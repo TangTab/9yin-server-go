@@ -147,6 +147,16 @@ func JingMaiXueWeiRows(state rolestate.RoleState) ([][]byte, error) {
 	return frames, nil
 }
 
+// JingMaiXueWeiRowsRemoveFrames View44 穴位行从后往前删（gm jingmai reset）：
+// before＝复位前的穴位数＝客户端上的行数；零穴位零帧。容器不动。
+func JingMaiXueWeiRowsRemoveFrames(before int) [][]byte {
+	frames := make([][]byte, 0, max(before, 0))
+	for i := before; i >= 1; i-- {
+		frames = append(frames, ViewRemoveFrame(ViewportXueWei, uint16(i)))
+	}
+	return frames
+}
+
 // JingMaiXueWeiRowFrame View44 追加一行穴位——官服大号登录簇逐帧的形状
 // （A-切换武器与招架 16.454：`18 2c 00 01 00 05 00 … "xw_0801" 1004
 // 1010167 67 1`）：
@@ -302,6 +312,41 @@ func JingMaiLevelUpFrame(row int, fill, level, total int32) ([]byte, error) {
 		NamedProperty("CurFillValue", Int32Value(fill)),
 		NamedProperty("Level", ByteValue(byte(clampU8(int(level))))),
 		NamedProperty("TotalFillValue", Int32Value(total)))
+}
+
+// JingMaiRowsRestoreFrames 把客户端的 View45 行集从 before 复位成 target（gm
+// jingmai reset）。按行号对齐：ConfigID 相同的行里内容变了的整行重发（0x19
+// 预清 + 登录形 0x18 行——与登录整推同形，MaxLevel 在行内；入包三元组同款的
+// 预清方言），没变的不发；多出来的旧行从后往前删（0x19）；target 比 before
+// 长的部分按开通形补（行 → MaxLevel 帧，同 GM 开通）。客户端的 View45 变更
+// 回调对删行是空操作（form_wuxue_jingmai.lua on_jingmai_viewport_change：
+// 取不到行对象即返回）。
+func JingMaiRowsRestoreFrames(before, target []rolestate.Meridian) ([][]byte, error) {
+	same := 0
+	for same < len(before) && same < len(target) && before[same].ConfigID == target[same].ConfigID {
+		same++
+	}
+	builders := make([]func() ([]byte, error), 0, 2*len(target)+len(before))
+	for i := 0; i < same; i++ {
+		if before[i] == target[i] {
+			continue
+		}
+		index, row := uint16(i+1), target[i]
+		builders = append(builders,
+			func() ([]byte, error) { return ViewRemoveFrame(ViewportJingMai, index), nil },
+			func() ([]byte, error) { return ViewAddFrame(ViewportJingMai, index, jingMaiLoginViewRow(row)) })
+	}
+	for i := len(before) - 1; i >= same; i-- {
+		index := uint16(i + 1)
+		builders = append(builders, func() ([]byte, error) { return ViewRemoveFrame(ViewportJingMai, index), nil })
+	}
+	for i := same; i < len(target); i++ {
+		row := target[i]
+		builders = append(builders,
+			func() ([]byte, error) { return JingMaiRowFrame(i, row) },
+			func() ([]byte, error) { return JingMaiMaxLevelFrame(i, row) })
+	}
+	return buildFrames(builders...)
 }
 
 // JingMaiPropsFrame 八件套属性帧（0x10 多属性）。

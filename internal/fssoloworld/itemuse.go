@@ -50,6 +50,7 @@ import (
 
 	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
+	"github.com/lizhanyin/9yin-server-go/internal/eventbus"
 	"github.com/lizhanyin/9yin-server-go/internal/itembox"
 	"github.com/lizhanyin/9yin-server-go/internal/itemdata"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
@@ -80,16 +81,25 @@ type itemUseFlow struct {
 	// hintSeq 受理时发过帮助窗推进帧（m435 [9]）的话，当时的提示序号；0＝没发。
 	// 读条结束提示序号没变（没有别的提示顶过帮助窗）才再推进一格。
 	hintSeq uint64
+	// luaUse 脚本物品（itemuselua.go）带读条时的读条结束段：on_use 效果帧 + 冷却 +
+	// 扣件，接在 m26 → State="" → 行解锁之后；nil＝受理时已落定（Go 效果面 / 瞬时使用）。
+	luaUse func() [][]byte
 }
 
 // itemUsePlan 一次使用的效果预检产物。
 type itemUsePlan struct {
 	learn     []rolestate.StarterSkill // 学会的招式（View40 追加行）
 	books     []bookLearn              // 生效的内功书目标（View43 追加行 / 抬上限）
-	qinggong  []string                 // 习得的轻功类别（QingGongRec 行 + View46 行）
+	qinggong  []string                 // 习得的轻功类别（QingGongRec 行）
 	bagExpand int                      // 扩容包落的背包页（锚点行；0=无）
 	capital   int64                    // 入账碎银（钱袋）
 	grants    []itembox.Grant          // 开包发放（Box 族礼盒 / 补偿包；itembox.go）
+	deny      string                   // 门槛不过时的文案键（官服 m1[1, Desc]；空＝零应答）
+	skipUse   bool                     // 落锚失败：效果没落定，整次使用作废（不读条、不扣件）
+	// lua 物品脚本路径（itemuselua.go）：Go 没有效果面的物品按功能包 LuaScript 跑
+	// on_use；luaConsumed＝脚本自己扣了件，宿主不再扣。
+	lua         string
+	luaConsumed bool
 }
 
 // handleUseItem C2S 31 [31, view, slot, count]：官服一次使用恒扣 1 件
@@ -168,8 +178,15 @@ func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
 		return
 	}
 	// 效果预检：不成立不读条不扣件。
-	plan, ok := s.planItemUse(pl, def)
+	plan, ok := s.planItemUse(pl, item, def)
 	if !ok {
+		if plan.deny != "" {
+			// 门槛不过（官服建号-05-轻功2.pcapng +219.266：没学 qinggong_4 时用
+			// book_qinggong_5）：单帧 m1[1, "desc_condition_6422"]，不读条不扣件。
+			b := newFrameBuilder(pl)
+			b.custom(1, entergen.CustomInt(1), entergen.CustomString(plan.deny))
+			s.sendFrames(pl, b.frames)
+		}
 		s.trace("item use: %s（script=%s FuncPack=%d 类=%s）效果面未接或无可生效目标 client=%d",
 			item.ConfigID, def.Script(), funcPack.ID, classPath(def.Script()), pl.Conn1)
 		return
@@ -177,11 +194,32 @@ func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
 
 	// ---- 受理：效果/冷却/扣件同步落定，尾段帧备好 ----
 	tail := newFrameBuilder(pl)
-	s.applyItemUse(pl, def, &plan, tail)
-	if category > 0 && coolDownMS > 0 {
-		tail.frames = append(tail.frames, s.startItemCooldown(pl, category, coolDownMS, nowMS)...)
+	// 脚本物品带读条：on_use 在读条结束才跑（官服口径；回城一类会切场景，不能
+	// 在读条起跑时就动），效果帧 / 冷却 / 扣件都挪到读条结束那一段
+	// （itemuselua.go luaItemUseAtFinish；返回 nil＝不是这种情形）。
+	deferred := s.luaItemUseAtFinish(pl, item, &plan, hasPack && funcPack.PrepareTimeMS > 0, category, coolDownMS, nowMS)
+	if deferred == nil {
+		s.applyItemUse(pl, item, def, &plan, tail)
 	}
-	tail.frames = append(tail.frames, s.consumeItemFrame(pl, index, view, slot)...)
+	if plan.skipUse {
+		return // 落锚失败已回滚：什么都不发、不扣件
+	}
+	if deferred == nil {
+		if category > 0 && coolDownMS > 0 {
+			tail.frames = append(tail.frames, s.startItemCooldown(pl, category, coolDownMS, nowMS)...)
+		}
+		if !plan.luaConsumed { // 物品脚本自己扣了件的不再扣（itemuselua.go）
+			tail.frames = append(tail.frames, s.consumeItemFrame(pl, index, view, slot)...)
+		}
+	}
+	if kind, id, ok := plan.learnedWuXue(); ok {
+		// 学会一本武学书：发事件（顿悟等奖励挂在触发器上，trigger.go）。帧并入
+		// 读条尾段、排在扣件之后——官服顿悟帧在扣件 0x19 之后（建号-05-轻功
+		// +114.663）。状态在受理时落定。
+		tail.frames = append(tail.frames, s.collectFrames(pl, func() {
+			s.firePlayerEvent(pl, eventOnLearnWuXue, eventbus.VarList{kind, id})
+		})...)
+	}
 	s.sendRoleSave(pl)
 	prepareMS := 0
 	if hasPack {
@@ -232,7 +270,7 @@ func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
 	}
 	s.sendFrames(pl, b.frames)
 
-	flow := &itemUseFlow{configID: item.ConfigID, view: view, slot: slot, hintSeq: flowHintSeq}
+	flow := &itemUseFlow{configID: item.ConfigID, view: view, slot: slot, hintSeq: flowHintSeq, luaUse: deferred}
 	// 读条结束帧序（官服）：m26 → State="" → 行解锁 → 效果 → 冷却 → 扣件。
 	done := newFrameBuilder(pl)
 	done.custom(26)
@@ -245,7 +283,11 @@ func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
 	pl.itemUseMu.Lock()
 	pl.itemUse = flow
 	pl.itemUseMu.Unlock()
-	time.AfterFunc(time.Duration(funcPack.PrepareTimeMS)*time.Millisecond, func() { s.finishItemUse(pl, flow) })
+	// 定时器协程上不碰玩家状态（脚本物品的 on_use 更要回事件循环跑）：投回
+	// 事件循环（serialize.go；事件循环没在跑时就地执行）。
+	time.AfterFunc(time.Duration(funcPack.PrepareTimeMS)*time.Millisecond, func() {
+		s.onEventLoop(func() { s.finishItemUse(pl, flow) })
+	})
 }
 
 // finishItemUse 读条结束：清读条态并补发尾段帧。流已被清掉/替换（测试
@@ -270,21 +312,43 @@ func (s *Server) finishItemUse(pl *Player, flow *itemUseFlow) {
 			frames = append([][]byte{frame}, frames...)
 		}
 	}
+	if flow.luaUse != nil {
+		// 脚本物品的读条结束段：m26 → State="" → 行解锁 之后才跑 on_use（效果 →
+		// 冷却 → 扣件；itemuselua.go）。
+		frames = append(frames, flow.luaUse()...)
+	}
 	s.sendFrames(pl, frames)
+}
+
+// learnedWuXue 这次使用学会的武学（发 OnLearnWuXue 用）：kind 与官服 m141
+// 第二值同名（Skill / NeiGong / QingGong），id＝学会的第一个；没学会 = 不发。
+func (p *itemUsePlan) learnedWuXue() (kind, id string, ok bool) {
+	switch {
+	case len(p.learn) > 0:
+		return "Skill", p.learn[0].ConfigID, true
+	case len(p.books) > 0:
+		return "NeiGong", p.books[0].configID, true
+	case len(p.qinggong) > 0:
+		return "QingGong", p.qinggong[0], true
+	}
+	return "", "", false
 }
 
 // planItemUse 效果预检：按逻辑类分派（itemclass.go）——类树在、族齐、script 已
 // 登记时沿继承链取族上挂的预检（武学书 / 钱袋 / 扩容包），族上没挂＝效果面
 // 未接；类树缺席、缺族或 script 未登记 → 整套按模板行数据形态判定。
-func (s *Server) planItemUse(pl *Player, def *itemdata.Definition) (itemUsePlan, bool) {
+func (s *Server) planItemUse(pl *Player, item rolestate.BagItem, def *itemdata.Definition) (itemUsePlan, bool) {
 	reg := itemUseRegistry()
 	s.traceItemUseMiss()
 	if reg == nil || !reg.Tree().Has(def.Script()) {
-		return s.planItemUseByData(pl, def)
+		if plan, ok := s.planItemUseByData(pl, def); ok {
+			return plan, true
+		}
+		return s.planLuaItemUse(pl, item, def) // Go 没有效果面：看物品脚本（itemuselua.go）
 	}
 	planner, _, ok := reg.Resolve(def.Script())
 	if !ok {
-		return itemUsePlan{}, false
+		return s.planLuaItemUse(pl, item, def)
 	}
 	return planner(s, pl, def)
 }
@@ -293,8 +357,8 @@ func (s *Server) planItemUse(pl *Player, def *itemdata.Definition) (itemUsePlan,
 // 未学/可抬上限」者（内功门槛与生效条件见 itembook.go）与「轻功类别且
 // 未习得」者。招式目标没有技能目录时无从解析，按不可生效跳过（内功/
 // 轻功目标不依赖它）。轻功目标是类目号 qinggong_*（技能目录无此对象，
-// 客户端按自身 QGDefine/QGSkill 解析——2433 useSkillBook qinggong 分支
-// 同源：习得＝QingGongRec 记录行 + View46 追加行，不进 View40）。
+// 客户端按自身 QGDefine/QGSkill 解析：习得＝QingGongRec 记录行（官服
+// 建号-05-轻功.pcapng：学时不发 View46 行），不进 View40）。
 func (s *Server) planLearnSkill(pl *Player, def *itemdata.Definition, targets []string) (itemUsePlan, bool) {
 	catalog := s.skillCatalog()
 	neiGong := s.neiGongCatalogOf()
@@ -306,12 +370,23 @@ func (s *Server) planLearnSkill(pl *Player, def *itemdata.Definition, targets []
 			}
 			continue
 		}
-		if learned := qingGongKnown(&pl.roleState, id); strings.HasPrefix(id, qingGongIDPrefix) {
-			// 轻功书目标（book_qinggong_* → qinggong_N）：已习得跳过，
-			// 门槛按书行 UseCondition（多数轻功书无）。
-			if !learned && s.bookGatePass(pl, def, id) {
-				plan.qinggong = append(plan.qinggong, id)
+		if strings.HasPrefix(id, qingGongIDPrefix) || strings.HasPrefix(id, qingGongInstancePrefix) {
+			// 轻功书目标：类别 qinggong_N（book_qinggong_*）或实例 QG_*（book_QG_*），
+			// 两种同一套落账：QingGongRec 记录行 + m98/m141["QingGong"]/m1，不动 View46。
+			// 类别有官服帧样本（建号-05-轻功）；实例目标没有样本，是用户 12-01 裁决
+			// 「照 qinggong 接入」后真机试。已习得跳过；否则先过门槛（Type 4
+			// QingGongRec：须已学会某类别——条件号在学习包行上），不过记下文案键由
+			// 受理处回 m1[1, Desc]。
+			if qingGongKnown(&pl.roleState, id) {
+				continue
 			}
+			if pass, desc := s.bookGateCheck(pl, def, id); !pass {
+				if plan.deny == "" {
+					plan.deny = desc
+				}
+				continue
+			}
+			plan.qinggong = append(plan.qinggong, id)
 			continue
 		}
 		if catalog == nil {
@@ -344,8 +419,17 @@ func (s *Server) planLearnSkill(pl *Player, def *itemdata.Definition, targets []
 }
 
 // qingGongIDPrefix 轻功类目号前缀（qinggong_1..17/26..29/qinggong_gaojie；
-// 2433 starterQingGongIDs 同族）。
-const qingGongIDPrefix = "qinggong_"
+// 2433 starterQingGongIDs 同族）；qingGongInstancePrefix 轻功实例号前缀
+// （QG_JH_06_001、QG_WD_005…——学技能表里 54 行的目标）。
+const (
+	qingGongIDPrefix       = "qinggong_"
+	qingGongInstancePrefix = "QG_"
+)
+
+// qingGongHelperCategory 学会后要弹帮助窗的轻功类别 → 帮助类型（官服
+// 建号-05-轻功2.pcapng +223.383：学会 qinggong_4 后 m371["qinggong_help"]；
+// 客户端 ini/new_helper/player_helper.ini [qinggong_help]）。只有这一个样本。
+var qingGongHelper = map[string]string{"qinggong_4": "qinggong_help"}
 
 // qingGongKnown 轻功类别是否已习得（类别集=QingGongRec 种子+习得、
 // 实例集=View46 行；两处都查——种子/习得可能只落一边）。
@@ -367,9 +451,14 @@ func qingGongKnown(st *rolestate.RoleState, id string) bool {
 // MaxLevel → CanUse → m141 → m1）。引导链武学学完紧跟引导提示
 // m98 860 → m371（官服 #2447..#2452；内功的 gong_help 在学会簇之前，
 // taskhint.go）。
-func (s *Server) applyItemUse(pl *Player, def *itemdata.Definition, plan *itemUsePlan, b *frameBuilder) {
+func (s *Server) applyItemUse(pl *Player, item rolestate.BagItem, def *itemdata.Definition, plan *itemUsePlan, b *frameBuilder) {
 	st := &pl.roleState
 	single := pl.haveRoleState && pl.roleState.GameStep == guideStepSingle
+	if plan.lua != "" {
+		// 物品脚本 on_use：效果帧收进本批、排在扣件帧之前（itemuselua.go）。
+		s.applyLuaItemUse(pl, item, plan, b)
+		return
+	}
 	for _, skill := range plan.learn {
 		hint, before, hinted := npcTaskLearnedHint(skill.ConfigID, single)
 		if hinted && before {
@@ -416,10 +505,15 @@ func (s *Server) applyItemUse(pl *Player, def *itemdata.Definition, plan *itemUs
 		s.applyQingGongLearn(pl, id, b)
 	}
 	if plan.bagExpand > 0 {
-		// 扩容包落锚（可行性已在预检 bagAnchorFeasible 把关：扩展格满、永久
-		// 同包已落锚都不受理不扣件）。applyBagAnchor 只改内存态，存档由
-		// handleUseItem 在扣件之后统一做。
-		b.frames = append(b.frames, s.applyBagAnchor(pl, def, plan.bagExpand)...)
+		// 扩容包落锚（可行性已在预检 bagAnchorFeasible 把关：扩展格满不受理
+		// 不扣件；每个包各占一个空格，不叠加）。applyBagAnchor 只改内存态，
+		// 存档由 handleUseItem 在扣件之后统一做。
+		frames, ok := s.applyBagAnchor(pl, item, def, plan.bagExpand, 0)
+		if !ok {
+			plan.skipUse = true // 效果没落定：受理处据此作废，不扣件
+			return
+		}
+		b.frames = append(b.frames, frames...)
 	}
 	if len(plan.books) > 0 {
 		// 新书的 varprop 点数改三才等级/实力点数（并可能满足开穴规则）：状态
@@ -438,21 +532,35 @@ func (s *Server) applyItemUse(pl *Player, def *itemdata.Definition, plan *itemUs
 	}
 }
 
-// applyQingGongLearn 轻功类别习得落账 + 帧对（2433 appendQingGongViewRows
-// 同源：QingGongRec 记录行在前、View46 追加行在后；行号接 QingGongSkills
-// 现有行集。类别与实例两集都记——重登时 QingGongRec 记录行与 View46 行
-// 各自复现，视图与本帧一致。无 m141/m1 学会提示（2433 同款：轻功是容器
-// 类目，非技能卡）。
+// applyQingGongLearn 轻功类别习得落账 + 帧（官服 2026-12-01 建号-05-轻功.pcapng
+// +114.663：book_qinggong_7_fc → qinggong_7，读条结束后的效果段）：
+//
+//	0x11 QingGongRec 行 [c0]="qinggong_7"    ← 只记类别号
+//	（note_wuxue_rec 行——九阴志笔记，未接）
+//	m98 [860]
+//	（new_note_rec 行——未接）
+//	m141 [id, "QingGong"]                   ← 类别是 QingGong（技能书是 "Skill"）
+//	m1   [2, "9491", id]                     ← 「你学会了」
+//	随后扣件 0x19。
+//
+// **不发 View46 行**：View46 是修炼过层的实例技能行（ItemType=1005、
+// StaticData/VarPropNo/Level…），只在登录整推里出现（大号抓包五行）；学类别书
+// 只落 QingGongRec。此前按 2433 appendQingGongViewRows 追加 View46 行是多发的。
+// 实例目标的书（book_QG_* → QG_xxx）走同一套（记 QingGongRec 行 [c0]=QG_xxx）：
+// 没有官服样本，用户 12-01 裁决「照 qinggong 接入」后真机试。
 func (s *Server) applyQingGongLearn(pl *Player, id string, b *frameBuilder) {
 	st := &pl.roleState
 	record := clientdata.MustRecordIndexByName("QingGongRec")
 	b.add(entergen.RecordAddCellsFrame(b.ident.objectID, b.ident.ownerID, record,
 		[]entergen.RecordCell{entergen.RecordString(id)}))
-	b.add(entergen.QingGongRowFrame(len(st.QingGongSkills)+1, id))
 	st.QingGongCategories = append(st.QingGongCategories, id)
-	st.QingGongSkills = append(st.QingGongSkills, id)
-	s.trace("item use: 轻功习得 %s（类别 %d 项/容器 %d 行）client=%d", id,
-		len(st.QingGongCategories), len(st.QingGongSkills), pl.Conn1)
+	b.custom(98, entergen.CustomInt(860))
+	b.custom(141, entergen.CustomString(id), entergen.CustomString("QingGong"))
+	b.custom(1, entergen.CustomInt(2), entergen.CustomString(tipsLearnedSkill), entergen.CustomString(id))
+	if helper := qingGongHelper[id]; helper != "" {
+		b.add(entergen.TaskHintFrame(helper, "")) // 官服在 m1 之后、扣件之前
+	}
+	s.trace("item use: 轻功习得 %s（类别 %d 项）client=%d", id, len(st.QingGongCategories), pl.Conn1)
 }
 
 // collectFrames 在下行暂存下跑 fn：fn 期间本玩家的下行帧收进返回值而不落

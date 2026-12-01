@@ -47,6 +47,9 @@ type StageBehavior struct {
 	Text  string
 	// Items 物品清单（九阴扩展：item give / mail send）。
 	Items []StageItem
+	// Deliver 物品发放方式（九阴扩展，item give 用）：auto（缺省＝入包，放不下
+	// 转邮件）/ bag（只入包，放不下整条不触发）/ mail（只发邮件）。
+	Deliver string
 }
 
 // SourceMatches 触发器的 Source 是否命中本次 (class, event)。官方方言

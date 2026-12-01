@@ -37,6 +37,7 @@ import (
 
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/npcfeed"
+	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 	"github.com/lizhanyin/9yin-server-go/internal/skilldata"
 
 	"github.com/lizhanyin/9yin-server-go/internal/script"
@@ -121,6 +122,13 @@ type combatBuff struct {
 	endFightClear   bool   // 脱战清除
 	leaveSceneClear bool   // 离场清除
 	slot            int    // 玩家身上的 BufferInfo 槽号（0＝没有分到）
+	// scriptRows 脚本挂 buff 时写的属性记录表行（非 HP；进面板来源，luabuff.go）
+	// cmdSubs 脚本在 EventEffectRec 登记的命令号（COMMAND_*；命令驱动的 buffer_timer）
+	// hits 计次型（EffectType 2）已计的事件数
+	scriptRows []rolestate.BuffScriptRow
+	cmdSubs    []int
+	cmdLimit   int // EffectType 2 的事件次数上限（EffectTimer 当次数）
+	hits       int
 }
 
 // fightRelation fight_relation_rec 一行：对手对象 → 最近刷新时刻。
@@ -185,6 +193,10 @@ type npcFighter struct {
 	stunUntil  time.Time
 	stunSeq    int
 	knockbacks int
+	// luaData Lua 临时数据（nx_*_data；luahost.go；懒建）
+	luaData map[string]script.DataEntry
+	// luaBoxes Lua 容器视图缓存（ShopBox；luahost.go containerObject）
+	luaBoxes map[string]script.Handle
 }
 
 // combatFrame 带可见性标记的下行帧：private 只发攻击者本人，public 同时
@@ -336,6 +348,8 @@ func (o *playerObject) live(name string) (script.Value, bool) {
 		return script.Int(int64(live.parry)), true
 	case "MaxParry":
 		return script.Int(int64(o.s.parryValueTotal(o.pl))), true
+	case "Type":
+		return script.Int(int64(script.KindPlayer)), true // TYPE_PLAYER（脚本 nx_query_property(target, "Type")）
 	case "Dead":
 		return script.Int(0), true // 玩家死亡未接（致命伤钳到 1 点，见 damagePlayer）
 	case "LogicState":
@@ -433,6 +447,8 @@ func (o *npcObject) Query(name string) (script.Value, bool) {
 	switch name {
 	case "HP":
 		return script.Int(int64(f.hp)), true
+	case "Type":
+		return script.Int(int64(script.KindNPC)), true // TYPE_NPC
 	case "Dead":
 		return script.Int(int64(btoi(f.dead))), true
 	case "LogicState":
@@ -500,6 +516,7 @@ type auxObject struct {
 	props   map[string]script.Value
 	records map[string][][]script.Value
 	owner   script.Handle // 技能：施法者；buff：Sender
+	data    map[string]script.DataEntry // Lua 临时数据（nx_*_data；luahost.go；懒建）
 }
 
 func (o *auxObject) Type() int      { return int(script.KindHelper) }
@@ -523,6 +540,9 @@ func (o *auxObject) queryLocked(name string) (script.Value, bool) {
 	}
 	if v, ok := o.props[name]; ok {
 		return v, true
+	}
+	if name == "ConfigID" {
+		return script.String(o.config), true // 技能对象也按属性给（脚本 nx_query_property(skill, "ConfigID")）
 	}
 	if o.kind == script.HelperSkill {
 		return o.staticLocked(o.def, name)

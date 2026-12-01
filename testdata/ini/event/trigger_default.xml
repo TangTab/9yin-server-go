@@ -1,0 +1,130 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--九阴触发器配置（数据根 ini\event\trigger_default.xml：仓内先落散文件，并入资源层后
+    经 res 读，两种布局同一相对路径；NINEYIN_TRIGGER 显式指定别的文件）。没有内嵌
+    回落——缺档或解析失败，服务端启动时与首次发事件时各报一次错，触发器管线空转。
+    enabled="false" 的规则不生效（留着当备注）。
+
+    触发器＝官方 stagemodule 管线的定义面（fssoloworld/trigger.go）：
+      source  「<类>:<事件>」（官方方言）；"|" 多源。九阴 player 类事件：
+              OnEntry（档装载完，静默：行为帧丢弃、效果随进场 / 就绪簇整推）/
+              OnReady（就绪簇尾，切图重入不发）/
+              OnLearnNeiGong {id}（新学一门内功书）/ OnNeiGongPointsChanged
+              {points, yin, yang, taiji}（内功点数四件变了）/
+              OnLearnWuXue {kind, id}（一本武学书写完：招式 / 内功 / 轻功书通用，
+              每本一次；kind＝Skill / NeiGong / QingGong，id＝学会的第一个）/
+              OnGuideChoice {step}（引导场景点了选择：4＝初出茅庐、5＝再战江湖；再战
+              江湖整簇由下方 guide_skip 发放，guide.go 只留流程）
+      once    缺省 true＝每玩家一次（台账落档）；行为链全部成功才记
+      condition（AND）
+              kind=prop    prop=玩家属性 op=value|text   属性：PhaseNeiGongLevel/points、
+                           YinLevel/yin、YangLevel/yang、TaijiLevel/taiji、PowerLevel、
+                           GameStep、Sex、GM 白名单属性（str/dex/ing/spi/sta/parry/money/
+                           official/gold）
+              kind=arg     prop=事件参数名 op=…           points/yin/yang/taiji、id、
+                           OnLearnWuXue 的 kind / id、OnGuideChoice 的 step
+              kind=book    text=「属性=值,…」             事件携带的那本书：id / family
+                           （QName 前缀族）/ belong（BelongType）/ staticData
+              kind=learned text=「属性=值,…」             已学书集里有满足的书
+              kind=rule    prop=rule/condition.ini 条件号
+              kind=chance  value=百分数（text 可带小数 / %） 每次评估掷一次点
+              op：= == != > >= < <=；右值里 "|" 为或
+      behavior（按序）
+              <behavior kind="jingmai" op="open" text="jm_a,jm_b"/>
+                  prop=guide：按 rolestate.GuideMeridians 官服 16 行开通（引导簇形状，含 m98 860）
+              <behavior kind="item" op="give" deliver="auto|bag|mail"><item id="…" num="1"/></behavior>
+                  auto＝入包，放不下转邮件（每件一封）；bag＝只入包；mail＝只发邮件
+                  prop="record" 每件入包前发 GiveItemRec 行；text="9645" 每件入包后发 m1 提示
+              <behavior kind="mail" op="send" prop="标题" text="正文"><item …/></behavior>
+                  客户端只读附件第一个 Object：每件物品一封；不写 item 即纯文本信
+              <behavior kind="common" op="set|add" prop="money" value="100"/>
+              <behavior kind="livepoint" op="add" value="1" text="30516" prop="huodelilian"/>
+                  发 N 点历练（按序填槽，每槽一帧 LiveGroove_N）；text＝提示文案键
+                  （m1 [1,"<text>",N]），prop＝特效名（m24 [玩家,40,"<prop>"]）；都可省
+              <behavior kind="livepoint" op="groove" prop="槽号" value="量"/>   按槽加历练
+              <behavior kind="task" op="accept" text="任务号,…"/>               接取簇
+              <behavior kind="task" op="done" prop="任务号" text="任务号,…"/>   置完成位；prop 置位后插 m543
+              <behavior kind="relive" op="set" text="birthplace|复活点串"/>     复活点
+              <behavior kind="repute" op="add" prop="声望" value="数" text="flag"/>  声望 + 功能开启提示簇
+              <behavior kind="neigong" op="learn" text="ng_jh_001"/>           学书簇（只有坐忘功样本）
+              <behavior kind="skill" op="learn" text="技能号,…" prop="silent"/>  授予技能行（silent 不发帧）
+              <behavior kind="guide" op="enterworld"/>                          入江湖：HelpStepID / PowerLevel / 解锁
+    行为链先预检后执行：任一行为预检不过（目录缺 / 背包邮箱都满…）这次不触发、
+    不记台账，下次同类事件再试。-->
+<trigger>
+    <!--学江湖内功（ng_jh_ 族，非坐忘功）→ 开通阴跷脉、阳跷脉。官服策略「习得江湖
+        内功才能开跷脉」不在客户端数据里（docs/combat/内功点数计算.md）；引导开的
+        jm_yinqiao_wei / jm_yangqiao_wei 是「·隐」，不是这两条。江湖族按 QName 前缀判
+        （neigongdata/point.go 同口径）；若真机核出只有 16 门 BelongType=ng_jh 的
+        才开，把过滤串改成 belong=ng_jh。-->
+    <trigger id="qiao_on_jianghu" source="player:OnLearnNeiGong" desc="学江湖内功（非坐忘功）开阴跷脉、阳跷脉">
+        <condition kind="book" text="family=ng_jh,id!=ng_jh_001"/>
+        <behavior kind="jingmai" op="open" text="jm_yinqiao,jm_yangqiao"/>
+    </trigger>
+    <!--存量档补开：已学过江湖内功（非坐忘功）却没开跷脉的号，登录就绪时补。
+        open 对已开通的脉不动，所以不必单发。-->
+    <trigger id="qiao_backfill" source="player:OnReady" once="false" desc="存量档补开阴跷脉、阳跷脉">
+        <condition kind="learned" text="family=ng_jh,id!=ng_jh_001"/>
+        <behavior kind="jingmai" op="open" text="jm_yinqiao,jm_yangqiao"/>
+    </trigger>
+    <!--学武学（招式 / 内功 / 轻功书任一）→ 概率顿悟，得 1 点历练。官服抓包 2026-12-01
+        （资料\建号-05-轻功.pcapng +114.663、建号-05-轻功2.pcapng）：扣件之后
+        LiveGroove_N=1000 → m1[1,"30516",1] → m24[玩家,1,1] → m24[玩家,40,"huodelilian"]；
+        文案 30516「突然茅塞顿开，获得了{@0:历练值}历练」。概率是服务端私有的，客户端
+        数据里没有：两份抓包 26 次用书出了 15 次（≈58%），先按样本取 58；要调改这里。
+        官服落哪个槽（4→3→2→1 各一次，之后一直进 4 号）规律没看出来，这里按序填槽。-->
+    <trigger id="learn_insight" source="player:OnLearnWuXue" once="false" desc="学武学概率顿悟得历练">
+        <condition kind="chance" value="60"/>
+        <behavior kind="livepoint" op="add" value="1" text="30516" prop="huodelilian"/>
+    </trigger>
+
+    <!--再战江湖（C2S m972 [5]）：整簇由触发器发放——guide.go 只留流程（待选校验 → 发
+        player:OnGuideChoice{step=5} → 看回传报告 → 触发成功才置阶段、切出生地）。行为序即
+        帧序，按官服男号抓包 #1612..#1948（建号.pcapng）：后续任务接取 → 复活点（出生地属地）
+        → 引导链逐个置完成位（1346 置位后插 m543）→ 奖励（item_skipsp_001：GiveItemRec 行 +
+        入包 + m1 9645 → 历练 5 槽 → 江湖声望 700）→ 学坐忘功 → 开通十六经脉（官服 16 行）
+        → 打坐调息（本服跳线授予，官服不推）→ 入江湖（HelpStepID 按出生地 / PowerLevel /
+        解锁）。预检没过（背包邮箱都满）→ 整条不触发、不置阶段，玩家可再点。要改奖励改这里。
+        item give 的 deliver：auto（缺省：入包，放不下转邮件）| bag（只入包）| mail（只发邮件）。-->
+    <trigger id="guide_skip" source="player:OnGuideChoice" desc="再战江湖：跳过簇 + 入江湖">
+        <condition kind="arg" prop="step" op="=" value="5"/>
+        <behavior kind="task" op="accept" text="1647,28111"/>
+        <behavior kind="relive" op="set" text="birthplace"/>
+        <behavior kind="task" op="done" prop="1346"
+                  text="1339,1340,1341,1342,1343,1344,1345,1346,1347,1348,1349,1597"/>
+        <behavior kind="item" op="give" prop="record" text="9645">
+            <item id="item_skipsp_001" num="1"/>
+        </behavior>
+        <behavior kind="livepoint" op="groove" prop="1" value="5000"/>
+        <behavior kind="livepoint" op="groove" prop="2" value="5000"/>
+        <behavior kind="livepoint" op="groove" prop="3" value="10000"/>
+        <behavior kind="livepoint" op="groove" prop="4" value="15000"/>
+        <behavior kind="livepoint" op="groove" prop="5" value="32000"/>
+        <behavior kind="repute" op="add" prop="repute_jianghu" value="700" text="2"/>
+        <behavior kind="neigong" op="learn" text="ng_jh_001"/>
+        <behavior kind="jingmai" op="open" prop="guide"/>
+        <behavior kind="skill" op="learn" text="zs_default_01" prop="silent"/>
+        <behavior kind="guide" op="enterworld"/>
+    </trigger>
+
+    <!--样例（不启用；要用时在本文件里照写一份，把 item_xxx 换成真物品）：
+
+        内功点数到 100 → 邮件发物品（点数变了评估一次；登录就绪再评估一次补发）
+        <trigger id="points_100_mail" source="player:OnNeiGongPointsChanged|player:OnReady" desc="内功点数到 100">
+            <condition kind="arg" prop="points" op="&gt;=" value="100"/>
+            <behavior kind="mail" op="send" prop="内功小有所成" text="百尺竿头，更进一步。">
+                <item id="item_xxx" num="1"/>
+            </behavior>
+        </trigger>
+
+        首次登录 → 邮件 + 直接入包（每角色一次；对功能上线前的存量号也会在下一次
+        登录发一次——存档没有建号时间戳，暂不区分新老号）
+        <trigger id="first_login_gift" source="player:OnReady" desc="首次登录礼包">
+            <behavior kind="mail" op="send" prop="欢迎来到九阴" text="江湖路远，多多保重。">
+                <item id="item_xxx" num="1"/>
+            </behavior>
+            <behavior kind="item" op="give">
+                <item id="item_xxx" num="1"/>
+            </behavior>
+        </trigger>
+    -->
+</trigger>

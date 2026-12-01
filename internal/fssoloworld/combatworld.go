@@ -69,17 +69,28 @@ func (w *combatWorld) Lookup(h script.Handle) (script.Object, bool) {
 			return aux, true
 		}
 	}
+	// 容器 / 物品（luahost.go containerObject、itemobject.go）：挂在宿主侧注册
+	// 表上；行已不在背包里的物品对象算失效（nx_exists 为假）。
+	if h.Kind == script.KindItem || (h.Kind == script.KindHelper && h.Helper == script.HelperContainer) {
+		if obj, ok := s.luaObjs.lookup(h); ok {
+			if alive, has := obj.(interface{ Alive() bool }); has && !alive.Alive() {
+				return nil, false
+			}
+			return obj, true
+		}
+	}
 	return nil, false
 }
 
 func (w *combatWorld) Scene() script.Handle { return sceneHandle }
 
-// CreateFromConfig 按 ConfigID 建技能/buff 辅助对象。
+// CreateFromConfig 按 ConfigID 建技能/buff 辅助对象；物品号建「未放置」的
+// 物品对象（luahost.go itemObject；nx_container_placeitem 入包）。
 func (w *combatWorld) CreateFromConfig(configID string) (script.Handle, bool) {
 	s := w.s
 	lua := s.combatLua()
 	if lua == nil || lua.skills == nil {
-		return script.NullHandle, false
+		return s.newItemObject(configID)
 	}
 	if buff, err := lua.skills.Buff(configID, 1); err == nil {
 		return s.registerAux(&auxObject{kind: script.HelperBuffer, config: configID, script: buff.LuaScript,
@@ -95,18 +106,32 @@ func (w *combatWorld) CreateFromConfig(configID string) (script.Handle, bool) {
 		return s.registerAux(&auxObject{kind: script.HelperSkill, config: configID, script: def.LuaScript, def: def,
 			props: map[string]script.Value{}, records: map[string][][]script.Value{}}), true
 	}
-	return script.NullHandle, false
+	return s.newItemObject(configID)
 }
 
 func (w *combatWorld) Destroy(h script.Handle) bool {
-	w.s.combatMu.Lock()
-	aux := w.s.aux[h.ID]
-	delete(w.s.aux, h.ID)
-	w.s.combatMu.Unlock()
-	if aux != nil && aux.kind == script.HelperBuffer {
-		w.s.detachBuffByHandle(h.ID)
+	s := w.s
+	s.combatMu.Lock()
+	aux := s.aux[h.ID]
+	delete(s.aux, h.ID)
+	s.combatMu.Unlock()
+	if aux == nil {
+		// 宿主侧的物品对象（nx_create_from_config 建的新建物品）：直接注销；已在
+		// 背包里的行不归脚本销毁。
+		obj, ok := s.luaObjs.lookup(h)
+		if !ok {
+			return false
+		}
+		if it, isItem := obj.(*itemObject); isItem && it.placed {
+			return false
+		}
+		s.luaObjs.remove(h)
+		return true
 	}
-	return aux != nil
+	if aux.kind == script.HelperBuffer {
+		s.detachBuffByHandle(h.ID)
+	}
+	return true
 }
 
 func (w *combatWorld) AddBuffer(target, caster, buffer script.Handle) bool {

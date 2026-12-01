@@ -134,7 +134,7 @@ func (s *Server) syncPanelBuffs(pl *Player) {
 		}
 		out = append(out, rolestate.ActiveBuff{ConfigID: b.id, Level: b.level, StaticData: b.staticData,
 			Category: b.category, Caster: b.casterName, ExpireAt: unixMilli(b.expireAt), LifeTimeType: b.lifeTimeType,
-			Persistent: !b.offLineClear, LuaScript: b.lua, Slot: b.slot})
+			Persistent: !b.offLineClear, LuaScript: b.lua, Slot: b.slot, ScriptRows: b.scriptRows})
 	}
 	st.mu.Unlock()
 	pl.roleState.Buffs = out
@@ -292,7 +292,8 @@ func (s *Server) reattachBuffs(pl *Player) {
 		// 存档里留下来的都是 OffLineClear=0 的；其余标志按定义补。
 		buff := combatBuff{id: ab.ConfigID, level: ab.Level, category: ab.Category, lua: ab.LuaScript,
 			caster: playerHandle(pl), casterName: pl.Name, expireAt: now.Add(life),
-			staticData: ab.StaticData, lifeTimeType: ab.LifeTimeType, offLineClear: !ab.Persistent}
+			staticData: ab.StaticData, lifeTimeType: ab.LifeTimeType, offLineClear: !ab.Persistent,
+			scriptRows: ab.ScriptRows} // 脚本属性行随存档回来（luabuff.go）
 		if lua := s.combatLua(); lua.skills != nil {
 			if def, err := lua.skills.Buff(ab.ConfigID, ab.Level); err == nil {
 				buffStaticOf(&buff, def)

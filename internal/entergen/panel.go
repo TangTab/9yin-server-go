@@ -321,9 +321,15 @@ func equipSource(equip rolestate.EquipItem) attrspace.Source {
 }
 
 // buffSource 身上一个 buff 的来源：它的两层属性包的全部修改行交给容器（行语义
-// 与内功常驻 buff 层同路：直加 / 百分比归集，公式行 / 值表达式 / 带条件的行延后）。
+// 与内功常驻 buff 层同路：直加 / 百分比归集，公式行 / 值表达式 / 带条件的行延后）；
+// 脚本挂 buff 时写的属性行（ScriptRows）按直加一并给。
 func buffSource(buff rolestate.ActiveBuff) attrspace.Source {
 	return attrspace.NewFuncSource(attrspace.SourceID{Kind: attrspace.KindBuff, Key: buff.ConfigID}, func(out *attrspace.Mutations) {
+		for _, row := range buff.ScriptRows {
+			if row.Prop != "" && row.Value != 0 {
+				out.Row(modifypack.Row{Target: buff.ConfigID, Prop: row.Prop, Value: row.Value, Mode: modifypack.ModeAdd})
+			}
+		}
 		fn := buffPacks.Load()
 		packs := modifypack.Default()
 		if fn == nil || packs == nil {

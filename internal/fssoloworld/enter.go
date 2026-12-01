@@ -214,6 +214,9 @@ func (s *Server) storeLoadEnter(id1 uint32, p []byte) bool {
 			// 在此对齐，登录 buff 串/BufferInfo4/面板加成即随运行书。
 			refreshNeiGongBooks(s.neiGongCatalogOf(), &state)
 			pl.roleState, pl.haveRoleState = state, true
+			// 按小时计时的扩容包从本次进场起算在线时长；属性更新排期。
+			rolestate.StartBagAnchorClocks(state.BagAnchors, time.Now().Unix())
+			s.scheduleAnchorTick(pl)
 			pl.entryReady = false     // 新一次进场：0x09 之前的 107 转储不落库
 			s.normalizeTaskTracks(pl) // 旧流程只记了任务号的已接任务补进度行（taskrecord.go）
 		}

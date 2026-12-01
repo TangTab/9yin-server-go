@@ -22,6 +22,15 @@ package fssoloworld
 //	OnLearnNeiGong            { id }                    新学一门内功书（抬上限不发）
 //	OnNeiGongPointsChanged    { points, yin, yang, taiji }
 //	                                                    内功点数四件真变了（学书 / 升层后）
+//	OnLearnWuXue             { kind, id }               一本武学书写完（招式 / 内功 / 轻功书
+//	                                                    通用；每本一次，抬上限也算）：kind＝
+//	                                                    Skill / NeiGong / QingGong，id＝学会的
+//	                                                    第一个。顿悟奖励等规则挂在它上面
+//	                                                    （trigger.go；建号-05-轻功抓包）
+//	OnGuideChoice            { step }                   引导场景里点了选择（4＝初出茅庐、5＝再战
+//	                                                    江湖）。再战江湖整簇（任务接取→复活点→完成
+//	                                                    位→奖励→入江湖）由触发器 guide_skip 配置发放
+//	                                                    （triggerext.go；guide.go 只留流程）
 //
 // 触发器管线挂在同一条总线上（trigger.go）。总线不分并发：注册在装配 / 首次
 // 触发时，分发在事件循环上（收包协程、store 回执、就绪处理）。
@@ -38,11 +47,14 @@ const (
 	eventOnReady                = "OnReady"
 	eventOnLearnNeiGong         = "OnLearnNeiGong"
 	eventOnNeiGongPointsChanged = "OnNeiGongPointsChanged"
+	eventOnLearnWuXue           = "OnLearnWuXue"
+	eventOnGuideChoice          = "OnGuideChoice"
 )
 
 // playerEvents player 类上九阴侧会发的全部事件（触发器的「<族>」泛源按这张表
 // 订阅；新增事件在这里登记一行）。
-var playerEvents = []string{eventOnEntry, eventOnReady, eventOnLearnNeiGong, eventOnNeiGongPointsChanged}
+var playerEvents = []string{eventOnEntry, eventOnReady, eventOnLearnNeiGong, eventOnNeiGongPointsChanged,
+	eventOnLearnWuXue, eventOnGuideChoice}
 
 // newEventBus 九阴侧总线。
 func newEventBus() *eventbus.Bus[*Server] {

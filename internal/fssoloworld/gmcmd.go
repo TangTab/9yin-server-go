@@ -395,7 +395,7 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		s.gmFiveCommand(nc, pl, who)
 	case "jingmai":
 		// gm jingmai <who> …：经脉系统的读数与测试动作（开通/修炼/激活/
-		// 开穴/设层/条数/珍宝/真气，jingmai.go）。
+		// 开穴/设层/条数/珍宝/真气/复位，jingmai.go）。
 		s.gmJingMaiCommand(nc, pl, who, fields)
 	case "title":
 		// gm title <who> <grant|wear|unwear|remove|list|clear> [id

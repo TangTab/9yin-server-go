@@ -22,7 +22,7 @@ import (
 )
 
 // handleDeleteItem C2S 34 [34, view, slot, count]：非背包页/空格/超量/不可
-// 删除 → 零应答不动状态。
+// 删除 → 零应答不动状态。打到扩展页上的是删扩容锚点（见下）。
 func (s *Server) handleDeleteItem(pl *Player, message entergen.CustomInbound) {
 	if len(message.Values) != 4 {
 		s.trace("item drop: 畸形 values=%d client=%d", len(message.Values), pl.Conn1)
@@ -33,6 +33,12 @@ func (s *Server) handleDeleteItem(pl *Player, message entergen.CustomInbound) {
 	count, okCount := message.Values[3].ExactInt32()
 	if !okView || !okSlot || !okCount || slot < 1 || slot > 90 || count < 0 {
 		s.trace("item drop: 越界 view=%d slot=%d count=%d client=%d", view, slot, count, pl.Conn1)
+		return
+	}
+	// 扩展页（3/122/124/126）上的行是扩容锚点：客户端在过期包范围腾空后自动
+	// 发 msg34 到这里（form_bag_new_func.lua），count 恒 1——bagtoolbox.go。
+	if extPage := entergen.BagExtPageOf(uint16(view)); extPage != 0 {
+		s.deleteBagAnchor(pl, extPage, int(slot))
 		return
 	}
 	page := bagViewIDOfWire(view)

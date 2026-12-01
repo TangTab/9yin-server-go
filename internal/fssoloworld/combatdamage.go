@@ -60,6 +60,10 @@ func (s *Server) applyDamage(attacker, defender script.Handle, result script.Hit
 			values = append(values, entergen.CustomInt(int32(btoi(result.Crit))))
 		}
 		sink.pubCustom(24, values...)
+		// 命令驱动的 buff 触发（luabuff.go）：攻击者 613 DAMAGETARGET、受击 NPC 614 BEDAMAGE。
+		if !src.byBuff {
+			s.fireBuffCommand(attacker, cmdDamageTarget, attacker, float64(dealt), 0)
+		}
 		if killed {
 			// 击杀簇同 hitNPC（摘 buff → m24 29 → m18 → [m24 13]，无连击帧）。
 			for _, frame := range s.stripNpcBuffs(f) {
@@ -72,6 +76,9 @@ func (s *Server) applyDamage(attacker, defender script.Handle, result script.Hit
 				sink.pubCustom(24, sink.npcValue(f), entergen.CustomInt(13))
 			}
 			s.afterNpcDeath(f)
+		}
+		if killed && !src.byBuff {
+			s.fireBuffCommand(attacker, cmdKillTarget, attacker, float64(dealt), 0)
 		}
 		sink.flush()
 		if !killed && attackerPlayer != nil {
@@ -103,6 +110,9 @@ func (s *Server) applyDamage(attacker, defender script.Handle, result script.Hit
 				entergen.CustomInt(0), entergen.CustomInt(0), entergen.CustomString(src.skill),
 				entergen.CustomString(src.class), entergen.CustomString(pl.Name), entergen.CustomString(attackerName),
 				entergen.CustomInt(int32(btoi(result.Crit))))
+		}
+		if !src.byBuff { // 玩家受击 614 BEDAMAGE（luabuff.go）
+			s.fireBuffCommand(defender, cmdBeDamage, attacker, float64(dealt), 0)
 		}
 		sink.flush()
 		return float64(dealt)

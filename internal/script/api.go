@@ -150,10 +150,10 @@ func (vm *VM) register() {
 	}))
 	L.SetField(L.Get(lua.RegistryIndex), objectMeta, mt)
 
-	// require/loadfile/dofile 经资源仓读脚本根。
-	L.SetGlobal("require", L.NewFunction(vm.fnRequire))
-	L.SetGlobal("loadfile", L.NewFunction(vm.fnLoadfile))
-	L.SetGlobal("dofile", L.NewFunction(vm.fnDofile))
+	// require/loadfile/dofile 经资源仓读脚本根（都是宿主回调：进出记深度）。
+	L.SetGlobal("require", L.NewFunction(vm.wrap(vm.fnRequire)))
+	L.SetGlobal("loadfile", L.NewFunction(vm.wrap(vm.fnLoadfile)))
+	L.SetGlobal("dofile", L.NewFunction(vm.wrap(vm.fnDofile)))
 
 	for name, fn := range map[string]lua.LGFunction{
 		"nx_int": vm.fnInt, "nx_number": vm.fnNumber, "nx_float": vm.fnNumber,
@@ -181,8 +181,11 @@ func (vm *VM) register() {
 		"nx_get_current_neigong": vm.fnCurrentNeigong, "nx_find_neigong": vm.fnFindNeigong,
 		"nx_add_countbeat": vm.fnAddCountBeat,
 	} {
-		L.SetGlobal(name, L.NewFunction(fn))
+		L.SetGlobal(name, L.NewFunction(vm.wrap(fn)))
 	}
+
+	// 扩展面（任务 / 物品 / 场景 / 界面 / 杂项；api_ext*.go）与显式桩。
+	vm.registerExt()
 
 	// 未落地的 nx_* 名字：空函数兜底 + 一次 trace。
 	L.SetGlobal("__nx_unsupported", L.NewFunction(func(L *lua.LState) int {

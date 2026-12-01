@@ -97,6 +97,18 @@ type VM struct {
 	missed  map[string]bool
 	stubbed map[string]bool
 	envs    map[string]*lua.LTable // 钩子脚本的函数环境（键 = 脚本键）
+	// cbDepth 宿主回调深度（callback.go）：> 0＝当前协程在 nx_* 回调里，VM 锁
+	// 已由外层调用持有。
+	cbDepth int
+	// 脚本清单（manifest.go）：按目录懒扫脚本根。
+	manifestMu sync.Mutex
+	manifest   map[string]bool // 脚本键 → 存在
+	scanned    map[string]bool // 已扫的顶层目录
+	once       map[string]bool // 能力缺席 / 显式桩的一次性留痕
+	// callDone 最外层脚本调用的完成信号（callUnlocked 入口建、出口关；嵌套调用
+	// 不建）。宿主回调里要把工作推迟到「本次脚本调用之后」的拿它等（九阴侧
+	// luaDefer）——定时器协程等它关了再进 VM，不会和还在回调里的协程撞车。
+	callDone chan struct{}
 }
 
 // New 创建 VM 并登记 nx_* API 面。
@@ -109,9 +121,10 @@ func New(world World, opt Options) *VM {
 	}
 	vm := &VM{world: world, opt: opt,
 		loaded: map[string]bool{}, failed: map[string]bool{}, missed: map[string]bool{}, stubbed: map[string]bool{},
-		envs: map[string]*lua.LTable{}}
+		envs: map[string]*lua.LTable{}, manifest: map[string]bool{}, scanned: map[string]bool{}, once: map[string]bool{}}
 	vm.l = lua.NewState()
 	vm.register()
+	vm.registerCompat()
 	return vm
 }
 
@@ -200,7 +213,9 @@ func (vm *VM) runInto(env, key string) error {
 	raw, err := vm.readScript(key)
 	if err != nil {
 		vm.failed[id] = true
-		if !vm.missed[key] {
+		// 目录在脚本根里而文件不在＝「这份没有脚本」的正常形态，不留痕；只有
+		// 整个目录都缺（或根本没配脚本根）才提示一次。
+		if dir, _ := cutSlash(key); !vm.knownDir(dir) && !vm.missed[key] {
 			vm.missed[key] = true
 			vm.trace("script: 脚本缺席 %s", key)
 		}
@@ -281,11 +296,18 @@ func (vm *VM) RunFileSource(key string, source string) error {
 }
 
 // Function 取脚本内函数（首次调用装载脚本）。脚本缺席、已禁用或无此
-// 函数返回 nil——调用方按「无钩子」处理。
+// 函数返回 nil——调用方按「无钩子」处理。宿主回调里（cbDepth > 0）不加锁，
+// 取得的 Func 也不再自己加锁（callback.go）。
 func (vm *VM) Function(script, name string) *Func {
-	vm.lock()
-	defer vm.unlock()
-	return vm.functionLocked(script, name)
+	if !vm.inCallback() {
+		vm.lock()
+		defer vm.unlock()
+	}
+	fn := vm.functionLocked(script, name)
+	if fn != nil && vm.inCallback() {
+		fn.reentrant = true
+	}
+	return fn
 }
 
 // functionLocked Function 的不加锁变体（调用方持锁）。只认本脚本（及它
@@ -304,6 +326,10 @@ func (vm *VM) functionLocked(script, name string) *Func {
 	return &Func{vm: vm, key: key, id: id, fn: fn}
 }
 
+// CallDone 最外层脚本调用的完成信号：在宿主回调里调非 nil（本次脚本调用结束
+// 时关闭）；不在脚本调用里为 nil。只允许在回调里读（同协程）。
+func (vm *VM) CallDone() <-chan struct{} { return vm.callDone }
+
 // Call 调用脚本函数（nx_execute 语义）；无此函数返回 (nil, false, nil)。
 func (vm *VM) Call(script, name string, args ...Value) ([]Value, bool, error) {
 	fn := vm.Function(script, name)
@@ -315,9 +341,10 @@ func (vm *VM) Call(script, name string, args ...Value) ([]Value, bool, error) {
 }
 
 // Call 执行函数（带预算）。普通协程取得（*VM.Function）的函数加锁调用；
-// 回调语境取得（Reentrant.Function）的函数不加锁。
+// 回调语境取得（Reentrant.Function）的函数不加锁；宿主回调里再发起的调用
+// （cbDepth > 0，callback.go）同样不加锁——VM 锁已由外层持有。
 func (f *Func) Call(args ...Value) ([]Value, error) {
-	if !f.reentrant {
+	if !f.reentrant && !f.vm.inCallback() {
 		f.vm.lock()
 		defer f.vm.unlock()
 	}
@@ -345,11 +372,17 @@ func (f *Func) callUnlocked(push func(*lua.LState), nargs int, take func(*lua.LS
 	outer := vm.l.Context()
 	ctx, cancel := context.WithTimeout(context.Background(), vm.opt.CallTimeout)
 	vm.l.SetContext(ctx)
+	prevDone := vm.callDone
+	if outer == nil {
+		vm.callDone = make(chan struct{})
+	}
 	defer func() {
 		if outer != nil {
 			vm.l.SetContext(outer)
 		} else {
 			vm.l.RemoveContext()
+			close(vm.callDone)
+			vm.callDone = prevDone
 		}
 		cancel()
 	}()

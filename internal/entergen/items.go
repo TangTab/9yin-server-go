@@ -89,6 +89,11 @@ var ItemStaticSource func(configID string) (logic, funcPack, level int)
 // FuncPack；Amount 下发实际堆叠数、UniqueID 实例身份——强化/随机属性
 // 键控位，空串可省）。
 func bagItemViewRow(item rolestate.BagItem) []ViewProperty {
+	if BagPackSource != nil { // 扩容包＝官服整行形态（与锚点行同形），不走最小行/装备行
+		if pack, ok := BagPackSource(item.ConfigID); ok {
+			return bagPackViewRow(item, pack)
+		}
+	}
 	uid := item.UID
 	if uid == "" {
 		uid = itemUIDOf(item.Seq, item.Slot)

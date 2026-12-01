@@ -93,6 +93,9 @@ type Server struct {
 	fighters   map[uint64]*npcFighter // NPC 战斗体（按句柄）
 	aux        map[uint64]*auxObject  // 技能/buff 辅助对象
 	nextHandle uint64
+	// luaObjs Lua 宿主侧的容器 / 物品对象与钩子语境（luahost.go；零值可用，与
+	// aux 共用 nextHandle 取号）。
+	luaObjs luaObjectRegistry
 
 	// dynamic 运行时生成的场景对象登记表（GM 训练木桩；gmdummy.go）。零值
 	// 可用，不经 New 装配。
@@ -591,6 +594,7 @@ func (s *Server) clearSceneBatch() {
 // playerLeave 官方离线链（Offline 态清理语义）。
 func (s *Server) playerLeave(p *Player) {
 	s.releasePlayerDummies(p)
+	s.releaseLuaObjects(p) // Lua 宿主侧对象与会话态（luahost.go）
 	s.players.RemovePlayer(p.Conn1, p.Conn2)
 }
 

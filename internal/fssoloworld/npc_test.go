@@ -53,6 +53,12 @@ func newNpcTestServerLogf(t *testing.T, logf func(format string, args ...any)) *
 	//（零连接 → SendToAllEntry 空转安全）。
 	s.r = reactor.New()
 	s.inner = NewInnerLink(s.r, InnerEvents{}, "npc-test", logf)
+	// 触发器 chance 条件的掷点在测试里确定化：缺省永不命中——缺省配置（仓内
+	// trigger_default.xml）的「顿悟」规则会往学书尾段随机追加帧，断言精确帧序的
+	// 用例会随机红。要测概率分支的用例自己改 triggerRoll。
+	roll := triggerRoll
+	triggerRoll = func(n int) int { return n - 1 }
+	t.Cleanup(func() { triggerRoll = roll })
 	return s
 }
 

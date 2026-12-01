@@ -716,6 +716,96 @@ func (s *Server) jingMaiLevelSet(pl *Player, id string, level int32) string {
 	return fmt.Sprintf("%s 周天 %d/%d", id, level, m.MaxLevel)
 }
 
+// jingMaiResetSummary gm jingmai reset 的回执读数（复位前的规模）。
+type jingMaiResetSummary struct {
+	rows, xuewei, active, tonics, wuji int
+	totalFrom, totalTo                 int32
+}
+
+// jingMaiReset 经脉数据复位到建号态（gm jingmai reset）：View45 行集＝再战江湖
+// 十六脉 1 周天（rolestate.GuideMeridians 官服行原样），JingMaiState 整个清空：
+// 修炼位 / 穴位与融汇段 / 激活与条数 / 真气日计数、追加与累积额度 / 珍宝记录 /
+// 已花武技点；实力点数解除 GM 钉住并按已学内功重推（与登录装载同一条路，
+// powerLevelLogin）。内功与其它面板来源不动。
+//
+// 客户端同步（不必重登）：经脉行上的珍宝记录行删净 → 已激活表删净 → View45
+// 行集对齐（entergen.JingMaiRowsRestoreFrames）→ View44 穴位行删净 → 武技点
+// 两项归零（原上限 > 0 才推）→ 八件套（＋今日剩余，变了才推）→ 实力两件（显示
+// 值变了才推）→ 加成位与当前血蓝（jingMaiBonusChanged：激活 / 珍宝给的加成
+// 全部收回）。
+func (s *Server) jingMaiReset(pl *Player, sys *jingmai.System) jingMaiResetSummary {
+	st := &pl.roleState
+	js := &st.JingMaiState
+	id := pl.entergenIdentity()
+	oldNames := entergen.JingMaiBonusNames(*st)
+	shownPower := s.powerLevelOf(pl)
+	propsBefore := sys.Props(st)
+	before := append([]rolestate.Meridian(nil), st.JingMai...)
+	tonicsBefore := make([]int, len(before))
+	for i := range before {
+		tonicsBefore[i] = len(tonicRecordsOf(st, before[i].ConfigID))
+	}
+	wujiMax, _ := sys.WuJiPointsOf(st)
+	sum := jingMaiResetSummary{
+		rows: len(before), xuewei: len(js.XueWei), active: len(js.Active), tonics: len(js.Tonics),
+		wuji: int(wujiMax), totalFrom: jingmai.TotalLevel(st),
+	}
+
+	// 存档复位。
+	*js = rolestate.JingMaiState{}
+	st.JingMai = append(st.JingMai[:0], rolestate.GuideMeridians...)
+	pl.jingMai.credit, pl.jingMai.cappedNoted = 0, false
+	s.powerLevelLogin(pl) // 解除钉住＋按已学内功重推；没学内功时留 0＝建号原值
+	sum.totalTo = jingmai.TotalLevel(st)
+
+	frames := make([][]byte, 0, 64)
+	for i := range before {
+		if tonicsBefore[i] > 0 {
+			frames = append(frames, entergen.PlugRecordRewriteFrames(before[i].ConfigID, uint32(i+1), tonicsBefore[i], *st)...)
+		}
+	}
+	if sum.active > 0 {
+		if f, err := entergen.ActiveRewriteFrames(id, sum.active, *st); err == nil {
+			frames = append(frames, f...)
+		} else {
+			s.trace("jingmai reset: 已激活表重写帧编码失败: %v", err)
+		}
+	}
+	if f, err := entergen.JingMaiRowsRestoreFrames(before, st.JingMai); err == nil {
+		frames = append(frames, f...)
+	} else {
+		s.trace("jingmai reset: 经脉行集复位帧编码失败: %v", err)
+	}
+	frames = append(frames, entergen.JingMaiXueWeiRowsRemoveFrames(sum.xuewei)...)
+	s.sendFrames(pl, frames)
+
+	// 武技点：复位后上限 0，entergen.JingMaiWuJiFrames 零帧——原上限 > 0 才显式归零。
+	if sum.wuji > 0 {
+		s.jingMaiProp(pl, "MaxWuJiPoint", entergen.Int32Value(0))
+		s.jingMaiProp(pl, "WuJiPoint", entergen.Int32Value(0))
+	}
+	if frame, err := entergen.JingMaiPropsFrame(id, *st); err == nil {
+		s.sendToClient(pl, frame)
+	} else {
+		s.trace("jingmai reset: 八件套帧编码失败: %v", err)
+	}
+	if propsAfter := sys.Props(st); propsAfter.DayLast != propsBefore.DayLast {
+		s.jingMaiProp(pl, "ZhenQiDayLast", entergen.Int32Value(int32(propsAfter.DayLast)))
+	}
+	if power := s.powerLevelOf(pl); power != shownPower {
+		if f, err := entergen.PowerLevelFrames(id, power); err == nil {
+			s.sendFrames(pl, f)
+		} else {
+			s.trace("jingmai reset: 实力两件帧编码失败: %v", err)
+		}
+	}
+	s.jingMaiBonusChanged(pl, oldNames)
+	s.trace("jingmai reset: 经脉 %d→%d 条 总等级 %d→%d 穴位 %d→0 激活 %d→0 珍宝记录 %d→0 武技点 %d→0 实力 %d 级 client=%d",
+		sum.rows, len(st.JingMai), sum.totalFrom, sum.totalTo, sum.xuewei, sum.active, sum.tonics, sum.wuji,
+		st.JingMaiState.PowerLevel, pl.Conn1)
+	return sum
+}
+
 // fiveSlash 五维紧凑写法「臂/息/身/罡/体」。
 func fiveSlash(v fivedim.Values) string {
 	return fmt.Sprintf("%s/%s/%s/%s/%s", fiveNum(v[fivedim.Str]), fiveNum(v[fivedim.Ing]), fiveNum(v[fivedim.Dex]),
@@ -763,10 +853,13 @@ func (s *Server) gmFiveCommand(nc net.Conn, pl *Player, who string) {
 //	                                        give＝先发道具与药引钱，纯测试用）
 //	wujispent <点数>                        已花掉的武技点（穴位冲开的奖励；info 读
 //	                                        wuji=剩余/上限）
+//	reset                                   经脉数据复位到建号态（十六脉 1 周天；穴位 /
+//	                                        激活 / 珍宝 / 真气 / 武技点清空），客户端
+//	                                        视图同步（jingMaiReset）
 func (s *Server) gmJingMaiCommand(nc net.Conn, pl *Player, who string, fields []string) {
 	const usage = ">usage: gm jingmai <who> info | list | open <经脉ID|all> | cultivate <经脉ID|-> | " +
 		"activate|deactivate <经脉ID> | xuewei <穴位ID…> | level <经脉ID> <周天> | actlimit <1-9> | " +
-		"power [实力等级|auto] | zhenqi <点数> | tonic <珍宝ID> <suiyin|yinzi> [个数] [give] | wujispent <点数>\r"
+		"power [实力等级|auto] | zhenqi <点数> | tonic <珍宝ID> <suiyin|yinzi> [个数] [give] | wujispent <点数> | reset\r"
 	if len(fields) < 3 {
 		fmt.Fprint(nc, usage)
 		return
@@ -917,6 +1010,13 @@ func (s *Server) gmJingMaiCommand(nc net.Conn, pl *Player, who string, fields []
 		s.sendRoleSave(pl)
 		max, cur := jingmai.WuJiPoints(st)
 		fmt.Fprintf(nc, ">gm jingmai wujispent %s: 已花 %d → WuJiPoint=%d/%d\r", who, spent, cur, max)
+	case "reset":
+		sum := s.jingMaiReset(pl, sys)
+		s.sendRoleSave(pl)
+		fmt.Fprintf(nc, ">gm jingmai reset %s: 已复位到建号态（再战江湖十六脉 1 周天）——经脉 %d→%d 条、总等级 %d→%d、"+
+			"穴位 %d→0、激活 %d→0、珍宝记录 %d→0、武技点 %d→0；实力 %d 级；客户端视图已同步\r",
+			who, sum.rows, len(st.JingMai), sum.totalFrom, sum.totalTo, sum.xuewei, sum.active, sum.tonics,
+			sum.wuji, s.powerLevelOf(pl).Level)
 	default:
 		fmt.Fprint(nc, usage)
 	}

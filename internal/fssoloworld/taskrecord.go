@@ -329,6 +329,9 @@ func (s *Server) npcTaskAcceptFrames(pl *Player, out *taskFrames, taskID int) bo
 	if pl.roleState.TaskTrackOf(tid) != nil {
 		return false
 	}
+	if !s.taskLuaAcceptCondition(pl, taskID) {
+		return false // 脚本 Task_Accept_Condition 拒接（tasklua.go）
+	}
 	present := pl.taskAcceptedContains(tid)
 	track := pl.roleState.EnsureTaskTrack(tid, time.Now().Unix())
 	track.Tracked, track.Step, track.Cur = true, 1, nil
@@ -405,6 +408,7 @@ func (s *Server) npcTaskAccept(pl *Player, taskID int, how string) bool {
 		return false
 	}
 	s.sendTaskFrames(pl, out)
+	s.taskLuaAfterAccept(pl, entergen.Identity{}, taskID) // 脚本 Task_After_Accept（tasklua.go）
 	task, _ := s.npcTaskCatalogOf().TaskByID(taskID)
 	s.trace("npc task: 接取 %d（%s，%d 步）client=%d（已接 %d）", taskID, how, len(task.Steps), pl.Conn1, len(pl.roleState.TaskAccepted))
 	s.sendRoleSave(pl)
@@ -502,6 +506,7 @@ func (s *Server) npcTaskAdvanceStep(pl *Player, taskID uint32, tail npcTaskStepT
 	if k == len(task.Steps)-1 && task.AutoSubmit {
 		s.npcTaskStepHint(pl, out, task.ID, step, granted)
 		s.sendTaskFrames(pl, out)
+		s.taskLuaCompleteStep(pl, tail.npc, task.ID, step.Index, step.Subtype, step.Order)
 		return s.npcTaskCompleteFrames(pl, taskID, npcTaskCompleteTail{closeTalk: tail.closeTalk})
 	}
 	last := k == len(task.Steps)-1
@@ -536,6 +541,7 @@ func (s *Server) npcTaskAdvanceStep(pl *Player, taskID uint32, tail npcTaskStepT
 		out.add(entergen.TalkCloseFrame())
 	}
 	s.sendTaskFrames(pl, out)
+	s.taskLuaCompleteStep(pl, tail.npc, task.ID, step.Index, step.Subtype, step.Order)
 	s.trace("npc task: 步进 %d step=%d/%d（%s）client=%d", taskID, k+1, len(task.Steps), step.TrackInfo, pl.Conn1)
 	s.sendRoleSave(pl)
 	return true
@@ -573,6 +579,10 @@ func (s *Server) completeNPCTask(pl *Player, taskID int, tail npcTaskCompleteTai
 		_, accepted := npcTaskAcceptedRow(pl, uint32(taskID))
 		if !accepted || !entergen.TaskSubmittable(track, task.Steps) {
 			s.trace("npc task: 提交 %d 被拒（未接取或目标未完成）client=%d", taskID, pl.Conn1)
+			return
+		}
+		if !s.taskLuaCompleteCondition(pl, tail.npc, taskID) {
+			s.trace("npc task: 提交 %d 被脚本拒绝 client=%d", taskID, pl.Conn1)
 			return
 		}
 		done = s.npcTaskCompleteFrames(pl, uint32(taskID), tail)
@@ -620,6 +630,12 @@ func (s *Server) npcTaskCompleteFrames(pl *Player, taskID uint32, tail npcTaskCo
 		out.add(entergen.TalkCloseFrame())
 	}
 	s.sendTaskFrames(pl, out)
+	// 脚本钩子（tasklua.go）：完成簇之后 Task_After_Complete，链式接上的后继再发
+	// Task_After_Accept。
+	s.taskLuaAfterComplete(pl, tail.npc, int(taskID))
+	if next != 0 {
+		s.taskLuaAfterAccept(pl, tail.npc, next)
+	}
 	if next != 0 {
 		s.trace("npc task: 完成 %d → 链推进接取 %d client=%d（余 %d）", taskID, next, pl.Conn1, len(pl.roleState.TaskAccepted))
 	} else {

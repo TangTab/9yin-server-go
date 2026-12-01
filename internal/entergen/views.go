@@ -206,10 +206,35 @@ func jingMaiDataMaxLevel(staticData int32) (int32, bool) {
 	return 0, false
 }
 
-// jingMaiViewRow View45 单行属性集（官服建号-04 0x18 行照抄：ConfigID/
-// ItemType 恒 1003/VarPropNo/StaticData/Level/TotalFillValue；前十三脉
-// 另带 Quality/WuXing——零值省列即官服末三脉形状）。
+// jingMaiViewRow View45 单行属性集——开通形（官服建号-04 引导簇 0x18 行照抄：
+// ConfigID/ItemType 恒 1003/VarPropNo/StaticData/Level/TotalFillValue；前十三脉
+// 另带 Quality/WuXing——零值省列即官服末三脉形状）。开通后由 JingMaiMaxLevelFrame
+// 另发一帧 MaxLevel。登录 / 切图重入的整推行用 jingMaiLoginViewRow——
+// 那一形 MaxLevel 是行内的一列。
 func jingMaiViewRow(m rolestate.Meridian) []ViewProperty {
+	return jingMaiViewProps(m, false)
+}
+
+// jingMaiLoginViewRow View45 登录 / 切图重入的整推行：与开通形同一组列，只多
+// MaxLevel 一列，位置在 Level 之后（官服两份登录抓包逐帧同形——A-初始账号登陆
+// 1.481 #173..#187、A-登陆 19.119 #733..#772）：
+//
+//	ConfigID → ItemType → VarPropNo → StaticData → Level → MaxLevel
+//	→ [CurFillValue] → TotalFillValue → [Quality] → [WuXing]
+//
+// 客户端的「周天 X/Y」与满级判定都从这一列起算（form_wuxue_util.lua
+// get_maxlevel_by_conditions：QueryProp("MaxLevel") ≤ 0 直接回 0；
+// check_wuxue_is_maxlevel：Level >= MaxLevel 即满级）。登录行缺它，重登 / 切图后
+// 每条经脉都显示满级、修炼按钮禁用（2026-12-02 定案：此前登录行沿用开通形、
+// 又没有开通后那一帧）。
+func jingMaiLoginViewRow(m rolestate.Meridian) []ViewProperty {
+	return jingMaiViewProps(m, true)
+}
+
+// jingMaiViewProps View45 行属性集（两形共用）。CurFillValue 的列位按官服登录行
+// 的 Level → MaxLevel → CurFillValue → TotalFillValue；开通形只在刚开通时发（进度
+// 恒 0、零省），不受影响。
+func jingMaiViewProps(m rolestate.Meridian, withMaxLevel bool) []ViewProperty {
 	level := m.Level
 	if level <= 0 {
 		level = 1
@@ -220,11 +245,14 @@ func jingMaiViewRow(m rolestate.Meridian) []ViewProperty {
 		{playerIdx("VarPropNo"), Int32Value(int32(m.VarPropNo))},
 		{playerIdx("StaticData"), Int32Value(int32(m.StaticData))},
 		{playerIdx("Level"), ByteValue(byte(clampU8(level)))},
-		{playerIdx("TotalFillValue"), Int32Value(int32(m.Total))},
+	}
+	if withMaxLevel {
+		props = append(props, ViewProperty{playerIdx("MaxLevel"), Int32Value(JingMaiMaxLevelOf(m))})
 	}
 	if m.Fill > 0 { // 当前周天已积真气（修炼中才有；官服进度帧同属性）
 		props = append(props, ViewProperty{playerIdx("CurFillValue"), Int32Value(int32(m.Fill))})
 	}
+	props = append(props, ViewProperty{playerIdx("TotalFillValue"), Int32Value(int32(m.Total))})
 	if m.Quality > 0 {
 		props = append(props, ViewProperty{playerIdx("Quality"), ByteValue(byte(clampU8(m.Quality)))})
 	}
@@ -274,11 +302,12 @@ func JingMaiOpenedFrames(index int, m rolestate.Meridian, notice bool) ([][]byte
 }
 
 // JingMaiViewFrames View45：建视图 + 每脉一行（登录/切图重入整推——
-// 0x0C 清场后随 View40/43/46 族一起重建）。
+// 0x0C 清场后随 View40/43/46 族一起重建）。行用登录形：MaxLevel 是行内的一列
+// （官服登录簇逐帧；开通形另跟单帧，这里不补）。
 func JingMaiViewFrames(state rolestate.RoleState) ([][]byte, error) {
 	frames := [][]byte{mustCreateView(ViewportJingMai, jingMaiViewCapacity)}
 	for index, m := range state.JingMai {
-		frame, err := JingMaiRowFrame(index, m)
+		frame, err := ViewAddFrame(ViewportJingMai, uint16(index+1), jingMaiLoginViewRow(m))
 		if err != nil {
 			return nil, err
 		}
