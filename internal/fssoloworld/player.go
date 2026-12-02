@@ -105,10 +105,12 @@ type Player struct {
 	// 官服族 m54 状态上报的基调值（0=未采集；首条上报即基调=未格挡）；
 	// parrying=当前格挡权威位。双方言：0/1 直判（0=按下）与令牌上报
 	//（按压=基调+parryTokenDelta）共用这两个字段；基调随副本切景轮换，
-	// 由 K 形判别自动采纳。
+	// 由 K 形判别自动采纳。parrySlot=架中格挡 buff 占着的 BufferInfo 槽号
+	//（0=没占到；松开时清同一槽并释放登记）。
 	parryMu       sync.Mutex
 	parryBaseline int64
 	parrying      bool
+	parrySlot     int
 	// combat 技能/冷却会话态（skill.go；连接生命周期，不落库）：冷却表
 	// 行镜像、进行中技能、MP、冲锋暂存。
 	combat combatState

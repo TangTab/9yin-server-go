@@ -72,7 +72,7 @@ func (s *Server) parryDrain(pl *Player) [][]byte {
 }
 
 // releaseParryIfExhausted 格挡中格挡值已到 0 → 自动松架（用户 2026-12-02 裁决）：清格挡态、
-// 发松开簇（官服松开方言，parry.go）。返回是否松了；调用方不持 combatState.mu。
+// 发松开簇（官服松开方言，parry.go setParrying）。返回是否松了；调用方不持 combatState.mu。
 //
 // 持架扣到 0（combatTick 发完 ParryValue 帧之后）与被挡下的一击打到 0（combatnpc.go，
 // 本击的帧之后）各调一次，combatTick 每拍再兜一次底。客户端的按键还按着时会周期重发
@@ -87,14 +87,11 @@ func (s *Server) releaseParryIfExhausted(pl *Player) bool {
 	}
 	pl.parryMu.Lock()
 	parrying := pl.parrying
-	if parrying {
-		pl.parrying = false
-	}
 	pl.parryMu.Unlock()
 	if !parrying {
 		return false
 	}
-	s.sendParryStateFrame(pl)
+	s.setParrying(pl, false)
 	s.trace("manual parry released: parry value exhausted client=%d", pl.Conn1)
 	return true
 }

@@ -3,13 +3,19 @@ package fssoloworld
 // msg54 手动格挡双方言测试（参考端 820f79a 真机定版语义 + 2026-11-23
 // 官方女号抓包 197 条全量复核）：0/1 直判（0=按下）；官服族令牌上报
 //（基调=首条、按压=基调+K、长按重发零帧、轮换异值采纳）；
-// 无变迁零帧；应答=三属性权威帧，全程不碰 LogicState（官服非战斗
-// 按压簇无 LogicState 帧；旧撑持帧致「格挡瞬时进入战斗状态」）。
+// 无变迁零帧；应答=官服七帧簇——按压与松开同一形态、不分战斗与否
+//（2026-12-03 复核 资料\战斗 15 份抓包 + 2026-11-24 非战斗连按），全程不碰
+// LogicState（旧撑持帧致「格挡瞬时进入战斗状态」）。
 
 import (
 	"encoding/binary"
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
 	"testing"
 
+	"github.com/lizhanyin/9yin-server-go/internal/attrspace"
 	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 )
@@ -37,6 +43,62 @@ func sendM54(s *Server, pl *Player, tag byte, value int64) {
 	}})
 }
 
+// parryText 格挡应答簇 → 逐帧一项：「属性名=值」（i32 十进制、f32 三位小数、
+// 串原样；槽串的对象号抹成 …）或「m169(挂|撤)」。混进别的帧即失败。
+func parryText(t *testing.T, frames [][]byte) []string {
+	t.Helper()
+	add := append([]byte{0x02, 0x00, 0x00, 0x00, 0x00, 0x06, 0x0c, 0x00, 0x00, 0x00}, parryBuffName...)
+	remove := append([]byte{0x02, 0x01, 0x00, 0x00, 0x00, 0x06, 0x0c, 0x00, 0x00, 0x00}, parryBuffName...)
+	out := make([]string, 0, len(frames))
+	for _, frame := range frames {
+		one := [][]byte{frame}
+		switch {
+		case hasPropIdx(frame):
+			idx := int(binary.LittleEndian.Uint16(frame[12:]))
+			entry, ok := clientdata.PropertyByIndex(idx)
+			if !ok || len(frame) < 18 {
+				t.Fatalf("格挡簇属性帧解不出: % x", frame)
+			}
+			var value string
+			switch entry.Type {
+			case clientdata.WireInt32:
+				value = strconv.FormatInt(int64(int32(binary.LittleEndian.Uint32(frame[14:]))), 10)
+			case clientdata.WireFloat32:
+				value = fmt.Sprintf("%.3f", math.Float32frombits(binary.LittleEndian.Uint32(frame[14:])))
+			case clientdata.WireString:
+				n := int(binary.LittleEndian.Uint32(frame[14:]))
+				if n < 1 || 18+n-1 > len(frame) {
+					t.Fatalf("槽串长度越界 n=%d: % x", n, frame)
+				}
+				value = string(frame[18 : 18+n-1])
+				if strings.HasPrefix(value, "11CE,") {
+					value = "11CE,…"
+				}
+			default:
+				t.Fatalf("格挡簇属性 %s 的线型 %d 没处理: % x", entry.Name, entry.Type, frame)
+			}
+			out = append(out, entry.Name+"="+value)
+		case frame[0] == 0x1E && frameContains(one, add):
+			out = append(out, "m169(挂)")
+		case frame[0] == 0x1E && frameContains(one, remove):
+			out = append(out, "m169(撤)")
+		default:
+			t.Fatalf("格挡应答簇混入别的帧: % x", frame)
+		}
+	}
+	return out
+}
+
+// assertParryCluster 清空捕获后执行 step，断言发出的帧逐项等于 want。
+func assertParryCluster(t *testing.T, frames *[][]byte, step func(), want ...string) {
+	t.Helper()
+	*frames = nil
+	step()
+	if got := strings.Join(parryText(t, *frames), " "); got != strings.Join(want, " ") {
+		t.Fatalf("应答簇 =\n  %s\nwant\n  %s", got, strings.Join(want, " "))
+	}
+}
+
 // 官服族状态上报（我方 B 线登录的真机形态）：恒 1=基调闲时上报零帧；
 // 按压=基调+K（官服女号抓包六纪元同差 0x11D5DA29）。
 func TestParryStateReportBaseline(t *testing.T) {
@@ -50,35 +112,35 @@ func TestParryStateReportBaseline(t *testing.T) {
 	if pl.parrying {
 		t.Error("基调上报不应进入格挡态")
 	}
-	// 按压 = 基调+K：非战斗四帧簇。
+	// 按压 = 基调+K：官服七帧簇。
 	sendM54(s, pl, 3, 1+parryTokenDelta)
-	if len(*frames) != 4 {
-		t.Fatalf("按下应发 4 帧非战斗簇，实发 %d", len(*frames))
+	if len(*frames) != 7 {
+		t.Fatalf("按下应发 7 帧簇，实发 %d", len(*frames))
 	}
 	if !hasPropIdx((*frames)[0]) {
-		t.Fatalf("簇首应 InParry 0x10: % x", (*frames)[0])
+		t.Fatalf("簇首应 MoveSpeed 0x10: % x", (*frames)[0])
 	}
 	if !pl.parrying {
 		t.Error("按下后应进入格挡态")
 	}
 	// 长按重发按压令牌（官服抓包 E3 纪元 11s 长按 9 连发）：零帧。
 	sendM54(s, pl, 3, 1+parryTokenDelta)
-	if len(*frames) != 4 || !pl.parrying {
+	if len(*frames) != 7 || !pl.parrying {
 		t.Fatalf("长按重发应零帧: frames=%d parrying=%t", len(*frames), pl.parrying)
 	}
-	// 回基调 = 松开：再发 4 帧簇；松开重发零帧。
+	// 回基调 = 松开：再发 7 帧簇；松开重发零帧。
 	sendM54(s, pl, 3, 1)
-	if len(*frames) != 8 {
-		t.Fatalf("松开应再发 4 帧，实发 %d", len(*frames))
+	if len(*frames) != 14 {
+		t.Fatalf("松开应再发 7 帧，实发 %d 帧", len(*frames))
 	}
 	if pl.parrying {
 		t.Error("松开后应退出格挡态")
 	}
 	sendM54(s, pl, 3, 1)
-	if len(*frames) != 8 {
+	if len(*frames) != 14 {
 		t.Fatalf("松开重发应零帧，实发 %d 帧", len(*frames))
 	}
-	// 官服非战斗按压簇不含 LogicState：撑持帧会让客户端瞬时进入战斗
+	// 官服按压簇不含 LogicState：撑持帧会让客户端瞬时进入战斗
 	// 状态（2026-11-24 真机），按下/松开全程不得下发该属性。
 	logic := uint16(clientdata.MustPlayerProperty("LogicState").Index)
 	for _, frame := range *frames {
@@ -95,29 +157,29 @@ func TestParryBinaryDialect(t *testing.T) {
 	s, pl, frames := newParryTestServer(t)
 	sendM54(s, pl, 2, 1) // 基线采集（闲时）
 	sendM54(s, pl, 2, 0) // 0=按下（异值）
-	if !pl.parrying || len(*frames) != 4 {
+	if !pl.parrying || len(*frames) != 7 {
 		t.Fatalf("0=按下应受理: parrying=%t frames=%d", pl.parrying, len(*frames))
 	}
 	sendM54(s, pl, 2, 1) // 回基调=松开
-	if pl.parrying || len(*frames) != 8 {
+	if pl.parrying || len(*frames) != 14 {
 		t.Fatalf("回基调应松开: parrying=%t frames=%d", pl.parrying, len(*frames))
 	}
 	sendM54(s, pl, 2, 1) // 重复基调：零帧
-	if len(*frames) != 8 {
+	if len(*frames) != 14 {
 		t.Fatalf("重复基调应零帧，实发 %d 帧", len(*frames))
 	}
 	// 基调先锁 0 的反判防护：首报即 0（按下态上报）按二值方言直判按下。
 	s2, pl2, frames2 := newParryTestServer(t)
-	sendM54(s2, pl2, 2, 0) // 首报 0：锚定空闲 1、直判按下（4 帧簇）
-	if !pl2.parrying || len(*frames2) != 4 {
+	sendM54(s2, pl2, 2, 0) // 首报 0：锚定空闲 1、直判按下（7 帧簇）
+	if !pl2.parrying || len(*frames2) != 7 {
 		t.Fatalf("首报 0 应判按下: parrying=%t frames=%d", pl2.parrying, len(*frames2))
 	}
 	sendM54(s2, pl2, 2, 0) // 仍 0：无变迁零帧
-	if !pl2.parrying || len(*frames2) != 4 {
+	if !pl2.parrying || len(*frames2) != 7 {
 		t.Fatalf("持续按下应零帧: parrying=%t frames=%d", pl2.parrying, len(*frames2))
 	}
 	sendM54(s2, pl2, 2, 1) // 1=松开
-	if pl2.parrying || len(*frames2) != 8 {
+	if pl2.parrying || len(*frames2) != 14 {
 		t.Fatalf("1 应松开: parrying=%t frames=%d", pl2.parrying, len(*frames2))
 	}
 }
@@ -141,24 +203,24 @@ func TestParryBaselineRotation(t *testing.T) {
 	}
 	// 新纪元按压（基调+0x11D5DA29）→ 长按重发零帧 → 松开回新基调。
 	sendM54(s, pl, 3, 5525727475)
-	if !pl.parrying || len(*frames) != 4 {
+	if !pl.parrying || len(*frames) != 7 {
 		t.Fatalf("新纪元按压应受理: parrying=%t frames=%d", pl.parrying, len(*frames))
 	}
 	sendM54(s, pl, 3, 5525727475) // 长按重发：零帧
-	if len(*frames) != 4 {
+	if len(*frames) != 7 {
 		t.Fatalf("长按重发应零帧，实发 %d 帧", len(*frames))
 	}
 	sendM54(s, pl, 3, 5226499786)
-	if pl.parrying || len(*frames) != 8 {
+	if pl.parrying || len(*frames) != 14 {
 		t.Fatalf("回新基调应松开: parrying=%t frames=%d", pl.parrying, len(*frames))
 	}
 	// 轮换发生在格挡中：新基调采纳并复位（推松开帧）。
 	sendM54(s, pl, 3, 5525727475) // 再按压（新基调+K）
-	if !pl.parrying || len(*frames) != 12 {
+	if !pl.parrying || len(*frames) != 21 {
 		t.Fatalf("再按压应受理: parrying=%t frames=%d", pl.parrying, len(*frames))
 	}
 	sendM54(s, pl, 3, 4667437540) // 持按中切景轮换：采纳 + 复位
-	if pl.parrying || len(*frames) != 16 {
+	if pl.parrying || len(*frames) != 28 {
 		t.Fatalf("持按轮换应采纳并复位: parrying=%t frames=%d", pl.parrying, len(*frames))
 	}
 }
@@ -210,117 +272,128 @@ func TestParryValueTotalFallback(t *testing.T) {
 	_ = binary.LittleEndian
 }
 
-// TestParryCombatCluster 战斗上下文官服簇序（docs/official/初始女号抓包
-// m54手动格挡全解.md §四）：按压 = MoveSpeed → RunSpeedAdd → InParry →
-// ParryUpSpeedAdd → BufferInfo2 槽串 → m169(0,"BuffInParry") →
-// InManualParry；松开 = m169(1) 簇首 → BufferInfo2 清空 → 全清零。
+// 新号面板（RunSpeed 3.9、RunSpeedAdd 0、ParryUpSpeedAdd 0）下的官服簇：槽 1/2 是
+// 写死串（6747 / 1E37），格挡 buff 落第一个空闲槽 3。
+const (
+	parryPressCombat = "MoveSpeed=1.170 RunSpeedAdd=-2.730 InParry=1 ParryUpSpeedAdd=-1 BufferInfo3=11CE,… m169(挂) InManualParry=1"
+	parryPressIdle   = "MoveSpeed=1.170 RunSpeedAdd=-2.730 InParry=1 ParryUpSpeedAdd=-3 BufferInfo3=11CE,… m169(挂) InManualParry=1"
+	parryRelease     = "m169(撤) BufferInfo3= InParry=0 MoveSpeed=3.900 RunSpeedAdd=0.000 ParryUpSpeedAdd=0 InManualParry=0"
+)
+
+// TestParryCombatCluster 战斗上下文官服簇序（资料\战斗 各包 LogicState=1 的按压、
+// 2026-11-24 抓包 20:55 的松开）：按压 = MoveSpeed → RunSpeedAdd → InParry →
+// ParryUpSpeedAdd（战斗档）→ BufferInfoN 槽串 → m169(0,"BuffInParry") →
+// InManualParry；松开 = m169(1) 簇首 → BufferInfoN 清空 → InParry=0 → MoveSpeed →
+// RunSpeedAdd → ParryUpSpeedAdd → InManualParry=0。
 func TestParryCombatCluster(t *testing.T) {
 	s, pl, frames := newParryTestServer(t)
 	pl.Name = "格挡侠"
 	// 战斗上下文：live.ready + logicFighting；格挡值给正数——≤ 0 进不了格挡（parryvalue.go）。
-	pl.combat.mu.Lock()
-	pl.combat.live.ready = true
-	pl.combat.live.logic = logicFighting
-	pl.combat.live.parry = 67
-	pl.combat.mu.Unlock()
-
-	sendM54(s, pl, 3, 1)                 // 基调采集（零帧）
-	sendM54(s, pl, 3, 1+parryTokenDelta) // 按压
-	if len(*frames) != 7 {
-		t.Fatalf("按压簇应 7 帧，实发 %d: ops=% x", len(*frames), opOf(*frames))
+	setParryLive(pl, logicFighting, 67)
+	sendM54(s, pl, 3, 1) // 基调采集（零帧）
+	assertParryCluster(t, frames, func() { sendM54(s, pl, 3, 1+parryTokenDelta) }, parryPressCombat)
+	// m169 的名字对 = 角色名；槽串登记在战斗态的槽表上。
+	m169 := (*frames)[5]
+	if !frameContains([][]byte{m169}, []byte("格挡侠")) {
+		t.Fatalf("m169 挂帧应带角色名: % x", m169)
 	}
-	press := *frames
-	for i := 0; i < 5; i++ { // 前五帧单属性，m169 在下标 5、簇尾 6
-		if press[i][0] != 0x10 {
-			t.Fatalf("按压簇第 %d 帧应单属性 0x10: % x", i, press[i])
-		}
+	if !frameContains([][]byte{(*frames)[4]}, []byte("11CE,")) {
+		t.Fatalf("槽串帧应携 11CE 前缀: % x", (*frames)[4])
 	}
-	if !frameContains(press[4:5], []byte("11CE,")) {
-		t.Fatalf("BufferInfo2 槽串应携 11CE 前缀: % x", press[4])
+	if slot, _ := pl.combat.buffSlots[3]; slot != parryBuffName || pl.parrySlot != 3 {
+		t.Fatalf("架中应占槽 3: buffSlots=%v parrySlot=%d", pl.combat.buffSlots, pl.parrySlot)
 	}
-	if press[6][0] != 0x10 {
-		t.Fatalf("簇尾应 InManualParry 0x10: % x", press[6])
-	}
-	if press[5][0] != 0x1E || !frameContains(press[5:6], []byte("BuffInParry")) ||
-		!frameContains(press[5:6], []byte("格挡侠")) {
-		t.Fatalf("m169 挂帧异常: % x", press[5])
-	}
-
-	*frames = nil
-	sendM54(s, pl, 3, 1) // 松开
-	release := *frames
-	if len(release) != 7 {
-		t.Fatalf("松开簇应 7 帧，实发 %d: ops=% x", len(release), opOf(release))
-	}
-	if release[0][0] != 0x1E || !frameContains(release[0:1], []byte("BuffInParry")) {
-		t.Fatalf("松开簇首应 m169 撤帧: % x", release[0])
-	}
-	for i := 1; i < 7; i++ {
-		if release[i][0] != 0x10 {
-			t.Fatalf("松开簇第 %d 帧应 0x10: % x", i, release[i])
-		}
-	}
-	if !frameContains(release[1:2], mustHex(t, "0100000000")) {
-		t.Fatalf("BufferInfo2 应清空（空串 len=1）: % x", release[1])
+	assertParryCluster(t, frames, func() { sendM54(s, pl, 3, 1) }, parryRelease)
+	if _, taken := pl.combat.buffSlots[3]; taken || pl.parrySlot != 0 {
+		t.Fatalf("松开应释放槽 3: buffSlots=%v parrySlot=%d", pl.combat.buffSlots, pl.parrySlot)
 	}
 }
 
-// TestParryNonCombatCluster 非战斗官服簇序（docs/official/非战斗格挡开关与
-// 705个性配置字段表.md §三：勾选「非战斗状态可招架」后连按 7 次、
-// LogicState 全程 0）：按压 = InParry → ParryUpSpeedAdd(-3) →
-// m169(0,"BuffInParry") → InManualParry；松开 = m169(1) 簇首 → InParry=0
-// → ParryUpSpeedAdd=0 → InManualParry=0。无减速族、无 BufferInfo2。
-// 3c79507 曾把引导段特例「只置 InManualParry」当通例，致勾选后按压
-// 不举架（真机 58845 会话实证）。
+// TestParryNonCombatCluster 非战斗官服簇序（2026-11-24 抓包 20:55:18–22 连按 7 次、
+// LogicState 全程 0）：与战斗簇同一形态，只差 ParryUpSpeedAdd 走非战斗档 −3。
+// 旧「非战斗四帧、无减速族无槽串」是对那份抓包的误读；3c79507 的「只置
+// InManualParry」更曾致勾选后按压不举架（真机 58845 会话）。
 func TestParryNonCombatCluster(t *testing.T) {
 	s, pl, frames := newParryTestServer(t)
-	pl.Name = "格挡侠"
-	sendM54(s, pl, 3, 1)                 // 基调采集（零帧）
-	sendM54(s, pl, 3, 1+parryTokenDelta) // 按压
-	press := *frames
-	if len(press) != 4 {
-		t.Fatalf("按压簇应 4 帧，实发 %d: ops=% x", len(press), opOf(press))
-	}
-	for i := 0; i < 2; i++ {
-		if press[i][0] != 0x10 {
-			t.Fatalf("按压簇第 %d 帧应单属性 0x10: % x", i, press[i])
-		}
-	}
-	if idx := framePropIndexes(press[0]); len(idx) == 0 || idx[0] !=
-		uint16(clientdata.MustPlayerProperty("InParry").Index) {
-		t.Fatalf("簇首应 InParry: idx=%v", idx)
-	}
-	if idx := framePropIndexes(press[1]); len(idx) == 0 || idx[0] !=
-		uint16(clientdata.MustPlayerProperty("ParryUpSpeedAdd").Index) {
-		t.Fatalf("第二帧应 ParryUpSpeedAdd: idx=%v", idx)
-	}
-	if press[2][0] != 0x1E || !frameContains(press[2:3], []byte("BuffInParry")) {
-		t.Fatalf("第三帧应 m169 挂帧: % x", press[2])
-	}
-	if idx := framePropIndexes(press[3]); len(idx) == 0 || idx[0] !=
-		uint16(clientdata.MustPlayerProperty("InManualParry").Index) {
-		t.Fatalf("簇尾应 InManualParry: idx=%v", idx)
-	}
+	sendM54(s, pl, 3, 1) // 基调采集（零帧）
+	assertParryCluster(t, frames, func() { sendM54(s, pl, 3, 1+parryTokenDelta) }, parryPressIdle)
+	assertParryCluster(t, frames, func() { sendM54(s, pl, 3, 1) }, parryRelease)
+}
 
-	*frames = nil
-	sendM54(s, pl, 3, 1) // 松开
-	release := *frames
-	if len(release) != 4 {
-		t.Fatalf("松开簇应 4 帧，实发 %d: ops=% x", len(release), opOf(release))
+// TestParryReleaseAfterLeavingCombat 战斗中按下、脱战之后才松开（2026-12-03 真机会话
+// 55887：s2c #3635 战斗七帧按下、持架 9 秒、LogicState 已变 2，#3914 松开只回了四帧
+// ——MoveSpeed=1.17 / RunSpeedAdd=-2.73 / BufferInfo 的格挡槽串留在客户端，格挡态就此
+// 永久保留）：松开簇必须与按下簇逐项对称，与松开那一刻的战斗状态无关。
+func TestParryReleaseAfterLeavingCombat(t *testing.T) {
+	s, pl, frames := newParryTestServer(t)
+	setParryLive(pl, logicFighting, 72)
+	sendM54(s, pl, 2, 1) // 基线采集（闲时）
+	assertParryCluster(t, frames, func() { sendM54(s, pl, 2, 0) }, parryPressCombat)
+
+	// 脱战：警戒态（LogicState=2）松开。
+	setParryLive(pl, logicWarning, 72)
+	assertParryCluster(t, frames, func() { sendM54(s, pl, 2, 1) }, parryRelease)
+
+	// 非战斗按下 → 进战斗后松开：同样对称。
+	assertParryCluster(t, frames, func() { sendM54(s, pl, 2, 0) }, parryPressIdle)
+	setParryLive(pl, logicFighting, 72)
+	assertParryCluster(t, frames, func() { sendM54(s, pl, 2, 1) }, parryRelease)
+
+	// 回常态（LogicState=0）再按一次、松一次：槽重新分配、帧形不变。
+	setParryLive(pl, logicNormal, 72)
+	assertParryCluster(t, frames, func() { sendM54(s, pl, 2, 0) }, parryPressIdle)
+	assertParryCluster(t, frames, func() { sendM54(s, pl, 2, 1) }, parryRelease)
+}
+
+// TestParryBuffSlotSkipsTaken 格挡 buff 落第一个空闲槽、松开只清自己的槽：槽 3 被别的
+// buff 占着时落 4（官服 格挡.pcapng：槽 1/2/3 已占，格挡 buff 落 BufferInfo4）。
+func TestParryBuffSlotSkipsTaken(t *testing.T) {
+	s, pl, frames := newParryTestServer(t)
+	st := &pl.combat
+	st.mu.Lock()
+	st.buffSlots = map[int]string{3: "buf_x"}
+	st.mu.Unlock()
+	assertParryCluster(t, frames, func() { sendM54(s, pl, 2, 0) },
+		"MoveSpeed=1.170", "RunSpeedAdd=-2.730", "InParry=1", "ParryUpSpeedAdd=-3", "BufferInfo4=11CE,…",
+		"m169(挂)", "InManualParry=1")
+	assertParryCluster(t, frames, func() { sendM54(s, pl, 2, 1) },
+		"m169(撤)", "BufferInfo4=", "InParry=0", "MoveSpeed=3.900", "RunSpeedAdd=0.000",
+		"ParryUpSpeedAdd=0", "InManualParry=0")
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.buffSlots[3] != "buf_x" || len(st.buffSlots) != 1 {
+		t.Fatalf("松开只该释放槽 4: %v", st.buffSlots)
 	}
-	if release[0][0] != 0x1E || !frameContains(release[0:1], []byte("BuffInParry")) {
-		t.Fatalf("松开簇首应 m169 撤帧: % x", release[0])
+}
+
+// TestParryValuesFollowPanel 带加成的号按面板现值加减、松开回现值（官服 资料\战斗：
+// 4.5/0.6/10 → 1.77/−2.13/−93 → 4.5/0.6/10；新号 3.9/0/0 → 1.17/−2.73/−3）。
+// ParryUpSpeedAdd 的档差沿用新号两档（战斗 −1 / 非战斗 −3）。
+func TestParryValuesFollowPanel(t *testing.T) {
+	s, pl, _ := newParryTestServer(t)
+	snap := attrspace.Compute(func(visit func(string, float64)) { visit("RunSpeed", 3.9) }, nil,
+		attrspace.NewFuncSource(attrspace.SourceID{Kind: attrspace.KindBuff, Key: "speed"},
+			func(out *attrspace.Mutations) {
+				out.AddNamed("RunSpeedAdd", 0.6)
+				out.AddNamed("ParryUpSpeedAdd", 10)
+			}))
+	pressMove, pressAdd := parrySpeeds(snap, true)
+	idleMove, idleAdd := parrySpeeds(snap, false)
+	if got := fmt.Sprintf("%.2f %.2f", pressMove, pressAdd); got != "1.77 -2.13" {
+		t.Errorf("按压速度 = %s, want 1.77 -2.13", got)
 	}
-	for i := 1; i < 4; i++ {
-		if release[i][0] != 0x10 {
-			t.Fatalf("松开簇第 %d 帧应 0x10: % x", i, release[i])
-		}
+	if got := fmt.Sprintf("%.2f %.2f", idleMove, idleAdd); got != "4.50 0.60" {
+		t.Errorf("松开速度 = %s, want 4.50 0.60", got)
 	}
-	want := []string{"InParry", "ParryUpSpeedAdd", "InManualParry"}
-	for i, name := range want {
-		if idx := framePropIndexes(release[i+1]); len(idx) == 0 || idx[0] !=
-			uint16(clientdata.MustPlayerProperty(name).Index) {
-			t.Fatalf("松开簇第 %d 帧应 %s: idx=%v", i+1, name, idx)
-		}
+	setParryLive(pl, logicFighting, 72)
+	if got := s.parryUpSpeedValue(pl, snap, true); got != 9 {
+		t.Errorf("战斗档 ParryUpSpeedAdd = %d, want 10-1", got)
+	}
+	setParryLive(pl, logicNormal, 72)
+	if got := s.parryUpSpeedValue(pl, snap, true); got != 7 {
+		t.Errorf("非战斗档 ParryUpSpeedAdd = %d, want 10-3", got)
+	}
+	if got := s.parryUpSpeedValue(pl, snap, false); got != 10 {
+		t.Errorf("松开 ParryUpSpeedAdd = %d, want 回面板现值 10", got)
 	}
 }

@@ -133,14 +133,15 @@ func TestParryExhaustedAutoRelease(t *testing.T) {
 			t.Fatalf("耗尽后不该再出帧: %v", drain)
 		}
 	}
-	// 耗尽自动松架（用户 2026-12-02 裁决）：战斗上下文的松开簇 7 帧——m169(1) 在簇首，
-	// BufferInfo2 清空、减速族与三标志全清零。
+	// 耗尽自动松架（用户 2026-12-02 裁决）：官服松开簇——m169(1) 在簇首，InParry 清零、
+	// 减速族与 ParryUpSpeedAdd 回面板现值、InManualParry 清零。这里的架位是直设的（没经
+	// 按压登记槽）→ 6 帧，不带 BufferInfoN 槽串帧。
 	*frames = nil
 	if !s.releaseParryIfExhausted(pl) || isParrying(pl) {
 		t.Fatalf("格挡值耗尽应自动松架: parrying=%t", isParrying(pl))
 	}
-	if ops := opOf(*frames); len(ops) != 7 || ops[0] != 0x1E {
-		t.Fatalf("松开簇应 7 帧且 m169 在簇首: ops=% x", ops)
+	if ops := opOf(*frames); len(ops) != 6 || ops[0] != 0x1E {
+		t.Fatalf("松开簇应 6 帧且 m169 在簇首: ops=% x", ops)
 	}
 	cleared := map[string]float64{}
 	for _, props := range sentProps(*frames) {
@@ -173,7 +174,7 @@ func TestParryExhaustedAutoRelease(t *testing.T) {
 	setParryLive(pl, logicFighting, 0)
 	setParrying(pl, true)
 	*frames = nil
-	if !s.releaseParryIfExhausted(pl) || len(*frames) != 7 || isParrying(pl) {
+	if !s.releaseParryIfExhausted(pl) || len(*frames) != 6 || isParrying(pl) {
 		t.Fatalf("格挡值 0 的架应被兜底松开: frames=%d parrying=%t", len(*frames), isParrying(pl))
 	}
 	// 格挡值 > 0 不松；没在架中不动作。
@@ -187,11 +188,11 @@ func TestParryExhaustedAutoRelease(t *testing.T) {
 	if s.releaseParryIfExhausted(pl) {
 		t.Fatal("没在架中不该报松架")
 	}
-	// 非战斗上下文耗尽（值 0 还在架中）：松开簇是非战斗四帧。
+	// 非战斗上下文耗尽（值 0 还在架中）：松开簇与战斗同形（6 帧，无槽串）。
 	setParryLive(pl, logicNormal, 0)
 	setParrying(pl, true)
 	*frames = nil
-	if !s.releaseParryIfExhausted(pl) || len(*frames) != 4 || isParrying(pl) {
-		t.Fatalf("非战斗耗尽应松架（四帧）: frames=%d parrying=%t", len(*frames), isParrying(pl))
+	if !s.releaseParryIfExhausted(pl) || len(*frames) != 6 || isParrying(pl) {
+		t.Fatalf("非战斗耗尽应松架（6 帧）: frames=%d parrying=%t", len(*frames), isParrying(pl))
 	}
 }
