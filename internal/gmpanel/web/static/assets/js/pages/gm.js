@@ -1,0 +1,662 @@
+// gm.js —— GM 控制台：目标 / 快捷操作条 + 测试台子页（侧栏切换）+ 应答输出
+// 控制台（带命令补全）。子页分组沿用 2433 gm-panel 的 GROUPS 语义并按本仓功能
+// 扩了「定制装备」「经脉」两页。命令经 POST /api/gm/raw 透传 world echo gm 族
+//（应答行原样进控制台）；目标下拉的名单按需取（打开才加载，输入即过滤）。
+(function () {
+  "use strict";
+  const { h, icon, btn, card, setKids } = UI;
+  const GMC = window.GMComplete;
+
+  const SUBS = [
+    { id: "role", title: "角色状态", icon: "user", desc: "gm state 快照 + 五维 / 资源热更（0x10）" },
+    { id: "item", title: "货币与物品", icon: "coins", desc: "三币设置 + 物品目录检索发放（gm items / gm item）" },
+    { id: "equip", title: "定制装备", icon: "package", desc: "60501 家族金装模板生成（gm equiptmpl：武器 / 防具 / 护腕）" },
+    { id: "jingmai", title: "经脉", icon: "activity", desc: "经脉读数（gm jingmai info / list）与重置经脉数据（reset）" },
+    { id: "mail", title: "邮件", icon: "mail", desc: "GM 系统邮件（文本 + 物品附件）" },
+    { id: "skill", title: "武学与修炼", icon: "grad", desc: "重发武学 View40 / 内功 View43 / 轻功 View46 + 内功点数 + 演武倍率" },
+    { id: "dummy", title: "训练木桩", icon: "target", desc: "面前生成不还手的木桩（新手村官方练习木桩）" },
+    { id: "scene", title: "传送与场景", icon: "map", desc: "场景内瞬移（0x1F）+ 跨场景切换（0x0C→0x0B→0x0D→0x09）" },
+    { id: "debug", title: "调试工具", icon: "bug", desc: "mXXX 自定义帧探针 + ReadyFrames 重放 + 怒气 / 移动参数" },
+    { id: "archive", title: "存档管理", icon: "archive", desc: "0x04 存档回写（role_state_json 落 nx_roles）" },
+  ];
+  const PSTATE_CN = { Online: "在线", Queuing: "排队中", Logging: "登录中", Getting: "读取角色", Logged: "已登录", Choosing: "选角中", Creating: "建角中", Deleting: "删角中", Reviving: "复活中", Saving: "存档中", Leaving: "离开中", WaitBreak: "待断开", Offline: "离线", Unknown: "未知" };
+  const pstateCN = (s) => PSTATE_CN[s] || s || "-";
+
+  // 模块级状态：切子页 / 切页不丢
+  const history = []; // 应答历史 {stamp, cmd, lines, err}
+  const cmdHistory = [];
+  let targetName = ""; // 已选目标角色名（切子页保持）
+  let posRefresh = null; // 「传送与场景」子页挂的坐标静默重读
+  // 应答输出控制台的当前节点与贴底开关：切页再回来会重建，迟到的应答要写进新节点
+  //（不能闭包在挂载时的旧节点上——那已脱离 DOM，看起来像没回包）
+  let consoleBox = null, consoleCount = null, stick = true;
+
+  const num = (v) => v !== "" && !isNaN(Number(v)); // 合法数值（含 0）
+
+  // renderOut 应答历史全文重绘（最多 200 条；贴底时跟着滚到底）
+  function renderOut() {
+    const out = consoleBox;
+    if (!out) return;
+    const frag = document.createDocumentFragment();
+    for (const e of history) {
+      frag.appendChild(h("div", { class: "log-line cmd" }, [h("span", { class: "log-t" }, [e.stamp]), h("span", { class: "log-msg" }, ["$ " + e.cmd])]));
+      for (const ln of e.lines) frag.appendChild(h("div", { class: "log-line" + (e.err ? " err" : "") }, [h("span", { class: "log-t" }), h("span", { class: "log-msg" }, [ln])]));
+    }
+    out.replaceChildren(frag);
+    if (consoleCount) consoleCount.textContent = history.length + " 条";
+    if (stick) out.scrollTop = out.scrollHeight;
+  }
+
+  Pages.gm = {
+    title: "GM 控制台",
+    desc: "world echo gm 命令族透传 · 角色测试台",
+    icon: "terminal",
+    children: SUBS.map((s) => ({ id: s.id, title: s.title })),
+    mount(view, sub) {
+      sub = SUBS.some((s) => s.id === sub) ? sub : "role";
+      const meta = SUBS.find((s) => s.id === sub);
+      const root = h("div", { class: "page fill" });
+      view.appendChild(root);
+      posRefresh = null;
+
+      /* ---- 目标（懒加载 + 可过滤下拉）+ 快捷操作 ---- */
+      if (App.gmTarget) {
+        targetName = App.gmTarget; // 从在线角色页「GM 控制台」带过来的目标
+        App.gmTarget = "";
+      }
+      const who = () => targetName;
+      const needsState = ["role", "item", "archive"].includes(sub); // 这些子页有角色状态快照
+      let loadedWho = null; // 选定目标后自动读一次状态与坐标
+      const onTargetChanged = () => {
+        if (targetName === loadedWho) return;
+        loadedWho = targetName;
+        if (!targetName) return;
+        if (needsState) refreshState();
+        if (posRefresh) posRefresh();
+      };
+      // 名单按需取：打开下拉才加载（S.loadPlayers 自带 10s 缓存与并发合并），
+      // 不再每拍重建整个下拉。
+      const target = UI.combo({
+        value: targetName,
+        placeholder: "选择目标角色…（输入名字 / 账号过滤）",
+        title: "打开才加载名单；输入即过滤",
+        onLoad: async (force) => {
+          await S.loadPlayers(!!force, 10000); // 箭头按钮「再点刷新」/ 提示行「刷新」要真重取
+          if (S.playersError && !S.players.length) throw new Error(S.playersError);
+          return S.players.filter((p) => p.name || p.account).map((p) => {
+            const name = p.name || p.account;
+            return { value: name, label: name + "（" + pstateCN(p.state) + "）", sub: p.account && p.account !== name ? p.account : "", search: name + " " + (p.account || ""), state: p.state };
+          });
+        },
+        onChange: (name) => {
+          targetName = name;
+          onTargetChanged();
+        },
+      });
+      const errLbl = h("span", { class: "dim ellipsis", style: "font-size:12px;max-width:360px;color:var(--danger)", title: S.playersError }, [S.playersError || ""]);
+
+      function kickTarget() {
+        if (!who()) return UI.toast("先选择目标角色", "warn");
+        UI.confirm({ title: "踢下线 " + who(), message: "走 world → entry 断开帧，存档按正常下线链落库。", tone: "danger", okText: "踢下线" }).then((ok) => {
+          if (!ok) return;
+          S.kick(who()).then((msg) => {
+            UI.toast(msg || "已发送下线", "warn", "踢下线");
+            UI.setOp("■ 踢下线 " + who());
+            return S.loadPlayers(true).then(() => target.reload());
+          }, (e) => UI.toast(e.message, "error", "踢下线"));
+        });
+      }
+
+      function banDialog(ban) {
+        const acc = (S.players.find((p) => p.name === who()) || {}).account || "";
+        UI.dialog({
+          title: ban ? "封号" : "解封",
+          message: ban ? "dc_accounts.status=0 + 清 logged 会话，在线时联动踢下线。" : "恢复登录门（status=1）。",
+          tone: ban ? "danger" : "info",
+          okText: ban ? "封号" : "解封",
+          fields: [{ name: "account", label: "账号", placeholder: "账号名", value: acc, mono: true }],
+        }).then((r) => {
+          if (!r) return;
+          S.setAccountStatus(r.account, ban).then((msg) => {
+            UI.toast(msg, ban ? "warn" : "ok", ban ? "封号" : "解封");
+            UI.setOp((ban ? "■ 封号 " : "✔ 解封 ") + r.account + "：" + msg);
+          }, (e) => UI.toast(e.message, "error", ban ? "封号" : "解封"));
+        });
+      }
+
+      // 目标条这张卡不裁剪：目标下拉要伸到卡片外（.card 默认 overflow hidden）
+      root.appendChild(card({ noHead: true, cls: "pop-out", body: h("div", { class: "toolbar" }, [
+        h("span", { class: "dim", style: "font-size:12px" }, ["目标"]),
+        target.el,
+        btn("刷新名单", { icon: "refresh", sm: true, onClick: () => { S.loadPlayers(true).then(() => target.reload()); } }),
+        errLbl,
+        h("span", { class: "sep" }),
+        btn("开服", { icon: "power", sm: true, cls: "btn-info", onClick: () => Shared.worldSwitch(true) }),
+        btn("关服", { icon: "lock", sm: true, cls: "btn-warn", onClick: () => Shared.worldSwitch(false) }),
+        h("span", { class: "sep" }),
+        btn("踢下线", { icon: "logout", sm: true, cls: "btn-danger", onClick: kickTarget }),
+        btn("封号…", { icon: "lock", sm: true, onClick: () => banDialog(true) }),
+        btn("解封…", { icon: "lock-open", sm: true, onClick: () => banDialog(false) }),
+        h("span", { class: "grow" }),
+        h("span", { class: "dim mono", style: "font-size:11px" }, ["world echo · 仅放行 gm 前缀"]),
+      ]) }).el);
+
+      /* ---- 侧栏 + 内容 ---- */
+      const tabs = h("div", { class: "gm-side card" }, SUBS.map((s) => h("div", { class: "gm-tab" + (s.id === sub ? " on" : ""), onClick: () => App.go("gm/" + s.id) }, [icon(s.icon), s.title])));
+      const content = h("div", { class: "card col", style: "min-height:0" });
+      const cHd = h("div", { class: "card-hd" }, [h("h2", {}, [icon(meta.icon), meta.title]), h("span", { class: "sub" }, [meta.desc])]);
+      const cBd = h("div", { class: "card-bd", style: "flex:1;min-height:0;overflow:auto" });
+      content.append(cHd, cBd);
+      root.appendChild(h("div", { class: "gm", style: "flex:1 1 0;min-height:280px" }, [tabs, content]));
+
+      /* ---- 应答输出控制台 ---- */
+      const out = (consoleBox = h("div", { class: "logbox", style: "flex:1" }));
+      const countLbl = (consoleCount = h("span", { class: "dim mono", style: "font-size:11px" }));
+      stick = true;
+      const stickSw = h("span", { class: "switch" + (stick ? " on" : "") });
+      const input = h("input", { class: "inp", placeholder: "输入 gm 命令…（Tab 补全、↑↓ 选候选、Esc 关补全；无候选时 ↑↓ 翻历史）", autocomplete: "off", spellcheck: "false", "aria-label": "gm 命令" });
+      let histIdx = -1;
+      let draft = ""; // 翻历史前正在输入的半行（翻回末尾时还原）
+
+      /* ---- 命令补全：候选来自 GMComplete.suggest（纯逻辑，只看行尾）----
+       * 输入即算；Tab 补全；↑↓ 在候选间移动（没有候选时才是翻历史）；Enter 在
+       * 半个词上先补全、恰好是完整词才发送；Esc 收起。目标角色位的候选要名单，
+       * 场景位要场景表——没取过就顺手取一次（懒加载），回来重算；一次弹层会话
+       * 里每种只发起一次（取失败不重试，否则「加载完成 → 重算 → 又加载」成了
+       * 自激励环，world 不可达时每拍一趟 echo 超时）。 */
+      const AC_MAX = 60; // 候选最多列这么多：↑↓ / Tab 只在这之内转，再多的继续输入过滤
+      const acList = h("div", { class: "ac-list" });
+      const acUsage = h("div", { class: "ac-usage" });
+      const acPop = h("div", { class: "ac-pop", hidden: true }, [acUsage, acList]);
+      let ac = null;
+      let acActive = 0;
+      let acTried = {}; // 本次弹层会话已发起过的懒加载：need → true
+      const acClose = () => { ac = null; acPop.hidden = true; acTried = {}; };
+      const acCtx = () => ({ players: S.players, scenes: S.sceneKeys(), sceneName: (k) => S.sceneName(k) });
+      function acUpdate() {
+        const r = GMC.suggest(input.value, acCtx());
+        if (!r.open || (!r.items.length && !r.usage)) return acClose();
+        if (r.need && !acTried[r.need]) {
+          acTried[r.need] = true;
+          const p = r.need === "players" ? (S.playersAt || S.playersLoading ? null : S.loadPlayers(false, 10000)) : (S.sceneSource === "api" ? null : S.loadScenes());
+          if (p) p.then(() => { if (ac) acUpdate(); }, () => {});
+        }
+        if (r.items.length > AC_MAX) { // 只列前 AC_MAX 项：导航与点击都只在这之内
+          r.hint = (r.hint ? r.hint + "；" : "") + "候选 " + r.items.length + " 项只列前 " + AC_MAX + " 项，继续输入以过滤";
+          r.items = r.items.slice(0, AC_MAX);
+        }
+        ac = r;
+        if (acActive >= r.items.length) acActive = Math.max(0, r.items.length - 1); // 候选变少（懒加载回来重算）时高亮不悬空
+        setKids(acUsage, 
+          h("span", { class: "ac-cmd" }, [r.usage]),
+          r.desc ? h("span", { class: "ac-desc" }, [r.desc]) : null,
+          r.hint ? h("span", { class: "ac-hint" }, ["参数：" + r.hint]) : null,
+          h("span", { class: "ac-keys" }, ["Tab 补全 · ↑↓ 选 · Esc 关"]),
+        );
+        acList.replaceChildren(...r.items.map((it, i) => h("div", {
+          class: "ac-item" + (i === acActive ? " on" : ""),
+          onPointerdown: (e) => e.preventDefault(),
+          onClick: () => acAccept(it.value),
+        }, [h("span", { class: "ac-v" }, [it.value]), it.desc ? h("span", { class: "ac-d" }, [it.desc]) : null, it.usage ? h("span", { class: "ac-d mono" }, [it.usage]) : null, it.sub ? h("span", { class: "ac-d mono" }, [it.sub]) : null])));
+        acPop.hidden = false;
+      }
+      const acAccept = (value) => { input.value = GMC.replaceTail(input.value, value); acActive = 0; acUpdate(); };
+      const acMove = (dir) => {
+        if (!ac || !ac.items.length) return false;
+        acActive = (acActive + dir + ac.items.length) % ac.items.length;
+        acUpdate();
+        return true;
+      };
+      const submit = () => {
+        const v = input.value.trim();
+        if (!v) return;
+        if (!v.startsWith("gm ")) return UI.toast("仅允许 gm 前缀命令（面板透传时同样校验）", "warn");
+        cmdHistory.push(v);
+        histIdx = cmdHistory.length;
+        draft = "";
+        input.value = "";
+        acClose();
+        send(v);
+      };
+      input.addEventListener("input", () => { histIdx = cmdHistory.length; draft = input.value; acActive = 0; acUpdate(); });
+      input.addEventListener("focus", () => { if (input.value.trim()) acUpdate(); }); // 回到输入框：接着上次的位补全
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Tab") {
+          if (!ac) {
+            acUpdate();
+            if (!ac) return; // 没有可补的：不拦 Tab，焦点照常移走（否则输入框成了焦点陷阱）
+          }
+          e.preventDefault();
+          if (ac.items.length) acAccept(ac.items[acActive].value);
+          return;
+        }
+        if (e.key === "Escape") {
+          if (ac) e.preventDefault();
+          return acClose();
+        }
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          const dir = e.key === "ArrowDown" ? 1 : -1;
+          e.preventDefault();
+          if (acMove(dir)) return; // 候选里移动
+          if (histIdx === cmdHistory.length && dir === -1) draft = input.value;
+          if (!cmdHistory.length) return;
+          histIdx = e.key === "ArrowUp" ? Math.max(0, histIdx - 1) : Math.min(cmdHistory.length, histIdx + 1);
+          input.value = histIdx === cmdHistory.length ? draft : cmdHistory[histIdx];
+          acClose();
+          return;
+        }
+        if (e.key === "Enter") {
+          if (ac && ac.items.length) {
+            const cur = (input.value.trim().split(/\s+/).pop() || "");
+            const it = ac.items[acActive];
+            if (cur !== it.value) { // 半个词：先补全，不发送
+              e.preventDefault();
+              return acAccept(it.value);
+            }
+          }
+          submit();
+        }
+      });
+      input.addEventListener("blur", () => setTimeout(() => { if (!acPop.contains(document.activeElement)) acClose(); }, 150));
+      out.addEventListener("scroll", () => {
+        stick = out.scrollTop + out.clientHeight >= out.scrollHeight - 20;
+      });
+
+      async function send(line) {
+        const entry = { stamp: UI.fmtTime(Date.now()), cmd: line, lines: [] };
+        history.push(entry);
+        if (history.length > 200) history.shift();
+        renderOut();
+        try {
+          entry.lines = (await S.gmRaw(line)).slice();
+        } catch (err) {
+          entry.lines = [String((err && err.message) || err)];
+          entry.err = true;
+        }
+        renderOut();
+        return entry.lines;
+      }
+
+      root.appendChild(h("section", { class: "card console", style: "flex:0 0 300px" }, [
+        h("div", { class: "card-hd" }, [
+          h("h2", {}, [icon("terminal"), "应答输出"]), countLbl,
+          h("div", { class: "hd-r" }, [
+            h("span", { class: "switch-row", onClick: () => { stick = !stick; stickSw.classList.toggle("on", stick); if (stick) out.scrollTop = out.scrollHeight; } }, [stickSw, "自动滚底"]),
+            btn("清空", { icon: "trash", sm: true, cls: "btn-ghost", onClick: () => { history.length = 0; renderOut(); } }),
+          ]),
+        ]),
+        out,
+        h("div", { class: "console-in" }, [h("span", { class: "ps" }, ["gm ›"]), input, acPop, btn("发送", { icon: "send", cls: "btn-primary", title: "发送（不补全）", onClick: submit })]),
+      ]));
+
+      /* ---- 状态快照（role / item / archive 共用） ---- */
+      const stateBox = h("div", { class: "state-grid" });
+      function renderState(kv, lines) {
+        if (!kv || kv.str === undefined) {
+          stateBox.replaceChildren(h("div", { class: "hint" }, [(lines && lines[0]) || "（无状态数据——world 不可达或玩家未进场）"]));
+          return;
+        }
+        const cells = [
+          ["臂力 str", kv.str], ["身法 dex", kv.dex], ["内息 ing", kv.ing], ["气血 spi", kv.spi], ["体魄 sta", kv.sta],
+          ["HP", kv.hp], ["MP", kv.mp], ["招架 parry", kv.parry],
+          ["碎银 money", UI.fmtNum(kv.money)], ["官银 official", UI.fmtNum(kv.official)], ["黄金 gold", UI.fmtNum(kv.gold)],
+          ["技能 / 内功", kv.skills + " / " + kv.neigong], ["当前内功", kv.cur], ["修为种子", kv.facultySeed],
+          ["场景", kv.scene], ["坐标 pos", kv.pos],
+        ];
+        stateBox.replaceChildren(...cells.map(([k, v]) => h("div", { class: "state-cell", style: k === "坐标 pos" ? "grid-column:1/-1" : "" }, [h("div", { class: "k" }, [k]), h("div", { class: "v" }, [v === undefined ? "-" : String(v)])])));
+      }
+      let stateSeq = 0; // 最新一次状态请求序：换目标后迟到的旧应答丢弃（同坐标读数的 posSeq）
+      async function refreshState() {
+        if (!who()) return;
+        const seq = ++stateSeq;
+        let lines;
+        try {
+          lines = await S.gmRaw("gm state " + who());
+        } catch (err) {
+          lines = [String((err && err.message) || err)];
+        }
+        if (seq !== stateSeq) return; // 已又发过一次（换了目标 / 又点了读状态）：旧的不作数
+        renderState(S.parseState(lines), lines);
+      }
+
+      /* ---- 表单小件 ---- */
+      const field = (placeholder, value, w) => h("input", { class: "inp mono" + (w ? " " + w : ""), placeholder, value: value || "" });
+      const act = (label, fn, cls) => btn(label, { cls: cls || "", onClick: fn });
+      const need = () => {
+        if (who()) return true;
+        UI.toast("先选择目标角色", "warn");
+        return false;
+      };
+      const title = (ic, text, ...extra) => h("div", { class: "section-title" }, [icon(ic, "sm"), text, ...extra]);
+      const hint = (text) => h("span", { class: "hint" }, [text]);
+
+      /* ---- 子页 ---- */
+      function subRole(box) {
+        // 属性白名单与命令补全同一份词表（gmcomplete.js PROPS）
+        const propSel = h("select", { class: "sel" }, GMC.PROPS.map(([v, l]) => h("option", { value: v }, [l.split("（")[0] + "（" + v + "）"])));
+        const val = field("数值（≥0）", "", "w-xs");
+        box.append(
+          title("zap", "属性热更", h("span", { class: "hint", style: "margin-left:8px" }, ["0x10 单属性帧即时生效；货币三币各一帧 CapitalTypeN"])),
+          h("div", { class: "frow" }, [h("label", {}, ["属性"]), propSel, val, act("设置", async () => {
+            if (!need() || !val.value) return;
+            await send("gm set " + who() + " " + propSel.value + " " + val.value);
+            refreshState();
+          }, "btn-primary"), hint("白名单 str dex ing spi sta hp mp parry money official gold；设置后 gm save / 下线自动存。")]),
+          title("user", "状态快照", h("span", { class: "grow" }), act("读状态", refreshState)),
+          stateBox,
+        );
+        refreshState();
+      }
+
+      function subItem(box) {
+        const money = field("数额", "", "w-xs"), official = field("数额", "", "w-xs"), gold = field("数额", "", "w-xs");
+        const setMoney = (prop, inp) => async () => {
+          if (!need() || !inp.value) return;
+          await send(prop === "money" ? "gm money " + who() + " " + inp.value : "gm set " + who() + " " + prop + " " + inp.value);
+          refreshState();
+        };
+        const keyword = field("关键字（名称 / ID 子串）", "", "w-lg");
+        const viewSel = h("select", { class: "sel" }, [["0", "全部页"], ["1", "道具 1"], ["2", "装备 2"], ["3", "材料 3"], ["4", "任务 4"]].map(([v, l]) => h("option", { value: v }, [l])));
+        const resultSel = h("select", { class: "sel", size: "5", style: "width:100%;height:auto;padding:4px" });
+        const amount = field("数量", "1", "w-xs");
+        const note = h("div", { class: "hint" }, ["先搜索，选中一行后发放（gm items 行协议 configID|name|view|equipType|maxAmount）。"]);
+        box.append(
+          title("coins", "货币"),
+          h("div", { class: "frow" }, [h("label", {}, ["碎银 C1"]), money, act("设置", setMoney("money", money), "btn-primary")]),
+          h("div", { class: "frow" }, [h("label", {}, ["官银 C2"]), official, act("设置", setMoney("official", official), "btn-primary")]),
+          h("div", { class: "frow" }, [h("label", {}, ["黄金 C0"]), gold, act("设置", setMoney("gold", gold), "btn-primary"), hint("三币各一帧 0x10 Int64；设置后 gm save / 下线自动存。")]),
+          title("package", "发放物品"),
+          h("div", { class: "frow" }, [h("label", {}, ["检索"]), keyword, viewSel, act("搜索", async () => {
+            const q = keyword.value.trim();
+            if (!q) return UI.toast("关键字不能为空", "warn");
+            const lines = await send("gm items " + q + " " + viewSel.value + " 50");
+            // 结果行按 | 列数识别（configID|name|view|equipType|maxAmount）；
+            // 回执 / 用法行无 | 自然排除。
+            const rows = lines.filter((l) => l.split("|").length >= 5);
+            resultSel.replaceChildren(...rows.map((l) => {
+              const [id, name, view, equipType, maxAmount] = l.split("|");
+              return h("option", { value: id }, [(name || id) + " · " + id + " · 页" + view + (equipType ? " · " + equipType : "") + (maxAmount ? " · 叠" + maxAmount : "")]);
+            }));
+            note.textContent = rows.length ? "命中 " + rows.length + " 项，选中一行后发放。" : "没有找到匹配项。" + (lines[0] && !rows.length ? " " + lines[0] : "");
+          })]),
+          h("div", { class: "frow" }, [h("label", {}, ["结果"]), h("div", { style: "flex:1;min-width:240px" }, [resultSel, note]), amount, act("发放", async () => {
+            if (!need() || !resultSel.value) return;
+            await send("gm item " + who() + " " + resultSel.value + " " + (amount.value || "1"));
+          }, "btn-primary")]),
+          title("user", "状态快照", h("span", { class: "grow" }), act("读余额", refreshState)),
+          stateBox,
+        );
+        refreshState();
+      }
+
+      function subMail(box) {
+        const to = field("目标角色名（离线可投）", who());
+        const title_ = field("标题（_ 转空格 ≤64）", "", "w-lg");
+        const content = field("正文（_ 转空格 ≤1024）", "", "w-lg");
+        const item = field("物品 config（可空）");
+        const amount = field("数量", "1", "w-xs");
+        box.append(
+          title("mail", "GM 系统邮件"),
+          h("div", { class: "frow" }, [h("label", {}, ["收件人"]), to, hint("在线：单行 0x11 直推 + 存档；离线：store 往返（LoadRole → 补信 → SaveRole）。")]),
+          h("div", { class: "frow" }, [h("label", {}, ["标题"]), title_]),
+          h("div", { class: "frow" }, [h("label", {}, ["正文"]), content]),
+          h("div", { class: "frow" }, [h("label", {}, ["附件"]), item, amount, hint("附件入包 0x19+0x18；邮箱容量 50；纯文本信物品留空即可。")]),
+          h("div", { class: "frow" }, [h("label"), act("发信", async () => {
+            if (!to.value || !title_.value) return UI.toast("收件人与标题必填", "warn");
+            // world 按空白切字段、再把 _ 转回空格：标题 / 正文里的空白先换成 _，否则带空格的标题会把正文挤到附件位
+            const flat = (s) => s.trim().replace(/\s+/g, "_");
+            const parts = ["gm mail", to.value.trim(), flat(title_.value), flat(content.value) || "-"];
+            if (item.value) parts.push(item.value.trim() + ":" + (amount.value || "1"));
+            await send(parts.join(" "));
+          }, "btn-primary")]),
+        );
+      }
+
+      function subSkill(box) {
+        const ngID = field("内功 configID（如 ng_em_005）", "", "w-lg");
+        const ngLv = field("层", "", "w-xs");
+        const ratio = field("倍率", "1", "w-xs");
+        box.append(
+          title("grad", "重发视图", h("span", { class: "hint", style: "margin-left:8px" }, ["数据源 = roleState（nx_roles.role_state_json）"])),
+          h("div", { class: "frow" }, [h("label", {}, ["视图"]), act("武学 View40", () => need() && send("gm view " + who() + " 40")), act("内功 View43", () => need() && send("gm view " + who() + " 43")), act("轻功 View46", () => need() && send("gm view " + who() + " 46"))]),
+          title("zap", "内功点数"),
+          h("div", { class: "frow" }, [h("label", {}, ["汇总"]), act("逐书汇总", () => need() && send("gm ngpoint " + who()), "btn-primary"), hint("单门点数 = varprop 表 [MinVarPropNo+层-1].NeiGongLevel；三才等级按各门五行归阵。")]),
+          h("div", { class: "frow" }, [h("label", {}, ["单门计算"]), ngID, ngLv, act("计算", () => {
+            if (!need() || !ngID.value) return;
+            send(["gm ngpoint", who(), ngID.value, ngLv.value].join(" ").trim());
+          })]),
+          title("gauge", "演武收益倍率", h("span", { class: "hint", style: "margin-left:8px" }, ["全服热值，不落盘；重启回 env NINEYIN_ACT_RATIO"])),
+          h("div", { class: "frow" }, [h("label", {}, ["倍率"]), ratio, act("设置", () => need() && ratio.value && send("gm actratio " + who() + " " + ratio.value), "btn-primary"), act("读取", () => need() && send("gm actratio " + who())), act("回缺省", () => need() && send("gm actratio " + who() + " reset"))]),
+        );
+      }
+
+      function subDummy(box) {
+        const hp = field("血量", "100000", "w-xs");
+        const count = field("数量", "1", "w-xs");
+        box.append(
+          title("target", "训练木桩", h("span", { class: "hint", style: "margin-left:8px" }, ["新手村官方练习木桩 funnpcborn003043：不还手、不移动、脱战不回血"])),
+          h("div", { class: "frow" }, [h("label", {}, ["生成"]), hp, count, act("生成木桩", () => need() && send("gm dummy " + who() + " " + (hp.value || "100000") + " " + (count.value || "1")), "btn-primary"), act("100 万血木桩", () => need() && send("gm dummy " + who() + " 1000000")), act("清除全部", () => need() && send("gm dummy " + who() + " clear"), "btn-danger")]),
+          h("div", { class: "hint" }, ["单只 = 面朝方向前 1.8 米，多只环绕 3 米；每人场上上限 20 只，切场景 / 下线自动清除；只对生成者可见。"]),
+        );
+      }
+
+      function subScene(box) {
+        // 当前坐标读数：一行排开（紧凑），读到坐标才展开
+        const posV = {};
+        const items = ["x", "y", "z", "orient"].map((k) => h("span", { class: "pos-item" }, [h("span", { class: "pos-k" }, [k === "orient" ? "朝向" : k]), (posV[k] = h("span", { class: "pos-v" }, ["-"]))]));
+        // 没数据时数值项收起、只在行内用灰字给原因（不摆一排「-」）
+        const posItems = h("span", { class: "pos-items", style: "display:none" }, items);
+        const posScene = h("span", { class: "pos-v", style: "margin-right:8px" });
+        const posNote = h("span", { class: "hint" });
+        let posSeq = 0; // 最新一次请求序：换目标后迟到的旧应答丢弃
+        async function refreshPos() {
+          const name = who();
+          if (!name) {
+            posSeq++;
+            posItems.style.display = "none";
+            posScene.textContent = "";
+            posNote.textContent = "world 不可达或未选择目标";
+            return;
+          }
+          const seq = ++posSeq;
+          let lines;
+          try {
+            lines = await S.gmRaw("gm state " + name);
+          } catch (err) {
+            lines = [String((err && err.message) || err)];
+          }
+          if (seq !== posSeq) return; // 已换目标：旧应答丢弃
+          const pos = S.parsePos(lines);
+          const ok = !!(pos && pos.scene);
+          const sceneCN = ok ? S.sceneName(pos.scene) : "";
+          posScene.textContent = ok ? (sceneCN || pos.scene) + (sceneCN ? "（" + pos.scene + "）" : "") : "";
+          posItems.style.display = ok ? "" : "none";
+          if (ok) {
+            posItems.style.display = "";
+            for (const k of ["x", "y", "z"]) posV[k].textContent = pos[k];
+            posV.orient.textContent = pos.orient + " ≈ " + pos.degrees + "°";
+          }
+          posNote.textContent = ok ? "" : pos ? "未进场" : (lines[0] || "（无应答）");
+        }
+        posRefresh = refreshPos; // 全局 tick / 换目标时静默重读（不进应答历史）
+        const posLine = h("div", { class: "toolbar", style: "min-height:24px" }, [h("span", { class: "pos-k" }, ["当前坐标"]), posScene, posItems, posNote, act("刷新", refreshPos)]);
+
+        const tx = field("x", "", "w-xs"), ty = field("y", "", "w-xs"), tz = field("z", "", "w-xs"), to = field("朝向（默认 1）", "", "w-xs");
+        // 跨场景切换：场景下拉（/api/gm/scenes，按类分组）+ 可选驿站（选中即以其
+        // 坐标覆盖落点）。接口取不到时回退静态预设（无驿站）。
+        const sceneSel = h("select", { class: "sel", style: "width:260px" }, [h("option", { value: "" }, ["加载场景表…"])]);
+        const wpSel = h("select", { class: "sel", style: "width:180px" }, [h("option", { value: "" }, ["默认落点"])]);
+        const sx = field("覆盖 x", "", "w-xs"), sy = field("覆盖 y", "", "w-xs"), sz = field("覆盖 z", "", "w-xs"), so = field("朝向", "", "w-xs");
+        const sceneNote = h("span", { class: "hint" });
+        const sceneByKey = () => new Map((S.scenes || []).map((sc) => [sc.key, sc]));
+        const fillWp = (keep) => {
+          const sc = sceneByKey().get(sceneSel.value);
+          const wps = (sc && sc.waypoints) || [];
+          wpSel.replaceChildren(h("option", { value: "" }, ["默认落点"]), ...wps.map((w) => h("option", { value: w.name }, [w.title || w.name])));
+          if (!keep) {
+            wpSel.value = "";
+            sx.value = sy.value = sz.value = so.value = "";
+          }
+        };
+        const applyWp = () => {
+          const wps = ((sceneByKey().get(sceneSel.value) || {}).waypoints) || [];
+          const wp = wps.find((w) => w.name === wpSel.value);
+          sx.value = wp ? String(wp.x) : "";
+          sy.value = wp ? String(wp.y) : "";
+          sz.value = wp ? String(wp.z) : "";
+          so.value = wp ? String(wp.orient) : "";
+        };
+        sceneSel.addEventListener("change", () => fillWp(false));
+        wpSel.addEventListener("change", applyWp);
+        function fillScenes() {
+          const prev = sceneSel.value;
+          sceneSel.replaceChildren(...S.sceneGroups.map((g) => h("optgroup", { label: g.label }, g.options.map((o) => h("option", { value: o.value }, [o.label])))));
+          const first = sceneSel.options[0];
+          sceneSel.value = S.sceneGroups.some((g) => g.options.some((o) => o.value === prev)) ? prev : first ? first.value : "";
+          fillWp(false);
+          sceneNote.textContent = S.sceneSource === "fallback" ? "场景表接口取不到，已回退静态预设：" + S.scenesError : "";
+        }
+        if (S.sceneGroups.length && S.sceneSource) fillScenes();
+        S.loadScenes().then(fillScenes);
+
+        box.append(
+          title("crosshair", "当前坐标"),
+          posLine,
+          title("map", "场景内瞬移", h("span", { class: "hint", style: "margin-left:8px" }, ["0x1F LocationFrame"])),
+          h("div", { class: "frow" }, [h("label", {}, ["坐标"]), tx, ty, tz, to, act("瞬移", async () => {
+            if (!need() || !num(tx.value) || !num(ty.value) || !num(tz.value)) return UI.toast("x / y / z 须是数值", "warn");
+            await send(["gm tp", who(), tx.value, ty.value, tz.value, num(to.value) ? to.value : "1"].join(" "));
+            refreshPos();
+          }, "btn-primary")]),
+          title("mountain", "跨场景切换", h("span", { class: "hint", style: "margin-left:8px" }, ["0x0C 退出 → 750ms → 0x0B/0x0D 进新场景"])),
+          h("div", { class: "frow" }, [h("label", {}, ["场景"]), sceneSel, wpSel, sceneNote]),
+          h("div", { class: "frow" }, [h("label", {}, ["落点"]), sx, sy, sz, so, act("切换场景", async () => {
+            if (!need() || !sceneSel.value) return;
+            const parts = ["gm scene", who(), sceneSel.value];
+            if (num(sx.value) && num(sy.value) && num(sz.value)) {
+              parts.push(sx.value, sy.value, sz.value);
+              if (num(so.value)) parts.push(so.value);
+            }
+            await send(parts.join(" "));
+            refreshPos();
+          }, "btn-danger"), hint("落点默认该场景出生点或默认驿站；选驿点即按点传送。")]),
+        );
+        refreshPos();
+      }
+
+      function subDebug(box) {
+        const msgId = field("mXXX（≥256）", "", "w-xs"), msgArgs = field("int 参数（空格分隔，可空）", "", "w-lg");
+        const rage = field("怒气", "100", "w-xs"), regen = field("回复/秒", "0", "w-xs");
+        const speed = field("移动速度", "3.9", "w-xs"), gravity = field("下落重力", "9.8", "w-xs");
+        box.append(
+          title("send", "自定义帧探针", h("span", { class: "hint", style: "margin-left:8px" }, ["数值寻址 mXXX，用于帧对拍"])),
+          h("div", { class: "frow" }, [h("label", {}, ["消息"]), msgId, msgArgs, act("发送", () => need() && msgId.value && send(("gm msg " + who() + " " + msgId.value + " " + msgArgs.value).trim()), "btn-primary"), act("重放 ReadyFrames", () => need() && send("gm flush " + who()), "btn-warn")]),
+          title("zap", "怒气", h("span", { class: "hint", style: "margin-left:8px" }, ["SP，每次登录从 0 起；上限 = 50 + 运行内功档位"])),
+          h("div", { class: "frow" }, [h("label", {}, ["设置"]), rage, regen, act("设置怒气", () => need() && rage.value && send(["gm rage", who(), rage.value, regen.value].join(" ").trim()), "btn-primary"), act("回满", () => need() && send(["gm rage", who(), "max"].concat(regen.value ? [regen.value] : []).join(" "))), act("读取", () => need() && send("gm rage " + who()))]),
+          title("move", "移动参数", h("span", { class: "hint", style: "margin-left:8px" }, ["纯客户端物理，0x10 热发；重登回默认 3.9 / 9.8"])),
+          h("div", { class: "frow" }, [h("label", {}, ["参数"]), speed, act("应用速度", () => need() && speed.value && send("gm move " + who() + " speed " + speed.value), "btn-primary"), gravity, act("应用重力", () => need() && gravity.value && send("gm move " + who() + " gravity " + gravity.value), "btn-primary"), act("恢复默认", () => need() && send("gm move " + who() + " reset"))]),
+        );
+      }
+
+      function subArchive(box) {
+        box.append(
+          title("save", "存档回写", h("span", { class: "hint", style: "margin-left:8px" }, ["gm set → 内存 + 0x10 热发 → gm save / 下线自动存 → 0x04 merge 落 nx_roles.role_state_json"])),
+          h("div", { class: "frow" }, [h("label", {}, ["存档"]), act("立即存档（0x04）", () => need() && send("gm save " + who()), "btn-danger"), act("读状态", refreshState), hint("store 端 merge 保留 world 不可知列（save_para1 / role_index）。")]),
+          title("user", "状态快照"),
+          stateBox,
+        );
+        refreshState();
+      }
+
+      /* ---- 定制装备（world equiptmpl.go：60501 家族金装模板 + 词条烙印） ---- */
+      function subEquip(box) {
+        const opt = (pairs) => pairs.map(([v, l]) => h("option", { value: v }, [l + "（" + v + "）"]));
+        const weaponSel = h("select", { class: "sel" }, opt(GMC.WEAPONS));
+        const crafterSel = h("select", { class: "sel" }, opt(GMC.CRAFTERS));
+        const armorSel = h("select", { class: "sel" }, opt(GMC.ARMORS));
+        const last = h("div", { class: "hint" }, ["生成的装备进目标的装备背包并立即落档。"]);
+        const gen = async (line) => {
+          if (!need()) return;
+          const lines = await send(line);
+          last.textContent = lines[0] || "";
+        };
+        box.append(
+          title("package", "定制装备", hint("武器带招式词条（厨师 / 铁匠两种口径）、防具八部位固定红词条、护腕走徒手 / 暗器招式口径")),
+          h("div", { class: "frow" }, [h("label", {}, ["武器"]), weaponSel, crafterSel, act("生成武器", () => gen("gm equiptmpl " + who() + " weapon " + weaponSel.value + " " + crafterSel.value), "btn-primary")]),
+          h("div", { class: "frow" }, [h("label", {}, ["防具"]), armorSel, act("生成防具", () => gen("gm equiptmpl " + who() + " armor " + armorSel.value), "btn-primary")]),
+          h("div", { class: "frow" }, [h("label", {}, ["护腕"]), act("生成护腕", () => gen("gm equiptmpl " + who() + " wrist"), "btn-primary")]),
+          last,
+        );
+      }
+
+      /* ---- 经脉（world jingmai.go）：读数 + 重置经脉数据 ---- */
+      function subJingmai(box) {
+        const grid = h("div", { class: "state-grid" });
+        function renderInfo(info, lines) {
+          if (!info) return grid.replaceChildren(h("div", { class: "hint" }, [(lines && lines[0]) || "（没有经脉读数——目标未进场，或 world 数据根没有经脉目录）"]));
+          const cells = [
+            ["修炼中", info.cur || "（未设）"],
+            ["已激活 / 条数上限", info.active.length + " / " + info.actLimit + (info.active.length ? "：" + info.active.join(", ") : "")],
+            ["总层数", String(info.totalLevel)], ["今日真气", info.zhenqiToday + " / " + info.zhenqiCap],
+            ["额外 / 储备", info.extra + " / " + info.bank], ["穴位", String(info.xuewei)], ["珍宝", String(info.tonics)],
+            ["武技点", info.wuji + " / " + info.wujiMax], ["加成位", info.bonus.length ? info.bonus.join(", ") : "-"],
+          ];
+          grid.replaceChildren(...cells.map(([k, v]) => h("div", { class: "state-cell", style: k === "已激活 / 条数上限" || k === "加成位" ? "grid-column:1/-1" : "" }, [h("div", { class: "k" }, [k]), h("div", { class: "v" }, [v])])));
+        }
+        let infoSeq = 0; // 最新一次读数请求序：换目标后迟到的旧读数丢弃
+        async function readInfo() {
+          if (!who()) return;
+          const seq = ++infoSeq;
+          let lines;
+          try {
+            lines = await S.gmRaw("gm jingmai " + who() + " info");
+          } catch (err) {
+            lines = [String((err && err.message) || err)];
+          }
+          if (seq !== infoSeq) return;
+          renderInfo(S.parseJingmaiInfo(lines), lines);
+        }
+        box.append(
+          title("activity", "经脉状态", h("span", { class: "grow" }), act("读状态", readInfo), act("经脉列表", () => need() && send("gm jingmai " + who() + " list"))),
+          grid,
+          title("rotate", "重置经脉数据", h("span", { class: "hint", style: "margin-left:8px" }, ["gm jingmai reset"])),
+          h("div", { class: "frow" }, [h("label", {}, ["重置"]), act("重置经脉数据", () => {
+            if (!need()) return;
+            UI.confirm({
+              title: "重置 " + who() + " 的经脉数据",
+              message: "经脉行集回到建号态（再战江湖十六脉 1 周天）：层数、穴位、激活、珍宝记录、武技点全部清零，客户端视图同步并立即落档。不可撤销。",
+              tone: "danger",
+              okText: "重置",
+            }).then((ok) => (ok ? send("gm jingmai " + who() + " reset") : null))
+              .then((lines) => {
+                if (!lines) return; // 取消：不发也不重读
+                UI.toast(lines[0] || "已重置", "warn", "重置经脉");
+                return readInfo();
+              });
+          }, "btn-danger"), hint("行集回到建号态：层数 / 穴位 / 激活 / 珍宝记录 / 武技点清零，客户端视图同步、立即落档。不可撤销。")]),
+        );
+        readInfo();
+      }
+
+      ({ role: subRole, item: subItem, equip: subEquip, jingmai: subJingmai, mail: subMail, skill: subSkill, dummy: subDummy, scene: subScene, debug: subDebug, archive: subArchive }[sub])(cBd);
+      renderOut();
+      // 有读数的子页在上面已按当前目标做过首读（目标来自 App.gmTarget 或上次选择）；
+      // 这里记下，之后换目标才再读
+      loadedWho = targetName;
+
+      // 坐标每两拍（5s）静默重读一次——每次 gm state 都会在 world 日志留一行 echo client
+      return {
+        refresh: () => {
+          errLbl.textContent = S.playersError || ""; // 名单加载失败的原因（下拉里也有，这里关着下拉也看得见）
+          errLbl.title = S.playersError;
+          if (posRefresh && who() && S.tick % 2 === 0) posRefresh();
+        },
+        setTarget(name) { // 外部指定目标（测试 / 页面跳转带目标）
+          target.set(name, name);
+          targetName = name;
+          onTargetChanged();
+        },
+      };
+    },
+  };
+})();

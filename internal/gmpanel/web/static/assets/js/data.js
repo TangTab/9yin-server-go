@@ -1,0 +1,506 @@
+// data.js —— 面板状态仓库 + /api 接线层。没有任何模拟数据：页面展示的每个值
+// 都来自面板接口（/api/*），取不到的格子显示「-」或收起。
+//
+// 纯函数（parseCounts / parsePos / parseState / parseLogLine / groupScenes …）
+// 挂在 S 上，供页面与 Node 单测（jstest/*.mjs）直接调用；方言对照服务端：
+//   world echo players / plist = internal/fssoloworld/echo.go
+//   gm state 应答行            = internal/fssoloworld/gmcmd.go
+//   日志行前缀 / 级别关键字     = internal/gmpanel/api.go（lineLevel）
+//   告警类型码                 = internal/fssolomonitor（nx_monitor.type）
+(function () {
+  "use strict";
+  const api = window.API;
+
+  /* ================= 事件总线 ================= */
+  const Bus = {
+    _m: Object.create(null),
+    on(evt, fn) {
+      (this._m[evt] || (this._m[evt] = [])).push(fn);
+      return fn;
+    },
+    off(evt, fn) {
+      const l = this._m[evt];
+      if (!l) return;
+      const i = l.indexOf(fn);
+      if (i >= 0) l.splice(i, 1);
+    },
+    emit(evt, data) {
+      for (const fn of (this._m[evt] || []).slice()) {
+        try {
+          fn(data);
+        } catch (e) {
+          console.error('bus handler "' + evt + '" failed:', e); // 一个订阅者出错不拖垮同拍的其它订阅者与页面刷新
+        }
+      }
+    },
+  };
+
+  /* ================= 纯函数 / 词表 ================= */
+
+  // parseCounts world echo players 的计数行：
+  // "player: 2, online: 1, offline: 0, active: 1, queuing: 0"；缺项 -1。
+  function parseCounts(line) {
+    const out = { player: -1, online: -1, offline: -1, active: -1, queuing: -1 };
+    for (const seg of String(line || "").split(",")) {
+      const m = /^\s*([a-z]+)\s*:\s*(-?\d+)\s*$/.exec(seg);
+      if (m && Object.prototype.hasOwnProperty.call(out, m[1])) out[m[1]] = +m[2];
+    }
+    return out;
+  }
+
+  // worldShort world echo status 的 "game server state is Opened" → "Opened"。
+  function worldShort(state) {
+    const m = /state is (\S+)/.exec(state || "");
+    return m ? m[1] : (state || "");
+  }
+
+  // ALERT_TYPES nx_monitor.type → 名称（internal/fssolomonitor 各表的 warn 调用；
+  // 0 与 4 各覆盖多种原因，取统称）。
+  const ALERT_TYPES = {
+    0: "资金增长超阀值", 1: "系统创建物品超上限", 2: "同序列号物品重复交易", 4: "附件重复提取 / 堆叠超限",
+    5: "系统获取物品次数超阀值", 6: "核心物品获取超阀值", 7: "上线资金检查异常", 8: "下线资金检查异常",
+    9: "系统创建重复序列号物品", 10: "交易次数超阀值", 11: "上线背包物品校验", 12: "物品数量非法",
+    13: "物品交易获取出错", 14: "同机器登录账号过多", 15: "同机器同时登录过多",
+  };
+
+  // alertTypeLabel 告警类型名：type 0 且对象是 "S" = 监控服自身的系统告警。
+  function alertTypeLabel(a) {
+    if (!a) return "";
+    if (a.type === 0 && a.name === "S") return "系统告警";
+    return ALERT_TYPES[a.type] || "类型 " + a.type;
+  }
+
+  // SCENE_PRESETS /api/gm/scenes 取不到时的静态回退表 + 表外补充键
+  //（born_single_01 新手引导）。正式数据是 scenedata 内嵌表，world 侧同一份。
+  const SCENE_PRESETS = [
+    ["born01", "鸡鸣驿（漠河镇）"], ["born02", "恶人谷"], ["born03", "烟雨庄"], ["born04", "千灯镇"],
+    ["born_single_01", "新手引导（born_single_01 教学渔村）"],
+    ["city01", "燕京"], ["city02", "苏州"], ["city03", "金陵"], ["city04", "洛阳"], ["city05", "成都"],
+    ["school01", "锦衣卫"], ["school02", "丐帮"], ["school03", "君子堂"], ["school04", "极乐谷"], ["school05", "唐门"],
+    ["school06", "峨眉"], ["school07", "武当"], ["school08", "少林"], ["school09", "移花宫"],
+    ["scene01", "幽云十六州"], ["scene05", "捻罗坝"], ["scene06", "凌霄城"], ["scene08", "塞外大漠"],
+  ];
+
+  // groupScenes 场景表 → 下拉分组 [{category, label, options:[{value, label}]}]。
+  // 分组与场景序 = 接口序（类序 + 编号）；无中文名回退 key；同组重名追加 key
+  // 区分（江湖·凌霄城 scene06 / scene25）；extra = 表外的补充预设，归「其它」组。
+  function groupScenes(scenes, extra) {
+    const entries = scenes.map((sc) => ({
+      value: sc.key, label: sc.name || sc.key, category: sc.category, categoryName: sc.categoryName,
+    }));
+    for (const [key, label] of extra || []) entries.push({ value: key, label, category: "other", categoryName: "其它" });
+    const seen = new Map();
+    for (const e of entries) {
+      const id = e.category + "/" + e.label;
+      seen.set(id, (seen.get(id) || 0) + 1);
+    }
+    const groups = [];
+    const indexOf = new Map();
+    for (const e of entries) {
+      if (!indexOf.has(e.category)) {
+        indexOf.set(e.category, groups.length);
+        groups.push({ category: e.category, label: e.categoryName || e.category, options: [] });
+      }
+      const dup = seen.get(e.category + "/" + e.label) > 1;
+      groups[indexOf.get(e.category)].options.push({ value: e.value, label: dup ? e.label + " " + e.value : e.label });
+    }
+    return groups;
+  }
+
+  // parsePos gm state 应答行 → {scene, x, y, z, orient, degrees}（world gmcmd.go 的
+  // `scene=<键> pos=x,y,z,orient` 行；orient 弧度，atan2(dx,dz) 口径，degrees =
+  // 折到 [0,360) 的角度串）。无坐标行回 null；未进场 = scene 空串。纯函数。
+  function parsePos(lines) {
+    for (const line of lines || []) {
+      const m = /(?:^|\s)scene=(\S*)\s+pos=(-?[\d.]+),(-?[\d.]+),(-?[\d.]+),(-?[\d.]+)(?:\s|$)/.exec(line);
+      if (!m) continue;
+      const degrees = ((((Number(m[5]) * 180) / Math.PI) % 360) + 360) % 360;
+      return { scene: m[1], x: m[2], y: m[3], z: m[4], orient: m[5], degrees: degrees.toFixed(1) };
+    }
+    return null;
+  }
+
+  // parseState gm state 应答行 → {k: v}（行内空格分隔的 key=value 段，前导 > 剥掉）。
+  function parseState(lines) {
+    const kv = {};
+    for (const line of lines || []) {
+      for (const seg of line.replace(/^>/, "").split(" ")) {
+        const i = seg.indexOf("=");
+        if (i > 0) kv[seg.slice(0, i)] = seg.slice(i + 1);
+      }
+    }
+    return kv;
+  }
+
+  // 级别判定与服务端 lineLevel 同口径（只看关键字，宁可漏判不可误判）。
+  const LOG_PREFIX = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} \S+ /;
+  const ERR_RE = /\b(error|fatal|panic|failed|failure)\b|失败|错误|致命/i;
+  const WARN_RE = /\b(warn|warning|timeout|retry)\b|警告|超时|重试/i;
+
+  // levelOf 日志正文（已去前缀）的级别：err / warn / info。
+  function levelOf(msg) {
+    if (ERR_RE.test(msg)) return "err";
+    if (WARN_RE.test(msg)) return "warn";
+    return "info";
+  }
+
+  // parseLogLine 一行日志 → {t, svc, msg, lv}。带 internal/logline 前缀的行取
+  // 时间与服务名；面板自己的 ---- x started ---- 标记行记 sys；其余整行作正文、
+  // 服务名用调用方给的缺省。t = 毫秒（无前缀 null）。
+  function parseLogLine(line, svc) {
+    const m = LOG_PREFIX.exec(line);
+    if (m) {
+      const ms = Date.parse(line.slice(0, 23).replace(" ", "T"));
+      return { t: isNaN(ms) ? null : ms, svc: line.slice(24, m[0].length - 1), msg: line.slice(m[0].length), lv: levelOf(line.slice(m[0].length)) };
+    }
+    if (/^---- .* ----$/.test(line)) return { t: null, svc: "", msg: line, lv: "sys" };
+    return { t: null, svc: svc || "", msg: line, lv: levelOf(line) };
+  }
+
+  // fmtLogDT 毫秒 → "YYYY-MM-DD HH:MM:SS.mmm"（与日志行前缀同形）。
+  function fmtLogDT(ms) {
+    const d = new Date(ms);
+    const p = (n, w) => String(n).padStart(w || 2, "0");
+    return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds()) + "." + p(d.getMilliseconds(), 3);
+  }
+
+  // appendedSince(prev, next) 日志尾窗 next 里比 prev 新出来的行。尾窗只进不退时
+  // next = prev[k:] + 新行：取最小的 k 让前缀对齐（重复行——空行、分隔行——下
+  // 最保守，新行算得最少）；对不上（中间涨过一整窗、换了文件）就整窗都算新行。
+  // 日志中心「清屏」后只显示新行靠它。纯函数。
+  function appendedSince(prev, next) {
+    prev = prev || [];
+    next = next || [];
+    if (!prev.length) return next.slice();
+    for (let k = 0; k < prev.length; k++) {
+      if (prev[k] !== next[0]) continue;
+      const n = prev.length - k;
+      let same = n <= next.length;
+      for (let j = 1; same && j < n; j++) if (prev[k + j] !== next[j]) same = false;
+      if (same) return next.slice(n);
+    }
+    return next.slice();
+  }
+
+  // parseRatioLines `gm ratio`（无 key = 列全部）的应答行 → [{key, value, label,
+  // env, envDefault, note}]。行方言（world globalratio.go）：
+  // `gm ratio: N 项（…）` 计数头 + `key=倍率 名称 env=名:缺省 说明`。
+  function parseRatioLines(lines) {
+    const out = [];
+    for (const line of lines || []) {
+      const m = /^([a-z]+)=([\d.]+) (.+?) env=([A-Z0-9_]+):([\d.]+)(?: (.*))?$/.exec(String(line).replace(/^>/, "").trim());
+      if (m) out.push({ key: m[1], value: m[2], label: m[3], env: m[4], envDefault: m[5], note: m[6] || "" });
+    }
+    return out;
+  }
+
+  // parseJingmaiInfo `gm jingmai <who> info` 的读数行 → {cur, active[], actLimit,
+  // totalLevel, zhenqiToday, zhenqiCap, zhenqiLast, extra, bank, xuewei, tonics,
+  // wuji, wujiMax, bonus[]}；无读数行回 null。行方言（world jingmai.go）：
+  // `cur=X active=[a,b]/N totalLevel=N zhenqi=today A/B last C extra D bank E
+  //  xuewei=N tonics=N wuji=C/M bonus=x,y`。
+  function parseJingmaiInfo(lines) {
+    for (const line of lines || []) {
+      const m = /cur=(\S*) active=\[([^\]]*)\]\/(\d+) totalLevel=(-?\d+) zhenqi=today (-?\d+)\/(-?\d+) last (-?\d+) extra (-?\d+) bank (-?\d+) xuewei=(\d+) tonics=(\d+) wuji=(\d+)\/(\d+) bonus=(.*)$/.exec(String(line));
+      if (!m) continue;
+      const split = (s) => (s ? s.split(",").filter(Boolean) : []);
+      return {
+        cur: m[1], active: split(m[2]), actLimit: +m[3], totalLevel: +m[4],
+        zhenqiToday: +m[5], zhenqiCap: +m[6], zhenqiLast: +m[7], extra: +m[8], bank: +m[9],
+        xuewei: +m[10], tonics: +m[11], wuji: +m[12], wujiMax: +m[13], bonus: split(m[14]),
+      };
+    }
+    return null;
+  }
+
+  /* ================= 状态仓库 ================= */
+  const S = {
+    Bus,
+    tick: 0,
+    down: false, // /api/overview 最近一次失败（面板不可达）
+    error: "",
+    mode: "cluster",
+    services: [],
+    busy: {}, // 服务名 → 进行中的动作 start/stop/restart（过渡徽标）
+    world: { alive: false, state: "", counts: "" },
+    online: -1, // -1 = 未知（world 不可达）
+    db: { ok: false, ms: 0, configured: false },
+    host: null, // /api/overview.host（hostmetrics）
+    panel: null, // /api/overview.panel
+    players: [],
+    playersAt: 0, // 名单取回时刻（0 = 还没取过）；名单按需取，不进全局轮询
+    playersLoading: null,
+    playersError: "",
+    alerts: [],
+    alertsError: "",
+    logSummary: null, // /api/logs/summary 的 logs
+    logSummaryError: "",
+    hist: [], // 在线人数历史 [{t, v}]（面板每 histInterval 秒一点；v=-1 = 当时不可达）
+    histInterval: 30,
+    liveHist: [], // 本页签每次刷新观察到的在线人数（KPI 迷你曲线，最多 60 点）
+    cpuHist: [], // 本页签观察到的整机 CPU%（资源卡迷你曲线）
+    scenes: null, // /api/gm/scenes 的场景表（null = 取不到，用静态回退）
+    sceneSource: "",
+    scenesError: "",
+    sceneGroups: [],
+    sceneNameMap: {},
+    env: null, // /api/env
+
+    // ---- 词表 / 纯函数（页面与单测共用） ----
+    parseCounts, worldShort, alertTypeLabel, groupScenes, parsePos, parseState, levelOf, parseLogLine, fmtLogDT, appendedSince, parseRatioLines, parseJingmaiInfo,
+    SCENE_PRESETS, ALERT_TYPES,
+
+    /* ---- 派生 ---- */
+    counts() {
+      return parseCounts(this.world && this.world.counts);
+    },
+    svc(name) {
+      return this.services.find((s) => s.name === name);
+    },
+    // svcPid 进程号：托管子进程的面板记得，外部进程取采样器按监听口对回的
+    svcPid(s) {
+      return (s && (s.pid || (s.metrics && s.metrics.pid))) || 0;
+    },
+    // svcUpSec 运行时长（秒；-1 = 未知：进程创建时间读不到）
+    svcUpSec(s) {
+      const st = s && s.metrics && s.metrics.startTime;
+      return st > 0 ? Math.max(0, Math.floor(Date.now() / 1000) - st) : -1;
+    },
+    onlineCount() {
+      return this.online;
+    },
+    // sceneKeyNorm 场景键归一：ini\scene\born03_YanYuZhuang → born03_yanyuzhuang
+    //（gm state 的 scene 是 config 路径，场景表 / plist 是 resource 短名）。
+    sceneKeyNorm(key) {
+      return String(key || "").replace(/\\/g, "/").split("/").pop().toLowerCase();
+    },
+    // sceneName 场景键 → 中文名（场景表 / 静态回退；查不到回空串）
+    sceneName(key) {
+      return this.sceneNameMap[this.sceneKeyNorm(key)] || "";
+    },
+    // playerScene 在线名单的场景显示：有 sceneKey 用中文名（回退键本身），
+    // 旧 world 只发场景号则显示「#号」。
+    playerScene(p) {
+      if (p.sceneKey) {
+        const n = this.sceneName(p.sceneKey);
+        return n && n !== p.sceneKey ? n + "（" + p.sceneKey + "）" : p.sceneKey;
+      }
+      return p.scene ? "#" + p.scene : "-";
+    },
+
+    // sceneKeys 场景资源键（GM 命令补全的 scene 参数候选）：接口表 + 表外预设。
+    sceneKeys() {
+      return this.sceneGroups.reduce((out, g) => out.concat(g.options.map((o) => o.value)), []);
+    },
+
+    /* ---- 轮询（app.js 每 2.5s 调；分档降频） ----
+     * 名单不在这里：/api/players 每次都是一趟 world echo（world 日志留一行），
+     * 只有在线角色页 / GM 目标下拉 / 踢人这类真正要名单的地方按需取（loadPlayers）。 */
+    async refresh() {
+      this.tick++;
+      const jobs = [api.get("/api/overview").then((d) => this.applyOverview(d))];
+      if (this.tick % 4 === 1) jobs.push(this.loadLogSummary());
+      const r = await Promise.allSettled(jobs);
+      if (r[0].status === "rejected") {
+        this.down = true;
+        this.error = r[0].reason.message || String(r[0].reason);
+      } else {
+        this.down = false;
+        this.error = "";
+      }
+    },
+    applyOverview(d) {
+      this.mode = d.mode || "cluster";
+      this.services = d.services || [];
+      this.world = d.world || { alive: false };
+      this.online = typeof d.online === "number" ? d.online : -1;
+      this.db = { ok: !!d.db, ms: d.dbMs || 0, configured: !!d.dbConfigured };
+      this.host = d.host || null;
+      this.panel = d.panel || null;
+      if (this.online >= 0) this.pushLive(this.liveHist, this.online);
+      if (this.host && typeof this.host.cpuPercent === "number" && this.host.cpuPercent >= 0) this.pushLive(this.cpuHist, this.host.cpuPercent);
+    },
+    pushLive(arr, v) {
+      arr.push({ t: Date.now(), v });
+      if (arr.length > 60) arr.shift();
+    },
+    // loadPlayers(force, maxAge) 在线名单按需取：maxAge 毫秒内取过且没出过错就直接
+    // 用缓存；进行中的请求合并成一次（下拉打开 + 手点刷新同时发生只打一趟
+    // echo；强制刷新撞上进行中的请求时排在其后，不并发打第二趟）。force = 无视
+    // 缓存。失败只记 playersError（缓存名单保留）。
+    loadPlayers(force, maxAge) {
+      if (this.playersLoading) return force ? this.playersLoading.then(() => this.loadPlayers(true, maxAge)) : this.playersLoading;
+      const fresh = this.playersAt > 0 && !this.playersError && Date.now() - this.playersAt < (maxAge || 0);
+      if (!force && fresh) return Promise.resolve(this.players);
+      this.playersLoading = api.get("/api/players")
+        .then((d) => {
+          this.players = d.players || [];
+          this.playersError = "";
+          this.playersAt = Date.now();
+        }, (e) => {
+          this.playersError = e.message || String(e);
+        })
+        .then(() => {
+          this.playersLoading = null;
+          return this.players;
+        });
+      return this.playersLoading;
+    },
+    loadLogSummary() {
+      return api.get("/api/logs/summary").then((d) => {
+        this.logSummary = d.logs || [];
+        this.logSummaryError = "";
+      }, (e) => {
+        this.logSummaryError = e.message || String(e);
+      });
+    },
+    loadAlerts(limit) {
+      return api.get("/api/alerts?limit=" + (limit || 100)).then((d) => {
+        this.alerts = d.alerts || [];
+        this.alertsError = "";
+        return this.alerts;
+      }, (e) => {
+        this.alertsError = e.message || String(e);
+        return [];
+      });
+    },
+    // loadHist 在线历史（面板内存环形缓冲）；失败保留上次曲线，不向调用方抛。
+    loadHist() {
+      return api.get("/api/onlinehist").then((d) => {
+        this.histInterval = d.interval || 30;
+        this.hist = d.points || [];
+        return this.hist;
+      }, () => this.hist);
+    },
+    loadEnv() {
+      return api.get("/api/env").then((d) => {
+        this.env = d;
+        return d;
+      });
+    },
+    // loadLog 某服日志尾部（原始行 + 文件大小）。
+    loadLog(name, tail) {
+      return api.get("/api/logs?name=" + encodeURIComponent(name) + "&tail=" + (tail || 400));
+    },
+    // loadScenes 场景表（模块级缓存）：接口取不到回退静态预设（sceneSource =
+    // fallback），下拉照样可用。
+    loadScenes() {
+      if (!scenesPromise) {
+        scenesPromise = api.get("/api/gm/scenes")
+          .then((d) => {
+            S.scenes = d.scenes || [];
+            S.sceneSource = "api";
+            S.scenesError = "";
+          })
+          .catch((e) => {
+            S.scenes = null;
+            S.sceneSource = "fallback";
+            S.scenesError = e.message || String(e);
+          })
+          .then(() => {
+            S.rebuildSceneIndex();
+            return S.scenes;
+          });
+      }
+      return scenesPromise;
+    },
+    rebuildSceneIndex() {
+      const map = {};
+      const extra = [];
+      for (const [key, label] of SCENE_PRESETS) {
+        const k = key.toLowerCase();
+        map[k] = label.replace(/（.*$/, ""); // 预设名去括注作短名
+        extra.push([key, label]);
+      }
+      if (this.scenes) {
+        // resource 短名与 config 路径（ini\scene\born03_YanYuZhuang，gm state 的 scene 值）都索引到中文名
+        for (const sc of this.scenes) {
+          if (!sc.name) continue;
+          map[sc.key.toLowerCase()] = sc.name;
+          if (sc.config) map[this.sceneKeyNorm(sc.config)] = sc.name;
+        }
+        const have = new Set(this.scenes.map((sc) => sc.key));
+        this.sceneGroups = groupScenes(this.scenes, SCENE_PRESETS.filter(([k]) => !have.has(k)));
+      } else {
+        // 回退：按键前缀分组（表外的「其它」组排在最后）
+        const cat = (k) => (k.startsWith("born_single") ? "other" : k.replace(/\d.*$/, ""));
+        const name = { born: "出生地", city: "城市", school: "门派", scene: "江湖" };
+        const pseudo = SCENE_PRESETS.filter(([k]) => cat(k) !== "other").map(([key, label]) => ({ key, name: label, category: cat(key), categoryName: name[cat(key)] }));
+        this.sceneGroups = groupScenes(pseudo, SCENE_PRESETS.filter(([k]) => cat(k) === "other"));
+      }
+      this.sceneNameMap = map;
+    },
+
+    /* ---- 服务启停（POST /api/svc/*；busy 期间徽标显示过渡态） ---- */
+    // 服务忙时回 null（调用方不提示「完成」）
+    svcAction(action, name) {
+      if (this.busy[name]) return Promise.resolve(null);
+      this.busy[name] = action;
+      Bus.emit("svc");
+      return api.post("/api/svc/" + action, { name })
+        .then((d) => (d.messages || []).join("；"))
+        .finally(() => {
+          delete this.busy[name];
+          Bus.emit("svc");
+        });
+    },
+    // svcAll 按依赖序全拉 / 逆序全停（服务端排程，请求期间整批标过渡态）。
+    svcAll(action) {
+      const names = this.services.filter((s) => (action === "start" ? s.state === "stopped" : s.state !== "stopped")).map((s) => s.name);
+      if (!names.length) return Promise.resolve("");
+      names.forEach((n) => (this.busy[n] = action));
+      Bus.emit("svc");
+      return api.post("/api/svc/" + (action === "start" ? "startall" : "stopall"))
+        .then((d) => (d.messages || []).join("\n"))
+        .finally(() => {
+          names.forEach((n) => delete this.busy[n]);
+          Bus.emit("svc");
+        });
+    },
+
+    /* ---- GM（world echo 透传；应答行原样返回） ---- */
+    gmRaw(line) {
+      return api.post("/api/gm/raw", { line }).then((d) => d.lines || []);
+    },
+    kick(name) {
+      return api.post("/api/gm/kick", { name }).then((d) => d.message || "");
+    },
+    setAccountStatus(account, ban) {
+      return api.post("/api/gm/" + (ban ? "ban" : "unban"), { account }).then((d) => d.message || "");
+    },
+    worldSwitch(open) {
+      return api.post("/api/world/" + (open ? "open" : "close")).then((d) => d.message || "");
+    },
+
+    /* ---- 角色（MySQL 直连） ---- */
+    searchRoles(account) {
+      return api.get("/api/roles?account=" + encodeURIComponent(account)).then((d) => d.roles || []);
+    },
+    roleDetail(r) {
+      return api.get("/api/role?account=" + encodeURIComponent(r.account) + "&name=" + encodeURIComponent(r.name) + "&server=" + r.serverId).then((d) => d.meta || {});
+    },
+
+    /* ---- 全服倍率（world echo gm ratio；无目标玩家） ---- */
+    ratios: [],
+    ratiosError: "",
+    loadRatios() {
+      return this.gmRaw("gm ratio").then((lines) => {
+        this.ratios = parseRatioLines(lines);
+        this.ratiosError = this.ratios.length ? "" : (lines && lines[0]) || "（无应答）";
+        return this.ratios;
+      }, (e) => {
+        this.ratiosError = e.message || String(e);
+        return [];
+      });
+    },
+    // setRatio(key, value) value = 倍率字面 | "reset"；应答行原样返回。
+    setRatio(key, value) {
+      return this.gmRaw("gm ratio " + key + " " + value);
+    },
+  };
+
+  let scenesPromise = null;
+  S.rebuildSceneIndex();
+  window.S = S;
+  window.Bus = Bus;
+})();

@@ -1,0 +1,129 @@
+// gmcomplete_test.mjs —— GM 命令补全的纯逻辑回归（由 Go 测试 jstest_test.go 在
+// Node 可用时调起）：命令表 → 各参数位的候选（命令名 / 枚举 / 子动作分支 /
+// 目标角色 / 场景 / 自由参数提示）、懒加载信号（need）、Tab 补全的行尾替换。
+// 命令名集合与 world gmcmd.go 的 case 列表由 gmpanel/gmcatalog_test.go 钉对。
+//
+//	GM_JS_APP=<目录>      含 gmcomplete.js（从嵌入资源拷出）
+//
+// 断言不过即未捕获异常退出非零；通过打印 "all assertions passed"。
+import assert from "node:assert/strict";
+import { installContext } from "./fakedom.mjs";
+import { fail } from "./gmharness.mjs";
+
+const appDir = process.env.GM_JS_APP;
+if (!appDir) {
+  throw new Error("GM_JS_APP 未设置");
+}
+
+const ctx = installContext(appDir, { fetch: async () => fail() });
+const G = ctx.window.GMComplete;
+assert.ok(G && typeof G.suggest === "function", "GMComplete 挂在 window 上");
+// vm 上下文里产生的数组是异 realm 的：比对前 JSON 归一
+const plain = (v) => JSON.parse(JSON.stringify(v === undefined ? null : v));
+const eq = (a, b, msg) => assert.deepEqual(plain(a), plain(b), msg);
+
+const players = [
+  { account: "lizy86", name: "沈青崖", state: "Online" },
+  { account: "test001", name: "叶孤鸿", state: "Online" },
+  { account: "zhangsan", name: "", state: "Queuing" }, // 未建角：只有账号
+  { account: "test001", name: "叶孤鸿", state: "Online" }, // 重复行去重
+];
+const full = { players, scenes: ["city01", "school07"], sceneName: (k) => ({ city01: "燕京", school07: "武当" }[k] || "") };
+// res("gm st") / vals("gm st")：补全结果 / 当前位的候选值
+const res = (line, c = full) => G.suggest(line, c);
+const vals = (line, c = full) => {
+  const r = res(line, c);
+  assert.ok(r.open, `应开补全：${JSON.stringify(line)}`);
+  return r.items.map((i) => i.value);
+};
+
+/* ---- 1. 命令表 ---- */
+assert.equal(G.COMMANDS.length, 30, "命令条数（world gmcmd.go 29 个 case + ratio）");
+assert.equal(new Set(G.COMMANDS.map((c) => c.name)).size, G.COMMANDS.length, "命令名不重复");
+assert.equal(G.COMMANDS[0].name, "ratio", "补全列表按表的语义序（ratio / 读状态 / 改属性打头），不按字典序");
+for (const c of G.COMMANDS) {
+  assert.ok(c.usage.startsWith("gm " + c.name), `${c.name} 的 usage 以命令名起头`);
+  assert.ok(c.desc, `${c.name} 有说明`);
+  if (c.target === false) assert.ok(!c.usage.includes("<who>"), `${c.name} 无目标`);
+  else assert.equal(c.args[0].kind, "who", `${c.name} 第一参数位是目标`);
+}
+assert.equal(G.find("nope"), undefined, "表外命令");
+
+/* ---- 2. 逐位候选 ---- */
+eq(vals(""), ["gm"], "空行：只有 gm");
+eq(vals("g"), ["gm"]);
+assert.equal(res("x").open, false, "不以 gm 起头：不开补全");
+assert.equal(res("hello").open, false);
+assert.equal(res("gm ").open, true, "命令列表");
+eq(vals("gm "), G.COMMANDS.map((c) => c.name), "裸 gm：列全部命令");
+eq(vals("gm st"), ["state"], "命令名前缀过滤");
+eq(vals("gm s"), ["state", "set", "scene", "save"], "s 前缀：按表序");
+assert.ok(res("gm state ").items.length === 3 && res("gm state ").items.every((i) => i.desc === undefined), "who 位列 3 人（去重），不带命令说明");
+assert.equal(vals("gm zzz").length, 0, "没有这个前缀的命令：候选为空（弹层只剩用法行）");
+
+// 目标角色位：名单过滤（名字 / 账号子串）、去重、未建角用账号、need 信号
+eq(vals("gm state "), ["沈青崖", "叶孤鸿", "zhangsan"], "who 位列名单（去重）");
+eq(vals("gm state 沈"), ["沈青崖"], "按名字过滤");
+eq(vals("gm state lizy"), ["沈青崖"], "按账号过滤");
+eq(vals("gm state test"), ["叶孤鸿"], "账号 test001 → 叶孤鸿");
+eq(vals("gm state 侠"), [], "没匹配");
+assert.equal(res("gm state ", { players: [], scenes: [] }).need, "players", "名单没给：要名单");
+assert.equal(res("gm state ", full).need, "", "名单已给");
+assert.equal(res("gm state ", full).items[0].state, "Online", "候选带状态（下拉徽标用）");
+
+// 枚举位
+eq(vals("gm set 叶孤鸿 "), ["str", "dex", "ing", "spi", "sta", "hp", "mp", "parry", "money", "official", "gold"], "set 白名单");
+eq(vals("gm set 叶孤鸿 st"), ["str", "sta"]);
+eq(vals("gm view 叶孤鸿 "), ["40", "43", "46"]);
+eq(vals("gm view 叶孤鸿 武"), ["40"], "按说明文字过滤（武学）");
+eq(vals("gm guide 叶孤鸿 "), ["start", "skip"]);
+
+// 自由参数位：没有候选，只给提示；用法行照常
+let r = res("gm set 叶孤鸿 hp ");
+assert.equal(r.items.length, 0);
+assert.equal(r.hint, "数值 ≥ 0");
+assert.equal(r.usage, "gm set <who> <prop> <value>");
+r = res("gm msg 叶孤鸿 ");
+assert.equal(r.hint, "msgId 256–100000");
+r = res("gm tp 叶孤鸿 1 2 3 ");
+assert.equal(r.hint.includes("朝向"), true, "可省略位：提示带「可省略」");
+
+// 子动作分支：分支决定后续参数；分支后的位继续走自己的参数序列
+eq(vals("gm equiptmpl 叶孤鸿 "), ["weapon", "armor", "wrist"]);
+eq(vals("gm equiptmpl 叶孤鸿 weapon "), ["101", "102", "103", "104", "105", "106", "107", "108", "122"]);
+eq(vals("gm equiptmpl 叶孤鸿 weapon 101 "), ["cook", "smith"]);
+assert.equal(res("gm equiptmpl 叶孤鸿 wrist ").items.length, 0, "wrist 无后续参数");
+eq(vals("gm equiptmpl 叶孤鸿 armor "), ["helmet", "amulet", "cloth", "pants", "leg", "shoes", "ear", "ring"]);
+assert.equal(res("gm equiptmpl 叶孤鸿 bogus ").open, false, "表外子动作：没有可补的");
+eq(vals("gm jingmai 叶孤鸿 "), ["info", "list", "reset", "open", "cultivate", "activate", "deactivate", "xuewei", "level", "actlimit", "power", "zhenqi", "tonic", "wujispent"]);
+eq(vals("gm jingmai 叶孤鸿 power "), ["auto"], "anyOf：枚举（auto）+ 自由数值的提示");
+assert.equal(res("gm jingmai 叶孤鸿 power ").hint.includes("实力等级"), true);
+eq(vals("gm jingmai 叶孤鸿 tonic 叶孤鸿 "), ["suiyin", "yinzi"], "分支第三位");
+eq(vals("gm title 叶孤鸿 grant t1 "), [], "grant 的第二参数是自由文本");
+eq(vals("gm trigger 叶孤鸿 reset "), ["*"], "reset <号|*>：枚举 * + 数值提示");
+
+// anyOf：倍率位 = reset 枚举 + 数值提示
+eq(vals("gm ratio "), ["act", "livepoint", "faculty", "zhenqi"], "ratio 无目标：第二位就是键");
+eq(vals("gm ratio livepoint "), ["reset"]);
+assert.equal(res("gm ratio livepoint ").hint, "倍率 0.001–1000");
+assert.equal(res("gm ratio livepoint reset ").open, true);
+assert.equal(res("gm ratio livepoint reset ").items.length, 0, "reset 之后没有更多位");
+
+// 场景位：need 信号 + 中文名参与过滤
+eq(vals("gm scene 叶孤鸿 ", full), ["city01", "school07"]);
+eq(vals("gm scene 叶孤鸿 燕", full), ["city01"], "按场景中文名过滤");
+assert.equal(res("gm scene 叶孤鸿 ", { players, scenes: [] }).need, "scenes", "场景表没给：要场景表");
+
+// 已输完所有位：不再有候选、用法行照给
+assert.equal(res("gm save 叶孤鸿 ").items.length, 0);
+assert.equal(res("gm five 叶孤鸿 ").usage, "gm five <who>");
+
+/* ---- 3. Tab 补全的行尾替换 ---- */
+assert.equal(G.replaceTail("gm st", "state"), "gm state ");
+assert.equal(G.replaceTail("gm state ", "叶孤鸿"), "gm state 叶孤鸿 ");
+assert.equal(G.replaceTail("gm equiptmpl 叶孤鸿 weapon 10", "101"), "gm equiptmpl 叶孤鸿 weapon 101 ");
+assert.equal(G.replaceTail("", "gm"), "gm ");
+assert.equal(G.replaceTail("gm   ", "state"), "gm   state ", "行尾空白：原样保留只追加");
+
+console.log("all assertions passed");
+process.exit(0);

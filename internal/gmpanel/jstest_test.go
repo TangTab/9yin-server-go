@@ -1,45 +1,59 @@
 package gmpanel
 
-// jstest_test.go 前端子页逻辑回归（Node 在 PATH 才跑，缺席跳过）：真起
-// 面板测试服务取 /api/gm/scenes，把嵌入的前端模块拷到临时目录，用最小
-// 假 DOM（jstest/fakedom.mjs）真跑 panels/test.js 的子页（jstest/*.mjs）：
-//   - scene_subpage.mjs「传送与场景」：下拉分组/重名/回退键、选驿站填
-//     坐标、gm scene 命令行、接口失败回退；
-//   - debug_subpage.mjs「调试工具」：怒气 / 移动参数的 gm rage / gm move
-//     命令行；
-//   - skill_subpage.mjs「武学与修炼」：重发 View40/43/46、内功点数的
-//     gm ngpoint 与演武倍率的 gm actratio 命令行。
+// jstest_test.go 前端逻辑回归（Node 在 PATH 才跑，缺席跳过）：真起面板测试服务
+// 取 /api/gm/scenes，把嵌入的前端脚本拷到临时目录，在 Node 里跑 jstest/*.mjs
+//（fakedom.mjs 的 vm 上下文 + fetch 桩，真跑嵌入的脚本本体）：
+//   - data_test.mjs 接线层：world 应答行解析、日志行级别、告警类型码、场景索引
+//     与回退、名单按需取（缓存 / 并发合并 / 失败降级）、倍率与经脉读数行解析、
+//     /api 错误透传、服务操作的 busy 过渡、refresh 的落库与降级；
+//   - gmcomplete_test.mjs 命令补全：命令表 → 各参数位候选（枚举 / 子动作分支 /
+//     目标角色 / 场景 / 自由参数提示）、懒加载信号、Tab 补全的行尾替换；
+//   - scene_subpage.mjs「传送与场景」：下拉分组 / 重名 / 回退键、选驿站填坐标、
+//     gm scene / gm tp 命令行、接口失败回退、坐标读数（迟到应答丢弃）、目标
+//     下拉的懒加载与过滤；
+//   - debug_subpage.mjs「调试工具」：怒气 / 移动参数的 gm rage / gm move 命令行；
+//   - skill_subpage.mjs「武学与修炼」：重发 View40/43/46、gm ngpoint、gm actratio；
+//   - feature_subpage.mjs 新增功能：控制台补全弹层、「定制装备」gm equiptmpl、
+//     「经脉」gm jingmai info / list / reset、「全局参数」gm ratio；
+//   - shell_test.mjs 启动壳（app.js）：导航 / 路由 / 轮询发 Bus tick（详情抽屉
+//     靠它刷）/ 自动刷新开关，详情抽屉的订阅摘除与叠开替换、未建角不出 "null"，
+//     目标下拉失败保留名单，日志「清屏」只显示新行，角色查询深链占位，补全
+//     弹层候选变少时高亮不悬空。
 //
-// 面板此前零测试覆盖，而「面板列了场景、服务端解析不了」正是传送失败的
-// 首发形态；命令行方言两端各写一份（test.js / gmcmd.go），这里钉对。
+// 命令行方言两端各写一份（pages/gm.js / gmcmd.go 等），这里钉对——面板拼错一个
+// 词，服务端只会回用法行。命令名集合另由 gmcatalog_test.go 钉对。
 
 import (
+	"context"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
-func TestSceneSubpageJS(t *testing.T) {
-	runSubpageJS(t, "scene_subpage.mjs")
-}
+func TestDataJS(t *testing.T)           { runSubpageJS(t, "data_test.mjs") }
+func TestGmCompleteJS(t *testing.T)     { runSubpageJS(t, "gmcomplete_test.mjs") }
+func TestSceneSubpageJS(t *testing.T)   { runSubpageJS(t, "scene_subpage.mjs") }
+func TestDebugSubpageJS(t *testing.T)   { runSubpageJS(t, "debug_subpage.mjs") }
+func TestSkillSubpageJS(t *testing.T)   { runSubpageJS(t, "skill_subpage.mjs") }
+func TestFeatureSubpageJS(t *testing.T) { runSubpageJS(t, "feature_subpage.mjs") }
+func TestShellJS(t *testing.T)          { runSubpageJS(t, "shell_test.mjs") }
 
-func TestDebugSubpageJS(t *testing.T) {
-	runSubpageJS(t, "debug_subpage.mjs")
-}
-
-func TestSkillSubpageJS(t *testing.T) {
-	runSubpageJS(t, "skill_subpage.mjs")
-}
+// jstestScripts 回归涉及的前端脚本（相对 web/static/assets/js；pages/ 整目录另行
+// 处理，index.html 的 script 清单由 TestIndexScriptTags 守）。app.js 启动壳只在
+// shell_test.mjs 进沙箱（installContext 的 shell 模式）。
+var jstestScripts = []string{"api.js", "ui.js", "data.js", "gmcomplete.js", "shared.js", "app.js"}
 
 // runSubpageJS 跑包内 jstest/<script>（脚本的断言不过即非零退出）。
 func runSubpageJS(t *testing.T, script string) {
 	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil {
-		t.Skip("node 不在 PATH：跳过前端子页逻辑测试")
+		t.Skip("node 不在 PATH：跳过前端逻辑测试")
 	}
 	world := fakeWorldEcho(t)
 	s := newTestPanel(t, world, nil)
@@ -52,9 +66,9 @@ func runSubpageJS(t *testing.T, script string) {
 		t.Fatal(err)
 	}
 
-	// 前端模块拷到临时目录；脚本留在包内 jstest/（解释器按脚本目录加载
-	// 模块——脚本与数据分开放，共用的假 DOM fakedom.mjs 也按脚本目录解析）。
-	// package.json type=module 让 .js 按 ESM 解析。
+	// 前端脚本拷到临时目录（保持相对结构；pages/ 整目录——全局参数页等也在
+	// 回归里）；脚本留在包内 jstest/（按脚本目录解析 fakedom.mjs / gmharness.mjs
+	//——测试代码与数据分开放）。
 	dir := t.TempDir()
 	write := func(rel, content string) {
 		t.Helper()
@@ -66,21 +80,37 @@ func runSubpageJS(t *testing.T, script string) {
 			t.Fatal(err)
 		}
 	}
-	for _, rel := range []string{"ui.js", "api.js", "panels/test.js"} {
-		content, err := assets.ReadFile("web/static/app/" + rel)
+	for _, rel := range jstestScripts {
+		content, err := assets.ReadFile("web/static/assets/js/" + rel)
 		if err != nil {
 			t.Fatal(err)
 		}
 		write("app/"+rel, string(content))
 	}
-	write("package.json", `{"type":"module"}`)
+	err = fs.WalkDir(assets, "web/static/assets/js/pages", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		content, rerr := assets.ReadFile(path)
+		if rerr != nil {
+			return rerr
+		}
+		write("app/pages/"+d.Name(), string(content))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	write("gm_scenes.json", string(scenes))
 
 	scriptPath, err := filepath.Abs(filepath.Join("jstest", script))
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(node, scriptPath)
+	// 带超时：脚本里的假 DOM 若与真实行为不一致卡住等待，测试不能跟着挂死
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, node, scriptPath)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(),
 		"GM_JS_APP="+filepath.Join(dir, "app"),

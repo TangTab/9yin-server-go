@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -16,18 +17,27 @@ import (
 // fakeWorldEcho 模拟 world echo 维护口方言（welcome / status / players /
 // plist / kick），返回动态口。
 func fakeWorldEcho(t *testing.T) int {
+	port, _ := fakeWorldEchoCounted(t)
+	return port
+}
+
+// fakeWorldEchoCounted 同 fakeWorldEcho，另回连接计数（断言「短缓存内不再
+// 问 world」一类：数连接，不看秒级时间戳）。
+func fakeWorldEchoCounted(t *testing.T) (int, *atomic.Int32) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ln.Close() })
+	conns := &atomic.Int32{}
 	go func() {
 		for {
 			nc, err := ln.Accept()
 			if err != nil {
 				return
 			}
+			conns.Add(1)
 			go func(nc net.Conn) {
 				defer nc.Close()
 				fmt.Fprint(nc, "welcome server 11\r")
@@ -45,28 +55,31 @@ func fakeWorldEcho(t *testing.T) int {
 					case line == "players":
 						fmt.Fprint(nc, ">player: 2, online: 1, offline: 0, active: 1, queuing: 0\r")
 					case line == "plist":
-						fmt.Fprint(nc, ">player 2\rtest001|角色甲|Online|3|1700000000|1700000500\rtest002||Logging|0|1700000100|1700000100\r>end\r")
+						fmt.Fprint(nc, ">player 2\rtest001|角色甲|Online|3|1700000000|1700000500|born01\rtest002||Logging|0|1700000100|1700000100\r>end\r")
 					case strings.HasPrefix(line, "gm "):
-						fmt.Fprint(nc, ">gm ok: " + line + ">end")
+						// 真方言：多行应答每行 `>` 起头、\r 收尾，末行 >end（fssoloworld gmcmd.go）
+						fmt.Fprintf(nc, ">gm ok: %s\r>gm %s: str=3 dex=3\r>end\r", line, strings.TrimPrefix(line, "gm "))
 					case strings.HasPrefix(line, "kick "):
-						fmt.Fprint(nc, ">kick " + strings.TrimPrefix(line, "kick ") + " sent\r")
+						fmt.Fprint(nc, ">kick "+strings.TrimPrefix(line, "kick ")+" sent\r")
 					default:
-						fmt.Fprint(nc, ">undefined command: " + line + "\r")
+						fmt.Fprint(nc, ">undefined command: "+line+"\r")
 					}
 				}
 			}(nc)
 		}
 	}()
 	port := ln.Addr().(*net.TCPAddr).Port
-	return port
+	return port, conns
 }
 
 // newTestPanel 动态口面板（HTTP 0 + world echo 注入假口）。
 func newTestPanel(t *testing.T, worldPort int, mutate func(*Config)) *Server {
 	t.Helper()
 	cfg := Config{
-		Port: 0, Mode: "cluster", Members: 1,
-		BinDir: t.TempDir(), // Start 失败用（本组测试不拉真进程）
+		Port:      0,
+		Mode:      "cluster",
+		Members:   1,
+		BinDir:    t.TempDir(), // Start 失败用（本组测试不拉真进程）
 		WorldPort: worldPort,
 	}
 	if mutate != nil {
@@ -213,6 +226,13 @@ func TestAPIOverviewAndPlayers(t *testing.T) {
 	if first["scene"] != float64(3) || first["loginAt"] != float64(1700000000) {
 		t.Fatalf("player[0] fields %v", first)
 	}
+	// 第 7 字段 sceneKey（场景 resource 短名）：有则带出，6 字段的旧行没有
+	if first["sceneKey"] != "born01" {
+		t.Fatalf("player[0] sceneKey %v", first["sceneKey"])
+	}
+	if second := players[1].(map[string]any); second["sceneKey"] != nil {
+		t.Fatalf("6 字段行不应带 sceneKey: %v", second)
+	}
 }
 
 func TestAPILogsTail(t *testing.T) {
@@ -289,14 +309,16 @@ func TestAPIIndexPage(t *testing.T) {
 	if !strings.Contains(ct, "text/html") {
 		t.Fatalf("content-type %s", ct)
 	}
-	// 静态 ax 框架可达
-	resp2, err := http.Get(base + "/static/ax.css")
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp2.Body.Close()
-	if resp2.StatusCode != 200 {
-		t.Fatalf("ax.css %d", resp2.StatusCode)
+	// 新前端的样式与启动壳脚本可达（go:embed web/static/assets）
+	for _, p := range []string{"/static/assets/app.css", "/static/assets/js/app.js", "/static/assets/js/pages/gm.js"} {
+		resp2, err := http.Get(base + p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp2.Body.Close()
+		if resp2.StatusCode != 200 {
+			t.Fatalf("%s %d", p, resp2.StatusCode)
+		}
 	}
 }
 
@@ -323,14 +345,18 @@ func TestAPIGmRaw(t *testing.T) {
 		_ = json.NewDecoder(resp.Body).Decode(&out)
 		return resp, out
 	}
-	// gm 前缀透传：应答行剥离 >end
+	// gm 前缀透传：多行应答逐行剥 >，>end 不算应答
 	resp, body := post(`{"line":"gm state test001"}`)
 	if resp.StatusCode != 200 {
 		t.Fatalf("raw %d", resp.StatusCode)
 	}
 	lines, _ := body["lines"].([]any)
-	if len(lines) != 1 || !strings.HasPrefix(lines[0].(string), "gm ok: gm state") {
+	if len(lines) != 2 || !strings.HasPrefix(lines[0].(string), "gm ok: gm state") || lines[1].(string) != "gm state test001: str=3 dex=3" {
 		t.Fatalf("raw lines %v", lines)
+	}
+	// 夹带第二条 echo 命令（\r\n 切行后 world 会先执行 gm 再执行 fquit）：拒绝透传
+	if resp, _ = post(`{"line":"gm ratio\r\nfquit"}`); resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("带 CR/LF 的行应被拒: %d", resp.StatusCode)
 	}
 	// 非 gm 前缀拒绝
 	if resp, _ = post(`{"line":"quit"}`); resp.StatusCode != 400 {

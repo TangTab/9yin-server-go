@@ -1,0 +1,235 @@
+// gmcomplete.js —— GM 命令表与补全（纯逻辑，无 DOM；jstest/gmcomplete_test.mjs
+// 直接测）。命令表口径 = world echo gm 族（internal/fssoloworld/gmcmd.go 及各
+// gm*.go 的 usage 行）；命令名集合由 gmpanel/gmcatalog_test.go 与 gmcmd.go 的
+// case 列表双向钉对——那边加命令这边不补，测试即红。
+//
+// 参数位规格（args 数组，一位一项）：
+//   {kind:"who"}                      目标角色（在线名单过滤）
+//   {kind:"enum", options:[[值,说明]…]}
+//   {kind:"sub", options:{值:{label, args:[…]}}}  子动作：决定后续参数
+//   {kind:"anyOf", of:[规格…]}        多种取法并列
+//   {kind:"number"|"text"|"item"|"rest"|"scene", hint}  自由参数（只给提示）
+//   optional:true                     可省略的位
+(function () {
+  "use strict";
+
+  const WHO = { kind: "who" };
+  const ENUM = (options) => ({ kind: "enum", options });
+  const SUB = (options) => ({ kind: "sub", options });
+  const ANY = (...of) => ({ kind: "anyOf", of });
+  const NUM = (hint, min, max) => ({ kind: "number", hint, min, max });
+  const TEXT = (hint) => ({ kind: "text", hint });
+  const REST = (hint) => ({ kind: "rest", hint });
+  const OPT = (spec) => Object.assign({ optional: true }, spec);
+  const SCENE = { kind: "scene" };
+  const ITEM = { kind: "item", hint: "物品 configID（可用 gm items 检索）" };
+
+  // 词表（表单页与补全共用一份）
+  const PROPS = [["str", "臂力"], ["dex", "身法"], ["ing", "内息"], ["spi", "气血"], ["sta", "体魄"], ["hp", "HP（含上限）"], ["mp", "MP（含上限）"], ["parry", "招架"], ["money", "碎银"], ["official", "官银"], ["gold", "黄金"]];
+  const RATIO_KEYS = [["act", "演武收益"], ["livepoint", "历练转化速度"], ["faculty", "内修转化"], ["zhenqi", "真气获取"]];
+  // world equiptmpl.go：武器 ItemType（60501 家族）/ 防具八部位 / 制作口径
+  const WEAPONS = [["101", "单刀"], ["102", "单剑"], ["103", "匕首"], ["104", "双刀"], ["105", "双剑"], ["106", "双刺"], ["107", "长棍"], ["108", "短棍"], ["122", "重剑"]];
+  const ARMORS = [["helmet", "帽子"], ["amulet", "项链"], ["cloth", "衣服"], ["pants", "裤子"], ["leg", "绑腿"], ["shoes", "鞋子"], ["ear", "耳环"], ["ring", "戒指"]];
+  const CRAFTERS = [["cook", "厨师口径"], ["smith", "铁匠口径"]];
+  const RATIO_VALUE = ANY(ENUM([["reset", "回 env 缺省"]]), NUM("倍率 0.001–1000", 0.001, 1000));
+
+  const COMMANDS = [
+    { name: "ratio", target: false, usage: "gm ratio [key [倍率|reset]]", desc: "全服倍率读 / 设（演武 / 历练转化 / 内修 / 真气）；裸命令列全部，热值重启回 env", args: [ENUM(RATIO_KEYS), RATIO_VALUE] },
+    { name: "state", usage: "gm state <who>", desc: "读角色状态快照（五维 / 资源 / 货币 / 场景坐标 / 武学）", args: [WHO] },
+    { name: "set", usage: "gm set <who> <prop> <value>", desc: "热改角色属性（0x10 单属性帧即时生效；白名单属性）", args: [WHO, ENUM(PROPS), NUM("数值 ≥ 0", 0)] },
+    { name: "money", usage: "gm money <who> <value>", desc: "设置碎银（CapitalType1）", args: [WHO, NUM("数额 ≥ 0", 0)] },
+    { name: "tp", usage: "gm tp <who> <x> <y> <z> [orient]", desc: "场景内瞬移（0x1F LocationFrame）", args: [WHO, NUM("x"), NUM("y"), NUM("z"), OPT(NUM("朝向 弧度，缺省 1"))] },
+    { name: "msg", usage: "gm msg <who> <msgId> [intArgs…]", desc: "自定义帧探针（数值寻址 mXXX）", args: [WHO, NUM("msgId 256–100000", 256, 100000), REST("int 参数，空格分隔")] },
+    { name: "view", usage: "gm view <who> <40|43|46>", desc: "重发视图", args: [WHO, ENUM([["40", "武学"], ["43", "内功"], ["46", "轻功"]])] },
+    { name: "flush", usage: "gm flush <who>", desc: "重放 ReadyFrames（帧对拍 / 客户端卡死恢复）", args: [WHO] },
+    { name: "item", usage: "gm item <who> <configID> [amount] [viewID]", desc: "发放物品入包（0x19+0x18 成对推送，落档）", args: [WHO, ITEM, OPT(NUM("数量 1–9999", 1, 9999)), OPT(NUM("页 1–4", 1, 4))] },
+    { name: "items", target: false, usage: "gm items <query> [viewID] [limit]", desc: "物品目录检索（行协议 configID|name|view|equipType|maxAmount）", args: [TEXT("关键字（空 = 全量）"), OPT(NUM("页 0–4", 0, 4)), NUM("条数 1–300", 1, 300)] },
+    { name: "equiptmpl", usage: "gm equiptmpl <who> weapon <type> [cook|smith] | armor <slot> | wrist", desc: "定制装备：60501 家族金装入装备背包并落档", args: [WHO, SUB({
+      weapon: { label: "武器（带招式词条）", args: [ENUM(WEAPONS), OPT(ENUM(CRAFTERS))] },
+      armor: { label: "防具八部位（固定红词条）", args: [ENUM(ARMORS)] },
+      wrist: { label: "护腕（徒手 / 暗器招式口径）", args: [] },
+    })] },
+    { name: "treasure", usage: "gm treasure <who> give <configID> [n] | open <view> <slot> <1|2|3> | huohuan [n] | info <view> <slot> | reroll <view> <slot>", desc: "异宝：发放 / 火浣台 / 看行 / 重掷", args: [WHO, SUB({
+      give: { label: "发放宝物（入包掷词条）", args: [TEXT("宝物 configID"), OPT(NUM("个数"))] },
+      open: { label: "开火浣台窗", args: [NUM("view"), NUM("slot"), ENUM([["1", "精炼"], ["2", "重制"], ["3", "洗炼"]])] },
+      huohuan: { label: "发火浣台", args: [OPT(NUM("个数"))] },
+      info: { label: "看行", args: [NUM("view"), NUM("slot")] },
+      reroll: { label: "重掷", args: [NUM("view"), NUM("slot")] },
+    })] },
+    { name: "mail", usage: "gm mail <who> <title> <content> [itemConfig[:amount]]", desc: "GM 系统邮件（下划线转空格；离线走 store 投递）", args: [WHO, TEXT("标题（_ 转空格）"), TEXT("正文（_ 转空格）"), OPT(TEXT("附件 configID[:数量]，- = 无"))] },
+    { name: "dummy", usage: "gm dummy <who> [hp|clear] [count]", desc: "面前生成训练木桩 / 清除", args: [WHO, ANY(NUM("血量 ≥ 1", 1), ENUM([["clear", "清除全部"]])), OPT(NUM("数量", 1, 20))] },
+    { name: "scene", usage: "gm scene <who> <key> [x y z [orient]]", desc: "跨场景切换（0x0C→0x0B→0x0D→0x09）；不带 key 列全部键", args: [WHO, SCENE, OPT(NUM("x")), OPT(NUM("y")), OPT(NUM("z")), OPT(NUM("orient"))] },
+    { name: "guide", usage: "gm guide <who> <start|skip>", desc: "引导：start 初出茅庐 / skip 再战江湖", args: [WHO, ENUM([["start", "初出茅庐进引导"], ["skip", "再战江湖跳过"]])] },
+    { name: "rage", usage: "gm rage <who> [sp|max [regen]] | regen <n>", desc: "怒气：设值 / 回满 / 自动回复（每秒，0 = 关）", args: [WHO, ANY(NUM("怒气值"), ENUM([["max", "回满"], ["regen", "设自动回复 / 秒"]])), OPT(NUM("自动回复 / 秒（regen 时必填）"))] },
+    { name: "move", usage: "gm move <who> speed|gravity <值> | reset", desc: "移动速度 / 下落重力（纯客户端物理，重登回默认）", args: [WHO, ENUM([["speed", "移动速度"], ["gravity", "下落重力"], ["reset", "恢复默认"]]), OPT(NUM("值 0.1–100", 0.1, 100))] },
+    { name: "livepoint", usage: "gm livepoint <who> [points]", desc: "发历练（1–999 点）；无参读五槽 / 修为 / 潜能", args: [WHO, OPT(NUM("点数 1–999", 1, 999))] },
+    { name: "holdfaculty", usage: "gm holdfaculty <who> <值>", desc: "潜能修为直设", args: [WHO, NUM("值 ≥ 0", 0)] },
+    { name: "livespeed", usage: "gm livespeed <who> <0-1000>", desc: "历练转化速度加成 %（单个玩家）", args: [WHO, NUM("0–1000", 0, 1000)] },
+    { name: "actratio", usage: "gm actratio <who> [倍率|reset]", desc: "演武收益倍率读 / 设（与 gm ratio act 同一处值）", args: [WHO, RATIO_VALUE] },
+    { name: "five", usage: "gm five <who>", desc: "读五维四来源分量", args: [WHO] },
+    { name: "jingmai", usage: "gm jingmai <who> info | list | reset | open <经脉ID|all> | cultivate <经脉ID|-> | activate|deactivate <经脉ID> | xuewei <穴位ID…> | level <经脉ID> <周天> | actlimit <1-9> | power [实力等级|auto] | zhenqi <点数> | tonic <珍宝ID> <suiyin|yinzi> [个数] [give] | wujispent <点数>", desc: "经脉系统读数与测试动作", args: [WHO, SUB({
+      info: { label: "读状态", args: [] },
+      list: { label: "经脉列表", args: [] },
+      reset: { label: "重置到建号态", args: [] },
+      open: { label: "开通", args: [ANY(TEXT("经脉ID"), ENUM([["all", "全部"]]))] },
+      cultivate: { label: "设修炼", args: [TEXT("经脉ID（- = 停修）")] },
+      activate: { label: "激活", args: [TEXT("经脉ID")] },
+      deactivate: { label: "取消激活", args: [TEXT("经脉ID")] },
+      xuewei: { label: "开穴", args: [REST("穴位ID…")] },
+      level: { label: "设层", args: [TEXT("经脉ID"), NUM("周天")] },
+      actlimit: { label: "条数上限", args: [NUM("1–9", 1, 9)] },
+      power: { label: "实力等级", args: [ANY(NUM("实力等级（钉住）"), ENUM([["auto", "自动推导"]]))] },
+      zhenqi: { label: "给真气", args: [NUM("点数 1–10000000", 1, 10000000)] },
+      tonic: { label: "珍宝", args: [TEXT("珍宝ID"), ENUM([["suiyin", "碎银档"], ["yinzi", "银子档"]]), OPT(NUM("个数")), OPT(ENUM([["give", "先发道具与药引钱"]]))] },
+      wujispent: { label: "已花武技点", args: [NUM("点数 ≥ 0", 0)] },
+    })] },
+    { name: "title", usage: "gm title <who> <grant|wear|unwear|remove|list|clear> [id [minutes]]", desc: "头衔授予 / 佩戴 / 卸下 / 删行 / 列举 / 清空", args: [WHO, SUB({
+      grant: { label: "授予", args: [TEXT("头衔 id"), OPT(NUM("分钟"))] },
+      wear: { label: "佩戴", args: [TEXT("头衔 id")] },
+      unwear: { label: "卸下", args: [TEXT("头衔 id")] },
+      remove: { label: "删行", args: [TEXT("头衔 id")] },
+      list: { label: "列举", args: [] },
+      clear: { label: "清空", args: [] },
+    })] },
+    { name: "origin", usage: "gm origin <who> <list|prize|get|show> [id]", desc: "身份读数与领奖 / 领取", args: [WHO, SUB({
+      list: { label: "读数", args: [] },
+      prize: { label: "领奖", args: [TEXT("id")] },
+      get: { label: "领取", args: [TEXT("id")] },
+      show: { label: "展示", args: [TEXT("id")] },
+    })] },
+    { name: "ngpoint", usage: "gm ngpoint <who> [configID [level]]", desc: "内功点数计算器（逐书汇总 / 单门）", args: [WHO, OPT(TEXT("内功 configID，如 ng_em_005")), OPT(NUM("层"))] },
+    { name: "binglu", usage: "gm binglu <who> list | set <行|名> <curLevel> <fillValue> [maxLevel] | max <行|名>", desc: "兵录读数与测试设置", args: [WHO, SUB({
+      list: { label: "读数", args: [] },
+      set: { label: "设置", args: [TEXT("行号或名"), NUM("当前等级"), NUM("进度"), OPT(NUM("上限（0 = 未扩充）", 0))] },
+      max: { label: "升满", args: [TEXT("行号或名")] },
+    })] },
+    { name: "trigger", usage: "gm trigger <who> list | fire <触发器号> | reset <触发器号|*>", desc: "触发器登记面读数 / 强制触发 / 清台账", args: [WHO, SUB({
+      list: { label: "读数", args: [] },
+      fire: { label: "强制触发", args: [NUM("触发器号")] },
+      reset: { label: "清台账", args: [ANY(NUM("触发器号"), ENUM([["*", "全部"]]))] },
+    })] },
+    { name: "save", usage: "gm save <who>", desc: "立即存档（0x04 落 role_state_json）", args: [WHO] },
+  ];
+
+  const byName = new Map(COMMANDS.map((c) => [c.name, c]));
+
+  const match = (cur, value, label) => {
+    if (!cur) return true;
+    const c = cur.toLowerCase();
+    return String(value).toLowerCase().startsWith(c) || String(label || "").toLowerCase().includes(c);
+  };
+
+  // candidates 某个参数位的候选值（anyOf 逐个取并）；自由参数只回提示。
+  // need：这一位的候选依赖还没到手的数据（players / scenes），界面据此懒加载后重算。
+  function candidates(spec, cur, ctx) {
+    const out = { items: [], hint: "", need: "" };
+    if (!spec) return out;
+    if (spec.kind === "anyOf") {
+      for (const s of spec.of) {
+        const r = candidates(s, cur, ctx);
+        out.items.push(...r.items);
+        if (r.hint && !out.hint) out.hint = r.hint;
+        if (r.need) out.need = r.need;
+      }
+      return out;
+    }
+    const keep = (items) => items.filter((it) => match(cur, it.value, it.search || it.label)).map((it) => ({ value: it.value, label: it.label, sub: it.sub, state: it.state }));
+    switch (spec.kind) {
+      case "who": {
+        const seen = new Set();
+        const items = [];
+        for (const p of (ctx && ctx.players) || []) {
+          const name = p.name || p.account;
+          if (!name || seen.has(name)) continue;
+          seen.add(name);
+          items.push({ value: name, label: name, sub: p.account && p.account !== name ? p.account : "", search: name + " " + (p.account || ""), state: p.state });
+        }
+        out.items = keep(items);
+        if (!(ctx && ctx.players && ctx.players.length)) out.need = "players";
+        break;
+      }
+      case "enum":
+        out.items = keep(spec.options.map(([v, l]) => ({ value: v, label: v + "  " + l, search: v + " " + l })));
+        break;
+      case "sub":
+        out.items = keep(Object.keys(spec.options).map((k) => ({ value: k, label: k + "  " + spec.options[k].label, search: k + " " + spec.options[k].label })));
+        break;
+      case "scene":
+        out.items = keep(((ctx && ctx.scenes) || []).map((key) => ({ value: key, label: key, search: key + " " + ((ctx && ctx.sceneName && ctx.sceneName(key)) || "") })));
+        if (!out.items.length) out.need = "scenes";
+        break;
+      default:
+        out.hint = spec.hint || "";
+    }
+    return out;
+  }
+
+  // suggest(line, ctx) → { open, items:[{value,label,sub,state}], usage, desc, hint, need }
+  //   只看行尾（光标在末尾）；ctx = { players, scenes, sceneName }；need = 候选
+  //   依赖的数据还没给（"players" / "scenes"）。open=false：这个位置没有可补的。
+  function suggest(line, ctx) {
+    const res = { open: false, items: [], usage: "", desc: "", hint: "" };
+    const text = line || "";
+    const endsSpace = !text || /\s$/.test(text);
+    const toks = text.trim().split(/\s+/).filter(Boolean);
+    const cur = endsSpace ? "" : toks[toks.length - 1];
+    const done = endsSpace ? toks : toks.slice(0, -1);
+
+    if (done.length === 0) {
+      if ("gm".startsWith(cur.toLowerCase())) {
+        res.open = true;
+        res.usage = "gm <命令> <目标> [参数]";
+        res.desc = "GM 命令（Tab 补全，↑↓ 选择）";
+        res.items = [{ value: "gm", label: "gm", desc: "GM 命令" }];
+      }
+      return res;
+    }
+    if (done[0].toLowerCase() !== "gm") return res;
+    if (done.length === 1) {
+      const c = cur.toLowerCase();
+      res.open = true;
+      res.usage = "gm <命令> …";
+      res.desc = "命令列表";
+      res.items = COMMANDS.filter((cmd) => !c || cmd.name.startsWith(c)).map((cmd) => ({ value: cmd.name, label: cmd.name, desc: cmd.desc, usage: cmd.usage, target: cmd.target !== false }));
+      return res;
+    }
+    const cmd = byName.get(done[1]);
+    if (!cmd) return res;
+    // 已输完的参数位逐个走过规格：sub 位按输入值切到分支的参数序列
+    let seq = (cmd.args || []).slice();
+    let i = 0;
+    for (const t of done.slice(2)) {
+      const spec = seq[i];
+      if (!spec) {
+        i++;
+        continue;
+      }
+      if (spec.kind === "sub") {
+        const branch = spec.options[t];
+        if (!branch) return res; // 子动作不在表里：没有可补的
+        seq = seq.slice(0, i).concat(branch.args || [], seq.slice(i + 1));
+      } else {
+        i++;
+      }
+    }
+    const spec = seq[i];
+    const got = candidates(spec, cur, ctx);
+    res.open = true;
+    res.usage = cmd.usage;
+    res.desc = cmd.desc;
+    res.items = got.items;
+    res.need = got.need;
+    res.hint = got.hint || (spec && spec.optional ? "（可省略）" + (spec.hint || "") : "");
+    return res;
+  }
+
+  // replaceTail(line, value) 把行尾的半个词换成补全值并补一个空格。
+  function replaceTail(line, value) {
+    const text = line || "";
+    if (!text || /\s$/.test(text)) return text + value + " ";
+    const cut = text.search(/\S+$/);
+    return text.slice(0, cut) + value + " ";
+  }
+
+  window.GMComplete = { COMMANDS, PROPS, RATIO_KEYS, WEAPONS, ARMORS, CRAFTERS, suggest, replaceTail, find: (name) => byName.get(name) };
+})();

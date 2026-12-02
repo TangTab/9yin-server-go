@@ -139,22 +139,22 @@ func TestScenePresetKeys(t *testing.T) {
 }
 
 // TestScenePresetKeysAllResolve 预设全集可解析守卫：中文别名表逐项 + 面板
-// 「传送与场景」下拉 SCENE_PRESETS 逐项（gmpanel test.js——JS 表无 Go
-// 镜像，按文件读）都须解析出目的地。任一缺席=面板列了场景而服务端回
-// unknown key 无法传送。
+// 「传送与场景」下拉的静态回退表 SCENE_PRESETS 逐项（gmpanel 前端
+// web/static/assets/js/data.js——JS 表无 Go 镜像，按文件读）都须解析出
+// 目的地。任一缺席=面板列了场景而服务端回 unknown key 无法传送。
 func TestScenePresetKeysAllResolve(t *testing.T) {
 	for name := range sceneAliases {
 		if _, ok := resolveSceneDestination(name); !ok {
 			t.Errorf("alias %q does not resolve", name)
 		}
 	}
-	raw, err := os.ReadFile(filepath.Join("..", "gmpanel", "web", "static", "app", "panels", "test.js"))
+	raw, err := os.ReadFile(filepath.Join("..", "gmpanel", "web", "static", "assets", "js", "data.js"))
 	if err != nil {
 		t.Fatalf("panel presets source: %v", err)
 	}
 	block := regexp.MustCompile(`(?s)const SCENE_PRESETS = \[(.*?)\];`).FindSubmatch(raw)
 	if block == nil {
-		t.Fatal("SCENE_PRESETS block not found in gmpanel test.js")
+		t.Fatal("SCENE_PRESETS block not found in gmpanel web/static/assets/js/data.js")
 	}
 	pairs := regexp.MustCompile(`\[\s*"([^"]+)"\s*,\s*"([^"]*)"\s*\]`).FindAllSubmatch(block[1], -1)
 	if len(pairs) == 0 {

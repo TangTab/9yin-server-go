@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/lizhanyin/9yin-server-go/internal/hostmetrics"
 )
 
 // svcSpec 单服描述：探活口（echo 维护面或业务口）+ 优雅停命令。
@@ -144,9 +146,14 @@ func specByName(specs []*svcSpec, name string) *svcSpec {
 	return nil
 }
 
+// probeDial 探活拨号（测试注入：数最大并发、挂起放行）。
+var probeDial = func(addr string, timeout time.Duration) (net.Conn, error) {
+	return net.DialTimeout("tcp", addr, timeout)
+}
+
 // probe 端口探活（echo 口拨通即挂断，1s 超时）。
 func (sp *svcSpec) probe() bool {
-	c, err := net.DialTimeout("tcp", fmt.Sprintf("%s:%d", sp.ProbeHost, sp.ProbePort), time.Second)
+	c, err := probeDial(fmt.Sprintf("%s:%d", sp.ProbeHost, sp.ProbePort), time.Second)
 	if err != nil {
 		return false
 	}
@@ -154,22 +161,53 @@ func (sp *svcSpec) probe() bool {
 	return true
 }
 
-// StatusAll 全量状态（启动序）。
+// StatusAll 全量状态（启动序）。未托管的服务并行探活：探活口不一定立即拒连
+//（防火墙 DROP、非回环地址要等满 1s 超时才落败；回环上关闭端口是立即 RST），
+// 全停时串行探活会把一次状态刷新拖到「服务数 × 超时」；并行后最坏一个超时，
+// 且探活期间不持锁（不挡 Start/Stop）。
 func (s *Supervisor) StatusAll() []SvcState {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := make([]SvcState, 0, len(s.specs))
-	for _, sp := range s.specs {
-		st := SvcState{Name: sp.Name, Title: sp.Title, Exe: sp.Exe,
+	type managed struct {
+		pid   int
+		alive bool
+	}
+	m := make(map[string]managed, len(s.procs))
+	for name, p := range s.procs {
+		m[name] = managed{pid: p.cmd.Process.Pid, alive: procAlive(p)}
+	}
+	s.mu.Unlock()
+	out := make([]SvcState, len(s.specs))
+	var wg sync.WaitGroup
+	for i := range out {
+		sp := s.specs[i]
+		out[i] = SvcState{Name: sp.Name, Title: sp.Title, Exe: sp.Exe, State: "stopped",
 			Args: strings.Join(sp.Args, " "), ProbePort: sp.ProbePort, CanGrace: sp.StopEcho != ""}
-		if p := s.procs[sp.Name]; p != nil && procAlive(p) {
-			st.State, st.PID = "running", p.cmd.Process.Pid
-		} else if sp.probe() {
-			st.State = "external"
-		} else {
-			st.State = "stopped"
+		if mg, ok := m[sp.Name]; ok && mg.alive {
+			out[i].State, out[i].PID = "running", mg.pid
+			continue
 		}
-		out = append(out, st)
+		wg.Add(1)
+		// 写回切片元素本身（传局部变量的地址会让结果留在副本里）
+		go func(st *SvcState, sp *svcSpec) {
+			defer wg.Done()
+			if sp.probe() {
+				st.State = "external"
+			}
+		}(&out[i], sp)
+	}
+	wg.Wait()
+	return out
+}
+
+// managedPIDs 托管且仍存活的子进程 PID（按服务名）。
+func (s *Supervisor) managedPIDs() map[string]int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[string]int, len(s.procs))
+	for name, p := range s.procs {
+		if procAlive(p) {
+			out[name] = p.cmd.Process.Pid
+		}
 	}
 	return out
 }
@@ -241,6 +279,13 @@ func (s *Supervisor) Start(name string) (string, error) {
 // bat 启动走脚本、面板托管走这里，两条启动路同一份配置（否则
 // NINEYIN_NPC_RADIUS 等调优项只在 bat 路生效，面板起的服务静默落缺省）。
 func envServerVars(binDir string) []string {
+	_, vars := loadEnvServer(binDir)
+	return vars
+}
+
+// loadEnvServer 同 envServerVars 的解析，另回报生效的文件路径（面板
+// 「运行开关」页展示；空 = 没找到带变量的 env.server）。
+func loadEnvServer(binDir string) (string, []string) {
 	var candidates []string
 	if parent := filepath.Dir(binDir); parent != binDir {
 		candidates = append(candidates, filepath.Join(parent, "env.server"))
@@ -265,15 +310,15 @@ func envServerVars(binDir string) []string {
 			}
 		}
 		if len(vars) > 0 {
-			return vars
+			return path, vars
 		}
 	}
-	return nil
+	return "", nil
 }
 
 // Stop 停单服。梯度：托管 → echo quit 等 3s → Kill；外部 → echo quit 等
-// 3s → netstat 解析端口 PID → taskkill /PID（失败回落 /IM，member 多实例
-// 会全杀，消息里注明）。
+// 3s → 按探活口查监听表对回 PID（hostmetrics.ListeningPorts；netstat 回落）
+// → taskkill /PID（失败回落 /IM，member 多实例会全杀，消息里注明）。
 func (s *Supervisor) Stop(name string) (string, error) {
 	sp := s.Spec(name)
 	if sp == nil {
@@ -424,6 +469,9 @@ func (s *Supervisor) LatestLog(name string) string {
 	return matches[len(matches)-1]
 }
 
+// LogDir 日志落盘目录（NewSupervisor 算得的最终值：cfg.LogDir 或 <bin>\logs）。
+func (s *Supervisor) LogDir() string { return s.cfg.LogDir }
+
 // Close 收尾：只关托管进程的日志句柄（不杀进程——面板退出后子进程
 // 存活，重启面板转观察模式续管）。
 func (s *Supervisor) Close() {
@@ -437,10 +485,14 @@ func (s *Supervisor) Close() {
 	}
 }
 
-// portOwnerPID netstat -ano 解析监听端口的 PID（Windows；失败 false，
-// 调用方回落 /IM）。本地地址列 host 任意、端口须全等（:1500 不得命中
-// :15001），LISTENING 态。
+// portOwnerPID 监听端口的属主 PID：先查系统 TCP 监听表（GetExtendedTcpTable，
+// 不起进程），查不到再回落 netstat -ano 解析（Windows；失败 false，调用方
+// 回落 /IM）。netstat 路径里本地地址列 host 任意、端口须全等（:1500 不得
+// 命中 :15001），LISTENING 态。
 func portOwnerPID(port int) (int, bool) {
+	if pid := hostmetrics.ListeningPorts()[uint16(port)]; pid > 0 {
+		return int(pid), true
+	}
 	out, err := exec.Command("netstat", "-ano", "-p", "tcp").Output()
 	if err != nil {
 		return 0, false

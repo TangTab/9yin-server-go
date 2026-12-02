@@ -9,18 +9,18 @@ import (
 	"time"
 
 	"github.com/lizhanyin/9yin-server-go/internal/fssolostore"
-	"github.com/lizhanyin/9yin-server-go/internal/fswatch"
+	"github.com/lizhanyin/9yin-server-go/internal/hostmetrics"
 )
 
 // Config 面板配置（cmd/panel flag 层装配）。
 type Config struct {
-	Addr    string // HTTP 受面地址（默认 127.0.0.1，勿暴露公网）
-	Port    int    // 默认 19064（env.server.default 伏笔口径）
-	Mode    string // "cluster"（九服拓扑）| "single"（solounite 合一）
-	BinDir  string // 集群 exe 目录（子进程工作目录，ini 释放侧）
-	LogDir  string // 托管子进程 stdout 落盘目录（默认 logs）
-	Members   int  // cluster 模式 member 数（默认 1）
-	WorldPort int  // world echo 口覆盖（0 = 清单默认 15001；测试注动态口）
+	Addr      string // HTTP 受面地址（默认 127.0.0.1，勿暴露公网）
+	Port      int    // 默认 19064（env.server.default 伏笔口径）
+	Mode      string // "cluster"（九服拓扑）| "single"（solounite 合一）
+	BinDir    string // 集群 exe 目录（子进程工作目录，ini 释放侧）
+	LogDir    string // 托管子进程 stdout 落盘目录（默认 logs）
+	Members   int    // cluster 模式 member 数（默认 1）
+	WorldPort int    // world echo 口覆盖（0 = 清单默认 15001；测试注动态口）
 	DSN       string // MySQL DSN（空 = 禁用角色/告警页）
 	Logf      func(format string, args ...any)
 }
@@ -34,17 +34,30 @@ func (c *Config) logger() func(string, ...any) {
 
 // Server 面板服务：supervisor + echo 客户端 + MySQL（惰性重连）+ HTTP。
 type Server struct {
-	cfg  Config
-	logf func(string, ...any)
-	sup  *Supervisor
-	sys  *fswatch.Sampler
+	cfg       Config
+	logf      func(string, ...any)
+	sup       *Supervisor
+	metrics   *hostmetrics.Sampler // 主机 / 各服进程资源（后台采样）
+	startedAt time.Time            // 面板进程（本实例）启动时刻
+	stopOnce  sync.Once
+
+	// 在线人数历史采样循环（Start 起、Stop 停）
+	hist     onlineHist
+	histStop chan struct{}
+	histWG   sync.WaitGroup
 
 	dbMu    sync.Mutex
 	db      *fssolostore.MySQLStore
 	dbNext  time.Time // 惰性重连限频（失败后 30s 内不再重试）
 	dbReady bool      // 曾连上过（日志口径）
 
-	ln net.Listener
+	ovMu      sync.Mutex // /api/overview 短缓存（多页签合并同一轮探活）
+	ovAt      time.Time
+	ovBody    map[string]any
+	ovBuildMu sync.Mutex // 串行化概览构建（见 apiOverview）
+
+	ln   net.Listener
+	http *http.Server
 }
 
 // dbOpenTimeout 面板连库的等待上限。面板是旁路（库不可用只降级角色/
@@ -62,8 +75,9 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Members <= 0 {
 		cfg.Members = 1
 	}
-	s := &Server{cfg: cfg, logf: cfg.logger(), sys: fswatch.NewSampler()}
+	s := &Server{cfg: cfg, logf: cfg.logger(), startedAt: time.Now()}
 	s.sup = NewSupervisor(cfg)
+	s.metrics = hostmetrics.NewSampler(metricsInterval, s.svcPIDs)
 	if cfg.DSN != "" {
 		if db, err := s.openDB(); err != nil {
 			s.logf("gmpanel: mysql 不可用（角色/告警页降级）: %v", err)
@@ -133,13 +147,17 @@ func (s *Server) Start() error {
 		return err
 	}
 	s.ln = ln
+	s.histStop = make(chan struct{})
+	s.histWG.Add(1)
+	go s.histLoop()
+	// WriteTimeout：慢客户端不能把一次概览 / 日志 tail 的连接无限期占着
+	s.http = &http.Server{Handler: s.routes(), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 30 * time.Second}
 	go func() {
-		srv := &http.Server{Handler: s.routes(), ReadHeaderTimeout: 5 * time.Second}
-		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
+		if err := s.http.Serve(ln); err != nil && err != http.ErrServerClosed {
 			s.logf("gmpanel: http serve 退出: %v", err)
 		}
 	}()
-	s.logf("gmpanel: http://%s:%d mode=%s bin=%s", s.cfg.Addr, s.cfg.Port, s.cfg.Mode, s.cfg.BinDir)
+	s.logf("gmpanel: http://%s mode=%s bin=%s", ln.Addr().String(), s.cfg.Mode, s.cfg.BinDir)
 	return nil
 }
 
@@ -152,16 +170,30 @@ func (s *Server) Addr() net.Addr {
 }
 
 // Stop 关 HTTP 与子进程日志句柄（不杀托管集群——面板退出后子进程
-// 转外部进程，重启面板即观察模式续管）。
+// 转外部进程，重启面板即观察模式续管）。可重复调用。
 func (s *Server) Stop() {
-	if s.ln != nil {
-		s.ln.Close()
-	}
-	s.sup.Close()
-	s.dbMu.Lock()
-	if s.db != nil {
-		s.db.Close()
-		s.db = nil
-	}
-	s.dbMu.Unlock()
+	s.stopOnce.Do(func() {
+		if s.http != nil {
+			// Shutdown 等活跃请求收尾（限时），keep-alive 空闲连接一并关掉
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_ = s.http.Shutdown(ctx)
+		} else if s.ln != nil {
+			s.ln.Close()
+		}
+		if s.histStop != nil {
+			close(s.histStop)
+			s.histWG.Wait()
+		}
+		if s.metrics != nil {
+			s.metrics.Close()
+		}
+		s.sup.Close()
+		s.dbMu.Lock()
+		if s.db != nil {
+			s.db.Close()
+			s.db = nil
+		}
+		s.dbMu.Unlock()
+	})
 }

@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/lizhanyin/9yin-server-go/internal/dbconn"
 	"github.com/lizhanyin/9yin-server-go/internal/fssoloentry"
 	"github.com/lizhanyin/9yin-server-go/internal/fssolostore"
 	"github.com/lizhanyin/9yin-server-go/internal/fssoloworld"
@@ -166,7 +167,8 @@ func main() {
 			fatal(fmt.Errorf("mysql 后端不可用: %w", err))
 		}
 		backend = mb
-		fmt.Printf("存储后端：MySQL（%s）——账号 nx_district.dc_accounts / 角色 nx_roles\n", dsn)
+		// 口令不进日志：面板把本进程 stdout 收进 /api/logs 原样可读
+		fmt.Printf("存储后端：MySQL（%s）——账号 nx_district.dc_accounts / 角色 nx_roles\n", dbconn.RedactDSN(dsn))
 	} else {
 		fmt.Println("存储后端：内存库（重启即丢；-mysql-dsn 或 NINEYIN_MYSQL_DSN 启用持久化）")
 	}

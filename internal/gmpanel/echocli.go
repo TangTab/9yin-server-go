@@ -23,9 +23,30 @@ func NewEchoCli(host string, port int) *EchoCli {
 	return &EchoCli{host: host, port: port, timeout: 2 * time.Second, idle: 800 * time.Millisecond}
 }
 
+// echoLineMax 单条 echo 命令的长度上限（gm mail 正文 ≤1024 字，余量足够）。
+const echoLineMax = 4096
+
+// checkEchoLine 命令必须是单行：world 的 echo 协程按 \r\n 任意切行，`gm ratio\r\n
+// fquit` 这种一条请求能夹带第二条命令（fquit 直接退进程）。CR / LF 与其它控制
+// 字符一律拒绝（Tab 放行：字段分隔符之一）。
+func checkEchoLine(line string) error {
+	if len(line) > echoLineMax {
+		return fmt.Errorf("echo 命令超过 %d 字节", echoLineMax)
+	}
+	for _, r := range line {
+		if (r < 0x20 && r != '\t') || r == 0x7f {
+			return fmt.Errorf("echo 命令含控制字符（U+%04X）：一条命令只能是单行", r)
+		}
+	}
+	return nil
+}
+
 // Command 发一行命令，返回应答行（不含前导 `>`）。
 // 首行 welcome 不返回；读到 `>end` 或空闲超时即收。
 func (c *EchoCli) Command(line string) ([]string, error) {
+	if err := checkEchoLine(line); err != nil {
+		return nil, err
+	}
 	conn, err := net.DialTimeout("tcp", fmt.Sprintf("%s:%d", c.host, c.port), c.timeout)
 	if err != nil {
 		return nil, fmt.Errorf("echo %s:%d 不可达: %w", c.host, c.port, err)
