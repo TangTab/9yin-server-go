@@ -261,6 +261,21 @@ func ReadyFrames(ctx Context, now time.Time) ([][]byte, error) {
 	} else {
 		frames = append(frames, wuji...)
 	}
+	// 梳妆阁图纸表 blend_collect_rec（attireframes.go）：本性别全部图纸一行一张、
+	// 全解锁——记录行族之后；宿主没登记图纸目录零帧。
+	if blend, err := BlendCollectFramesFor(ctx.Identity, ctx.State.Sex); err != nil {
+		return nil, err
+	} else {
+		frames = append(frames, blend...)
+	}
+
+	// View40 技能行参数帧：有加成的招式参数（宝物每击 / 装备招式威力）各一帧单属性
+	// 帧——官服就绪簇在视图族之后、玩家对象属性帧之前（A-登陆 19.203 #1835..#1843）。
+	skillParams, err := SkillParamFrames(ctx.SkillParams)
+	if err != nil {
+		return nil, err
+	}
+	frames = append(frames, skillParams...)
 
 	// 战斗面板单帧族：加成位（五维 StrAdd 等、资源四件）＋推导位（随五维总量
 	// 变的 MaxHP/MaxMP、威力/命中/闪避/暴击值、VaDef/MinMagicDef）。0x0D 与人物

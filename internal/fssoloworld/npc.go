@@ -89,6 +89,10 @@ type npcCatalog struct {
 	// 同场景全部玩家共享）。
 	combatMu sync.Mutex
 	combat   map[uint32]*npcFighter
+	// dead 死亡窗口内的摆放（死亡 → 尸体移除 → 重生；monster.go）：这期间
+	// 进场物化 / 视口对账 / 影像重发都不再发它。
+	deadMu sync.RWMutex
+	dead   map[uint32]struct{}
 }
 
 // ownerOf 对象的 own（目录外对象回落固定段公式）。
@@ -159,16 +163,21 @@ func (s *Server) sceneNPCViewFrames(dir string, origin [4]float64) ([][]byte, ma
 }
 
 // sceneNPCSpawns 视口子集（坐标已采样到当前时刻）：全量模式（半径 0）
-// 一次物化；半径模式按玩家平面位置过滤 + 距离升序截断。返回目录副本
-// （不改动缓存）。dir=已解析摆放目录名。
+// 一次物化；半径模式按玩家平面位置过滤 + 距离升序截断（截断时功能 NPC
+// 优先占名额，怪用剩余的）。死亡窗口内的摆放不发（monster.go）。返回
+// 目录副本（不改动缓存）。dir=已解析摆放目录名。
 func (s *Server) sceneNPCSpawns(dir string, origin [4]float64) []npcfeed.Spawn {
 	catalog := s.sceneNPCCatalog(dir)
 	spawns := catalog.spawns
 	if radius := npcRadius(); radius > 0 {
 		nowMs := time.Now().UnixMilli()
-		spawns = filterBySampledRadius(spawns, origin[0], origin[2], radius, npcLimit(), nowMs)
-	} else if limit := npcLimit(); limit > 0 && len(spawns) > limit {
-		spawns = spawns[:limit]
+		spawns = filterBySampledRadius(catalog, spawns, origin[0], origin[2], radius, npcLimit(), nowMs)
+	} else {
+		// 死亡窗口内的摆放不发（monster.go）；截断才轮到上限。
+		spawns = catalog.aliveSpawns(spawns)
+		if limit := npcLimit(); limit > 0 && len(spawns) > limit {
+			spawns = spawns[:limit]
+		}
 	}
 	spawns = applyResourceOverride(spawns)
 	return sampleSpawns(spawns, time.Now().UnixMilli())
@@ -194,15 +203,18 @@ func sampleSpawns(spawns []npcfeed.Spawn, nowMs int64) []npcfeed.Spawn {
 }
 
 // filterBySampledRadius 半径过滤按巡逻采样位置（radius 模式下 NPC 走动
-// 后以实际位置入圈）；其余语义同 npcfeed.FilterByRadius。
-func filterBySampledRadius(spawns []npcfeed.Spawn, ox, oz, radius float64, limit int, nowMs int64) []npcfeed.Spawn {
+// 后以实际位置入圈）；其余语义同 npcfeed.FilterByRadius。死亡窗口内的不发。
+// 截断时功能 NPC 优先占名额（2026-12-02 怪物进场起）：怪只吃剩下的——
+// 不让新进场的怪把已真机验证过的任务 NPC 挤出 NINEYIN_NPC_LIMIT；两类
+// 内部仍按距离升序。
+func filterBySampledRadius(catalog *npcCatalog, spawns []npcfeed.Spawn, ox, oz, radius float64, limit int, nowMs int64) []npcfeed.Spawn {
 	type distSpawn struct {
 		d float64
 		s npcfeed.Spawn
 	}
 	r2 := radius * radius
 	kept := make([]distSpawn, 0, len(spawns))
-	for _, spawn := range spawns {
+	for _, spawn := range catalog.aliveSpawns(spawns) {
 		x, z := float64(spawn.X), float64(spawn.Z)
 		if spawn.Schedule != nil {
 			p := spawn.Schedule.PositionAt(nowMs)
@@ -213,8 +225,13 @@ func filterBySampledRadius(spawns []npcfeed.Spawn, ox, oz, radius float64, limit
 			kept = append(kept, distSpawn{d: d, s: spawn})
 		}
 	}
-	// 稳定排序：目录序（ObjectID 升序）打底，按距离升序。
-	sort.SliceStable(kept, func(i, j int) bool { return kept[i].d < kept[j].d })
+	// 稳定排序：目录序（ObjectID 升序）打底，功能 NPC 在前、按距离升序。
+	sort.SliceStable(kept, func(i, j int) bool {
+		if a, b := kept[i].s.Monster, kept[j].s.Monster; a != b {
+			return !a
+		}
+		return kept[i].d < kept[j].d
+	})
 	if limit > 0 && len(kept) > limit {
 		kept = kept[:limit]
 	}
@@ -299,8 +316,8 @@ func (s *Server) sceneNPCCatalog(key string) *npcCatalog {
 		s.tracePatrolRoutesMissing(mappathDir)
 	}
 	catalog.spawns, catalog.stats = spawns, stats
-	s.trace("npc catalog: 场景 %s 摆放 %d 联查 %d 战斗命中 %d 闸拦 %d → 物化 %d 条（巡逻 walkers=%d stand=%d missingPath=%d far=%d）",
-		dir, stats.Placements, stats.Resolved, stats.CombatHit, stats.Skipped, len(spawns),
+	s.trace("npc catalog: 场景 %s 摆放 %d 联查 %d 战斗命中 %d 闸拦 %d → 物化 %d 条（怪 %d；巡逻 walkers=%d stand=%d missingPath=%d far=%d）",
+		dir, stats.Placements, stats.Resolved, stats.CombatHit, stats.Skipped, len(spawns), stats.Monsters,
 		catalog.bind.Walkers, catalog.bind.Stand, catalog.bind.MissingPath, catalog.bind.FarOrShort)
 	for _, sample := range stats.Samples {
 		s.trace("npc catalog: 样本 %s", sample)
@@ -437,12 +454,19 @@ func (s *Server) npcReconcile(pl *Player, pos [4]float64) {
 
 // npcViewportDiff 视口对账 diff（纯函数）：按玩家平面位置与当前时刻
 // （巡逻 NPC 按采样位置）——圈内未物化的为增、出迟滞圈的为删、圈内
-// 已见/迟滞圈内保持可见。
+// 已见/迟滞圈内保持可见。死亡窗口内的摆放不增；尸体停留期内已见到的
+// 保持可见（移除帧由 npcCorpseRemove 到点发，对账不提前摘）。
 func npcViewportDiff(catalog *npcCatalog, pos [4]float64, nowMs int64, visible map[uint32]bool, radius float64) (adds []npcfeed.Spawn, removes []uint32, nowVisible map[uint32]bool) {
 	outer := radius + npcViewportHysteresis
 	nowVisible = make(map[uint32]bool, len(visible))
 	for i := range catalog.spawns {
 		spawn := &catalog.spawns[i]
+		if catalog.isDead(spawn.ObjectID) {
+			if visible[spawn.ObjectID] {
+				nowVisible[spawn.ObjectID] = true
+			}
+			continue
+		}
 		x, z := float64(spawn.X), float64(spawn.Z)
 		if spawn.Schedule != nil {
 			p := spawn.Schedule.PositionAt(nowMs)

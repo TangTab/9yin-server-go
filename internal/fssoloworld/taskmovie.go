@@ -145,7 +145,8 @@ func (s *Server) npcTaskMovieRepush(pl *Player, movie int) {
 	catalog := s.sceneNPCCatalog(scene)
 	spawns := make([]npcfeed.Spawn, 0, len(visible))
 	for _, spawn := range catalog.spawns {
-		if visible[spawn.ObjectID] {
+		// 死亡窗口内的不发（monster.go）：官服重发的是当时在场活着的对象。
+		if visible[spawn.ObjectID] && !catalog.isDead(spawn.ObjectID) {
 			spawns = append(spawns, spawn)
 		}
 	}

@@ -53,6 +53,9 @@
 - 摆放：`testdata/ini/Scene/born03_yanyuzhuang/npc_creator.xml`（5401 行；静态项
   1907：commonnpc 1448/funcnpc 229/lightnpc 146/gathernpc 61/itemnpc 21/
   guildbuildingnpc 1/other 1；attacknpc 族与 *_creator 随机组不发）。
+  > **2026-12-02 订正**：attacknpc 两档已进目录（born03 怪 1748，接在功能 NPC
+  > 之后；`*_creator` 其余档仍不发），目录共 3422 条。见
+  > `docs/official/怪物生成与刷新.md`。
 - 模板联查：`ini/Npc/NpcConfig` 树（27MB/76 档）id→Resource/Name/Scale/NpcType，
   born03 命中 1759/1907（92%；未命中≈lightnpc 火盆族 NpcConfig 无模板，跳过）。
 - 筛选：**全量渲染（2026-11-22 拍板「先全部渲染，不分距离」）**——缺省半径/

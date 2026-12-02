@@ -168,7 +168,8 @@ func loadCombat(path string) (map[string]CombatRow, error) {
 // LoadPlacements 场景摆放（来源见 source.go：share 模式读
 // share/creator/npc_creator/<sceneDir>/*.xml，xml 模式读
 // ini/Scene/<sceneDir>/npc_creator.xml）。
-// 只收白名单类别且坐标合法的静态项；随机组（无坐标行）跳过。
+// 只收白名单类别且坐标合法的静态项；怪物族的无摆点刷新器行按 amount 展开
+// （monster.go），其余随机组（无坐标行）跳过。
 func LoadPlacements(root, sceneDir string) ([]Placement, error) {
 	return loadPlacements(root, sceneDir, PlacementSource(root))
 }
@@ -191,25 +192,33 @@ func loadPlacements(root, sceneDir string, source sharedata.Source) ([]Placement
 			continue // 随机组/坐标缺席项
 		}
 		ay, _ := parseCoord(row["ay"]) // 朝向可缺省
-		out = append(out, Placement{
+		p := Placement{
 			ID: row["id"], File: file,
 			X: x, Y: y, Z: z, AY: ay,
 			Attrs: row,
-		})
+		}
+		if monsterFiles[file] {
+			out = append(out, expandRandomPlacement(p)...)
+			continue
+		}
+		out = append(out, p)
 	}
 	return out, nil
 }
 
-// pushableFiles 下发类别白名单：物件 + 人物静态项。
-// attacknpc 族（战斗怪，需 AI/战斗面）与 *_creator 随机组（无坐标）不发。
+// pushableFiles 下发类别白名单：物件 + 人物静态项，加怪物族两档（monster.go；
+// 2026-12-02 起进场——战斗面齐了）。其余 *_creator 随机组（宝箱 / 采集 /
+// 押镖 / 节日，无坐标行）不发。
 var pushableFiles = map[string]bool{
-	"commonnpc.xml":        true,
-	"funcnpc.xml":          true,
-	"itemnpc.xml":          true,
-	"lightnpc.xml":         true,
-	"guildbuildingnpc.xml": true,
-	"gathernpc.xml":        true,
-	"other.xml":            true,
+	"commonnpc.xml":         true,
+	"funcnpc.xml":           true,
+	"itemnpc.xml":           true,
+	"lightnpc.xml":          true,
+	"guildbuildingnpc.xml":  true,
+	"gathernpc.xml":         true,
+	"other.xml":             true,
+	"attacknpc.xml":         true,
+	"attacknpc_creator.xml": true,
 }
 
 // placementRows 场景摆放属性行（creator 源名方言；来源见 source.go）。

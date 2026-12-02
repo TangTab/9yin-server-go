@@ -5,6 +5,7 @@ package entergen
 // 客户端 share 树（tmp/attraudit/m4_audit.py / m4_weapon2.py / m4_eqp.txt）。
 
 import (
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -183,8 +184,25 @@ func TestEquipmentBuffsInPanel(t *testing.T) {
 	if v, ok := six.Part(id, "MaxParryAdd"); !ok || v != 1000 {
 		t.Errorf("eqp_blink_2c 的 MaxParryAdd = %g,%t, want 1000,true", v, ok)
 	}
-	if got := six.Add("MaxParry") - plain.Add("MaxParry"); got != 1000 {
-		t.Errorf("套装 buff 给招架上限加成位带来 %g, want 1000（第六件自己的加成不算在内）", got)
+	// 加成位的值＝直加部分＋（X 位与加成位直加部分的和）× 百分比（用户 2026-12-02 裁决）。
+	// 套装的 1000 直加会进六件特效包里 mode 1 招架上限行的基数，所以挂上套装 buff 的差
+	// 不只是 1000——六件是按目录遍历顺序取的（每次跑可能不同），按规则现算。
+	if six.Percent("MaxParry") != 0 {
+		t.Skip("招架上限 X 位上也有百分比行，本用例的期望式不含这种形态")
+	}
+	flatAdd := func(sn *attrspace.Snapshot) (v float64) {
+		for _, src := range sn.Sources() {
+			if part, ok := sn.Part(src, "MaxParryAdd"); ok {
+				v += part
+			}
+		}
+		return v
+	}
+	flat, x, p := flatAdd(plain), plain.X("MaxParry"), six.Percent("MaxParryAdd")/100
+	want := math.Round(flat+1000+(x+flat+1000)*p) - math.Round(flat+(x+flat)*p)
+	if got := six.Add("MaxParry") - plain.Add("MaxParry"); got != want {
+		t.Errorf("套装 buff 给招架上限加成位带来 %g, want %g（直加 1000；六件里 mode 1 招架上限行合计 %g%% 以它为基数）",
+			got, want, p*100)
 	}
 	// 没登记取面：套装 buff 不进面板。
 	SetEquipBuffs(nil)

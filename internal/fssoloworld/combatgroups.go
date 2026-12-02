@@ -10,9 +10,12 @@ package fssoloworld
 // 招式加成的两种形态都是 skillpack 里以招式为目标的行（skillstore 的 SubSkill 也写明
 // 「招式, 伤害分支」）：<系>DamageMul＝招式威力（「威力提升 X 成」是比例值 mode 0、
 // 「伤害提高 N%」是 mode 1 百分数，进同一个加法组——攻略实例里批注 / 护腕 / 赤目是加法）；
-// <系>DamageAdd＝每击伤害（宝物「每击伤害＋N」，平加、不吃威力加成）。匹配乘区按招式
-// 自己的 ConfigID 查 wuxuebaseinfo（nFacultyType=2 的节就是招式，不是 skill_static 的
-// TaoLu 标签）。兵录「增加伤害」是整招总量，按段数分摊、防御后平加、不吃暴伤。
+// <系>DamageAdd＝每击伤害（宝物「每击伤害＋N」，平加、不吃威力加成），只从招式行取——
+// 面板同名的位不取（官服抓包里 <系>DamageAdd 只作为技能行自己的参数出现在 View40，玩家
+// 对象上没有样本）。匹配乘区按招式自己的 ConfigID 查 wuxuebaseinfo（nFacultyType=2 的节
+// 就是招式，不是 skill_static 的 TaoLu 标签）。兵录「增加伤害」是整招总量，按段数分摊、
+// 防御后平加、不吃暴伤；娃娃位（<系>FinalDamageAdd 减守方 <系>FinalDamageReduce）同为
+// 整招总量，同位分摊。
 
 import (
 	"github.com/lizhanyin/9yin-server-go/internal/bingludata"
@@ -30,21 +33,24 @@ const (
 	matchWithTaiji = 0.16
 )
 
-// 套路 / 招式 nWuXing 的 1~4（门派数据反推，设计书 K14）：1 外功阳刚、2 外功阴柔、
-// 3 内功阴柔、4 内功阳刚；5 / 6 / 7 与内功同码（太极 / 阴柔 / 阳刚）。
+// 套路 / 招式 nWuXing 的 1~4（设计书 K14；2026-12-02 拿 skilldata 的伤害系交叉 3,199 个
+// 招式核实）：1 刚、2 柔、3 阴、4 阳——内功套路里码 N 就是技能伤害系 N，外功套路拿本阵
+// 的码（不是内外功的划分：码 1 里有刚伤的锦衣 yzq，码 4 里有外功的锦衣 tdshs）；
+// 5 / 6 / 7 与内功同码（太极 / 阴柔 / 阳刚）。
 const (
-	wuXingExtYang   = int32(1)
-	wuXingExtYin    = int32(2)
-	wuXingMagicYin  = int32(3)
-	wuXingMagicYang = int32(4)
+	wuXingGang = int32(1)
+	wuXingRou  = int32(2)
+	wuXingYin  = int32(3)
+	wuXingYang = int32(4)
 )
 
-// campOfWuXing 把 wuxuebaseinfo 的 nWuXing 归阵：阳刚 / 阴柔 / 太极三阵；未知 0。
+// campOfWuXing 把 wuxuebaseinfo 的 nWuXing 归阵：刚、阳 → 阳刚；柔、阴 → 阴柔；太极
+// 自成一阵；未知 0。
 func campOfWuXing(wuXing int32) int32 {
 	switch wuXing {
-	case wuXingExtYang, wuXingMagicYang, neigongdata.WuXingYangGang:
+	case wuXingGang, wuXingYang, neigongdata.WuXingYangGang:
 		return neigongdata.WuXingYangGang
-	case wuXingExtYin, wuXingMagicYin, neigongdata.WuXingYinRou:
+	case wuXingRou, wuXingYin, neigongdata.WuXingYinRou:
 		return neigongdata.WuXingYinRou
 	case neigongdata.WuXingTaiji:
 		return neigongdata.WuXingTaiji
@@ -69,10 +75,13 @@ func matchBonus(neiGong, taolu int32) float64 {
 }
 
 // applySkillBonus 给一次求值填分组位：
-//   - AdditiveBonus：这一招的 <系>DamageMul 行（已穿装备的 skillpack），直加行取比例值、
-//     百分比行取值/100，同一加法组累加（裁决 Q-E8：不同招式分开、同一招式累加）；
-//   - FlatDamage：这一招的 <系>DamageAdd 直加行（每击伤害）＋已穿宝物招式行的掷值
-//     （treasure.CombatSkillAdds，主套路行与激活副套路槽行）；
+//   - AdditiveBonus：这一招的 <系>DamageMul 行（已穿装备＋身上 buff 的 skillpack，activeSkillBonus），
+//     直加行取比例值、百分比行取值/100，同一加法组累加（裁决 Q-E8：不同招式分开、同一招式累加）；
+//   - FlatDamage：这一招的 <系>DamageAdd 直加行（每击伤害；装备＋buff 来源）＋已穿宝物招式行的
+//     掷值（treasure.CombatSkillAdds，主套路行与激活副套路槽行）。面板同名的 <系>DamageAdd
+//     不取：官服抓包里它是技能行自己的参数（View40 行单属性帧，大号 7 个技能行刚
+//     130 / 77 / 59 / 114、柔 35 / 16 / 4），玩家对象上没有样本——2026-12-02 审查时把
+//     「面板位并进每击」撤回；内功档 2893–2895 进了面板但没有消费面，等有样本再定；
 //   - DamageMul：面板 <系>DamageMul 两位之和（倍率槽基值 1.0；面板没有按 1）——招式行不
 //     叠进来，威力加成只乘原值、不乘每击伤害；
 //   - MatchBonus：运行内功（CurNeiGong，与登录帧 CurNeiGongWuXing 同源）× 招式 ConfigID 的五行。
@@ -86,7 +95,7 @@ func (s *Server) applySkillBonus(ctx *script.HitContext, pl *Player, def skillda
 		ctx.DamageMul = 1
 	}
 	var additive, flat float64
-	for _, bonus := range s.equippedSkillBonus(&pl.roleState, def.ID) {
+	for _, bonus := range s.activeSkillBonus(&pl.roleState, def.ID) {
 		if bonus.Raw != "" {
 			continue
 		}
@@ -158,4 +167,39 @@ func (s *Server) bingluPerHit(pl *Player, hurt int) float64 {
 		total /= float64(hurt)
 	}
 	return total
+}
+
+// dollPerHit 娃娃位的每击值：攻方 <系>FinalDamageAdd 与守方 <系>FinalDamageReduce 各按分母
+// 击数分摊——整招总量，客户端伤害提示式把它与兵录放在同一括号再 ÷ 段数；单位是点
+// （包 99445「九阳翡翠娃娃普通2属性加成」Add 1680 / Reduce 1680，99449 高级 2100）。两者
+// 交给 Lua settle 的 doll_add / doll_reduce：取差、不为负，防御后平加、不吃暴伤。
+// 用户 2026-12-02 裁决接进（Q-E10）。伤害系由 hitDamageSchool 给。
+func dollPerHit(attacker, target map[string]float64, hurt, damageType int) (add, reduce float64) {
+	if damageType < 0 || damageType >= len(damageSchools) {
+		damageType = 0
+	}
+	prefix := damageSchools[damageType].final
+	add, reduce = attacker[prefix+"FinalDamageAdd"], target[prefix+"FinalDamageReduce"]
+	if hurt > 1 {
+		add, reduce = add/float64(hurt), reduce/float64(hurt)
+	}
+	return add, reduce
+}
+
+// hitDamageSchool 这一击的伤害系（整招总量那几位按它取名）：伤害计算行自带的伤害系——
+// 一条或多条一致时取它，与每击伤害、倍率、防御的取系同源；没有行（技能脚本 get_damage
+// 路径、产物缺席）或多条行系别不一致时取技能自己的 DamageType。真实树 2,394 个带计算行
+// 的技能里 10 个的技能系与行系不一致（如 CS_slqj_djgq03 技能标刚、行是外功）、1 个多条行
+// 混杂（wx_jh_hjdf01 阴＋阳）。
+func hitDamageSchool(def skilldata.Definition, entries []skilldata.DamageEntry) int {
+	if len(entries) > 0 {
+		same := true
+		for _, entry := range entries[1:] {
+			same = same && entry.DamageType == entries[0].DamageType
+		}
+		if same {
+			return entries[0].DamageType
+		}
+	}
+	return def.DamageType
 }

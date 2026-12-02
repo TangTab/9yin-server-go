@@ -53,14 +53,21 @@ func TestBuffPacksInPanel(t *testing.T) {
 		buffs []rolestate.ActiveBuff
 		check func(t *testing.T, p Panel)
 	}{
-		{"buf_test_01：两层同指包 8530（外防 +3000 / 内防 +145），按引用次数各记两次",
+		{"buf_test_01：两层同指包 8530（外防 +3000 / 内防 +145），只算一份（用户 2026-12-02 裁决）",
 			[]rolestate.ActiveBuff{buff("buf_test_01", 1)},
 			func(t *testing.T, p Panel) {
-				if got := p.Add("PhyDef") - base.Add("PhyDef"); got != 6000 {
-					t.Errorf("PhyDefAdd 增量 = %d, want 6000", got)
+				if got := p.Add("PhyDef") - base.Add("PhyDef"); got != 3000 {
+					t.Errorf("PhyDefAdd 增量 = %d, want 3000（两层同指不去重会成 6000）", got)
 				}
-				if got := p.Add("MinMagicDef") - base.Add("MinMagicDef"); got != 290 {
-					t.Errorf("MinMagicDefAdd 增量 = %d, want 290", got)
+				if got := p.Add("MinMagicDef") - base.Add("MinMagicDef"); got != 145 {
+					t.Errorf("MinMagicDefAdd 增量 = %d, want 145", got)
+				}
+			}},
+		{"buf_schoolwar_gblhz06 ＋ 07：不同 buff 同指包 3710（外防 +50），各算一份",
+			[]rolestate.ActiveBuff{buff("buf_schoolwar_gblhz06", 1), buff("buf_schoolwar_gblhz07", 1)},
+			func(t *testing.T, p Panel) {
+				if got := p.Add("PhyDef") - base.Add("PhyDef"); got != 100 {
+					t.Errorf("PhyDefAdd 增量 = %d, want 100（两个来源各 +50）", got)
 				}
 			}},
 		{"buf_weak 6 级：移速 -60%（mode 1 单写加成位，取 RunSpeed 3.9 的 −60%）",
@@ -75,9 +82,9 @@ func TestBuffPacksInPanel(t *testing.T) {
 		{"buf_qg_fast 1 级：跑路速度 +3（mode 0）",
 			[]rolestate.ActiveBuff{buff("buf_qg_fast", 1)},
 			func(t *testing.T, p Panel) { slot(t, p, "RunSpeedAdd", 3) }},
-		{"buf_qg_fast ＋ buf_weak：直加与百分比同在一个加成位上相加",
+		{"buf_qg_fast ＋ buf_weak：直加与百分比同在一个加成位上——百分比的基数是两位的和",
 			[]rolestate.ActiveBuff{buff("buf_qg_fast", 1), buff("buf_weak", 6)},
-			func(t *testing.T, p Panel) { slot(t, p, "RunSpeedAdd", 3+3.9*-0.6) }},
+			func(t *testing.T, p Panel) { slot(t, p, "RunSpeedAdd", 3+(3.9+3)*-0.6) }},
 		{"buf_qg_light 6 级：重力加速度 -3",
 			[]rolestate.ActiveBuff{buff("buf_qg_light", 6)},
 			func(t *testing.T, p Panel) { slot(t, p, "GravityAdd", -3) }},

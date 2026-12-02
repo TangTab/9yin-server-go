@@ -61,9 +61,16 @@ func jingMaiHostFixtureFiles() map[string]string {
 // withJingMaiHost 夹具服务器＋玩家，经脉目录改从夹具数据根装载。
 func withJingMaiHost(t *testing.T) *skillFixture {
 	t.Helper()
+	return withJingMaiHostFiles(t, jingMaiHostFixtureFiles())
+}
+
+// withJingMaiHostFiles 同上，数据根的文件由调用方给（在夹具上加表的用例：
+// itemxuewei_test.go）。
+func withJingMaiHostFiles(t *testing.T, files map[string]string) *skillFixture {
+	t.Helper()
 	f := newSkillFixture(t)
 	root := t.TempDir()
-	for name, body := range jingMaiHostFixtureFiles() {
+	for name, body := range files {
 		path := filepath.Join(root, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)

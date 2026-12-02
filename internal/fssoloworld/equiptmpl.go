@@ -17,7 +17,8 @@
 //
 // 实例权威不变式：烙印件的 ItemTraits.Props/Skills 一旦非空即已含模板默认
 // 包（面板 equipSource / equippedSkillPacks 据此跳过模板包防双计）。招式
-// 词条的战斗生效在 M5（equippedSkillBonus 暂无消费方），这里只做显示＋入档。
+// 词条的战斗生效在 M5：出招时 equippedSkillBonus → applySkillBonus 现查（只认
+// <系>DamageMul / <系>DamageAdd 两类参数），这里只做显示＋入档。
 package fssoloworld
 
 import (

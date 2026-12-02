@@ -90,10 +90,18 @@ func (s *Server) handleParryState(pl *Player, message entergen.CustomInbound) {
 
 	pl.parryMu.Lock()
 	already := pl.parrying
+	pl.parryMu.Unlock()
 	if already == engage {
-		pl.parryMu.Unlock()
 		return // 无变迁零帧（回帧自激成洪流）
 	}
+	if engage && !s.canEnterParry(pl) {
+		// 格挡值 ≤ 0 不能进入格挡（用户 2026-12-02 裁决；parryvalue.go）：不置格挡态、
+		// 零帧——客户端的架势锚在服务端的 InParry 帧上，不举架。长按期间客户端会周期
+		// 重发按压令牌，格挡值回到 0 以上后的下一次按压照常受理。
+		s.trace("manual parry rejected: parry value %d/%d client=%d", s.parryValue(pl), s.parryValueTotal(pl), pl.Conn1)
+		return
+	}
+	pl.parryMu.Lock()
 	pl.parrying = engage
 	pl.parryMu.Unlock()
 

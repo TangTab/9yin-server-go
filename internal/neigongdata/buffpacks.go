@@ -53,6 +53,20 @@ func (c *Catalog) RunningPacks(staticData, level int32) (row, buff []string, ok 
 	return row, buff, true
 }
 
+// RunningSkillPacks 运行书当前层档行的 @SkillModifyPackRec（源表序）。按键名是技能
+// 参数包，但客户端树里内功档 24,016 行全部指向 2893 / 2894 / 2895——不在
+// skillpack.ini，落在 proppack 的「刚伤害 +965 / 970 / 975」（刚伤阶梯包 2701–2895
+// 的末三档）。用户 2026-12-02 裁决按数据接进面板：宿主按「skillpack.ini 没有此节」
+// 判成属性包后并进档行包（fssoloworld/attrformula.go）；真是技能参数包的不进容器。
+// 档行查不到、档行没带时为 nil。
+func (c *Catalog) RunningSkillPacks(staticData, level int32) []string {
+	id, _, ok := c.runningRow(staticData, level)
+	if !ok {
+		return nil
+	}
+	return c.skillVarPacks[id]
+}
+
 // RunningEquipPacks 运行书当前层常驻 buff 档上的「按已穿武器类型生效」的条件属性包
 // （buff_varprop 的 @EquipModifyPackRec → modifypack/equippack；如锦衣三内「使用双手剑类
 // 武器时武器攻击力 +13」）。行生不生效由面板按已穿装备判定（entergen givePackRows）。

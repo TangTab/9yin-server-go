@@ -165,6 +165,8 @@ func (s *Server) buffAttachOwnFrames(pl *Player, buff *combatBuff) [][]byte {
 	st.mu.Unlock()
 	s.syncPanelBuffs(pl)
 	frames := s.panelDeltaFrames(pl, false)
+	// buff 上的招式加成（@SkillModifyPackRec）挂在 View40 技能行上，另推变化的 (行, 参数)。
+	frames = append(frames, s.skillParamDeltaFrames(pl)...)
 	if buff.slot == 0 {
 		return frames
 	}
@@ -180,6 +182,7 @@ func (s *Server) buffDetachOwnFrames(pl *Player, removed combatBuff) [][]byte {
 	st.mu.Unlock()
 	s.syncPanelBuffs(pl)
 	frames := s.panelDeltaFrames(pl, false)
+	frames = append(frames, s.skillParamDeltaFrames(pl)...)
 	if removed.slot == 0 {
 		return frames
 	}

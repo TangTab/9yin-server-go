@@ -96,8 +96,18 @@ func registerAttrSources(s *Server, catalog *neigongdata.Catalog) {
 		entergen.SetEquipBuffs(nil)
 		entergen.SetCondEval(nil)
 		entergen.SetEquipLooks(nil)
+		entergen.SetItemArtPack(nil)
 		resetEquipCatalog()
 		return
+	}
+	registerBuffPacks(s.buffCatalogOf())
+	s.registerEquipPanel()
+	// 档行 @SkillModifyPackRec 的落点判别用：skillpack.ini 有此节的是技能参数包（归
+	// 技能系统，不进容器）；没有的才是写在 proppack 里的属性包。装备目录缺席时单独装
+	// 一份招式包——落点判别不依赖装备目录。
+	skillPacks := s.skillPacksOf()
+	if skillPacks == nil {
+		skillPacks, _ = modifypack.Load(catalog.Source(), modifypack.Skill)
 	}
 	entergen.SetNeiGongPacks(func(book rolestate.NeiGongBook) ([]string, []string, bool) {
 		staticData := int32(book.StaticData)
@@ -106,7 +116,20 @@ func registerAttrSources(s *Server, catalog *neigongdata.Catalog) {
 				staticData = meta.StaticData
 			}
 		}
-		return catalog.RunningPacks(staticData, int32(book.Level))
+		row, buff, ok := catalog.RunningPacks(staticData, int32(book.Level))
+		if !ok {
+			return nil, nil, false
+		}
+		// 内功档的 @SkillModifyPackRec：客户端树 24,016 行全部指向 2893 / 2894 / 2895——
+		// 不在 skillpack.ini，落在 proppack 的「刚伤害 +965 / 970 / 975」。用户 2026-12-02
+		// 裁决按数据接进面板：并进档行包（设计书 §2.1 的解析规则：按键名查对应表，
+		// 未命中再查 proppack）。
+		for _, pid := range catalog.RunningSkillPacks(staticData, int32(book.Level)) {
+			if _, isSkillPack := skillPacks.Pack(modifypack.Skill, pid); !isSkillPack {
+				row = append(row, pid)
+			}
+		}
+		return row, buff, true
 	})
 	entergen.SetNeiGongEquipPacks(func(book rolestate.NeiGongBook) ([]string, bool) {
 		staticData := int32(book.StaticData)
@@ -118,8 +141,6 @@ func registerAttrSources(s *Server, catalog *neigongdata.Catalog) {
 		return catalog.RunningEquipPacks(staticData, int32(book.Level)), true
 	})
 	entergen.SetFormulaEval(s.attrFormulaEval)
-	registerBuffPacks(s.buffCatalogOf())
-	s.registerEquipPanel()
 	if packs, err := modifypack.Load(catalog.Source(), modifypack.Prop, modifypack.Equip); err == nil { // 条件属性包（equippack）一并
 		modifypack.SetDefault(packs)
 	} else {

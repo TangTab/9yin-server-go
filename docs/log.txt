@@ -52,8 +52,53 @@ NPC 实力包进容器。
 五系最终伤害加成 / 减免的乘区（单位没核）。
 招式加成（技能参数修改包）的消费——这属于另一个文档的范围，接口已经有了。
 
+M5 这四项复查（2026-12-02）＋三条裁决后的状态
+匹配乘区：已接。五行码 1–4 拿伤害系交叉核过＝刚 / 柔 / 阴 / 阳（{1,4} 阳刚、{2,3} 阴柔成立；「外功 / 内功」的旧标签不对，常量与设计书已改名）；乘区表没有数据源，+20% / +16% 是攻略常量。
+内功档的 @SkillModifyPackRec（2893 / 2894 / 2895＝刚伤害 +965 / 970 / 975，此前零消费方）：裁决「接进」——已接进面板快照（不推：不在玩家可推白名单）。
+面板 <系>DamageAdd 并进每击伤害：落地时多做的，审查时撤回。官服抓包里 StiDamageAdd / JujDamageAdd 只作为 View40（武学技能行）的单属性帧出现（大号 7 个技能行：刚 130 / 77 / 59 / 114、柔 35 / 16 / 4），玩家对象上没有任何 <系>DamageAdd 样本——提示式的 SkillDamageAdd 对应技能行参数（管线早已从招式行取）。现状：2893–2895 进了面板、不进结算，裁决「接进面板」目前没有战斗效果。
+⚠️ 两边数据对不上：官服大号技能行的刚伤附加 59–130、柔 4–35；本客户端树内功档全部指向刚阶梯末三档 965–975、只有刚没有柔、不随层递进。这三行很可疑，等裁决。
+娃娃位（攻方 <系>FinalDamageAdd − 守方 <系>FinalDamageReduce，÷ 段数）：裁决「接」——已接；伤害系跟伤害计算行走（2,394 个带计算行的技能里 10 个技能系与行系不一致）。
+NPC 实力包进容器：未做。引用列线索＝npcconfig/clonenpc/bossnpc.txt 的 PropModifyPack（56 行），其余 22 档在 share/ini 里没有文本引用。
+减伤位 DamageReduceAdd：单位核清（mode 1 百分数、mode 0 点数），未接。
+招式加成：只有装备来源的 <系>DamageMul / <系>DamageAdd 被消费；buff / 道具来源与消耗、冷却、射程、冲锋距离、HitCount 参数没接；官服 View40 技能行带 <系>DamageAdd 列——已接（见下一条）。
+PI*Def、*DefProb、内功特效：没做。
+审查顺手修：Lua settle 取整加浮点噪声保护（100 × 1.16＝115.99999999999993 原来取整成 115）。
+
+View40 技能行参数面（2026-12-02，用户「实现」；归技能系统文档 docs/combat/技能系统建模.md，新建）
+定源：官服技能行的 <系>DamageAdd ＝异宝「招式附加伤害」掷值按技能汇总——大号 7 行与 skillstore [519..522]（xfz01 / 02 / 05 / 06 刚 59 / 130 / 114 / 77）、[291 / 293 / 295]（hyjf01 / 03 / 07 柔 4 / 16 / 35）一一对应；27 / 366 行 PhyDamageMul=1.1 是装备招式威力（366 行是武技变体 wuji_CS_jz_lyfh07）。技能自己的三张表、skillpack.ini 里都没有这 7 个技能的 DamageAdd 行。
+官服形状：就绪簇在视图行集之后、玩家对象属性帧之前，每个有加成的 (行, 参数) 一帧 0x10 x=1 obj=40 owner=行（18 字节），按行号升序，没加成零帧（新号抓包零帧）。行集 0x18 里从不内联 DamageAdd，自带的倍率列是基值 1.0。
+本服：entergen.SkillParamFrames / Context.SkillParams（就绪簇同位）；fssoloworld/skillparam.go 取值与出招时 applySkillBonus 同源（装备 skillpack 行＋宝物掷值；倍率＝1＋Σ、每击＝Σ）；切图重入同位、学会簇 CanUse 之后、穿脱装备 / 宝物激活后按差分推（回到基值推 1 / 0 复位）。
+没官服样本的：同一行多参数的次序（按行集列序）、运行期变更帧（按面板 diff 口径推）。
+没做：buff / 道具来源；消耗 / 冷却 / 射程 / 冲锋 / HitCount 参数；View40 行集本身比官服少列（UseLimit / AConsumeMP / 范围列没有，VarPropNo / CoolDownTime / Quality / WuXing / Flow 是固定值）；运行期 CurTargetCount；武技变体行。
+  → 同日用户「接入」三项，见下一条；其中 CurTargetCount 其实早已接（combathit.go resolveSkillHit 首击帧），上条「没做」是误报。
+
+View40 行集补列 ＋ buff 来源技能参数包（2026-12-02，用户「接入」上条留档三项；技能系统建模.md 升 v0.2）
+行集：官服列序与零省定版（大号 503 行＋新号 31 行逐列对数据）：ItemType → ConfigID → [CanUse] → StaticData → [UseLimit] → Level → VarPropNo → [PauseTime] → [BreakPackage] → [MaxLevel] → [CurFillValue] → [TotalFillValue] → [Quality] → [WuXing] → [消耗族 9 列] → [TargetShapePara1/2] → [HitShapePara1/2] → [CoolDownTime] → HPHealMul/MPHealMul/五个 DamageMul=1 → [Flow] → [PrepareTime/HitTime/LeadTime/LeadSepTime]；方括号非零才带，MaxLevel / CanUse 只在登录 / 切图整推行里（学会簇追加行不带、随后另发单属性帧）。
+各列来源：技能目录三层联查（skilldata.RowDefinition，不限逻辑类；Definition 仍拒绝非活动类）给 UseLimit / VarPropNo / PauseTime / BreakPackage / 消耗 / 范围 / 冷却 / Flow；Quality＝wuxuebaseinfo nQuality、TotalFillValue＝wuxuelevelinfo 当前等级行（neigongdata.QualityOf / LevelFill）；WuXing＝nWuXing；CanUse＝skill_use_limit.ini 使用限制包按玩家一侧求值（skilldata/uselimit.go：op 0 自己属性 / op 1 自己状态 / 3 目标 / 4 队伍阵法 / 7 通用）。
+对拍：大号 503 行＋新号 4 份共 514 行逐列过（16 行 WuXing 已知差异、新号 20 行带 CurFillValue 跳过），默认树与真实树同结果；大号手持单手剑＋飞刀 → 单手剑 112 行 / 飞刀 7 行带 CanUse、其余武器 150 行不带，全部命中。
+CurTargetCount：核实早已接（resolveSkillHit 首击推 0x10 [View40, 行]，combat_flow_test 有断言），此前报告有误。
+buff 来源：buffdata.SkillPacks（buff_new 定义层 / buff_varprop 等级层的 @SkillModifyPackRec）→ fssoloworld activeSkillBonus（装备包 ∪ buff 包）→ applySkillBonus 结算与 skillParamValues 下发同源；挂 / 摘簇追加 skillParamDeltaFrames；两层同指一个包按包号去重（72 个两层都带的 buff 里 70 个如此）。道具来源核清＝全是镶嵌宝石（gem_*，ItemType 73 Enchase），镶嵌玩法未建，不计。
+顺带核出（待裁决，没动）：M3 面板 buffSource 把 buff 两层属性包都加进面板、不去重——964 个两层都带的 buff 里 882 个同指一个包，会算两份。
+仍没做：冷却 / 消耗 / 射程 / 冲锋 / HitCount 的参数修改；换武器后 CanUse 重推（无官服样本）；MaxLevel 官服新学＝3 / CurFillValue（招式升级玩法未建）；WuXing 16 行（CS_jh_mzjf / CS_jh_xfz 官服给 2，规则没找到）；武技变体行。
+  → 同日「审查代码」订正，见下条；「换武器后 CanUse 重推无官服样本」说错了，样本就在新号那份抓包里。
+
+View40 行集 / CanUse 审查订正（2026-12-02，用户「审查代码」；技能系统建模.md 升 v0.3）
+① 登记时机有洞：行集数据面只在 skillCatalog 首次装载里登记，登录建帧路径（enterContext → ReadyFrames）不碰技能目录——进程刚起时登录的技能行只有存档列（UseLimit / VarPropNo / Quality 全 0、每行 CanUse=1）。修：enterContext / gm view 40 先 s.skillCatalog()；变异验证（注掉即红）。
+② 学会簇 CanUse 改「可用才发」：官服新号 #5407..#5429 一次学会针 / 弹丸 / 飞刀 / 飞镖五个暗器招式，没暗器，五行只有 MaxLevel 帧；可用行才 MaxLevel → CanUse=1（#2445 / #2446）。
+③ 换装后 CanUse 重推：#5548 换上飞镖（ItemType 114）→ 装备行 → #5551 行 16 CanUse=1（15 字节）→ 面板帧；五个暗器招式里只有飞镖那行。接 pushEquipPanel 首位 skillCanUseDeltaFrames，基线 pl.skillCanUseSynced 与面板 / 技能行参数同位建；脱下武器推 CanUse=0 没样本、按对称推。
+④ buff 包去重改「同一个 buff 的两层去重、不同 buff 各算」（42 个包被 ≥2 个不同 buff 引用）；TotalFillValue 表里为 0 不再回落存档（127 行）；Mount / BelongZhenFa 改按「空」给（方向原来反了）；存档行没记 ItemType 的武器按 ConfigID 从物品目录补。
+没动：武技变体行不吃装备 / buff 的 skillpack 行（270 个 wuji_ 目标行里 257 个本体也双写，回落会翻倍；武技未建模）；求不了的状态按成立（GroupID 踢馆 31 个、CurQingGongType 大轻功 15 个、op 2 两行）。
+全量 internal/...：只剩 fssolopublic TestBootChainOverTCP 一个并发 flake（重跑过、包未改）。
+M3 buff 属性包双算（2026-12-02，用户裁决「属性包也同样处理」）：entergen/panel.go buffSource 改按技能参数包同口径——同一个 buff 两层同指一个包只算一份（964 个两层都带的 buff 里 882 个如此，此前记两次会成两倍），不同 buff 同指各算各的（定义层 1,226 个属性包被 ≥2 个 buff 引用）。TestBuffPacksInPanel：buf_test_01 +6000 / +290 → +3000 / +145，加 buf_schoolwar_gblhz06 ＋ 07 同指包 3710 各算 → +100；其余有官服锚点的用例数值不变。
+
 身份验证
 未做项（记录在文档 §八）：身份 Origin 领奖授予链、任务/声望授予来源、运行期到期心跳（当前仅登录核销）、真机验证（佩戴/重登回放/过图/页签分类）。未提交 git；
+
+没做的
+技能的 refresh_property、adjust_*、effecttype_compare_value_add、AddBuff 脚本、skill_use_limit：语料里没实例，没接。
+任务的 on_task_giveup / on_task_failed：宿主没有放弃任务入口，没有调用点。
+视窗开关、客户端特效、nx_moveto：没有官服帧样本，只留痕不发帧。
+副本/分组场景、对玩家隐藏 NPC、消 PK 值：没建模，按失败返回。
 
 待验证
 
@@ -68,6 +113,12 @@ NPC 实力包进容器。
 任务栏没有显示任务
 缺一帧。客户端进场时把任务追踪栏预载成隐藏，只有收到 m390 [5, 0] 才显示；官服每次进场的就绪簇末尾都发，本服此前从不发。任务行本身没问题。现在首次进场和切图重入都发了。没真机验证，重编部署后看任务栏是否出现任务。
 
+洗炼
+NPC 入口：「火浣台兑换宝物」NPC 的对话菜单现在是 3 个开窗行（精炼 / 属性值重制 / 洗炼）＋官服 5 条兑换行，点行即开窗或兑换。NPC 按数据认：optiontalk_npc.ini 里 DialogID=4484 的模板，真实树里只有运营管理专员 operation_manage。
+兑换：条件 → 冷却 → 背包容量 → 扣件 → 给物，任一步不成立不动背包。冷却记在 rolestate.TreasureClaims。
+C2S 111（浣金鼎表单）：按 item_exchange.ini 比例扣件发件。
+GM 与面板：gm treasure <who> window <1精炼|2重制|3洗炼|4兑换>；面板 GM 控制台加了「火浣台」子页（发放、开窗四键），命令补全同步。
+黄帝金简：不需要服务端改动。它是 treasure_31111 开通副套路后客户端原生的名字变体，现有 688 流程已满足，只需真机核验。
 
 需要你定的
 修为不扣：客户端弹窗写着扩充消耗 200 万修为，参考服不扣也不校验条件（条件 106646 是功能门，客户端预检）。官服大概率扣，要不要接由你定。
@@ -80,11 +131,8 @@ NPC 实力包进容器。
 升到 10 级后扩充按钮出现，点后上限变 15。
 重登后数值不回退。
 
-
-
-1、抓官服使用轻功技能情况（小号）
-2、登陆抓包（大号）
-3、
+怪物
+NotPositive 缺席按被动处理是我的假设。约两成怪物模板这一列是空的，我按「不打不还口之外的被动」处理。如果真机上官服这类怪是主动的，这一条要改。
 
 // 车夫前面， 烟雨
 466 714

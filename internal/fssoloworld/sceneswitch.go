@@ -313,6 +313,26 @@ func (s *Server) reentryReady(pl *Player, pending *sceneSwitchState) {
 			sent++
 		}
 	}
+	// 梳妆阁图纸记录表（blend_collect_rec）：玩家对象随 0x0C 重建，就绪簇同位重推
+	//（attire.go；没有图纸目录零帧）。
+	if frames, err := entergen.BlendCollectFramesFor(ctx.Identity, pl.roleState.Sex); err == nil {
+		for _, frame := range frames {
+			s.sendToClient(pl, frame)
+			sent++
+		}
+	} else {
+		s.trace("reentry blend collect failed client=%d: %v", pl.Conn1, err)
+	}
+	// View40 技能行参数帧：有加成的招式参数单属性帧，就绪簇同位（视图族之后、
+	// 玩家对象属性帧之前；官服 A-登陆 #1835..#1843，skillparam.go）。
+	if frames, err := entergen.SkillParamFrames(ctx.SkillParams); err == nil {
+		for _, frame := range frames {
+			s.sendToClient(pl, frame)
+			sent++
+		}
+	} else {
+		s.trace("reentry skill params failed client=%d: %v", pl.Conn1, err)
+	}
 	// 战斗属性单帧族（真机「切图后角色栏信息没有下发」定案：随 0x0C 丢失）。
 	if combat, err := entergen.CombatAttributeFrames(ctx); err == nil {
 		for _, frame := range combat {

@@ -72,25 +72,34 @@ func combatClass(scriptClass string) bool {
 type itemUsePlanner func(s *Server, pl *Player, def *itemdata.Definition) (itemUsePlan, bool)
 
 // itemUsePlannerClasses 效果预检挂的类（类树里的族名）：顺序即挂载序。
+//
+// ⚠️ 必挂的类在类树里缺任何一个，处理表整套作废、回落数据形态判定（itemUseRegistry）。
+// 后加的类标 optional：类树里没有它时只是这一类走不到族上预检——planItemUse 见
+// script 未登记就按数据形态回落（planItemUseByData 里有它的兜底）——不作废整张
+// 表。旧部署根的 Res/logic_class.xml 没跟上代码时，别把已对齐官服的几族一起拖回
+// 数据形态（礼盒在数据形态下是拒收的）。
 var itemUsePlannerClasses = []struct {
 	class   string
 	planner itemUsePlanner
+	// optional 类树里可以没有（缺了只影响这一类）。
+	optional bool
 }{
-	{"LearnBook", planLearnBookItems}, // SkillBook / SkillPage / SkillScroll：学会目标
-	{"CapitalItem", planCapitalItems}, // 钱袋：碎银入账
-	{"BagExpand", planBagExpandItems}, // Bag：背包扩容
-	{"Box", planBoxItems},             // BoxItem / CompensateItem：开包发物（itembox 配置；itembox.go）
+	{"LearnBook", planLearnBookItems, false}, // SkillBook / SkillPage / SkillScroll：学会目标
+	{"CapitalItem", planCapitalItems, false}, // 钱袋：碎银入账
+	{"BagExpand", planBagExpandItems, false}, // Bag：背包扩容
+	{"Box", planBoxItems, false},             // BoxItem / CompensateItem：开包发物（itembox 配置；itembox.go）
+	{"XueWeiItem", planXueWeiItems, true},    // 灵枢遗策 / 穴位-N：打通穴位 / 升融汇重（itemxuewei.go）
 }
 
 var (
 	itemUseOnce   sync.Once
 	itemUsePlans  *logicclass.Registry[itemUsePlanner]
-	itemUseMiss   []string // 类树里没有的族（数据与代码脱节）：首次使用时 trace 一次
+	itemUseMiss   []string // 类树里没有的必挂族（数据与代码脱节）：首次使用时 trace 一次
 	itemUseTraced bool
 )
 
 // itemUseRegistry 效果预检处理表（进程级，挂在类树的族上）。类树缺席、或类树
-// 缺任一要挂的族 → nil：此时整套回落数据形态判定（不半套生效——半套会把缺族
+// 缺任一必挂的族 → nil：此时整套回落数据形态判定（不半套生效——半套会把缺族
 // 那一边的物品整族拒收）。
 func itemUseRegistry() *logicclass.Registry[itemUsePlanner] {
 	itemUseOnce.Do(func() {
@@ -100,7 +109,7 @@ func itemUseRegistry() *logicclass.Registry[itemUsePlanner] {
 		}
 		reg := logicclass.NewRegistry[itemUsePlanner](tree)
 		for _, entry := range itemUsePlannerClasses {
-			if err := reg.On(entry.class, entry.planner); err != nil {
+			if err := reg.On(entry.class, entry.planner); err != nil && !entry.optional {
 				itemUseMiss = append(itemUseMiss, entry.class)
 			}
 		}
@@ -162,8 +171,11 @@ func planBagExpandItems(s *Server, pl *Player, def *itemdata.Definition) (itemUs
 }
 
 // planItemUseByData 类树缺席 / script 未登记时的效果预检：按模板行数据形态
-// 判定（原口径，顺序：学习包 → 钱袋 → 扩容包）。
+// 判定（原口径，顺序：穴位道具 → 学习包 → 钱袋 → 扩容包）。
 func (s *Server) planItemUseByData(pl *Player, def *itemdata.Definition) (itemUsePlan, bool) {
+	if def.Script() == scriptXueWeiItem {
+		return planXueWeiItems(s, pl, def)
+	}
 	if targets := def.LearnTargets(); len(targets) > 0 {
 		return s.planLearnSkill(pl, def, targets)
 	}

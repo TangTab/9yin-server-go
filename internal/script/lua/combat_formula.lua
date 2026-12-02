@@ -156,6 +156,11 @@ local function lookup(ctx, name)
   return value or 0
 end
 
+-- floor_ 取整（带浮点噪声保护）：乘区连乘会带出贴着整数下沿的噪声——100 × 1.16＝
+-- 115.99999999999993、50 × 1.2＝59.99999999999999，数学上都是整数，直接 floor 会少
+-- 1 点；先把这一丁点拢回去再取整。
+local function floor_(x) return math.floor(x + 1e-9) end
+
 -- settle 结算管线（公式原值 → 每击每目标一次；M5 第二批起按部件分组，设计书
 -- §3.6.3 / 攻略 §十八「伤害组成」）：
 --   乘区前：原值 × (1＋Σ招式加成) × 伤害倍率 × (1＋匹配乘区) ＋ 平加 × 倍率
@@ -177,20 +182,20 @@ local function settle(ctx, raw)
     return { damage = 0, miss = true, crit = false, parried = false }
   end
   -- 先取整再暴击（抓包：锁定 8 → 暴击 16，是整伤翻倍而非原值翻倍再取整）。
-  local damage = math.floor(pre)
+  local damage = floor_(pre)
   local crit = false
   if seq[2] and seq[2] < M.crit_chance(ctx.crit_value or 0, defender.resilience or 0,
                                        ctx.crit_bonus or 0, defender.crit_reduction or 0) then
-    damage = math.floor(damage * M.crit_multiplier(ctx.crit_damage_bonus or 0, defender.crit_damage_reduction or 0))
+    damage = floor_(damage * M.crit_multiplier(ctx.crit_damage_bonus or 0, defender.crit_damage_reduction or 0))
     crit = true
   end
   -- 防御后平加不吃暴伤倍率；娃娃与抵消取差、不为负；对手最终减伤在最末。每一步都
   -- 取整（兵录按段数分摊会出小数）。
-  damage = math.floor(damage + (ctx.post_defense_add or 0) + math.max(0, (ctx.doll_add or 0) - (ctx.doll_reduce or 0)))
-  damage = math.floor(damage * (1 - (ctx.final_reduction or 0)))
+  damage = floor_(damage + (ctx.post_defense_add or 0) + math.max(0, (ctx.doll_add or 0) - (ctx.doll_reduce or 0)))
+  damage = floor_(damage * (1 - (ctx.final_reduction or 0)))
   local parried = false
   if ctx.parrying then
-    damage = math.floor(damage * PARRY_FACTOR)
+    damage = floor_(damage * PARRY_FACTOR)
     parried = true
   end
   if damage < 1 then damage = 1 end

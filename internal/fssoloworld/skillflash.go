@@ -324,18 +324,16 @@ func (s *Server) channelVictim(pl *Player, state *channelState, index int) *npcF
 	}
 	origin := pl.roleState.Position
 	var pool []*npcFighter
+	catalog := s.sceneNPCCatalog(scene) // 先按位置筛、命中才建战斗体（monster.go）
 	for _, spawn := range s.skillTargetSpawns(pl, scene) {
 		if !attackable(spawn) {
 			continue
 		}
-		f := s.fighterFor(scene, spawn)
-		f.mu.Lock()
-		pos, dead := f.pos, f.dead
-		f.mu.Unlock()
+		pos, dead := catalog.targetPos(spawn)
 		if dead || math.Hypot(pos[0]-origin[0], pos[2]-origin[2]) > state.def.CastRange {
 			continue
 		}
-		pool = append(pool, f)
+		pool = append(pool, s.fighterFor(scene, spawn))
 	}
 	if len(pool) == 0 {
 		return nil

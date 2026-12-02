@@ -119,4 +119,9 @@ type Context struct {
 	// 玩家 0x0D 之前——switchsync.go）。nil＝不发；缺省取官服全表
 	// OfficialSwitchIDs，fssoloworld 按 NINEYIN_SWITCH_SYNC 关停/替换。
 	SwitchSyncIDs []int32
+	// SkillParams View40 技能行上有加成的参数当前值（<系>DamageMul / <系>DamageAdd：
+	// 宝物招式行的掷值、已穿装备的 skillpack 行；fssoloworld skillparam.go 按穿戴现算）。
+	// 就绪簇在视图行集之后、玩家对象属性帧之前逐参数发单属性帧（官服 A-登陆
+	// #1835..#1843）。nil＝没有加成零帧。
+	SkillParams []SkillParam
 }

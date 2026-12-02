@@ -5,12 +5,14 @@ package npcfeed
 //
 // 闸门移植 2433 npcSpawnEligible：EventNpc（任务/事件触发器）、
 // TaskSubId（任务触发生成）、SubSceneNo+战斗类（活动/分线态战斗怪）
-// 不注册——不物化、不进目录。
+// 不注册——不物化、不进目录。怪物族摆放（monster.go，2026-12-02 起）的
+// SubSceneNo 不分战斗类与否一律不注册；怪物族接在其余类别之后分配对象号。
 
 import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Spawn 一条联查完毕的待物化 NPC（帧生成输入）。
@@ -36,14 +38,27 @@ type Spawn struct {
 	MaxHP int32
 	// Once 一次性对象：死亡后尸体消失即注销，不重生。
 	Once bool
+
+	// 以下几项只有怪物族（attacknpc 摆放）有值（monster.go applyMonster）。
+	// Monster 来自怪物摆放档；目录里怪物族接在其余 NPC 之后（对象号续分，
+	// 见 BuildCatalogDirScene）。
+	Monster bool
+	// Refresh 摆放给的刷新间隔（死亡到重生）；0 = 没给，用缺省。
+	Refresh time.Duration
+	// Wake / Chase 刷新器的警戒 / 追击范围（米；≤0 = 没给）。Aggressive =
+	// 主动怪（NotPositive=0，空值同 0；1 = 被动）：玩家进 Wake 即索敌；被动怪
+	// 被打才还手。
+	Wake, Chase float32
+	Aggressive  bool
 }
 
 // Stats 目录装载统计（诊断/测试面）。
 type Stats struct {
-	Placements int      // 白名单+坐标合法的摆放行数
+	Placements int      // 白名单+坐标合法的摆放行数（刷新器无摆点行按展开后的实例数计）
 	Resolved   int      // 模板联查命中数
 	Skipped    int      // 闸门拦施数
 	CombatHit  int      // 战斗行命中数
+	Monsters   int      // 怪物族条数（Resolved 的子集）
 	Samples    []string // 未解析/被闸样本（≤12 条）
 }
 
@@ -116,6 +131,8 @@ func (a *SceneIdent) Alloc(units int) (objectID, ownerID uint32, ok bool) {
 
 // eligible 注册闸门（2433 npcSpawnEligible 同款，判据取摆放行原始属性
 // 与模板类名）。战斗类判据走 IsCombatScript（AttackNpc 族，类树驱动）。
+// SubSceneNo：怪物族里任意类都是活动态内容（血迹 / 伏兵之类也是），整族不
+// 常驻；其余族仍只拦战斗类。
 func eligible(p Placement, scriptClass string) bool {
 	if strings.EqualFold(strings.TrimSpace(scriptClass), "EventNpc") {
 		return false
@@ -123,7 +140,7 @@ func eligible(p Placement, scriptClass string) bool {
 	if v := strings.TrimSpace(p.Attrs["TaskSubId"]); v != "" {
 		return false
 	}
-	if v := strings.TrimSpace(p.Attrs["SubSceneNo"]); v != "" && IsCombatScript(scriptClass) {
+	if v := strings.TrimSpace(p.Attrs["SubSceneNo"]); v != "" && (monsterFiles[p.File] || IsCombatScript(scriptClass)) {
 		return false
 	}
 	return true
@@ -197,6 +214,10 @@ func BuildCatalogDirScene(root, dir string, sceneID int) ([]Spawn, Stats, *Scene
 			BornAction: bornActionOf(p.Attrs, tpl.Attrs),
 			Template:   tpl.Attrs,
 		}
+		if monsterFiles[p.File] {
+			applyMonster(&spawn, p, tpl)
+			stats.Monsters++
+		}
 		if fightID := strings.TrimSpace(tpl.Attrs["FightID"]); fightID != "" {
 			if row, hit := combat[fightID]; hit {
 				spawn.Combat = &row
@@ -206,6 +227,11 @@ func BuildCatalogDirScene(root, dir string, sceneID int) ([]Spawn, Stats, *Scene
 		spawns = append(spawns, spawn)
 		stats.Resolved++
 	}
+	// 怪物族接在其余 NPC 之后（稳定分区，各族内部保持文件序）再分配对象号：
+	// 摆放按文件名排序时 attacknpc* 排在 commonnpc 之前，照原序分会把现有
+	// NPC 的对象号整体平移——官服 ident 对拍与真机已验证的对象都跟着动。
+	// 怪的对象号规则官服抓包未覆盖，先以「不动现有 NPC」为准。
+	sort.SliceStable(spawns, func(i, j int) bool { return !spawns[i].Monster && spawns[j].Monster })
 	// ident 按目录序分配（联查命中集）：官服形态每个 NPC 占 5 个序号单位，
 	// 分配器原样返回供动态对象续分。
 	var alloc *SceneIdent

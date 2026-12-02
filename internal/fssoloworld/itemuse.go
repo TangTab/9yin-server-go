@@ -41,6 +41,9 @@ package fssoloworld
 //	礼盒     Box 族（BoxItem 的 DropID / CompensateItem 的 ref）：按
 //	         internal/itembox 配置开包发物（箱内容对照 → 权重包 → 缺包兜底
 //	         阶梯），整单容量预检；见 itembox.go。
+//	穴位道具 script=XueWeiItem（灵枢遗策·<穴名> / 穴位-<穴名>N）：扣修为 CostFac
+//	         → 打通穴位（View44 追加行 + 武技点）或升融汇重（[View44,行]
+//	         RonghuiLevel）→ m1；见 itemxuewei.go。
 //	其余     药品（UseSkillPack 回血结算未接）、带 LuaScript 的官服物品脚本
 //	         （脚本本体缺失）等效果面未接 → 拒 + trace。
 
@@ -53,6 +56,7 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/eventbus"
 	"github.com/lizhanyin/9yin-server-go/internal/itembox"
 	"github.com/lizhanyin/9yin-server-go/internal/itemdata"
+	"github.com/lizhanyin/9yin-server-go/internal/jingmai"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 	"github.com/lizhanyin/9yin-server-go/internal/skilldata"
 )
@@ -70,6 +74,9 @@ const (
 	capitalTypeSilver = 1
 	// scriptCapitalItem 钱袋逻辑类（CapitalType/CapitalValue 入账）。
 	scriptCapitalItem = "CapitalItem"
+	// scriptXueWeiItem 穴位道具逻辑类（XueweiID/CostFac/ModifyType/ModifyLevel；
+	// itemxuewei.go）。
+	scriptXueWeiItem = "XueWeiItem"
 )
 
 // itemUseFlow 进行中的一次使用读条（连接生命周期，不落库）。
@@ -95,11 +102,14 @@ type itemUsePlan struct {
 	capital   int64                    // 入账碎银（钱袋）
 	grants    []itembox.Grant          // 开包发放（Box 族礼盒 / 补偿包；itembox.go）
 	deny      string                   // 门槛不过时的文案键（官服 m1[1, Desc]；空＝零应答）
+	denyArgs  []entergen.CustomValue   // deny 文案键后面的参数（带穴位名 / 重数的提示）
 	skipUse   bool                     // 落锚失败：效果没落定，整次使用作废（不读条、不扣件）
 	// lua 物品脚本路径（itemuselua.go）：Go 没有效果面的物品按功能包 LuaScript 跑
 	// on_use；luaConsumed＝脚本自己扣了件，宿主不再扣。
 	lua         string
 	luaConsumed bool
+	// xueWei 穴位道具的预检结果（开穴 / 升融汇重 / 修为消耗；itemxuewei.go）。
+	xueWei *jingmai.XueWeiItemUse
 }
 
 // handleUseItem C2S 31 [31, view, slot, count]：官服一次使用恒扣 1 件
@@ -183,8 +193,9 @@ func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
 		if plan.deny != "" {
 			// 门槛不过（官服建号-05-轻功2.pcapng +219.266：没学 qinggong_4 时用
 			// book_qinggong_5）：单帧 m1[1, "desc_condition_6422"]，不读条不扣件。
+			// denyArgs 接在文案键后面（穴位道具的「X穴还未开通」带穴位名）。
 			b := newFrameBuilder(pl)
-			b.custom(1, entergen.CustomInt(1), entergen.CustomString(plan.deny))
+			b.custom(1, append([]entergen.CustomValue{entergen.CustomInt(1), entergen.CustomString(plan.deny)}, plan.denyArgs...)...)
 			s.sendFrames(pl, b.frames)
 		}
 		s.trace("item use: %s（script=%s FuncPack=%d 类=%s）效果面未接或无可生效目标 client=%d",
@@ -225,8 +236,8 @@ func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
 	if hasPack {
 		prepareMS = funcPack.PrepareTimeMS
 	}
-	s.trace("item use: %s（%s）读条 %dms 学会 %d 件/内功 %d 本/轻功 %d 项/入账 %d/开包 %d 件 client=%d", item.ConfigID, def.Str("Name"),
-		prepareMS, len(plan.learn), len(plan.books), len(plan.qinggong), plan.capital, len(plan.grants), pl.Conn1)
+	s.trace("item use: %s（%s）读条 %dms 学会 %d 件/内功 %d 本/轻功 %d 项/入账 %d/开包 %d 件/穴位 %v client=%d", item.ConfigID, def.Str("Name"),
+		prepareMS, len(plan.learn), len(plan.books), len(plan.qinggong), plan.capital, len(plan.grants), xueWeiSummary(plan.xueWei), pl.Conn1)
 
 	// 帮助窗正指向这件物品（玩家照着「右键点击…」的提示用了它）：推进一格
 	// 关窗。现行客户端技能书右键走预览窗分支，开完窗不推进，书用掉后箭头
@@ -473,22 +484,18 @@ func (s *Server) applyItemUse(pl *Player, item rolestate.BagItem, def *itemdata.
 			}
 		}
 		index := len(st.Skills)
-		row, err := entergen.SkillRowFrame(index, skill)
+		row, err := entergen.SkillRowFrame(pl.roleState, index, skill)
 		if err != nil {
 			s.trace("item use: 武学行帧编码失败 %s: %v", skill.ConfigID, err)
 			continue
 		}
 		st.Skills = append(st.Skills, skill)
 		b.frames = append(b.frames, row)
-		for _, prop := range []entergen.IndexedProperty{
-			entergen.NamedProperty("MaxLevel", entergen.Int32Value(int32(max(skill.MaxLevel, 1)))),
-			entergen.NamedProperty("CanUse", entergen.ByteValue(1)),
-		} {
-			if frame, err := entergen.ObjectPropertyFrame(uint32(entergen.ViewportSkill), uint32(index+1), 1,
-				[]entergen.IndexedProperty{prop}); err == nil {
-				b.frames = append(b.frames, frame)
-			}
-		}
+		// MaxLevel → CanUse（可用才发；官服新号抓包：没暗器时学会的五个暗器招式只有 MaxLevel
+		// 帧，换上飞镖后才补 #5551 行 16 CanUse=1——skillrows.go）。
+		b.frames = append(b.frames, s.learnedSkillRowFrames(pl, index, skill, skill.MaxLevel)...)
+		// 这一行有招式加成（宝物每击 / 装备与 buff 的招式威力）时跟参数帧（skillparam.go）。
+		b.frames = append(b.frames, s.learnedSkillParamFrames(pl, index)...)
 		b.custom(141, entergen.CustomString(skill.ConfigID), entergen.CustomString("Skill"))
 		b.custom(1, entergen.CustomInt(2), entergen.CustomString(tipsLearnedSkill), entergen.CustomString(skill.ConfigID))
 		if hinted && !before {
@@ -520,6 +527,9 @@ func (s *Server) applyItemUse(pl *Player, item rolestate.BagItem, def *itemdata.
 			return
 		}
 		b.frames = append(b.frames, frames...)
+	}
+	if plan.xueWei != nil {
+		s.applyXueWeiItem(pl, plan, b)
 	}
 	if len(plan.books) > 0 {
 		// 新书的 varprop 点数改三才等级/实力点数（并可能满足开穴规则）：状态

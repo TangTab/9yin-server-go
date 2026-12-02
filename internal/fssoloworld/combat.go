@@ -144,8 +144,8 @@ type playerLive struct {
 	hp, maxHP    int
 	sp, maxSP    int
 	fp           int
-	parry        int
-	parryCredit  float64
+	parry        int     // 格挡值（当前招架耐力）
+	parryCredit  float64 // 持架持续消耗的小数累积（parryvalue.go）
 	logic        int
 	fightAt      time.Time // 最近一次战斗活动（零值 = 非战斗）
 	relations    []fightRelation
@@ -198,6 +198,9 @@ type npcFighter struct {
 	luaData map[string]script.DataEntry
 	// luaBoxes Lua 容器视图缓存（ShopBox；luahost.go containerObject）
 	luaBoxes map[string]script.Handle
+	// catalog 所属场景目录（死亡态登记走它，monster.go；fighterFor 建体时挂上——
+	// 不按场景名反查，目录按首次装载的键缓存，别名键会反查成另一份）
+	catalog *npcCatalog
 }
 
 // combatFrame 带可见性标记的下行帧：private 只发攻击者本人，public 同时

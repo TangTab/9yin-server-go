@@ -54,6 +54,11 @@ type Catalog struct {
 	levels   map[int32]int32     // VarPropNo → Level 列（没有该列的行不入表）
 	defPacks map[string][]string // ConfigID → 定义层包 ID（源表序）
 	varPacks map[int32][]string  // VarPropNo → 等级层包 ID（源表序）
+	// @SkillModifyPackRec 两层（技能参数包，指 modifypack 的 Skill 包；技能系统文档）：
+	// 客户端树定义层 248 包 / 等级层 333 包——「某招式伤害提高 X%」「冷却缩短」这类挂在 buff 上的
+	// 招式加成。
+	defSkillPacks map[string][]string
+	varSkillPacks map[int32][]string
 }
 
 // Stats 装载统计。
@@ -69,12 +74,14 @@ type Stats struct {
 // Stats.MissingFiles 降级运行（有定义层包、没有等级层包与标志）。
 func Load(root string) (*Catalog, error) {
 	c := &Catalog{Source: root,
-		statics:  map[string]Static{},
-		byStatic: map[int32]string{},
-		ranges:   map[int32]varRange{},
-		levels:   map[int32]int32{},
-		defPacks: map[string][]string{},
-		varPacks: map[int32][]string{},
+		statics:       map[string]Static{},
+		byStatic:      map[int32]string{},
+		ranges:        map[int32]varRange{},
+		levels:        map[int32]int32{},
+		defPacks:      map[string][]string{},
+		varPacks:      map[int32][]string{},
+		defSkillPacks: map[string][]string{},
+		varSkillPacks: map[int32][]string{},
 	}
 	path := filepath.Join(root, "share", "skill", "buff_new.ini")
 	data, err := sharedata.ReadTextFile(path)
@@ -123,6 +130,8 @@ func (c *Catalog) onBuffNew(section, key, value string) error {
 		c.byStatic[int32(id)] = section
 	case "@PropModifyPackRec":
 		c.defPacks[section] = append(c.defPacks[section], packIDs(value)...)
+	case "@SkillModifyPackRec":
+		c.defSkillPacks[section] = append(c.defSkillPacks[section], packIDs(value)...)
 	}
 	return nil
 }
@@ -194,6 +203,8 @@ func (c *Catalog) onBuffVarProp(section, key, value string) error {
 		}
 	case "@PropModifyPackRec":
 		c.varPacks[int32(no)] = append(c.varPacks[int32(no)], packIDs(value)...)
+	case "@SkillModifyPackRec":
+		c.varSkillPacks[int32(no)] = append(c.varSkillPacks[int32(no)], packIDs(value)...)
 	}
 	return nil
 }
@@ -235,16 +246,34 @@ func (c *Catalog) Packs(configID string, level int) (definition, levelPacks []st
 	if c == nil {
 		return nil, nil, false
 	}
+	return c.packsOf(configID, level, c.defPacks, c.varPacks)
+}
+
+// SkillPacks 某 buff 在某一层的两层技能参数包 ID（@SkillModifyPackRec，指 modifypack 的 Skill 包，
+// 源表序）——挂在 buff 上的招式加成（定义层＝buff_new[ConfigID]、等级层＝buff_varprop 等级档行）。
+// 查找规则同 Packs；nil 目录一律 ok=false。
+func (c *Catalog) SkillPacks(configID string, level int) (definition, levelPacks []string, ok bool) {
+	if c == nil {
+		return nil, nil, false
+	}
+	return c.packsOf(configID, level, c.defSkillPacks, c.varSkillPacks)
+}
+
+// packsOf 两层包的通用查找：def / var 分别是某一类包（属性包或技能参数包）的定义层 / 等级层表。
+func (c *Catalog) packsOf(configID string, level int, def map[string][]string, va map[int32][]string) (definition, levelPacks []string, ok bool) {
+	if c == nil {
+		return nil, nil, false
+	}
 	info, found := c.statics[configID]
 	if !found {
 		return nil, nil, false
 	}
 	if rng, found := c.ranges[info.StaticData]; found && level >= 1 {
 		if no, found := c.levelRow(rng, int32(level)); found {
-			levelPacks = c.varPacks[no]
+			levelPacks = va[no]
 		}
 	}
-	return c.defPacks[configID], levelPacks, true
+	return def[configID], levelPacks, true
 }
 
 // levelRow 等级档区间里某一等级的行号：等级档按等级顺排，先认偏移位

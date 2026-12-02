@@ -200,7 +200,9 @@ func (w *combatWorld) SysInfo(self script.Handle, tipType int, args ...script.Va
 }
 
 // Around 周围对象（玩家自身 + 同场景半径内的 NPC；战斗脚本的用法是范围
-// 伤害/治疗目标）。
+// 伤害/治疗目标）。只枚举**已建战斗体**：战斗体在被索敌 / 命中时才建
+// （monster.go targetPos 的先筛后建），目录里没交过手的摆放不在内——
+// 要「全部在场 NPC」得另走目录。
 func (w *combatWorld) Around(center script.Handle, radius float64, types, limit int) []script.Handle {
 	s := w.s
 	if limit <= 0 {

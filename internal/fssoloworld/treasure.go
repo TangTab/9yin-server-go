@@ -35,7 +35,7 @@ const (
 	customTersureNorAddTaolu  int32 = 764 // on_custom_tersure_nor_add_taolu
 )
 
-// 开窗 funcID（礼司菜单：宝物精炼 / 属性值重制 / 火浣台洗炼）。
+// 开窗 funcID（NPC 菜单：宝物精炼 / 属性值重制 / 火浣台洗炼）。
 const (
 	tersureFuncUpgrade = 899000000
 	tersureFuncReset   = 899000001
@@ -705,10 +705,11 @@ func (s *Server) treasureChargeMoney(pl *Player, cost int32) bool {
 // ---- GM ----
 
 // gmTreasure gm treasure <who> give <configID> [n] | open <view> <slot> <1|2|3> |
-// huohuan [n] | info <view> <slot> | reroll <view> <slot>。
+// huohuan [n] | info <view> <slot> | reroll <view> <slot> | window <1|2|3|4>。
 func (s *Server) gmTreasure(pl *Player, nc net.Conn, fields []string) {
 	usage := ">usage: gm treasure <who> give <configID> [n] | open <view> <slot> <1精炼|2重制|3洗炼>\r" +
-		">       gm treasure <who> huohuan [n] | info <view> <slot> | reroll <view> <slot>\r"
+		">       gm treasure <who> huohuan [n] | info <view> <slot> | reroll <view> <slot>\r" +
+		">       gm treasure <who> window <1精炼|2重制|3洗炼|4兑换>（免 view/slot）\r"
 	if len(fields) < 3 {
 		fmt.Fprint(nc, usage)
 		return
@@ -782,6 +783,31 @@ func (s *Server) gmTreasure(pl *Player, nc net.Conn, fields []string) {
 		}
 		s.treasureReply(pl, customShowTersure, entergen.CustomInt(funcID))
 		fmt.Fprintf(nc, ">gm treasure open: view %d slot %d → 517 funcID %d\r", view, slot, funcID)
+	case "window":
+		// 开窗（免 view/slot）：1 精炼 / 2 属性值重制 / 3 洗炼 → 517；4 兑换窗 → 526。
+		kind := 0
+		if len(fields) >= 4 {
+			kind, _ = strconv.Atoi(fields[3])
+		}
+		if kind == 4 {
+			s.treasureReply(pl, customItemExchange)
+			fmt.Fprintf(nc, ">gm treasure window: %s → 526 兑换窗\r", pl.Name)
+			return
+		}
+		funcID := int32(0)
+		switch kind {
+		case 1:
+			funcID = tersureFuncUpgrade
+		case 2:
+			funcID = tersureFuncReset
+		case 3:
+			funcID = tersureFuncRefresh
+		default:
+			fmt.Fprint(nc, usage)
+			return
+		}
+		s.treasureReply(pl, customShowTersure, entergen.CustomInt(funcID))
+		fmt.Fprintf(nc, ">gm treasure window: %s → 517 funcID %d\r", pl.Name, funcID)
 	case "info":
 		if len(fields) < 5 {
 			fmt.Fprint(nc, usage)

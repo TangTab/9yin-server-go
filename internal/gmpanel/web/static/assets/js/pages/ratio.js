@@ -1,6 +1,6 @@
 // ratio.js —— 全局参数：全服倍率的读 / 设 / 回缺省（world echo `gm ratio`，无目标
 // 玩家；进程级热值、全服即时生效、不落盘，world 重启回各自 env）。键由 world
-// globalratio.go 定义：演武收益 / 历练转化速度 / 内修转化 / 真气获取。
+// globalratio.go 定义：演武收益 / 历练转化速度 / 内修转化 / 真气获取 / 怪物重生间隔。
 (function () {
   "use strict";
   const { h, icon, btn, card, table, setKids } = UI;
@@ -60,7 +60,7 @@
         const list = S.ratios;
         banner.replaceChildren(S.ratiosError
           ? h("div", { class: "ratio-err" }, [icon("circle-alert", "sm"), "world echo 不可达：" + S.ratiosError, " ", h("span", { class: "link", onClick: () => load() }, ["重试"])])
-          : h("div", { class: "hint ratio-banner" }, ["倍率 0.001–1000；全服即时生效、不落盘——world 重启回各自 env 缺省。改动对在线玩家的下一拍结算生效（内修整分钟 / 历练每 100s / 真气每秒）。"]));
+          : h("div", { class: "hint ratio-banner" }, ["倍率 0.001–1000；全服即时生效、不落盘——world 重启回各自 env 缺省。改动对在线玩家的下一拍结算生效（内修整分钟 / 历练每 100s / 真气每秒）；怪物重生间隔倍率对之后死亡的怪生效。"]));
         if (!list.length) return t.setRows([UI.emptyRow(5, S.ratiosError ? "没有取到倍率" : "读取中…", "gauge")]);
         const known = new Set(list.map((r) => r.key));
         for (const k of Object.keys(rowEls)) if (!known.has(k)) delete rowEls[k];

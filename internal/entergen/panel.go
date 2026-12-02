@@ -323,6 +323,10 @@ func equipSource(equip rolestate.EquipItem) attrspace.Source {
 // buffSource 身上一个 buff 的来源：它的两层属性包的全部修改行交给容器（行语义
 // 与内功常驻 buff 层同路：直加 / 百分比归集，公式行 / 值表达式 / 带条件的行延后）；
 // 脚本挂 buff 时写的属性行（ScriptRows）按直加一并给。
+//
+// 两层同指一个包只算一份（客户端树 964 个两层都带属性包的 buff 里 882 个如此：定义层与
+// 等级层写的是同一个包，不去重会成两倍——用户 2026-12-02 裁决「属性包也同样处理」，与技能
+// 参数包同口径）。不同 buff 各是各的来源（每个 buff 一个 Source）。
 func buffSource(buff rolestate.ActiveBuff) attrspace.Source {
 	return attrspace.NewFuncSource(attrspace.SourceID{Kind: attrspace.KindBuff, Key: buff.ConfigID}, func(out *attrspace.Mutations) {
 		for _, row := range buff.ScriptRows {
@@ -339,10 +343,17 @@ func buffSource(buff rolestate.ActiveBuff) attrspace.Source {
 		if !ok {
 			return
 		}
-		for _, pid := range append(definition, level...) {
-			if pack, found := packs.Prop(pid); found {
-				for _, row := range pack.Rows {
-					out.Row(row)
+		seen := map[string]bool{}
+		for _, group := range [2][]string{definition, level} {
+			for _, pid := range group {
+				if pid == "" || seen[pid] {
+					continue
+				}
+				seen[pid] = true
+				if pack, found := packs.Prop(pid); found {
+					for _, row := range pack.Rows {
+						out.Row(row)
+					}
 				}
 			}
 		}

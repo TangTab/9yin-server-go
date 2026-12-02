@@ -51,6 +51,38 @@ func SetEquipLooks(fn EquipLooksFunc) {
 	equipLooks.Store(&fn)
 }
 
+// BlueprintLooksFunc 图纸外观取面（梳妆阁）：blend 是实例上绑的图纸 ConfigID
+// （ItemTraits.Blend），sex 存档口径（1 男 / 2 女）。ok=false＝图纸不在目录 / 外观包
+// 查不到（这件按没绑处理）。
+type BlueprintLooksFunc func(blend string, sex int) (EquipLook, bool)
+
+var blueprintLooks atomic.Pointer[BlueprintLooksFunc]
+
+// SetBlueprintLooks 登记图纸外观取面（nil＝撤销）。
+func SetBlueprintLooks(fn BlueprintLooksFunc) {
+	if fn == nil {
+		blueprintLooks.Store(nil)
+		return
+	}
+	blueprintLooks.Store(&fn)
+}
+
+// blendModel 槽上这件绑了图纸且图纸有模型 → 模型路径；否则空串。
+func blendModel(state *rolestate.RoleState, equip rolestate.EquipItem) string {
+	if equip.Blend == "" {
+		return ""
+	}
+	fn := blueprintLooks.Load()
+	if fn == nil {
+		return ""
+	}
+	look, ok := (*fn)(equip.Blend, state.Sex)
+	if !ok {
+		return ""
+	}
+	return look.Model
+}
+
 // clothPhyDef 布衣族单件物防（官服穿脱推送实证：三件 PhyDef 18↔0）。
 const clothPhyDef = 6
 
@@ -106,6 +138,8 @@ func bodySeriesOfConfig(configID string) int {
 
 // EquipSlotModel 槽位当前应下发的身体模型路径（装备驱动）：
 //
+//	槽上的件绑了梳妆阁图纸（且有模型）→ 图纸模型（先于幻化 / 自身外观：图标与
+//	模型同源于图纸，ItemTraits.Blend）；
 //	有外观数据（宿主登记的 ArtPack → itemartstatic：模型按性别）→ 用它；
 //	没有外观数据 → 衣 / 裤 / 鞋按 ConfigID 系号推（布衣族 0001 → 001 族），
 //	帽槽回填发型（帽件模型映射未定版时的旧口径）；
@@ -119,6 +153,9 @@ func EquipSlotModel(state *rolestate.RoleState, slot int) string {
 	for _, equip := range state.Equips {
 		if equip.Slot != slot {
 			continue
+		}
+		if model := blendModel(state, equip); model != "" {
+			return model
 		}
 		if model := lookModel(state, appearanceConfigOf(equip)); model != "" {
 			return model
@@ -201,7 +238,8 @@ func EquipSlotPropName(slot int) string {
 
 // wornSlotModel 槽上已穿件的模型（空槽/无映射 → 空串——外观 0x10 的
 // 可选通道：空值跳过保持客户端当前值，2433 线 appearanceFrame 同款）。
-// 先看外观数据（帽也在这里给出模型），没有再按 ConfigID 系号推（帽没有旧口径）。
+// 先看槽上的件绑的图纸（blendModel），再看外观数据（帽也在这里给出模型），
+// 没有再按 ConfigID 系号推（帽没有旧口径）。
 func wornSlotModel(state *rolestate.RoleState, slot int) string {
 	part := bodyPartOfSlot(slot)
 	if part == "" && slot != EquipSlotHat {
@@ -211,6 +249,9 @@ func wornSlotModel(state *rolestate.RoleState, slot int) string {
 	for _, equip := range state.Equips {
 		if equip.Slot != slot {
 			continue
+		}
+		if model := blendModel(state, equip); model != "" {
+			return model
 		}
 		configID := appearanceConfigOf(equip)
 		if model := lookModel(state, configID); model != "" {
@@ -248,12 +289,17 @@ func EquipWeaponLook(state *rolestate.RoleState) (EquipLook, bool) {
 }
 
 // EquipAppearanceProps 穿/脱后的外观 0x10 属性组（2433 线 appearanceFrame
-// 方言）：ShowEquipType 恒写 + 已穿槽位模型（空槽跳过；帽只在外观数据给出模型时
-// 才推，否则保持客户端的发型）+ 武器三属性恒写（有武器且有外观数据：Weapon=模型、
+// 方言）：ShowEquipType（存档的显示档位：0 江湖装 / 1 身份装 / 2 时装）+ 已穿槽位
+// 模型（空槽跳过；帽只在有模型时才推——槽上的件绑了图纸或外观数据给出模型，否则
+// 保持客户端的发型）+ 武器三属性恒写（有武器且有外观数据：Weapon=模型、
 // ActionSet=外观行；否则空串=显式收武器、ActionSet 回 1h 基线——F 抓包方言）。
 func EquipAppearanceProps(state *rolestate.RoleState) []IndexedProperty {
+	show := state.ShowEquipType
+	if show < 0 || show > 2 {
+		show = 0
+	}
 	props := []IndexedProperty{
-		{Index: playerIdx("ShowEquipType"), Name: "ShowEquipType", Value: ByteValue(0)},
+		{Index: playerIdx("ShowEquipType"), Name: "ShowEquipType", Value: ByteValue(byte(show))},
 	}
 	for _, slot := range []int{EquipSlotCloth, EquipSlotPants, EquipSlotShoes, EquipSlotHat} {
 		if model := wornSlotModel(state, slot); model != "" {

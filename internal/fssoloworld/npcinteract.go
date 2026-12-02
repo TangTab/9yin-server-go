@@ -229,6 +229,8 @@ func (s *Server) handleNPCObjectRequest(pl *Player, req npcObjectRequest) bool {
 	// 缺它 m4 聚合链不跑=窗不开）。
 	s.sendSelectTargetFrames(pl, spawn.ObjectID, spawn.OwnerID)
 	services := npcServicesOf(spawn.Template)
+	// 「火浣台兑换宝物」NPC（运营管理专员）追加火浣台三窗＋官服兑换行（treasureentry.go）。
+	services = append(services, s.treasureMenuServices(pl, spawn.ConfigID)...)
 	s.sendNPCTalkMenu(pl, spawn, services)
 	npcMenuMu.Lock()
 	npcMenuState[pl.Conn1] = &npcActiveMenu{
@@ -326,6 +328,10 @@ func (s *Server) handleNPCMenuSelect(pl *Player, req npcObjectRequest) bool {
 			s.handleNPCTaskMark(pl, menu, req.FuncID)
 			return true
 		}
+		// 火浣台服务行：关对话 → 开窗 / 兑换（treasureentry.go）。
+		if s.treasureMenuSelect(pl, menu.services, req.FuncID) {
+			return true
+		}
 	}
 	// 服务域 mark：关对话 → 业务 View（2433 selectCinematicTalkLocked
 	// 定序：closeCinematicTalk → clearActiveMenu → openSelectedService）。
@@ -400,6 +406,11 @@ func npcServiceNameByFuncID(funcID int32) string {
 		return "回城点"
 	case 860000047:
 		return "技能训练"
+	case tersureFuncUpgrade, tersureFuncReset, tersureFuncRefresh:
+		return "火浣台宝物服务"
+	}
+	if treasureMenuFuncIDOf(funcID) {
+		return "火浣台兑换"
 	}
 	return "未知服务"
 }
@@ -497,6 +508,9 @@ func npcCinematicTalkMenu(objectID, ownerID uint32, configID string, services []
 // 定版：func_menu_shop=805000000/func_menu_depot=807000000/…；Trainer
 // 取 2433 legacyTalkFuncID(47)=860000047/ui_skill_trainer 对）。
 func npcTalkFuncID(mark uint16) int32 {
+	if id, ok := treasureMenuFuncID(mark); ok {
+		return id // 火浣台 mark 族（treasureentry.go）
+	}
 	switch mark {
 	case npcMarkShop:
 		return 805000000
@@ -520,6 +534,9 @@ func npcTalkFuncID(mark uint16) int32 {
 }
 
 func npcTalkTextID(mark uint16) string {
+	if text, ok := treasureMenuTextID(mark); ok {
+		return text // 火浣台 mark 族（treasureentry.go）
+	}
 	switch mark {
 	case npcMarkShop:
 		return "ui_shop"

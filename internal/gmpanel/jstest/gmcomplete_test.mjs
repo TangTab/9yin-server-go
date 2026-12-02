@@ -38,7 +38,7 @@ const vals = (line, c = full) => {
 };
 
 /* ---- 1. 命令表 ---- */
-assert.equal(G.COMMANDS.length, 30, "命令条数（world gmcmd.go 29 个 case + ratio）");
+assert.equal(G.COMMANDS.length, 31, "命令条数（world gmcmd.go 30 个 case + ratio）");
 assert.equal(new Set(G.COMMANDS.map((c) => c.name)).size, G.COMMANDS.length, "命令名不重复");
 assert.equal(G.COMMANDS[0].name, "ratio", "补全列表按表的语义序（ratio / 读状态 / 改属性打头），不按字典序");
 for (const c of G.COMMANDS) {
@@ -95,7 +95,7 @@ eq(vals("gm equiptmpl 叶孤鸿 weapon 101 "), ["cook", "smith"]);
 assert.equal(res("gm equiptmpl 叶孤鸿 wrist ").items.length, 0, "wrist 无后续参数");
 eq(vals("gm equiptmpl 叶孤鸿 armor "), ["helmet", "amulet", "cloth", "pants", "leg", "shoes", "ear", "ring"]);
 assert.equal(res("gm equiptmpl 叶孤鸿 bogus ").open, false, "表外子动作：没有可补的");
-eq(vals("gm jingmai 叶孤鸿 "), ["info", "list", "reset", "open", "cultivate", "activate", "deactivate", "xuewei", "level", "actlimit", "power", "zhenqi", "tonic", "wujispent"]);
+eq(vals("gm jingmai 叶孤鸿 "), ["info", "list", "reset", "open", "cultivate", "activate", "deactivate", "xuewei", "level", "actlimit", "power", "zhenqi", "tonic", "item", "wujispent"]);
 eq(vals("gm jingmai 叶孤鸿 power "), ["auto"], "anyOf：枚举（auto）+ 自由数值的提示");
 assert.equal(res("gm jingmai 叶孤鸿 power ").hint.includes("实力等级"), true);
 eq(vals("gm jingmai 叶孤鸿 tonic 叶孤鸿 "), ["suiyin", "yinzi"], "分支第三位");
@@ -103,7 +103,7 @@ eq(vals("gm title 叶孤鸿 grant t1 "), [], "grant 的第二参数是自由文�
 eq(vals("gm trigger 叶孤鸿 reset "), ["*"], "reset <号|*>：枚举 * + 数值提示");
 
 // anyOf：倍率位 = reset 枚举 + 数值提示
-eq(vals("gm ratio "), ["act", "livepoint", "faculty", "zhenqi"], "ratio 无目标：第二位就是键");
+eq(vals("gm ratio "), ["act", "livepoint", "faculty", "zhenqi", "respawn"], "ratio 无目标：第二位就是键");
 eq(vals("gm ratio livepoint "), ["reset"]);
 assert.equal(res("gm ratio livepoint ").hint, "倍率 0.001–1000");
 assert.equal(res("gm ratio livepoint reset ").open, true);

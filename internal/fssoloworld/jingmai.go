@@ -102,8 +102,8 @@ func (s *Server) jingMaiSystemOf() *jingmai.System {
 		fivedim.SetDefault(cat.Levels)
 		s.attachNeiGongPoints(sys)
 		st := cat.Stats
-		s.trace("jingmai catalog loaded from %s（经脉 %d 门槛 %d 穴位 %d 奇珍 %d 条件 %d 公式行 %d；无法求值 %d；缺表 %v）",
-			root, st.Meridians, st.Gates, st.XueWei, st.Tonics, st.Conditions, st.Formulas, st.UnsupportedCount, st.Missing)
+		s.trace("jingmai catalog loaded from %s（经脉 %d 门槛 %d 穴位 %d 奇珍 %d 穴位道具 %d 条件 %d 公式行 %d；无法求值 %d；缺表 %v）",
+			root, st.Meridians, st.Gates, st.XueWei, st.Tonics, st.XueWeiItems, st.Conditions, st.Formulas, st.UnsupportedCount, st.Missing)
 		break
 	}
 	if jingMaiSystemCached == nil {
@@ -852,6 +852,8 @@ func (s *Server) gmFiveCommand(nc net.Conn, pl *Player, who string) {
 //	zhenqi <点数>                            真气入账到修炼中的经脉（记丹药追加额度）
 //	tonic <珍宝ID> <suiyin|yinzi> [个数] [give]  服用奇珍（与 C2S 160 同一条路；
 //	                                        give＝先发道具与药引钱，纯测试用）
+//	item <穴位道具ID> [give]                 用一件穴位道具（灵枢遗策 / 穴位-N；与右键
+//	                                        msg31 同一条路，读条 3800ms；give＝先发一件）
 //	wujispent <点数>                        已花掉的武技点（穴位冲开的奖励；info 读
 //	                                        wuji=剩余/上限）
 //	reset                                   经脉数据复位到建号态（十六脉 1 周天；穴位 /
@@ -860,7 +862,8 @@ func (s *Server) gmFiveCommand(nc net.Conn, pl *Player, who string) {
 func (s *Server) gmJingMaiCommand(nc net.Conn, pl *Player, who string, fields []string) {
 	const usage = ">usage: gm jingmai <who> info | list | open <经脉ID|all> | cultivate <经脉ID|-> | " +
 		"activate|deactivate <经脉ID> | xuewei <穴位ID…> | level <经脉ID> <周天> | actlimit <1-9> | " +
-		"power [实力等级|auto] | zhenqi <点数> | tonic <珍宝ID> <suiyin|yinzi> [个数] [give] | wujispent <点数> | reset\r"
+		"power [实力等级|auto] | zhenqi <点数> | tonic <珍宝ID> <suiyin|yinzi> [个数] [give] | " +
+		"item <穴位道具ID> [give] | wujispent <点数> | reset\r"
 	if len(fields) < 3 {
 		fmt.Fprint(nc, usage)
 		return
@@ -994,6 +997,9 @@ func (s *Server) gmJingMaiCommand(nc net.Conn, pl *Player, who string, fields []
 			who, points, res.Meridian, res.Applied, res.Level, res.Fill, res.Total)
 	case "tonic":
 		s.gmJingMaiTonic(nc, pl, sys, who, fields)
+	case "item":
+		// 穴位道具（灵枢遗策 / 穴位-N）：与右键 msg31 同一条受理链（itemxuewei.go）。
+		s.gmJingMaiItem(nc, pl, sys, who, fields)
 	case "wujispent":
 		// 已花掉的武技点（武技面板的开格 / 学习消耗还没接；测试 WuJiPoint 显示用）。
 		spent, err := strconv.Atoi(arg(3))

@@ -15,6 +15,7 @@ package gmpanel
 //   - skill_subpage.mjs「武学与修炼」：重发 View40/43/46、gm ngpoint、gm actratio；
 //   - feature_subpage.mjs 新增功能：控制台补全弹层、「定制装备」gm equiptmpl、
 //     「经脉」gm jingmai info / list / reset、「全局参数」gm ratio；
+//   - treasure_subpage.mjs「火浣台」：gm treasure give 发放、window 免格位开窗四键；
 //   - shell_test.mjs 启动壳（app.js）：导航 / 路由 / 轮询发 Bus tick（详情抽屉
 //     靠它刷）/ 自动刷新开关，详情抽屉的订阅摘除与叠开替换、未建角不出 "null"，
 //     目标下拉失败保留名单，日志「清屏」只显示新行，角色查询深链占位，补全
@@ -42,6 +43,8 @@ func TestDebugSubpageJS(t *testing.T)   { runSubpageJS(t, "debug_subpage.mjs") }
 func TestSkillSubpageJS(t *testing.T)   { runSubpageJS(t, "skill_subpage.mjs") }
 func TestFeatureSubpageJS(t *testing.T) { runSubpageJS(t, "feature_subpage.mjs") }
 func TestShellJS(t *testing.T)          { runSubpageJS(t, "shell_test.mjs") }
+
+func TestTreasureSubpageJS(t *testing.T) { runSubpageJS(t, "treasure_subpage.mjs") }
 
 // jstestScripts 回归涉及的前端脚本（相对 web/static/assets/js；pages/ 整目录另行
 // 处理，index.html 的 script 清单由 TestIndexScriptTags 守）。app.js 启动壳只在

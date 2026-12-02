@@ -5,6 +5,7 @@ package fssoloworld
 // buf_lock1＝定义层包 6301 不能移动 / 8584 无法格档；tmp/attraudit/m3_dump.py）。
 
 import (
+	"fmt"
 	"math"
 	"regexp"
 	"strings"
@@ -110,12 +111,15 @@ func TestBuffSlotsFirstFree(t *testing.T) {
 	if !s.attachBuffAux(playerHandle(f.pl), playerHandle(f.pl), buffAux(f, "buf_qg_fast", 1, 60000)) {
 		t.Fatal("挂 buf_qg_fast 失败")
 	}
-	if got := strings.Join(buffText(f), " | "); got != "me:MoveSpeed=4.560 | me:RunSpeedAdd=0.660 | me:BufferInfo5=D9,1,1,1,T,0 | "+
-		"m169(i:0,s:buf_qg_fast,me,me,s:,s:,i:T64,i:2048)" {
+	// RunSpeedAdd＝直加 3 ＋（RunSpeed 3.9 ＋ 3）× −60%＝−1.14（百分比的基数是 X＋XAdd 的和，
+	// 用户 2026-12-02 裁决）；合速度 MoveSpeed＝3.9 ＋ RunSpeedAdd。
+	wantAdd := 3 + (3.9+3)*-0.6
+	if got := strings.Join(buffText(f), " | "); got != fmt.Sprintf("me:MoveSpeed=%.3f | me:RunSpeedAdd=%.3f | me:BufferInfo5=D9,1,1,1,T,0 | ",
+		3.9+wantAdd, wantAdd)+"m169(i:0,s:buf_qg_fast,me,me,s:,s:,i:T64,i:2048)" {
 		t.Fatalf("运行内功占 4 时第二个 buff 应落槽 5: %v", got)
 	}
-	if got := entergen.NumericPanel(s.roleContext(f.pl))["RunSpeedAdd"]; !nearF(got, 3-2.34) {
-		t.Errorf("RunSpeedAdd = %g, want 0.66（+3 直加 ＋ −60%%）", got)
+	if got := entergen.NumericPanel(s.roleContext(f.pl))["RunSpeedAdd"]; !nearF(got, wantAdd) {
+		t.Errorf("RunSpeedAdd = %g, want %g（+3 直加 ＋ (3.9 ＋ 3) × −60%%）", got, wantAdd)
 	}
 	// 摘掉槽 3 的：新 buff 落回 3。
 	s.detachBuffWhere(playerHandle(f.pl), func(buff combatBuff) bool { return buff.id == "buf_weak" })

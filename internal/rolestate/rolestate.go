@@ -229,6 +229,13 @@ type RoleState struct {
 	// BingLu 兵录行（下标＝兵器类型行号，稠密 0..11；len 不足的行按全零）。
 	// nil＝无档——初始号官服帧即 12 行全 0。
 	BingLu []BingLuRow `json:"bingLu,omitempty"`
+
+	// TreasureClaims 「火浣台兑换宝物」NPC 带冷却兑换行的下次可领时刻（unix 秒；行键
+	// ＝optiontalk 子页 MenuID，如免费领取青铜墨玉璜 24h 一次；fssoloworld/treasureentry.go）。
+	TreasureClaims map[string]int64 `json:"treasureClaims,omitempty"`
+	// ShowEquipType 人物面板的显示档位（C2S 61 选择）：0 江湖装（真实装备）/ 1 身份装 /
+	// 2 时装。0x0D 与外观 0x10 都发；非 0 时物化帧也带（fssoloworld/attire.go）。
+	ShowEquipType int32 `json:"showEquipType,omitempty"`
 }
 
 // BingLuRow 一行兵录（binglu_rank_rec 三列 u16）：等级 / 进度 / 上限。
@@ -308,6 +315,10 @@ type ItemTraits struct {
 	Skills []string `json:"skills,omitempty"`
 	// Skin 幻化：外观用的装备 ConfigID（空＝用自身）。
 	Skin string `json:"skin,omitempty"`
+	// Blend 梳妆阁图纸：绑定到这件实例的图纸 ConfigID（Tab_b_* / Tab_g_*；空＝未绑）。
+	// 这件的模型与图标从此按图纸走（行帧 ReplacePack / ReplaceID）；随件穿脱、落档。
+	// 与 Skin 同时有：图纸优先（图标与模型必须同源，fssoloworld/attire.go）。
+	Blend string `json:"blend,omitempty"`
 	// Hardiness / MaxHardiness 耐久（0＝未记，行帧回落 100）。
 	Hardiness    int `json:"hardiness,omitempty"`
 	MaxHardiness int `json:"maxHardiness,omitempty"`

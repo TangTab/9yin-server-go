@@ -291,18 +291,18 @@ func (s *Server) skillTargets(pl *Player, def skilldata.Definition, cast skillCa
 	origin := pl.roleState.Position
 	var out []*npcFighter
 	// 摆放表 + 本人生成的运行时对象（GM 训练木桩）一并索敌（gmdummy.go）。
+	// 先按位置筛、命中才建战斗体：fighterFor 会为每条可打摆放懒建战斗体，
+	// 几千只怪进场后第一次范围技会全建出来（monster.go targetPos）。
+	catalog := s.sceneNPCCatalog(scene)
 	for _, spawn := range s.skillTargetSpawns(pl, scene) {
 		if !attackable(spawn) {
 			continue
 		}
-		f := s.fighterFor(scene, spawn)
-		f.mu.Lock()
-		pos, dead := f.pos, f.dead
-		f.mu.Unlock()
+		pos, dead := catalog.targetPos(spawn)
 		if dead || !inShape(def, origin, pos) {
 			continue
 		}
-		out = append(out, f)
+		out = append(out, s.fighterFor(scene, spawn))
 		if def.HitCount > 0 && len(out) >= def.HitCount {
 			break
 		}
@@ -495,8 +495,14 @@ func (s *Server) rollHit(pl *Player, def skilldata.Definition, f *npcFighter, hu
 	ctx := s.hitContext(playerCombatProps(pl, s), f.props, hurt, count,
 		math.Hypot(pl.roleState.Position[0]-f.pos[0], pl.roleState.Position[2]-f.pos[2]), false)
 	// 兵录「增加伤害」：整招总量按段数分摊，防御后平加、不吃暴伤；一击只加一次（伤害
-	// 计算行有多条时不能每条都加）。
+	// 计算行有多条时不能每条都加）。娃娃位（攻方 <系>FinalDamageAdd − 守方 <系>FinalDamageReduce，
+	// 不为负）同为整招总量，同样分摊、同位平加；伤害系跟伤害计算行走（hitDamageSchool）。
+	var entries []skilldata.DamageEntry
+	if def.DamageCalculate != 0 && lua.skills != nil {
+		entries = lua.skills.DamageCalculate(def.DamageCalculate)
+	}
 	binglu := s.bingluPerHit(pl, hurt)
+	dollAdd, dollReduce := dollPerHit(ctx.Attacker, ctx.Target, hurt, hitDamageSchool(def, entries))
 	if hook := lua.vm.Function(def.LuaScript, "get_damage"); hook != nil {
 		if out, err := hook.Call(script.Ref(playerHandle(pl)),
 			script.Ref(script.Handle{Kind: script.KindHelper, Helper: script.HelperSkill, ID: skillObj}),
@@ -506,7 +512,7 @@ func (s *Server) rollHit(pl *Player, def skilldata.Definition, f *npcFighter, hu
 				raw += v.Number()
 			}
 			s.applySkillBonus(&ctx, pl, def, def.DamageType)
-			ctx.PostDefenseAdd = binglu
+			ctx.PostDefenseAdd, ctx.DollAdd, ctx.DollReduce = binglu, dollAdd, dollReduce
 			return lua.engine.Settle(ctx, raw)
 		}
 	}
@@ -515,7 +521,7 @@ func (s *Server) rollHit(pl *Player, def skilldata.Definition, f *npcFighter, hu
 	}
 	total, crit, fallback := 0.0, false, false
 	var last skilldata.DamageEntry
-	for _, entry := range lua.skills.DamageCalculate(def.DamageCalculate) {
+	for _, entry := range entries {
 		last = entry
 		ctx.FormulaID, ctx.Params = entry.Formula, entry.Args
 		applyDamageType(&ctx, entry.DamageType)
@@ -534,7 +540,9 @@ func (s *Server) rollHit(pl *Player, def skilldata.Definition, f *npcFighter, hu
 	if fallback {
 		total += legacyDamage(ctx.Attacker, last, hurt)
 	}
-	return script.HitResult{Damage: total + binglu, Crit: crit}
+	// 娃娃位与兵录一样在行循环之后只加一次：取差、不为负（与 Lua settle 的
+	// max(0, doll_add − doll_reduce) 同口径）。
+	return script.HitResult{Damage: total + binglu + math.Max(0, dollAdd-dollReduce), Crit: crit}
 }
 
 // hitContext 组装每击求值输入（随机数宿主预掷）。对抗值先按外功系预选，按伤害
@@ -561,15 +569,16 @@ type damageSchool struct {
 	vaDamage        string // 爆伤加成（只有加成位；百分比）
 	hitProb, vaProb string // 命中率加成 / 暴击率加成（只有加成位；百分比）
 	mul             string // 伤害倍率（X＋XAdd 两位，基值 1.0）
-	flat            string // skillpack 招式行的「每击伤害」参数名（与面板的外功 / 内功伤害同名，但只从招式行取）
+	flat            string // skillpack 招式行的「每击伤害」参数名（与面板的外功 / 内功伤害同名，但只从招式行取——面板位没有官服样本）
+	final           string // 娃娃位的前缀：<系>FinalDamageAdd / <系>FinalDamageReduce（整招总量）
 }
 
 var damageSchools = [...]damageSchool{
-	{"PhyHit", "PhyVa", "PhyDef", "AIPhyDefAdd", "PhyVaDamageAdd", "PhyHitProbAdd", "PhyVaProbAdd", "PhyDamageMul", "PhyDamageAdd"},
-	{"MagicHit", "MagicVa", "StiDef", "AIStiDefAdd", "MagicVaDamageAdd", "MagicHitProbAdd", "MagicVaProbAdd", "StiDamageMul", "StiDamageAdd"},
-	{"MagicHit", "MagicVa", "JujDef", "AIJujDefAdd", "MagicVaDamageAdd", "MagicHitProbAdd", "MagicVaProbAdd", "JujDamageMul", "JujDamageAdd"},
-	{"MagicHit", "MagicVa", "NegDef", "AINegDefAdd", "MagicVaDamageAdd", "MagicHitProbAdd", "MagicVaProbAdd", "NegDamageMul", "NegDamageAdd"},
-	{"MagicHit", "MagicVa", "MasDef", "AIMasDefAdd", "MagicVaDamageAdd", "MagicHitProbAdd", "MagicVaProbAdd", "MasDamageMul", "MasDamageAdd"},
+	{"PhyHit", "PhyVa", "PhyDef", "AIPhyDefAdd", "PhyVaDamageAdd", "PhyHitProbAdd", "PhyVaProbAdd", "PhyDamageMul", "PhyDamageAdd", "Phy"},
+	{"MagicHit", "MagicVa", "StiDef", "AIStiDefAdd", "MagicVaDamageAdd", "MagicHitProbAdd", "MagicVaProbAdd", "StiDamageMul", "StiDamageAdd", "Sti"},
+	{"MagicHit", "MagicVa", "JujDef", "AIJujDefAdd", "MagicVaDamageAdd", "MagicHitProbAdd", "MagicVaProbAdd", "JujDamageMul", "JujDamageAdd", "Juj"},
+	{"MagicHit", "MagicVa", "NegDef", "AINegDefAdd", "MagicVaDamageAdd", "MagicHitProbAdd", "MagicVaProbAdd", "NegDamageMul", "NegDamageAdd", "Neg"},
+	{"MagicHit", "MagicVa", "MasDef", "AIMasDefAdd", "MagicVaDamageAdd", "MagicHitProbAdd", "MagicVaProbAdd", "MasDamageMul", "MasDamageAdd", "Mas"},
 }
 
 // armorPiercePerPoint 1 点破防忽视多少点防御（攻略 §九：1:10——100 破防忽视 1000 外防）。

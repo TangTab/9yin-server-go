@@ -239,7 +239,7 @@ func (s *Server) fighterFor(scene string, spawn npcfeed.Spawn) *npcFighter {
 	handle := s.nextHandle
 	s.combatMu.Unlock()
 	f := &npcFighter{
-		handle: handle, spawn: spawn, scene: catalog.dir, logic: logicNormal,
+		handle: handle, spawn: spawn, scene: catalog.dir, catalog: catalog, logic: logicNormal,
 		pos:   [4]float64{float64(spawn.X), float64(spawn.Y), float64(spawn.Z), float64(spawn.Orient)},
 		props: npcCombatProps(spawn), hp: int(npcCombatMaxHP(spawn)), hurtBy: map[uint64]bool{},
 	}

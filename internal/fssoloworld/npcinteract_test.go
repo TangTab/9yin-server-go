@@ -170,7 +170,14 @@ func TestEntryRouteObjectRequest(t *testing.T) {
 	if len(catalog.spawns) == 0 {
 		t.Skip("born03 真档缺席")
 	}
+	// 目标取功能 NPC（目录后半段是怪物族：战斗类点击只选取不弹菜单）。
 	target := catalog.spawns[len(catalog.spawns)/2]
+	for i := range catalog.spawns {
+		if !catalog.spawns[i].Monster {
+			target = catalog.spawns[i]
+			break
+		}
+	}
 	// entry 内网包：8B 头{clientID,serial} + 33B op0x07 完整帧。
 	frame := buildObjectRequest(target.ObjectID, target.OwnerID, 0)
 	payload := make([]byte, 8, 8+len(frame))

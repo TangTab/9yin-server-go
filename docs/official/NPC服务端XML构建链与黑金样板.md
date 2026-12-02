@@ -129,6 +129,9 @@ frame.go    2433 帧配方：0x0D（63B 头 + OrderedProperties + 官方 16-prop
   战斗类不注册。
 - 类别白名单：commonnpc/funcnpc/itemnpc/lightnpc/guildbuildingnpc/
   gathernpc/other（attacknpc 族与随机组不发——需 AI/战斗面）。
+  > **2026-12-02 订正**：attacknpc.xml / attacknpc_creator.xml（怪物族）已进白名单，
+  > 怪接在其余类别之后续分对象号、无摆点行按 amount 展开；闸门对怪物族按
+  > SubSceneNo 任意类收闸。见 `docs/official/怪物生成与刷新.md`。
 - 战斗层映射：MaxLife→MaxHP/HP、MaxMana→MaxMP、Level（战斗行权威）。
 - 宝箱族（NpcType=161/BoxNpc*）与采集族（153/GatherClone*）不发
   CollideRadius，尾行交互半径 OpenRange=2.0 / GatherRange=3.0。

@@ -12,6 +12,11 @@ import (
 const (
 	// ItemTypeTreasure 宝物的 ItemType（equipment.ini 宝物带）。
 	ItemTypeTreasure = 146
+	// 未辨识的宝物是箱（tool_item.ini script=BoxItem：ItemType 2102 GivenBoxItem /
+	// 2103 BoxItem，DropID 指向开出的宝物包，如 treasure_hht_4 → treasure_31111..31159）。
+	// 箱子不是宝物——入包不掷词条，开出来那件才掷。
+	ItemTypeGivenBoxItem = 2102
+	ItemTypeBoxItem      = 2103
 	// FireWashConfigID 火浣台（精炼/洗炼/副套路的消耗材料）。
 	FireWashConfigID = "gn_Procon_001"
 
@@ -77,8 +82,12 @@ const (
 )
 
 // IsTreasure 宝物判定：ConfigID 前缀 treasure_ / EquipType=Treasure / ItemType=146
-// 任一命中。翡翠娃娃（NewTreasure，ItemType 193）是另一套系统，不算。
+// 任一命中；未辨识的宝物箱（BoxItem 族 2102 / 2103，名字也是 treasure_hht_*）不算。
+// 翡翠娃娃（NewTreasure，ItemType 193）是另一套系统，不算。
 func IsTreasure(configID, equipType string, itemType int) bool {
+	if itemType == ItemTypeGivenBoxItem || itemType == ItemTypeBoxItem {
+		return false
+	}
 	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(configID)), "treasure_") {
 		return true
 	}

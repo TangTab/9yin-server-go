@@ -10,12 +10,14 @@ package fssoloworld
 //
 // 擒龙功常驻 buff 上引用这组行的属性包 97481–97485 是废弃数据（用户 2026-11-30
 // 裁决：擒龙功是内功、不带伤害数据），数据层已滤掉——运行擒龙功的面板里五系
-// DamageAdd 为 0；求值器本身在这里直接调。
+// DamageAdd 只有刚伤：它来自档行自己的 @SkillModifyPackRec（2893＝刚伤害 +965，
+// 用户 2026-12-02 裁决接进），其余四系为 0；求值器本身在这里直接调。
 
 import (
 	"testing"
 
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
+	"github.com/lizhanyin/9yin-server-go/internal/modifypack"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 )
 
@@ -58,7 +60,9 @@ func TestAttrFormulaEvalDamageCalculate(t *testing.T) {
 		}
 	}
 
-	// 擒龙功 6 级：公式行包是废弃数据，运行后面板里五系 DamageAdd = 0、没有延后行。
+	// 擒龙功 6 级：公式行包是废弃数据，运行后面板里五系 DamageAdd 除刚伤外都是 0、没有延后行；
+	// 刚伤＝档行 @SkillModifyPackRec 指向的 proppack 里的 StiDamageAdd 直加行（用户 2026-12-02
+	// 裁决接进；真实树 2893＝+965）。
 	meta, ok := catalog.BookMetaOf("ng_gb_005")
 	if !ok {
 		t.Skip("数据根的内功目录没有擒龙功 ng_gb_005")
@@ -66,6 +70,16 @@ func TestAttrFormulaEvalDamageCalculate(t *testing.T) {
 	row, ok := catalog.VarPropRow(meta.StaticData, 6)
 	if !ok {
 		t.Skip("擒龙功 6 级档行查不到")
+	}
+	gang := 0.0
+	for _, id := range catalog.RunningSkillPacks(meta.StaticData, 6) {
+		if pack, found := modifypack.Default().Prop(id); found {
+			for _, line := range pack.Rows {
+				if line.Prop == "StiDamageAdd" && line.Mode == modifypack.ModeAdd {
+					gang += line.Value
+				}
+			}
+		}
 	}
 	pl.roleState.NeiGong = []rolestate.NeiGongBook{{ConfigID: "ng_gb_005", StaticData: int(meta.StaticData), ItemType: 1002,
 		Level: 6, MaxLevel: 49, StrAdd: int(row.StrAdd), StaAdd: int(row.StaAdd), DexAdd: int(row.DexAdd),
@@ -75,8 +89,12 @@ func TestAttrFormulaEvalDamageCalculate(t *testing.T) {
 	book := derefBookOrZero(runningBookOf(&pl.roleState))
 	sn := entergen.PanelOf(pl.roleState, book).Snapshot()
 	for _, name := range []string{"PhyDamageAdd", "StiDamageAdd", "JujDamageAdd", "NegDamageAdd", "MasDamageAdd"} {
-		if got := sn.Slot(name); got != 0 {
-			t.Errorf("%s = %g, want 0（废弃数据不生效）", name, got)
+		want := 0.0
+		if name == "StiDamageAdd" {
+			want = gang
+		}
+		if got := sn.Slot(name); got != want {
+			t.Errorf("%s = %g, want %g（废弃的公式行包不生效；刚伤只来自档行的 @SkillModifyPackRec）", name, got, want)
 		}
 	}
 	if st := sn.Stats(); st.Deferred != 0 {

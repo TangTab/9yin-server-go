@@ -1,13 +1,17 @@
 // Package neigongdata 内功目录装载（服务端只读，客户端设计态 share 树
 // 直读；移植 2433 线 cmd/protocol-probe/neigong_effects.go 的目录面；
-// 效果面收 @PropModifyPackRec 属性包（proppack.ini），@SkillModifyPackRec
-// 技能包不在本包）。
+// 效果面收 @PropModifyPackRec 属性包（proppack.ini）；档行的
+// @SkillModifyPackRec 只记包号（RunningSkillPacks）——落点判别与进面板
+// 在宿主，见 buffpacks.go）。
 //
 //	share/faculty/wuxuebaseinfo.ini    configId → nWuXing（五行/属性：
-//	    内功 5=太极/6=阴柔/7=阳刚；缺行 0，客户端按 ≤0 退回缺省文案）
-//	share/faculty/wuxuelevelinfo.ini   ng_* 每级修炼曲线（r=level,total,
-//	    speed；total = 升到该级所需修炼度、speed = 该级普通内修速度/分钟
-//	    ——官服 FillSpeed 属性原值，ng_* 书 172）
+//	    内功 5=太极/6=阴柔/7=阳刚；缺行 0，客户端按 ≤0 退回缺省文案）、
+//	    nQuality（品阶，View40 技能行的 Quality 列）
+//	share/faculty/wuxuelevelinfo.ini   每级修炼曲线（r=level,total,speed），
+//	    全部 configId 都收：内功 ng_* 书的 total = 升到该级所需修炼度、
+//	    speed = 该级普通内修速度/分钟（官服 FillSpeed 属性原值，ng_* 书 172）；
+//	    招式 CS_* 的 total 就是官服 View40 技能行 TotalFillValue 列（该级
+//	    一行的值，大号 358 行逐行对上）
 //	share/faculty/actfacultyinfo.ini   演武丹药行（r=level,价格比,丹药1..3；
 //	    actfaculty.go——费用＝价格比×卡面值，收益＝卡面值×随机倍率）
 //	share/skill/neigong/neigong.ini       节 mind_<QName>：QName/Name/
@@ -77,6 +81,7 @@ type BookMeta struct {
 // Catalog 内功目录（进程级只读缓存）。
 type Catalog struct {
 	wuXing      map[string]int32                   // configId → nWuXing
+	quality     map[string]int32                   // configId → nQuality（招式品阶，View40 行 Quality）
 	levelTotals map[string]map[int32]int32         // configId → level → total
 	levelSpeeds map[string]map[int32]int32         // configId → level → speed（普通内修/分钟）
 	actFaculty  map[string]map[int32]ActFacultyRow // configId → level → 演武丹药行（actfaculty.go）
@@ -84,9 +89,13 @@ type Catalog struct {
 	belong      map[int32]string                   // StaticData → BelongType（阵营）
 	varProps    map[int32]VarProp                  // VarPropNo → 档行（pack 已合并）
 	varPacks    map[int32][]int32                  // VarPropNo → @PropModifyPackRec 列表
-	propPacks   map[int32][]propPackRow            // proppack.ini 节号 → 修改器行
-	books       map[string]BookMeta                // configId（QName）→ 书行
-	buffStatic  map[string]uint32                  // buff 名 → StaticData
+	// 档行的 @SkillModifyPackRec（源表序；逗号两侧空白去掉）。按键名是技能参数包，
+	// 但客户端树里内功档 24,016 行全部指向 2893 / 2894 / 2895——不在 skillpack.ini，
+	// 落在 proppack 的「刚伤害 +965 / 970 / 975」：是不是属性包由宿主判别。
+	skillVarPacks map[int32][]string
+	propPacks     map[int32][]propPackRow // proppack.ini 节号 → 修改器行
+	books         map[string]BookMeta     // configId（QName）→ 书行
+	buffStatic    map[string]uint32       // buff 名 → StaticData
 	// 内功常驻 buff 层（buffpacks.go）：buff StaticData → buff_varprop 档区间；
 	// buff 档号 → 该档的 @PropModifyPackRec（只收带包的档）。
 	buffVarRanges map[int32]modernRange
@@ -108,6 +117,22 @@ func (c *Catalog) WuXingOf(configID string) int32 {
 		return 0
 	}
 	return c.wuXing[configID]
+}
+
+// QualityOf configId 的品阶（wuxuebaseinfo nQuality；未收录 / 缺列 0）——招式行的
+// Quality 列（官服大号 479 行逐行对上）。
+func (c *Catalog) QualityOf(configID string) int32 {
+	if c == nil {
+		return 0
+	}
+	return c.quality[configID]
+}
+
+// LevelFill configId 在 level 级那一行的修炼度（wuxuelevelinfo r=level,total 的第二列）；
+// 曲线缺该级 ok=false。招式行拿它当 TotalFillValue（官服大号 358 行逐行对上，是「该级
+// 一行」的值、不是累计）。
+func (c *Catalog) LevelFill(configID string, level int32) (int32, bool) {
+	return c.LevelTotal(configID, level)
 }
 
 // LevelTotal 升到 level 级所需累计修炼度（configId 曲线缺该级时 ok=false，
@@ -232,17 +257,19 @@ func (c *Catalog) Source() string {
 // （wuxuebaseinfo）缺席才整体报错，其余单档失败降级空表。
 func Load(root string) (*Catalog, error) {
 	catalog := &Catalog{
-		wuXing:      map[string]int32{},
-		levelTotals: map[string]map[int32]int32{},
-		levelSpeeds: map[string]map[int32]int32{},
-		actFaculty:  map[string]map[int32]ActFacultyRow{},
-		ranges:      map[int32]modernRange{},
-		belong:      map[int32]string{},
-		varProps:    map[int32]VarProp{},
-		varPacks:    map[int32][]int32{},
-		propPacks:   map[int32][]propPackRow{},
-		books:       map[string]BookMeta{},
-		buffStatic:  map[string]uint32{},
+		wuXing:        map[string]int32{},
+		quality:       map[string]int32{},
+		levelTotals:   map[string]map[int32]int32{},
+		levelSpeeds:   map[string]map[int32]int32{},
+		actFaculty:    map[string]map[int32]ActFacultyRow{},
+		ranges:        map[int32]modernRange{},
+		belong:        map[int32]string{},
+		varProps:      map[int32]VarProp{},
+		varPacks:      map[int32][]int32{},
+		skillVarPacks: map[int32][]string{},
+		propPacks:     map[int32][]propPackRow{},
+		books:         map[string]BookMeta{},
+		buffStatic:    map[string]uint32{},
 
 		buffVarRanges:     map[int32]modernRange{},
 		buffVarPacks:      map[int32][]string{},
@@ -253,11 +280,17 @@ func Load(root string) (*Catalog, error) {
 		return filepath.Join(append([]string{root, "share"}, parts...)...)
 	}
 	if err := parseINI(base("faculty", "wuxuebaseinfo.ini"), func(section, key, value string) error {
-		if key != "nWuXing" {
+		if key != "nWuXing" && key != "nQuality" {
 			return nil
 		}
-		if parsed, err := parseInt32(value); err == nil {
+		parsed, err := parseInt32(value)
+		if err != nil {
+			return nil
+		}
+		if key == "nWuXing" {
 			catalog.wuXing[section] = parsed
+		} else {
+			catalog.quality[section] = parsed
 		}
 		return nil
 	}); err != nil {
@@ -267,7 +300,7 @@ func Load(root string) (*Catalog, error) {
 		return nil, fmt.Errorf("neigongdata: %s 无 nWuXing 行", root)
 	}
 	_ = parseINI(base("faculty", "wuxuelevelinfo.ini"), func(section, key, value string) error {
-		if key != "r" || !strings.HasPrefix(section, "ng_") {
+		if key != "r" || section == "" {
 			return nil
 		}
 		parts := strings.Split(value, ",")
@@ -370,11 +403,16 @@ func Load(root string) (*Catalog, error) {
 		case "BufferLevel":
 			record.BufferLevel, parseErr = parseInt32(value)
 		case "@PropModifyPackRec":
-			// 修改器包引用（单值或逗号列表；技能包 @SkillModifyPackRec
-			// 不在本面）。
+			// 修改器包引用（单值或逗号列表；@SkillModifyPackRec 是下一支，只记包号）。
 			for _, part := range strings.Split(value, ",") {
 				if pack, err := parseInt32(part); err == nil {
 					catalog.varPacks[int32(id)] = append(catalog.varPacks[int32(id)], pack)
+				}
+			}
+		case "@SkillModifyPackRec":
+			for _, part := range strings.Split(value, ",") {
+				if part = strings.TrimSpace(part); part != "" {
+					catalog.skillVarPacks[int32(id)] = append(catalog.skillVarPacks[int32(id)], part)
 				}
 			}
 		case "StrAdd", "StaAdd", "DexAdd", "IngAdd", "SpiAdd":

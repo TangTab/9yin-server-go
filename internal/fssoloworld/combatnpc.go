@@ -138,6 +138,12 @@ func (s *Server) npcThink(f *npcFighter) {
 	}
 	sink := s.sinkFor(pl)
 	if distance > npcAttackRange {
+		if npcLeashed(f, target) {
+			// 追出摆放的追击范围且目标更远：够不着，脱战归位（monster.go）。
+			f.mu.Unlock()
+			s.npcCalm(f, "chase range")
+			return
+		}
 		// 追击：向目标推进一步，位置经 0x1F 广播，State=run。
 		speed := npcRunSpeed(f)
 		step := min(distance-2.0, speed*npcChaseStep.Seconds())
@@ -356,6 +362,9 @@ func (s *Server) npcResolveHit(f *npcFighter, seq int, ref npcSkillRef, plan hit
 		s.after(npcAttackPeriod-plan.last(), func() { s.npcThink(f) })
 	}
 	sink.flush()
+	// 被挡下的那一击把格挡值打到 0：自动松架（parryvalue.go；用户 2026-12-02 裁决）——
+	// 松开簇跟在本击的帧之后。
+	s.releaseParryIfExhausted(pl)
 }
 
 // npcRoll NPC 一击的结算：伤害计算包 × 公式引擎，引擎回退走 Go 面。
@@ -510,6 +519,7 @@ func (s *Server) npcRespawn(f *npcFighter) {
 	f.pos = [4]float64{float64(f.spawn.X), float64(f.spawn.Y), float64(f.spawn.Z), float64(f.spawn.Orient)}
 	spawn := f.spawn
 	f.mu.Unlock()
+	s.markNpcDead(f, false) // 重生前清死亡态：物化路径重新认它（monster.go）
 	frames, err := npcfeed.Frames([]npcfeed.Spawn{spawn}, npcForm())
 	if err != nil {
 		return
@@ -538,13 +548,14 @@ func (s *Server) npcRespawn(f *npcFighter) {
 }
 
 // npcAggroTick 主动索敌（每秒）：战斗类 NPC 的警戒半径内有在线玩家即
-// 进入战斗。警戒半径取战斗行 AlarmRange（分米），缺省不主动索敌。
+// 进入战斗。半径：主动怪取摆放 WakeupRange，其余取战斗行 AlarmRange（分米），
+// 都没有则不主动索敌（monster.go npcAggroRadius）。任务影像中的玩家不参与。
 func (s *Server) npcAggroTick() {
-	if !combatEnabled() {
-		return
+	if !combatEnabled() || !npcAIEnabled() {
+		return // 仇恨属于 NPC AI：NINEYIN_NPC_AI=off 的 A/B 开关关着时索敌也停
 	}
 	for _, pl := range s.players.Snapshot() {
-		if pl.State != PlOnline {
+		if pl.State != PlOnline || s.npcTaskMoviePlaying(pl) {
 			continue
 		}
 		pl.npcMu.Lock()
@@ -558,11 +569,10 @@ func (s *Server) npcAggroTick() {
 			if !attackable(spawn) || spawn.Combat == nil {
 				continue
 			}
-			alarm := spawn.Combat.Int("AlarmRange")
-			if alarm <= 0 {
+			radius := s.npcAggroRadius(spawn)
+			if radius <= 0 {
 				continue
 			}
-			radius := float64(alarm) / 10
 			dx, dz := pos[0]-float64(spawn.X), pos[2]-float64(spawn.Z)
 			if dx*dx+dz*dz > radius*radius {
 				continue

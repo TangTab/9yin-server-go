@@ -149,6 +149,17 @@ func (s *Server) roleContext(pl *Player) entergen.Context {
 func (s *Server) enterContext(pl *Player, materializeNPC bool) entergen.Context {
 	_ = materializeNPC
 	ctx := s.roleContext(pl)
+	// View40 行的数据面（skillrows.go）在技能目录首次装载时登记——建帧前先确保目录已装载，
+	// 否则进程刚起、还没人碰过技能目录时，登录的技能行只有存档列（UseLimit / VarPropNo /
+	// Quality…全 0、每行 CanUse=1）。
+	s.skillCatalog()
+	// 梳妆阁图纸取面（blend_collect_rec 整推 / 行帧 ReplacePack / 模型图纸层，attire.go）
+	// 同理要在建帧前登记：目录首次装载后登记一次，之后是缓存命中。
+	s.registerAttire()
+	// View40 技能行上有加成的参数（宝物每击 / 装备与 buff 的招式威力；skillparam.go）——就绪簇
+	// 在玩家对象属性帧之前逐参数发单属性帧（官服 A-登陆 #1835..#1843）。放发帧侧：
+	// roleContext 还被 playerPanel 重建面板时调用，那里用不着。
+	ctx.SkillParams = s.skillParamValues(&pl.roleState)
 	st := &pl.combat
 	st.mu.Lock()
 	if st.live.ready {

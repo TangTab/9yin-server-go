@@ -69,14 +69,15 @@ func TestGmRatioCommand(t *testing.T) {
 			}
 		}
 	}
-	// 列全部：四项各一行 key=倍率 名称 env=名:缺省
+	// 列全部：五项各一行 key=倍率 名称 env=名:缺省
 	all := strings.Join(ask("gm ratio"), "\n")
 	for _, want := range []string{
-		"gm ratio: 4 项",
+		"gm ratio: 5 项",
 		"act=1 演武收益倍率 env=NINEYIN_ACT_RATIO:1",
 		"livepoint=1 历练转化速度倍率 env=NINEYIN_LIVEPOINT_RATIO:1",
 		"faculty=1 内修转化倍率 env=NINEYIN_FACULTY_RATIO:1",
 		"zhenqi=1 真气获取倍率 env=NINEYIN_ZHENQI_RATIO:1",
+		"respawn=1 怪物重生间隔倍率 env=NINEYIN_RESPAWN_RATIO:1",
 	} {
 		if !strings.Contains(all, want) {
 			t.Errorf("列全部缺 %q:\n%s", want, all)

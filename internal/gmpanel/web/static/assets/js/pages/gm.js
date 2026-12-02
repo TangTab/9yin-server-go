@@ -1,6 +1,6 @@
 // gm.js —— GM 控制台：目标 / 快捷操作条 + 测试台子页（侧栏切换）+ 应答输出
 // 控制台（带命令补全）。子页分组沿用 2433 gm-panel 的 GROUPS 语义并按本仓功能
-// 扩了「定制装备」「经脉」两页。命令经 POST /api/gm/raw 透传 world echo gm 族
+// 扩了「定制装备」「火浣台」「经脉」三页。命令经 POST /api/gm/raw 透传 world echo gm 族
 //（应答行原样进控制台）；目标下拉的名单按需取（打开才加载，输入即过滤）。
 (function () {
   "use strict";
@@ -11,6 +11,7 @@
     { id: "role", title: "角色状态", icon: "user", desc: "gm state 快照 + 五维 / 资源热更（0x10）" },
     { id: "item", title: "货币与物品", icon: "coins", desc: "三币设置 + 物品目录检索发放（gm items / gm item）" },
     { id: "equip", title: "定制装备", icon: "package", desc: "60501 家族金装模板生成（gm equiptmpl：武器 / 防具 / 护腕）" },
+    { id: "treasure", title: "火浣台", icon: "layers", desc: "宝物发放（gm treasure give）+ 免格位开窗（window：精炼 / 属性值重制 / 洗炼 / 兑换）" },
     { id: "jingmai", title: "经脉", icon: "activity", desc: "经脉读数（gm jingmai info / list）与重置经脉数据（reset）" },
     { id: "mail", title: "邮件", icon: "mail", desc: "GM 系统邮件（文本 + 物品附件）" },
     { id: "skill", title: "武学与修炼", icon: "grad", desc: "重发武学 View40 / 内功 View43 / 轻功 View46 + 内功点数 + 演武倍率" },
@@ -589,6 +590,35 @@
         );
       }
 
+      /* ---- 火浣台（world treasure.go / treasureentry.go）：宝物发放 + 免格位开窗 ---- */
+      function subTreasure(box) {
+        const opt = (pairs) => pairs.map(([v, l]) => h("option", { value: v }, [l + "（" + v + "）"]));
+        const itemSel = h("select", { class: "sel" }, opt([
+          ["gn_Procon_001", "火浣台"], ["hecheng_treasure_10003", "宝物兑换凭证"],
+          ["treasure_hht_1", "未辨识青铜墨玉璜"], ["treasure_hht_2", "未辨识白银墨玉璜"], ["treasure_hht_3", "未辨识黄金墨玉璜"], ["treasure_hht_4", "未辨识翡翠墨玉璜"],
+          ["treasure_31111", "翡翠墨玉璜（成品）"],
+        ]));
+        const countIn = h("input", { class: "inp", type: "number", min: "1", max: "999", value: "10", style: { width: "76px" }, "aria-label": "件数" });
+        const last = h("div", { class: "hint" }, ["发放进目标背包并落档；未辨识的是箱，右键开出成品并掷词条。"]);
+        const give = async () => {
+          if (!need() || !num(countIn.value) || Number(countIn.value) < 1) return;
+          const lines = await send("gm treasure " + who() + " give " + itemSel.value + " " + Number(countIn.value));
+          last.textContent = lines[0] || "";
+        };
+        box.append(
+          title("layers", "宝物发放", hint("gm treasure give；成品入包即掷词条（7 条属性 + 3~5 招式）")),
+          h("div", { class: "frow" }, [h("label", {}, ["发放"]), itemSel, countIn, act("发放", give, "btn-primary")]),
+          last,
+          title("package", "免格位开窗", h("span", { class: "hint", style: "margin-left:8px" }, ["gm treasure window：客户端不用先点开背包里的宝物"])),
+          h("div", { class: "frow" }, [h("label", {}, ["开窗"]),
+            act("精炼", () => need() && send("gm treasure " + who() + " window 1")),
+            act("属性值重制", () => need() && send("gm treasure " + who() + " window 2")),
+            act("洗炼", () => need() && send("gm treasure " + who() + " window 3")),
+            act("兑换（浣金鼎）", () => need() && send("gm treasure " + who() + " window 4"))]),
+          hint("NPC 入口：运营管理专员（DialogID 4484）的对话菜单——三个开窗行 + 官服五条兑换行。"),
+        );
+      }
+
       /* ---- 经脉（world jingmai.go）：读数 + 重置经脉数据 ---- */
       function subJingmai(box) {
         const grid = h("div", { class: "state-grid" });
@@ -638,7 +668,7 @@
         readInfo();
       }
 
-      ({ role: subRole, item: subItem, equip: subEquip, jingmai: subJingmai, mail: subMail, skill: subSkill, dummy: subDummy, scene: subScene, debug: subDebug, archive: subArchive }[sub])(cBd);
+      ({ role: subRole, item: subItem, equip: subEquip, treasure: subTreasure, jingmai: subJingmai, mail: subMail, skill: subSkill, dummy: subDummy, scene: subScene, debug: subDebug, archive: subArchive }[sub])(cBd);
       renderOut();
       // 有读数的子页在上面已按当前目标做过首读（目标来自 App.gmTarget 或上次选择）；
       // 这里记下，之后换目标才再读

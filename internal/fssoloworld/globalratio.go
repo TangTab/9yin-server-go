@@ -11,6 +11,8 @@ package fssoloworld
 //	                           仍按官服口径丢弃）
 //	zhenqi    真气获取倍率     经脉修炼每秒累积的真气 ×r（今日配额不放大；GM
 //	                           jingmai zhenqi 直给的点数不放大）
+//	respawn   怪物重生间隔倍率 怪死亡到重生的间隔 ×r（摆放 RefreshTime 与缺省
+//	                           15s 同乘；尸体停留不变，monster.go）
 
 import (
 	"fmt"
@@ -32,6 +34,7 @@ var (
 	livepointRatio atomic.Int32
 	facultyRatio   atomic.Int32
 	zhenqiRatio    atomic.Int32
+	respawnRatio   atomic.Int32
 )
 
 var ratioSpecs = []*ratioSpec{
@@ -39,6 +42,7 @@ var ratioSpecs = []*ratioSpec{
 	{key: "livepoint", label: "历练转化速度倍率", env: "NINEYIN_LIVEPOINT_RATIO", note: "每 100s 一步的历练转化量（修为 / 潜能同比例）", value: &livepointRatio},
 	{key: "faculty", label: "内修转化倍率", env: "NINEYIN_FACULTY_RATIO", note: "内修每分钟进度（修为等额消耗）", value: &facultyRatio},
 	{key: "zhenqi", label: "真气获取倍率", env: "NINEYIN_ZHENQI_RATIO", note: "经脉修炼真气累积速度（今日配额不变）", value: &zhenqiRatio},
+	{key: "respawn", label: "怪物重生间隔倍率", env: "NINEYIN_RESPAWN_RATIO", note: "怪死亡到重生的间隔（尸体停留不变）", value: &respawnRatio},
 }
 
 func init() {
@@ -83,7 +87,7 @@ func ratioScale(base int64, v *atomic.Int32) int64 {
 // （分流在 gmCommand 的目标解析之前，同 items）。无 key = 列全部，每项一行
 // `key=倍率 名称 env=名:缺省 说明`（面板「全局参数」页按行解析）。
 func (e *EchoConsole) gmRatioCommand(nc net.Conn, fields []string) {
-	const usage = ">usage: gm ratio [key [倍率 0.001-1000 | reset]]（key: act livepoint faculty zhenqi）\r"
+	const usage = ">usage: gm ratio [key [倍率 0.001-1000 | reset]]（key: act livepoint faculty zhenqi respawn）\r"
 	if len(fields) == 1 {
 		fmt.Fprintf(nc, ">gm ratio: %d 项（全服热值，重启回 env）\r", len(ratioSpecs))
 		for _, sp := range ratioSpecs {

@@ -147,6 +147,9 @@ func appearanceProps(ctx Context) []IndexedProperty {
 		face = v
 	}
 	hair := HairModel(&state)
+	// 帽槽：槽上的件有模型（绑了梳妆阁图纸 / 外观数据）＝该模型；无帽回填发型
+	//（官服戴帽抓包：戴上帽后 op10 单推 Hat=帽模型，Hair 不动）。
+	hat := EquipSlotModel(&state, EquipSlotHat)
 	shortcut := ctx.Keybind
 	if shortcut == "" {
 		shortcut = appearanceShortcutKey
@@ -359,7 +362,7 @@ func appearanceProps(ctx Context) []IndexedProperty {
 		ap("CurNeiGongWuXing", Int32Value(wuXingWithBookFallback(ctx.NeiGongWuXing, book.WuXing))),
 		ap("WuJiPoint", Int32Value(0)),
 		ap("MaxWuJiPoint", Int32Value(0)),
-		ap("Hat", StringValue(hair)), // 无帽回填发型（定版：Hat = Hair 同值）
+		ap("Hat", StringValue(hat)), // 帽槽模型；无帽回填发型（定版：无帽时 Hat = Hair 同值）
 		ap("Name", WideValue(ctx.RoleName)),
 		ap("LastObject", ObjectValue(0, 0)),
 		ap("CollideRadius", Float32Value(0.9)),
@@ -396,6 +399,14 @@ func appearanceProps(ctx Context) []IndexedProperty {
 	// 文本）。物化档必带——只在佩戴事件帧下发的话，对象重建（过图/重进）
 	// 即丢（server2 线「过图称号消失」同款修复：出生归档显式携带）。
 	props = append(props, ap("TitleID", Int32Value(state.TitleID)))
+	// 显示档位（人物面板 江湖装 / 身份装 / 时装；C2S 61 选择、落档）：非 0 才带——
+	// 0 是客户端缺省，官服初始号 0x0D 没有这一项。
+	if show := state.ShowEquipType; show != 0 {
+		if show < 0 || show > 2 {
+			show = 0
+		}
+		props = append(props, ap("ShowEquipType", ByteValue(byte(show))))
+	}
 	return withKeybindArchiveProps(props, keybindArchiveProps(state))
 }
 

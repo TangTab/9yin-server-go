@@ -66,14 +66,16 @@ type Shape struct {
 	Comment string  // 设计注释
 }
 
-// Consume 消耗包行（skill_consume）。
+// Consume 消耗包行（skill_consume）。View40 技能行按同一组列名下发（非零才带）。
 type Consume struct {
 	HP, MP, SP int     // AConsumeHP / AConsumeMP / AConsumeSP：直接消耗点数
 	QingGong   int     // AConsumeQGP：轻功点
 	PercentHP  float64 // PConsumeHP：百分比消耗 HP
 	PercentMP  float64 // PConsumeMP：百分比消耗 MP
+	PercentQGP int     // PConsumeQGP：百分比消耗轻功点
 	ItemID     string  // ConsumeItemID
 	ItemCount  int     // ConsumeItemCount
+	Faculty    int     // ConsumeFaculty：修为消耗
 }
 
 // Flow 流程包行（rule/flow_config）。
@@ -136,6 +138,8 @@ type Definition struct {
 	VarPropNo   int
 	UseLimit    int // Skill_Use_Limit：使用限制包 ID（装备/道具限制）
 	PauseTimeMS int // PauseTime：暂存窗（锁定技远距受理后的 skill_pause 时长）
+	FlowNo      int // Flow：逐级行的流程包行号（View40 技能行的 Flow 列）
+	BreakPack   int // BreakPackage：打断包号（逐级行）
 
 	TaoLu            string // TaoLu：所属套路
 	CoolDownCategory int    // CoolDownCategory：个人冷却类别（cooldown_rec col0）
@@ -261,8 +265,25 @@ func (c *Catalog) table(rel string) *xmlTable {
 	return table
 }
 
-// Definition 按 ConfigID + 等级取技能定义（等级 <1 按 1）。结果含错误一并缓存。
+// Definition 按 ConfigID + 等级取主动技能定义（等级 <1 按 1）：逻辑类不是 SkillNormal /
+// SkillLock 的（内功、轻功、阵法…）返回 ErrUnsupported——m211 施放面不认。结果含错误一并
+// 缓存。
 func (c *Catalog) Definition(id string, level int) (Definition, error) {
+	def, err := c.def(id, level)
+	inactive := def.Script != "" && def.Script != ScriptNormal && def.Script != ScriptLock
+	if inactive { // 非主动技能：即便后面联查失败也按 ErrUnsupported 报（既有契约）
+		return def, fmt.Errorf("%w: %s（%s）", ErrUnsupported, id, def.Script)
+	}
+	return def, err
+}
+
+// RowDefinition 技能行的取值面：不限逻辑类——View40 里内功 / 轻功 / 阵法行也要 VarPropNo /
+// 冷却 / 消耗 / 流程包号（官服大号行集逐列对数据，含 taolu_zhenfa_* 行）。
+func (c *Catalog) RowDefinition(id string, level int) (Definition, error) {
+	return c.def(id, level)
+}
+
+func (c *Catalog) def(id string, level int) (Definition, error) {
 	if level < 1 {
 		level = 1
 	}
@@ -321,9 +342,6 @@ func (c *Catalog) compile(id string, level int) (def Definition, err error) {
 	if object == nil {
 		return def, fmt.Errorf("%w: %s", ErrNotFound, id)
 	}
-	if script != ScriptNormal && script != ScriptLock {
-		return def, fmt.Errorf("%w: %s（%s）", ErrUnsupported, id, script)
-	}
 	def.ID, def.Script, def.Level = id, script, level
 	def.ItemType = object.int("ItemType", 0)
 	def.QTypeID = object.int("QTypeID", 0)
@@ -368,6 +386,8 @@ func (c *Catalog) compile(id string, level int) (def Definition, err error) {
 	def.HitCount = properties.int("HitCount", 0)
 	def.DamageCalculate = properties.int("DamageCalculate", 0)
 	def.EventProcess = properties.int("EventProcess", 0)
+	def.FlowNo = properties.int("Flow", 0)
+	def.BreakPack = properties.int("BreakPackage", 0)
 
 	// 引用包（按数值 ID；包或行缺席按零值处理）。
 	if pack, ok := c.table(fileConsume).lookup(properties.ref("Consume")); ok {
@@ -375,7 +395,9 @@ func (c *Catalog) compile(id string, level int) (def Definition, err error) {
 			HP: pack.int("AConsumeHP", 0), MP: pack.int("AConsumeMP", 0), SP: pack.int("AConsumeSP", 0),
 			QingGong:  pack.int("AConsumeQGP", 0),
 			PercentHP: pack.float("PConsumeHP", 0), PercentMP: pack.float("PConsumeMP", 0),
-			ItemID: pack.text("ConsumeItemID"), ItemCount: pack.int("ConsumeItemCount", 0),
+			PercentQGP: pack.int("PConsumeQGP", 0),
+			ItemID:     pack.text("ConsumeItemID"), ItemCount: pack.int("ConsumeItemCount", 0),
+			Faculty: pack.int("ConsumeFaculty", 0),
 		}
 	}
 	def.TargetShape = c.shape(fileTarget, "TargetShape", properties.ref("TargetShapePkg"))

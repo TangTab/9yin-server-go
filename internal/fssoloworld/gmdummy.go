@@ -310,14 +310,18 @@ func (s *Server) releasePlayerDummies(pl *Player) {
 }
 
 // afterNpcDeath 排定死亡收尾：尸体停留后移除（npcCorpseRemove）；一次性
-// 对象（Spawn.Once）随后注销，其余隔重生延迟复活。
+// 对象（Spawn.Once）随后注销，其余隔重生延迟复活。停留与重生时长按摆放
+// 数据取（monster.go：模板 DestroyTime1 / 摆放 RefreshTime × gm ratio
+// respawn；没给沿用常量）。死亡态同时登记进目录——重生前不再被物化。
 func (s *Server) afterNpcDeath(f *npcFighter) {
-	s.after(corpseKeep, func() { s.npcCorpseRemove(f) })
+	s.markNpcDead(f, true)
+	keep := npcCorpseKeep(f)
+	s.after(keep, func() { s.npcCorpseRemove(f) })
 	if f.spawn.Once {
-		s.after(corpseKeep, func() { s.releaseDynamic(f.spawn.ObjectID, false) })
+		s.after(keep, func() { s.releaseDynamic(f.spawn.ObjectID, false) })
 		return
 	}
-	s.after(corpseKeep+npcRespawnDelay, func() { s.npcRespawn(f) })
+	s.after(npcRespawnDelayOf(f), func() { s.npcRespawn(f) })
 }
 
 // releaseDynamic 注销一条运行时对象：登记表、战斗体、玩家视口簿记、玩家

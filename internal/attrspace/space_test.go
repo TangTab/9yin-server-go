@@ -143,7 +143,7 @@ func TestMutationsRow(t *testing.T) {
 	rows := []modifypack.Row{
 		{Prop: "MaxHPAdd", Value: 85, Mode: modifypack.ModeAdd},                   // 直加
 		{Prop: "PhyDef", Value: 200, Mode: modifypack.ModeAdd},                    // 写在 X 名下 → X 位
-		{Prop: "MaxHPAdd", Value: 10, Mode: modifypack.ModePercent},               // 百分比：取 MaxHP X 位的 10%
+		{Prop: "MaxHPAdd", Value: 10, Mode: modifypack.ModePercent},               // 百分比：取 MaxHP 总量（X＋XAdd）的 10%
 		{Prop: "StrAdd", Value: 38459, Mode: modifypack.ModeFormula},              // mode 2 → 延后
 		{Prop: "StrAdd", Expr: expr, Mode: modifypack.ModeAdd},                    // 值表达式 → 延后
 		{Prop: "MaxHPAdd", Value: 1500, Mode: modifypack.ModeAdd, Cond: "121225"}, // 带条件 → 延后
@@ -159,9 +159,9 @@ func TestMutationsRow(t *testing.T) {
 		}
 	})
 	sn := Compute(whiteBoard(), nil, src)
-	// 85 ＋ MaxHP X 位（97）× 10% = 94.7 → 95（四舍五入）；200 进外防 X 位并叠白板。
-	if got := sn.Add("MaxHP"); got != 95 {
-		t.Errorf("MaxHPAdd = %g, want 95（85 ＋ 97 × 10%%）", got)
+	// 85 ＋（MaxHP X 位 97 ＋ 直加 85）× 10% = 103.2 → 103（百分比的基数＝X＋XAdd 的和）。
+	if got := sn.Add("MaxHP"); got != 103 {
+		t.Errorf("MaxHPAdd = %g, want 103（85 ＋ (97 ＋ 85) × 10%%）", got)
 	}
 	if got := sn.X("PhyDef"); got != 218 {
 		t.Errorf("PhyDef = %g, want 218（白板 18 + 200）", got)
@@ -231,16 +231,18 @@ func TestPercentPairAndAddOnly(t *testing.T) {
 	}
 }
 
-// TestPercentSemantics mode 1 的落位（设计书 K27；行都取自 share 树 proppack.ini）：
+// TestPercentSemantics mode 1 的落位（设计书 K27；行都取自 share 树 proppack.ini）。
+// 单写的百分比行基数＝该属性 X 位与 XAdd 位直加部分的和（用户 2026-12-02 裁决），给目标槽
+// 加总量的 p%；成对写（同一来源在两位上各写一行）只算一次——按两位各自的直加部分分摊：
 //
-//	单写加成位  [1511] 外功与内功防御提升80%  PhyDefAdd,80,1      → 取 PhyDef X 位的 80%
-//	单写加成位  [6346] 木减益               RunSpeedAdd,-60,1    → 取 RunSpeed 的 −60%
-//	X 位        [6355] 太极弑神式           PhyDef,-50,1         → X × 0.5
-//	成对写      [96742] 血量减少10%         MaxHP,-10,1 ＋ MaxHPAdd,-10,1 → 黄字绿字各 ×0.9
+//	单写加成位  [1511] 外功与内功防御提升80%  PhyDefAdd,80,1      → PhyDef 总量的 80% 进绿字
+//	单写加成位  [6346] 木减益               RunSpeedAdd,-60,1    → RunSpeed 总量的 −60%
+//	单写 X 位   [6355] 太极弑神式           PhyDef,-50,1         → PhyDef 总量的 −50% 进黄字
+//	成对写      [96742] 血量减少10%         MaxHP,-10,1 ＋ MaxHPAdd,-10,1 → 黄字绿字各 ×0.9（合计 −10%）
 //	孤立加成位  [6353] 太极斩月式           PhyDamageAdd,-15,1   → 没有 X 位，槽自身
 //
-// 全表带百分比行的包里单写加成位 36,865 个、成对写 24 个——加成位平时是 0，单写的行
-// 只能是对 X 位的百分比（注释「减速 60%」「防御提升 80%」才成立）。
+// 官服帧锚点：BuffInParry 的 RunSpeedAdd,-70,1 ↔ 格挡帧 RunSpeedAdd=-2.73（RunSpeed 3.9、
+// 加成位无直加时基数就是 X 位）。
 func TestPercentSemantics(t *testing.T) {
 	board := func(visit func(string, float64)) {
 		whiteBoard()(visit)
@@ -258,10 +260,11 @@ func TestPercentSemantics(t *testing.T) {
 	}
 	near := func(got, want float64) bool { return math.Abs(got-want) < 1e-6 }
 
-	// 单写加成位：取 X 位的百分比；X 位为 0 的属性仍是 0。
+	// 单写加成位：取该属性总量（X＋XAdd 的直加部分）的百分比；加成位没有直加时就是 X 位；
+	// X 位为 0 的属性仍是 0。
 	sn := Compute(board, nil, percent("def", pct("PhyDefAdd", 80), pct("MinMagicDefAdd", 80)))
 	if got := sn.Add("PhyDef"); got != 14 { // 18 × 0.8 = 14.4 → 14
-		t.Errorf("PhyDefAdd = %g, want 14（PhyDef X 位 18 × 80%%）", got)
+		t.Errorf("PhyDefAdd = %g, want 14（PhyDef 总量 18 × 80%%）", got)
 	}
 	if got := sn.Add("MinMagicDef"); got != 1 { // X 位 round(0.2 × 3) = 1 → 0.8 → 1
 		t.Errorf("MinMagicDefAdd = %g, want 1", got)
@@ -277,17 +280,26 @@ func TestPercentSemantics(t *testing.T) {
 	if got := sn.Slot("RunSpeedAdd"); !near(got, 3.9*-0.6) {
 		t.Errorf("RunSpeedAdd = %g, want %g（RunSpeed 3.9 × −60%%）", got, 3.9*-0.6)
 	}
+	// 加成位上另有直加时，基数是两位的和（用户 2026-12-02 裁决）：直加 0.7 ＋ (3.9 ＋ 0.7) × −60%。
 	speed := NewFuncSource(SourceID{Kind: KindNeiGong, Key: "book"}, func(out *Mutations) { out.AddNamed("RunSpeedAdd", 0.7) })
 	sn = Compute(board, nil, percent("slow", pct("RunSpeedAdd", -60)), speed)
-	if got := sn.Slot("RunSpeedAdd"); !near(got, 0.7+3.9*-0.6) {
-		t.Errorf("RunSpeedAdd = %g, want %g（直加 0.7 ＋ 3.9 × −60%%）", got, 0.7+3.9*-0.6)
+	if got := sn.Slot("RunSpeedAdd"); !near(got, 0.7+(3.9+0.7)*-0.6) {
+		t.Errorf("RunSpeedAdd = %g, want %g（直加 0.7 ＋ (3.9 ＋ 0.7) × −60%%）", got, 0.7+(3.9+0.7)*-0.6)
 	}
-	// X 位上的百分比：X × (1 + p)。
+	// X 位上的百分比：基数同样是总量；XAdd 没有直加时就是 X × (1 + p)。
 	sn = Compute(board, nil, percent("x", pct("PhyDef", -50)))
 	if got := sn.X("PhyDef"); got != 9 {
 		t.Errorf("PhyDef = %g, want 9（18 × 0.5）", got)
 	}
-	// 成对写：黄字绿字各乘 (1 + p)，不重复乘。
+	// XAdd 另有直加时，写在 X 位上的百分比行也取两位的和：18 − (18 ＋ 200) × 50% = −91，总量减半。
+	sn = Compute(board, nil, percent("x", pct("PhyDef", -50)), func() Source {
+		return NewFuncSource(SourceID{Kind: KindEquip, Key: "w"}, func(out *Mutations) { out.AddNamed("PhyDefAdd", 200) })
+	}())
+	if got := sn.X("PhyDef"); got != -91 {
+		t.Errorf("PhyDef = %g, want -91（18 − (18 ＋ 200) × 50%%）", got)
+	}
+	// 成对写（[96742] 血量减少10%）只算一次：两行合起来是对总量的一次百分比，按两位各自的
+	// 直加部分分摊——黄字 97 × 0.9 → 87、绿字 40 × 0.9 → 36，合计 −10%。
 	sn = Compute(board, nil, percent("pair", pct("MaxHP", -10), pct("MaxHPAdd", -10)),
 		resourceAdd(KindNeiGong, "book", 40, 0, 0, 0))
 	if got := sn.X("MaxHP"); got != 87 { // 97 × 0.9 = 87.3 → 87
@@ -295,6 +307,12 @@ func TestPercentSemantics(t *testing.T) {
 	}
 	if got := sn.Add("MaxHP"); got != 36 { // 40 × 0.9
 		t.Errorf("MaxHPAdd = %g, want 36（40 × 0.9）", got)
+	}
+	// 同一来源只在加成位上写百分比（不是成对写）：基数仍是两位的和，40 ＋ (97 ＋ 40) × 10%。
+	sn = Compute(board, nil, percent("single", pct("MaxHPAdd", 10)),
+		resourceAdd(KindNeiGong, "book", 40, 0, 0, 0))
+	if got := sn.Add("MaxHP"); got != 54 { // 40 + 13.7 = 53.7 → 54
+		t.Errorf("MaxHPAdd = %g, want 54（40 ＋ (97 ＋ 40) × 10%%）", got)
 	}
 	// 孤立加成位（没有 X 位）：槽自身。
 	sn = Compute(board, nil, percent("orphan", pct("PhyDamageAdd", -15)))

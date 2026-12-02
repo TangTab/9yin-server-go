@@ -43,8 +43,13 @@ func (s *Server) ensurePanelBaseline(pl *Player) {
 
 // pushEquipPanel 穿 / 脱 / 换装后的面板推送：相对客户端认定的面板只推变化的位
 // （官服脱掉布衣推 PhyDef=0；带属性的装备还会推武器区间、五维 Add、受推导影响的位）。
+// 招式加成不进面板、挂在 View40 技能行上，另推变化的 (行, 参数)（skillparam.go）；
+// 手持武器 / 暗器变了，使用限制跟着变的技能行另推 CanUse（skillrows.go；官服换上飞镖
+// → 装备行之后、面板帧之前紧跟 CanUse=1）。
 func (s *Server) pushEquipPanel(pl *Player) {
+	s.sendFrames(pl, s.skillCanUseDeltaFrames(pl))
 	s.sendFrames(pl, s.panelDeltaFrames(pl, false))
+	s.sendFrames(pl, s.skillParamDeltaFrames(pl))
 }
 
 // ---- 数据目录 ----
@@ -113,6 +118,7 @@ func (s *Server) registerEquipPanel() {
 		entergen.SetEquipBuffs(nil)
 		entergen.SetCondEval(nil)
 		entergen.SetEquipLooks(nil)
+		entergen.SetItemArtPack(nil)
 		return
 	}
 	entergen.SetEquipItems(func(configID string) (entergen.EquipItemAttrs, bool) {
@@ -154,6 +160,14 @@ func (s *Server) registerEquipPanel() {
 			return entergen.EquipLook{}, false
 		}
 		return entergen.EquipLook{Model: look.Model(sex), ActionSet: look.ActionSet}, true
+	})
+	// 行帧的 ArtPack（客户端按它查装备图标；官服戴帽抓包的纸娃娃行带 ArtPack=1304）。
+	entergen.SetItemArtPack(func(configID string) (int, bool) {
+		item, ok := equipCatalogCached.Item(configID)
+		if !ok || item.ArtPack <= 0 {
+			return 0, false
+		}
+		return item.ArtPack, true
 	})
 }
 
@@ -252,6 +266,51 @@ type SkillBonus struct {
 // 不进技能定义的缓存（参考服把加成烤进缓存、卸装后残留）。
 func (s *Server) equippedSkillBonus(st *rolestate.RoleState, skillID string) []SkillBonus {
 	s.equipCatalogOf()
+	return s.skillBonusFromPacks(s.equippedSkillPacks(st), skillID)
+}
+
+// buffSkillPacks 身上 buff 给招式的技能参数包（buff 两层的 @SkillModifyPackRec：定义层 buff_new、
+// 等级层 buff_varprop，都指 modifypack 的 Skill 包——「两仪剑法令阳技能伤害提高5%」这类挂在 buff
+// 上的招式加成）。同一个 buff 的两层同指一个包只算一份（客户端树里两层都带包的 72 个 buff
+// 有 70 个如此：包 84 两层都写，不去重会成 10%）；不同 buff 各算各的（42 个包被 ≥2 个 buff
+// 引用，各是独立的来源——与装备「按引用次数累加」同理）。身上没 buff / 没有 buff 目录返回 nil。
+func (s *Server) buffSkillPacks(st *rolestate.RoleState) []string {
+	if len(st.Buffs) == 0 {
+		return nil
+	}
+	catalog := s.buffCatalogOf()
+	if catalog == nil {
+		return nil
+	}
+	var out []string
+	for _, buff := range st.Buffs {
+		def, level, ok := catalog.SkillPacks(buff.ConfigID, buff.Level)
+		if !ok {
+			continue
+		}
+		seen := map[string]bool{}
+		for _, group := range [2][]string{def, level} {
+			for _, pid := range group {
+				if pid != "" && !seen[pid] {
+					seen[pid] = true
+					out = append(out, pid)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// activeSkillBonus 身上全部来源（已穿装备＋身上 buff）给某一招的加成——出招时的
+// applySkillBonus 与技能行参数下发（skillParamValues）同用这一份，两处必须一致。
+func (s *Server) activeSkillBonus(st *rolestate.RoleState, skillID string) []SkillBonus {
+	bonus := s.equippedSkillBonus(st, skillID)
+	return append(bonus, s.skillBonusFromPacks(s.buffSkillPacks(st), skillID)...)
+}
+
+// skillBonusFromPacks 一组技能参数包里以 skillID 为目标的行，按（参数, mode）累加。
+func (s *Server) skillBonusFromPacks(packIDs []string, skillID string) []SkillBonus {
+	s.equipCatalogOf()
 	if skillPacksCached == nil || skillID == "" {
 		return nil
 	}
@@ -261,7 +320,7 @@ func (s *Server) equippedSkillBonus(st *rolestate.RoleState, skillID string) []S
 	}
 	sums := map[key]float64{}
 	var raws []SkillBonus
-	for _, pid := range s.equippedSkillPacks(st) {
+	for _, pid := range packIDs {
 		pack, ok := skillPacksCached.Pack(modifypack.Skill, pid)
 		if !ok {
 			continue

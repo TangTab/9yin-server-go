@@ -52,6 +52,13 @@ const (
 	clientCustomHelpStep        int32 = 950
 	clientCustomUseNeiGong      int32 = 215
 	clientCustomTersure         int32 = 688
+	clientCustomItemExchange    int32 = 111
+)
+
+// 梳妆阁（attire.go）：保存形象 / 显示档位。
+const (
+	clientCustomAttireEquipBlend int32 = 692
+	clientCustomShowEquipType    int32 = 61
 )
 
 // customizingConfigLimit / keybindValueLimit 引擎侧串宽上限（Java
@@ -143,6 +150,24 @@ func (s *Server) dispatchCustom(pl *Player, message entergen.CustomInbound) {
 		// 技能洗炼/套路指定/副套路（treasure.go）。
 		if s.requireRoleState(pl, id) {
 			s.handleTersureCustom(pl, message)
+		}
+	case clientCustomItemExchange:
+		// msg111 火浣台兑换窗（form_huohuan_duihuan → custom_item_exchange）：
+		// item_exchange.ini 比例扣件发件（treasureentry.go）。
+		if s.requireRoleState(pl, id) {
+			s.handleItemExchange(pl, message)
+		}
+	case clientCustomAttireEquipBlend:
+		// msg692 梳妆阁保存形象（form_attire_save → custom_attire_equip_blend）：
+		// 图纸绑实例 + 重推行 / 外观 + 377 文案（attire.go）。
+		if s.requireRoleState(pl, id) {
+			s.handleAttireEquipBlend(pl, message)
+		}
+	case clientCustomShowEquipType:
+		// msg61 显示档位 门派装 / 时装 / 江湖装（form_rp_arm → custom_showequip_type）：
+		// 落档 + 外观 0x10（attire.go）。
+		if s.requireRoleState(pl, id) {
+			s.handleShowEquipType(pl, message)
 		}
 	case clientCustomMovementUpload:
 		s.handleMovementUpload(pl, message)

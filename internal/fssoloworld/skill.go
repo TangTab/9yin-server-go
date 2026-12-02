@@ -328,6 +328,9 @@ func (s *Server) skillCatalog() *skilldata.Catalog {
 		}
 		if skillCatalogCache.catalog == nil {
 			s.trace("skill catalog unavailable: %v（go run ./tools/datagen skill 构建）", skillCatalogCache.err)
+		} else {
+			// View40 技能行的数据面（skillrows.go）：目录有了才登记。
+			entergen.SetSkillRowSource(s.skillRowInfo)
 		}
 	}
 	return skillCatalogCache.catalog
@@ -870,7 +873,13 @@ func (s *Server) combatTick() {
 		st.mu.Unlock()
 		s.sendFrames(pl, rage)
 		s.sendFrames(pl, regen)
-		// 招架耐力回复（combatcore.go；抓包 226.834 起每秒 +1 回到上限）。
+		// 招架耐力：战斗中持架持续消耗、招架中不回复（parryvalue.go）；扣到 0 自动松架
+		//（松开簇跟在 ParryValue 帧之后；每拍兜底）。脱架后每秒 +1 回到上限
+		//（combatcore.go；抓包 226.834 起每秒 +1 回到上限）。
+		if frames := s.parryDrain(pl); len(frames) > 0 {
+			s.sendFrames(pl, frames)
+		}
+		s.releaseParryIfExhausted(pl)
 		if frames := s.parryRegen(pl); len(frames) > 0 {
 			s.sendFrames(pl, frames)
 		}

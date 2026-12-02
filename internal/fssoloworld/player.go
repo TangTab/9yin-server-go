@@ -118,6 +118,12 @@ type Player struct {
 	// panelSynced 客户端当前认定的面板快照：上次整推或上次按 diff 推送之后
 	//（paneldelta.go）。nil＝客户端一无所知（没经过整推的会话）。
 	panelSynced *attrspace.Snapshot
+	// skillParamsSynced 客户端认定的 View40 技能行参数（有加成的 (行, 参数, 值)；登录
+	// 整推 / 切图重入 / 学会技能 / 穿脱装备后更新——skillparam.go）。nil＝没推过。
+	skillParamsSynced skillParamSet
+	// skillCanUseSynced 客户端认定的 View40 技能行 CanUse（行号 → 可用；登录整推 / 切图重入 /
+	// 学会技能建，换装后按变化推——skillrows.go）。nil＝没推过。
+	skillCanUseSynced map[int]bool
 	// gmMotion GM 调试移动参数（gmdebug.go；连接生命周期，不落库）：gm move
 	// 的会话覆写，零值 = 进场缺省。
 	gmMotion gmMotionState

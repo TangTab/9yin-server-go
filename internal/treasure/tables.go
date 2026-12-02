@@ -154,6 +154,14 @@ func Load(root string, packs, _ *modifypack.Set) *Tables {
 	return t
 }
 
+// ItemName 显示名（stringname.idres）；没有给 ConfigID 本身（提示文案的道具名参数用）。
+func (t *Tables) ItemName(configID string) string {
+	if name := t.names[configID]; name != "" {
+		return name
+	}
+	return configID
+}
+
 // read 读一张规则表；缺席记入 Missing 返回 nil。
 func (t *Tables) read(name string) []byte {
 	path := filepath.Join(t.Source, filepath.FromSlash(ruleDir), name)

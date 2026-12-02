@@ -138,12 +138,14 @@ func (c *Catalog) tonicCapsFor(jingmai, tonic, tier string) []TonicCap {
 	return c.tonicCaps[tier][jingmai+"\x00"+tonic]
 }
 
-// loadTonics 道具行 + 档值表 + 两张上限表。
+// loadTonics 道具行 + 档值表 + 两张上限表（tool_item.ini 那一遍顺带收穴位道具，
+// xueweiitem.go）。
 func (c *Catalog) loadTonics(root string) {
-	// tool_item.ini 有 20MB，只留 script=Tonic 的节：逐条目回调，按节缓冲。
+	// tool_item.ini 有 20MB，只留 script=Tonic / XueWeiItem 的节：逐条目回调，按节缓冲。
 	var cur string
 	buf := map[string]string{}
 	flush := func() {
+		c.flushXueWeiItem(cur, buf) // 穴位道具（xueweiitem.go）同在这一遍里收
 		if cur == "" || buf["script"] != "Tonic" {
 			return
 		}
@@ -200,6 +202,7 @@ func (c *Catalog) loadTonics(root string) {
 		}
 	}
 	c.Stats.Tonics = len(c.tonics)
+	c.Stats.XueWeiItems = len(c.xueWeiItems)
 
 	if secs, err := readSections(root, "skill", "jingmai", "tonic_step.ini"); err == nil {
 		for _, s := range secs {

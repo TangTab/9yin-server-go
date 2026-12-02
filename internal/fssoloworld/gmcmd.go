@@ -251,6 +251,7 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		var err error
 		switch fields[2] {
 		case "40":
+			s.skillCatalog() // 行的数据面随目录首次装载登记（skillrows.go）
 			frames, err = entergen.SkillViewFrames(st)
 		case "43":
 			frames, err = entergen.NeiGongViewFrames(st)
@@ -268,6 +269,9 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 	case "flush":
 		// 重放 ReadyFrames（登录信息簇+位置，0x0B 进场帧不含——对拍/
 		// 客户端卡死恢复用）。Sequence 自增防与原进场序撞号。
+		// 梳妆阁图纸表（blend_collect_rec）随就绪簇重放会再插一遍：先把上次的
+		// 行倒序删掉（attire.go；其余记录表的重复是既有的调试口径，这里不动）。
+		s.attireRepushPreclear(pl)
 		frames, err := entergen.ReadyFrames(s.enterContext(pl, false), time.Now())
 		if err != nil {
 			fmt.Fprintf(nc, ">flush error: %v\r", err)
@@ -321,6 +325,9 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		// 异宝：发放宝物（入包掷词条）/ 开火浣台窗 / 发火浣台 / 看行 / 重掷
 		//（treasure.go）。
 		s.gmTreasure(pl, nc, fields)
+	case "attire":
+		// 梳妆阁图纸：看件上的图纸 / 手工绑定解绑（attire.go）。
+		s.gmAttire(pl, nc, fields)
 	case "mail":
 		// gm mail <who> <title> <content> [itemConfig[:amount]]——下划线转
 		// 空格；在线直推+落档（离线分支在玩家查找失败处）。

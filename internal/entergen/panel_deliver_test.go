@@ -5,11 +5,13 @@ package entergen
 // 运行时 diff 也推这些位。真实数据根；特色内功的锚点见 panel_neigong_test.go。
 
 import (
+	"math"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/lizhanyin/9yin-server-go/internal/attrdef"
+	"github.com/lizhanyin/9yin-server-go/internal/attrspace"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 )
 
@@ -74,8 +76,8 @@ func TestBuffLayerSlotsInEntryFrames(t *testing.T) {
 
 // TestRatioSlotsInEntryFrames 伤害倍率：万影镜天副本内功 buff_wyjts2_004 的常驻 buff
 // 「伤害提升 20%」（五系 DamageMul 直加 0.2）叠在基值 1.0 上——快照 1.2，人物数据批
-// 按协议表序补这五个 f32 位；「最大气血降低 20%」是 mode 1 成对写：MaxHP 的 X 位
-// ×0.8、MaxHPAdd ×0.8。
+// 按协议表序补这五个 f32 位；「最大气血降低 20%」是 mode 1 成对写（MaxHP ＋ MaxHPAdd
+// 各 −20%）：成对写只算一次（用户 2026-12-02 裁决）——黄字、绿字各 ×0.8，合计 −20%。
 func TestRatioSlotsInEntryFrames(t *testing.T) {
 	h := newRealNeiGongHost(t)
 	if _, ok := h.cat.BookMetaOf("buff_wyjts2_004"); !ok {
@@ -92,9 +94,11 @@ func TestRatioSlotsInEntryFrames(t *testing.T) {
 		}
 	}
 	five := panel.Snapshot().Five()
-	wantHP := float64(int32(70 + 2*five.Str + 7*five.Sta))
-	if got := panel.X("MaxHP"); float64(got) != round64(wantHP*0.8) {
-		t.Errorf("MaxHP X 位 = %d, want %g（%g × 0.8）", got, round64(wantHP*0.8), wantHP)
+	wantHP := float64(int32(70 + 2*five.Str + 7*five.Sta)) // 百分比之前的 X 位
+	addFlat, _ := panel.Snapshot().Part(attrspace.SourceID{Kind: attrspace.KindNeiGong, Key: book.ConfigID}, "MaxHPAdd")
+	if wantX, wantAdd := math.Round(wantHP*0.8), math.Round(addFlat*0.8); float64(panel.X("MaxHP")) != wantX || float64(panel.Add("MaxHP")) != wantAdd {
+		t.Errorf("MaxHP X/Add 位 = %d/%d, want %g/%g（%g / %g 各 ×0.8）",
+			panel.X("MaxHP"), panel.Add("MaxHP"), wantX, wantAdd, wantHP, addFlat)
 	}
 	vp, counts := decodeVitalProps(t, vitalFrame(t, Context{State: ctx}))
 	for _, name := range []string{"PhyDamageMul", "StiDamageMul", "JujDamageMul", "NegDamageMul", "MasDamageMul"} {

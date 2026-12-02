@@ -63,6 +63,7 @@ var columnBindings = map[string]binding{
 	"Fixed":          {Server: "Fixed"}, // struct internals（internals_npc.xml）
 	"CallHelpRange":  {Server: "CallHelpRange"},
 	"CallHelpType":   {Server: "CallHelpType"},
+	"NotPositive":    {Server: "NotPositive"}, // 主动被动（0 = 主动怪、1 = 被动怪，空值同 0）：服务端索敌判据（npcfeed/monster.go）
 
 	// ---- direct：NPC 业务功能列（2433 modernNPCServices 同名方言；源
 	// 表中文列注释：商店ID/仓库ID/职业ID/宝石游戏NPC ID/驿站/落脚点/

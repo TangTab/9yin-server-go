@@ -16,7 +16,8 @@
 //	share/skill/jingmai/wuji.ini               [xuewei_wuji] 穴位 → 冲开奖励的武技点（159 穴合计 252）
 //	share/skill/jingmai/jingmai_convert.ini    [Convert] 正脉 ↔ 逆脉
 //	share/skill/jingmai/jingmai_active_exclude.ini [exclude] 激活互斥
-//	share/item/tool_item.ini                   script=Tonic 的奇珍（珍宝）道具行
+//	share/item/tool_item.ini                   script=Tonic 的奇珍（珍宝）道具行；script=XueWeiItem
+//	                                          的穴位道具行（灵枢遗策 / 穴位-N：开穴 / 升融汇重，xueweiitem.go）
 //	share/skill/jingmai/tonic_step.ini         [档] 该档各属性的值
 //	share/skill/jingmai/tonic_suiyin_max_info.ini  碎银档：[经脉] r=<条件>,<最大档>,<珍宝>
 //	share/skill/jingmai/tonic_yinzi_max_info.ini   银子档：同上
@@ -63,11 +64,14 @@ type Catalog struct {
 	tonicSteps map[int32]map[string]float64
 	// tonicCaps 价位 → 经脉 → 上限行（同珍宝可多行）。
 	tonicCaps map[string]map[string][]TonicCap
+	// xueWeiItems 穴位道具 ConfigID → 定义；xueWeiItemOrder 节序（tool_item.ini）。
+	xueWeiItems     map[string]*XueWeiItem
+	xueWeiItemOrder []string
 	// condBase 闭环内的基础条件。
 	condBase map[string]*condRow
 	// condTree 闭环内（含公式）条件的求值树。
 	condTree map[string]*condNode
-	// itemConditions 经脉域道具（激活丹、真气丹族）的使用条件——并入条件闭包。
+	// itemConditions 经脉域道具（激活丹、真气丹族、穴位道具）的使用条件——并入条件闭包。
 	itemConditions []string
 	// formulas 经脉 → 层 → 属性 → 特殊属性公式（跷脉 / 隐脉 45 层起）。
 	formulas map[string]map[int32]map[string]*Formula
@@ -83,15 +87,18 @@ type Catalog struct {
 
 // Stats 装载统计（trace / 测试用）。
 type Stats struct {
-	Meridians  int
-	XueWei     int
-	OpenRules  int
-	VarProps   int
-	Levels     int
-	Gates      int
-	Tonics     int
-	TonicCaps  int
-	Conditions int
+	Meridians int
+	XueWei    int
+	OpenRules int
+	VarProps  int
+	Levels    int
+	Gates     int
+	Tonics    int
+	TonicCaps int
+	// XueWeiItems 收进的穴位道具件数（真实数据 264：240 普通开穴件 + 阳维六穴各
+	// 4 篇——第 1 篇开穴、2–4 篇升重）。
+	XueWeiItems int
+	Conditions  int
 	// Formulas 经脉公式行数（经脉 × 层 × 属性）。
 	Formulas     int
 	MissingPacks int
@@ -173,8 +180,9 @@ func Load(root string) (*Catalog, error) {
 		meridians: map[string]*Meridian{}, byStatic: map[int32]*Meridian{},
 		acupoints: map[string]*Acupoint{}, openRules: map[string][]OpenRule{},
 		tonics: map[string]*Tonic{}, tonicSteps: map[int32]map[string]float64{},
-		tonicCaps: map[string]map[string][]TonicCap{},
-		condBase:  map[string]*condRow{}, condTree: map[string]*condNode{},
+		tonicCaps:   map[string]map[string][]TonicCap{},
+		xueWeiItems: map[string]*XueWeiItem{},
+		condBase:    map[string]*condRow{}, condTree: map[string]*condNode{},
 		Source: root,
 	}
 	if err := c.loadMeridians(root); err != nil {

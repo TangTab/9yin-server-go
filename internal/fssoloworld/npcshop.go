@@ -344,6 +344,7 @@ func (s *Server) grantItemUnits(pl *Player, configID string, total int, what str
 			MaxAmount:  entry.MaxAmount,
 			ItemTraits: traits,
 		}
+		s.treasureStamp(&item) // 开包 / 购销开出的宝物与 grantBagItem 同口径：入包即掷词条
 		st.BagItems = append(st.BagItems, item)
 		remaining -= take
 		sink(item, configID)

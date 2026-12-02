@@ -62,6 +62,8 @@ type node struct {
 	id   string
 	leaf *row
 	kids []*node
+	// unknown 含求不了的叶子（整支可建但那一支恒假）——求值照旧，Known 不认它可求。
+	unknown bool
 }
 
 // Load 装两张规则表，只为 direct（及其公式闭包）建求值树；direct 为 nil 是全量模式
@@ -204,6 +206,21 @@ func (e *Evaluator) Satisfied(view View, id string) bool {
 	return n.eval(view)
 }
 
+// Known 条件是否能求值（整支可建且不含求不了的叶子；空条件与占位 "0" 恒真）。
+// 调用方要把「求不了」当「不拦」而不是「不满足」时先问这里——如 NPC 对话行上的
+// 活动函数门（Type 19）：求值时它恒假，不能拿 Satisfied 的结果当「不满足」。
+func (e *Evaluator) Known(id string) bool {
+	if e == nil {
+		return false
+	}
+	id = strings.TrimSpace(id)
+	if id == "" || id == "0" {
+		return true
+	}
+	n := e.compile(id, map[string]bool{})
+	return n != nil && !n.unknown
+}
+
 func (n *node) eval(view View) bool {
 	switch n.op {
 	case 0:
@@ -297,11 +314,13 @@ func (p *parser) parseOr() *node {
 		}
 		p.pos++
 		if right := p.parseAnd(); right != nil {
+			unknown := left.unknown || right.unknown
 			if left.op == '|' {
 				left.kids = append(left.kids, right)
 			} else {
 				left = &node{op: '|', kids: []*node{left, right}}
 			}
+			left.unknown = unknown
 		} else {
 			return nil
 		}
@@ -318,11 +337,13 @@ func (p *parser) parseAnd() *node {
 		}
 		p.pos++
 		if right := p.parseAtom(); right != nil {
+			unknown := left.unknown || right.unknown
 			if left.op == '&' {
 				left.kids = append(left.kids, right)
 			} else {
 				left = &node{op: '&', kids: []*node{left, right}}
 			}
+			left.unknown = unknown
 		} else {
 			return nil
 		}
@@ -353,7 +374,16 @@ func (p *parser) parseAtom() *node {
 		return nil
 	}
 	if n := p.eval.compile(p.text[start:p.pos], p.stack); n != nil {
-		return n
+		return detach(n) // 缓存节点交给上层拍平前先拷贝：公式引用公式时不改写被引用者的树
 	}
-	return &node{} // 求不了的叶子：恒假（& 里拖垮整支，| 里不碍事）
+	return &node{unknown: true} // 求不了的叶子：恒假（& 里拖垮整支，| 里不碍事）；Known 不认
+}
+
+// detach 节点的私有拷贝（kids 另拷一份）。compile 给的可能是另一个公式的缓存节点，
+// 而 parseAnd / parseOr 会往 left.kids 追加——不拷贝的话 B = A & x 建树后 A 自己也多出 x
+// （unknown 标志同样会串）。
+func detach(n *node) *node {
+	d := *n
+	d.kids = append([]*node(nil), n.kids...)
+	return &d
 }

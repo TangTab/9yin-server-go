@@ -217,10 +217,11 @@ func TestParryValueTotalFallback(t *testing.T) {
 func TestParryCombatCluster(t *testing.T) {
 	s, pl, frames := newParryTestServer(t)
 	pl.Name = "格挡侠"
-	// 战斗上下文：live.ready + logicFighting。
+	// 战斗上下文：live.ready + logicFighting；格挡值给正数——≤ 0 进不了格挡（parryvalue.go）。
 	pl.combat.mu.Lock()
 	pl.combat.live.ready = true
 	pl.combat.live.logic = logicFighting
+	pl.combat.live.parry = 67
 	pl.combat.mu.Unlock()
 
 	sendM54(s, pl, 3, 1)                 // 基调采集（零帧）

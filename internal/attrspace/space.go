@@ -120,6 +120,7 @@ type Stats struct {
 type Snapshot struct {
 	five    attrdef.Five
 	slots   map[attrdef.Slot]float64
+	pct     map[attrdef.Slot]float64 // 各位上的百分比行之和（Percent）
 	parts   map[SourceID]map[attrdef.Slot]float64
 	sources []SourceID
 	stats   Stats
@@ -213,21 +214,26 @@ func finalize(def *attrdef.Def, v float64) float64 {
 	return math.Round(v)
 }
 
-// deferredRow 一条待求行的修改行与它的来源。pairX＝同一来源在该属性 X 位上也写了
-// 百分比（成对写：加成位上的百分比行乘加成位自身，K27）。
+// deferredRow 一条待求行的修改行与它的来源。pair＝它是成对写的一半（见 compute）。
 type deferredRow struct {
-	src   SourceID
-	row   modifypack.Row
-	pairX bool
+	src  SourceID
+	row  modifypack.Row
+	pair bool
 }
 
 // compute 合成流水线（设计书 §3.3）。
 func compute(base Base, eval *EvalContext, order []SourceID, sources map[SourceID]Source) *Snapshot {
 	sn := &Snapshot{slots: map[attrdef.Slot]float64{}, parts: map[SourceID]map[attrdef.Slot]float64{}}
-	flat, pct, white := map[attrdef.Slot]float64{}, map[attrdef.Slot]float64{}, whiteOf(base)
-	// relPct 加成位上「取 X 位 p%」的百分比合计（单写的加成位行）；pct 里留着 X 位
-	// 自己的百分比与成对写的加成位百分比。pctSrc 百分比行贡献到该位的来源。
-	relPct, pctSrc := map[attrdef.Slot]float64{}, map[attrdef.Slot][]SourceID{}
+	flat, white := map[attrdef.Slot]float64{}, whiteOf(base)
+	// 百分比行（mode 1）按槽合计，分两类（用户 2026-12-02 裁决）：
+	//
+	//	pctTotal 单写——只写了 X 或只写了 XAdd 的行：给目标槽加「该属性总量」的 p%，
+	//	          总量＝X 位与 XAdd 位不考虑百分比的部分之和；
+	//	pctSelf  成对写——同一来源在 X 与 XAdd 上各写了一行：两行合起来是对总量的**一次**
+	//	          百分比，按两位各自的直加部分分摊（黄字绿字各乘 (1+p)，合计＝总量的 p%）。
+	//
+	// pctSrc 百分比行贡献到该位的来源。
+	pctSelf, pctTotal, pctSrc := map[attrdef.Slot]float64{}, map[attrdef.Slot]float64{}, map[attrdef.Slot][]SourceID{}
 	var deferred []deferredRow
 
 	// 1–2. 清零累加器，遍历全部来源（纯函数，源间可任意顺序）。
@@ -237,18 +243,14 @@ func compute(base Base, eval *EvalContext, order []SourceID, sources map[SourceI
 		sn.stats.Sources++
 		sn.stats.Skipped += m.skipped
 		sn.sources = append(sn.sources, id)
-		// 常量值的条件行在这里判：成立就按 mode 归位，与无条件的行走同一条分类路
-		//（mode 1 的百分比语义、成对写的判定都不少）。此前带条件的行一律延后，条件
-		// 成立后被当成直加——`ParryUpSpeedAdd,-100,1` 得到 −100 而不是「X 位的 −100%」。
-		// 不成立或求不了计 Deferred。值表达式 / 公式行仍延后（值要等前面的槽合成完）。
+		// 常量值的条件行在这里判：成立就按 mode 归位，与无条件的行走同一条分类路。此前
+		// 带条件的行一律延后，条件成立后被当成直加——`ParryUpSpeedAdd,-100,1` 得到 −100
+		// 而不是「总量的 −100%」。不成立或求不了计 Deferred。值表达式 / 公式行仍延后
+		//（值要等前面的槽合成完）。
 		var late []modifypack.Row
-		latePct := map[attrdef.Slot]bool{} // 本来源延后行里写在 X 位上的百分比行（成对写的另一半）
 		for _, row := range m.rows {
 			if row.Cond == "" || row.Expr != nil || row.Mode == modifypack.ModeFormula {
 				late = append(late, row)
-				if ref, ok := attrdef.Resolve(row.Prop); ok && row.Mode == modifypack.ModePercent && !isAddSlot(ref.Def) {
-					latePct[ref.Def.Slot] = true
-				}
 				continue
 			}
 			if eval == nil || eval.Cond == nil || !eval.Cond(row.Cond) {
@@ -265,25 +267,45 @@ func compute(base Base, eval *EvalContext, order []SourceID, sources map[SourceI
 				sn.stats.Skipped++
 			}
 		}
+		// 本来源生效的百分比行落在哪些位上（成对写的判定）：无条件行、条件成立的常量行
+		// 与延后的百分比行都算，条件不成立的不算。
+		pctSlots := map[attrdef.Slot]bool{}
+		for slot := range m.pct {
+			pctSlots[slot] = true
+		}
 		for _, row := range late {
-			pair := false
-			if ref, ok := attrdef.Resolve(row.Prop); ok {
-				if x := xSlotOf(ref.Def); x != attrdef.NoSlot {
-					pair = m.pct[x] != 0 || latePct[x]
+			if row.Mode == modifypack.ModePercent {
+				if ref, ok := attrdef.Resolve(row.Prop); ok {
+					pctSlots[ref.Def.Slot] = true
 				}
 			}
-			deferred = append(deferred, deferredRow{src: id, row: row, pairX: pair})
+		}
+		// paired 这条百分比行是成对写的一半：同一来源在该属性的另一位上也写了百分比。
+		paired := func(def *attrdef.Def) bool {
+			other := addSlotOf(def)
+			if isAddSlot(def) {
+				other = xSlotOf(def)
+			}
+			return other != attrdef.NoSlot && pctSlots[other]
+		}
+		for _, row := range late {
+			pair := false
+			if row.Mode == modifypack.ModePercent {
+				if ref, ok := attrdef.Resolve(row.Prop); ok {
+					pair = paired(ref.Def)
+				}
+			}
+			deferred = append(deferred, deferredRow{src: id, row: row, pair: pair})
 		}
 		for slot, v := range m.flat {
 			flat[slot] += v
 			sn.addPart(id, slot, v)
 		}
 		for slot, v := range m.pct {
-			if def, ok := attrdef.BySlot(slot); ok && isAddSlot(def) &&
-				m.pct[xSlotOf(def)] == 0 && !latePct[xSlotOf(def)] {
-				relPct[slot] += v
+			if def, ok := attrdef.BySlot(slot); ok && paired(def) {
+				pctSelf[slot] += v
 			} else {
-				pct[slot] += v
+				pctTotal[slot] += v
 			}
 			pctSrc[slot] = append(pctSrc[slot], id)
 		}
@@ -292,29 +314,44 @@ func compute(base Base, eval *EvalContext, order []SourceID, sources map[SourceI
 	// derived 推导分量表（第 4 步填）。
 	derived := map[attrdef.Slot]float64{}
 
+	// flatOf 一个槽不考虑百分比时的直加部分：白板＋推导＋直加行（加成位没有白板与推导）。
+	flatOf := func(slot attrdef.Slot) float64 { return flat[slot] + derived[slot] + white[slot] }
+
+	// percentBase 单写百分比行的基数：该属性 X 位与 XAdd 位直加部分的和。没有加成位的
+	// 属性、没有对应 X 位的孤立加成位（StiDamageAdd）就是它自己。
+	percentBase := func(def *attrdef.Def) float64 {
+		total := flatOf(def.Slot)
+		if isAddSlot(def) {
+			return total + flatOf(xSlotOf(def))
+		}
+		if a := addSlotOf(def); a != attrdef.NoSlot {
+			return total + flatOf(a)
+		}
+		return total
+	}
+
 	// compose 把一个槽的合成值写进快照。可重入——延后行求值后对触达的槽再调一次。
 	//
-	// X 位（与内部属性）＝白板＋推导＋直加，再乘自己的百分比（PhyDef,-50,1 → ×0.5）。
-	// 加成位＝直加＋该属性 X 位的 p%（relPct：「防御提升 80%」写成 PhyDefAdd,80,1——
-	// 加成位平时是 0，乘它自身是空操作，数据注释说的只能是对 X 位），再乘成对写的
-	// 百分比（「血量减少 10%」＝MaxHP,-10,1 ＋ MaxHPAdd,-10,1：黄字绿字各乘 0.9）。
-	// 所以加成位依赖 X 位先合成（设计书 K27：官服帧里没有这类效果的样本）。
+	// 槽值＝直加部分＋直加部分 × Pself/100＋总量 × Ptotal/100：
+	//
+	//	单写加成位 PhyDefAdd,80,1（「防御提升 80%」：外防总量的 80% 进绿字）
+	//	          RunSpeedAdd,-70,1（官服格挡帧 RunSpeedAdd=-2.73＝3.9 × −70%）
+	//	单写 X 位 PhyDef,-50,1（外防总量的 −50% 进黄字）
+	//	成对写     [96742] 血量减少10%＝MaxHP,-10,1 ＋ MaxHPAdd,-10,1 → 黄字绿字各 ×0.9，合计 −10%
+	//
+	// 基数只取直加部分，X 位与加成位之间没有先后依赖。
 	compose := func(slot attrdef.Slot) {
 		def, ok := attrdef.BySlot(slot)
 		if !ok {
 			return
 		}
-		if !isAddSlot(def) {
-			sn.slots[slot] = finalize(def, (flat[slot]+derived[slot]+white[slot])*(1+pct[slot]/100))
-			return
-		}
-		percent := sn.slots[xSlotOf(def)] * relPct[slot] / 100
-		if percent != 0 || pct[slot] != 0 {
+		if p := pctSelf[slot] + pctTotal[slot]; p != 0 {
 			for _, id := range pctSrc[slot] {
 				sn.addPart(id, slot, 0) // 百分比行贡献到的位：记 0 值分量，下发面据此补位
 			}
 		}
-		sn.slots[slot] = finalize(def, (flat[slot]+percent)*(1+pct[slot]/100))
+		own := flatOf(slot)
+		sn.slots[slot] = finalize(def, own+own*pctSelf[slot]/100+percentBase(def)*pctTotal[slot]/100)
 	}
 
 	// 3. 五维：X 位＝白板＋写在 X 名下的行，加成位＝包分量；总量＝两位之和。
@@ -337,10 +374,11 @@ func compute(base Base, eval *EvalContext, order []SourceID, sources map[SourceI
 		}
 	}
 
-	// 5. 逐槽合成：白板项、有贡献的槽、推导目标及其加成位。先 X 位后加成位
-	//    （加成位的百分比取 X 位）；同类之间次序无关。
+	// 5. 逐槽合成：白板项、有贡献的槽、推导目标及其加成位。百分比行的基数只取直加
+	//    部分，X 位与加成位互不依赖，次序无关（仍按先 X 位后加成位走，读起来与两位的
+	//    定义一致）。
 	seen := map[attrdef.Slot]bool{}
-	for _, group := range []map[attrdef.Slot]float64{white, flat, pct, relPct, derived} {
+	for _, group := range []map[attrdef.Slot]float64{white, flat, pctSelf, pctTotal, derived} {
 		for slot := range group {
 			seen[slot] = true
 		}
@@ -398,12 +436,10 @@ func compute(base Base, eval *EvalContext, order []SourceID, sources map[SourceI
 			v = row.Value // 常量值的条件行已在第 2 步归位；万一走到这里也按 mode 落位
 		}
 		if row.Mode == modifypack.ModePercent {
-			// 百分比行按第 2 步同一套落位（K27）：加成位上的单写取该属性 X 位的 p%
-			//（relPct），成对写与 X 位上的行乘槽自身（pct）。
-			if isAddSlot(ref.Def) && !item.pairX {
-				relPct[slot] += v
+			if item.pair {
+				pctSelf[slot] += v
 			} else {
-				pct[slot] += v
+				pctTotal[slot] += v
 			}
 			pctSrc[slot] = append(pctSrc[slot], item.src)
 		} else {
@@ -412,22 +448,26 @@ func compute(base Base, eval *EvalContext, order []SourceID, sources map[SourceI
 		}
 		touched[slot] = true
 	}
-	for pass := 0; pass < 2; pass++ {
-		for slot := range touched {
-			def, ok := attrdef.BySlot(slot)
-			if !ok {
-				continue
-			}
-			switch {
-			case isAddSlot(def) == (pass == 1):
-				compose(slot)
-			case pass == 1:
-				if a := addSlotOf(def); a != attrdef.NoSlot && relPct[a] != 0 {
-					compose(a) // X 位变了，取它百分比的加成位跟着变
-				}
-			}
+	// 触达的槽重算；对面的位也要重算——单写百分比行的基数是两位直加部分的和，延后行
+	// 落在任一位上，对面有百分比行时结果跟着变（对面的位本来就什么都没有就不用管）。
+	for slot := range touched {
+		compose(slot)
+		def, ok := attrdef.BySlot(slot)
+		if !ok {
+			continue
+		}
+		other := addSlotOf(def)
+		if isAddSlot(def) {
+			other = xSlotOf(def)
+		}
+		if other != attrdef.NoSlot && (seen[other] || touched[other]) {
+			compose(other)
 		}
 	}
+	for slot, v := range pctSelf {
+		pctTotal[slot] += v
+	}
+	sn.pct = pctTotal
 	return sn
 }
 
@@ -553,6 +593,20 @@ func (sn *Snapshot) Part(id SourceID, name string) (float64, bool) {
 	}
 	v, ok := part[slot]
 	return v, ok
+}
+
+// Percent 写在某属性位上的百分比行之和（百分数；单写与成对写都算在内，X 位与加成位
+// 各算各的）。单写行给该位加「总量 × Percent/100」，成对写给该位加「该位直加部分 ×
+// Percent/100」——合成式见包注释。
+func (sn *Snapshot) Percent(name string) float64 {
+	if sn == nil {
+		return 0
+	}
+	slot := slotOf(name)
+	if slot == attrdef.NoSlot {
+		return 0
+	}
+	return sn.pct[slot]
 }
 
 // EachPart 遍历某来源的全部直加分量（协议表序）。

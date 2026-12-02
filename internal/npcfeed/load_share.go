@@ -96,6 +96,7 @@ var npcColumnBindings = map[string]npcBinding{
 	"Fixed":          {Server: "Fixed"}, // struct internals（internals_npc.xml）
 	"CallHelpRange":  {Server: "CallHelpRange"},
 	"CallHelpType":   {Server: "CallHelpType"},
+	"NotPositive":    {Server: "NotPositive"}, // 主动被动（0 = 主动怪、1 = 被动怪，空值同 0）：服务端索敌判据（monster.go），不进 0x0D 头行块（resolve.go）
 
 	// ---- direct：NPC 业务功能列（商店 / 仓库 / 职业 / 驿站 / 落脚点 /
 	// 公会功能——商店与仓库 View 接入定案）----

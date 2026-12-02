@@ -26,7 +26,7 @@
 
   // 词表（表单页与补全共用一份）
   const PROPS = [["str", "臂力"], ["dex", "身法"], ["ing", "内息"], ["spi", "气血"], ["sta", "体魄"], ["hp", "HP（含上限）"], ["mp", "MP（含上限）"], ["parry", "招架"], ["money", "碎银"], ["official", "官银"], ["gold", "黄金"]];
-  const RATIO_KEYS = [["act", "演武收益"], ["livepoint", "历练转化速度"], ["faculty", "内修转化"], ["zhenqi", "真气获取"]];
+  const RATIO_KEYS = [["act", "演武收益"], ["livepoint", "历练转化速度"], ["faculty", "内修转化"], ["zhenqi", "真气获取"], ["respawn", "怪物重生间隔"]];
   // world equiptmpl.go：武器 ItemType（60501 家族）/ 防具八部位 / 制作口径
   const WEAPONS = [["101", "单刀"], ["102", "单剑"], ["103", "匕首"], ["104", "双刀"], ["105", "双剑"], ["106", "双刺"], ["107", "长棍"], ["108", "短棍"], ["122", "重剑"]];
   const ARMORS = [["helmet", "帽子"], ["amulet", "项链"], ["cloth", "衣服"], ["pants", "裤子"], ["leg", "绑腿"], ["shoes", "鞋子"], ["ear", "耳环"], ["ring", "戒指"]];
@@ -34,7 +34,7 @@
   const RATIO_VALUE = ANY(ENUM([["reset", "回 env 缺省"]]), NUM("倍率 0.001–1000", 0.001, 1000));
 
   const COMMANDS = [
-    { name: "ratio", target: false, usage: "gm ratio [key [倍率|reset]]", desc: "全服倍率读 / 设（演武 / 历练转化 / 内修 / 真气）；裸命令列全部，热值重启回 env", args: [ENUM(RATIO_KEYS), RATIO_VALUE] },
+    { name: "ratio", target: false, usage: "gm ratio [key [倍率|reset]]", desc: "全服倍率读 / 设（演武 / 历练转化 / 内修 / 真气 / 怪物重生间隔）；裸命令列全部，热值重启回 env", args: [ENUM(RATIO_KEYS), RATIO_VALUE] },
     { name: "state", usage: "gm state <who>", desc: "读角色状态快照（五维 / 资源 / 货币 / 场景坐标 / 武学）", args: [WHO] },
     { name: "set", usage: "gm set <who> <prop> <value>", desc: "热改角色属性（0x10 单属性帧即时生效；白名单属性）", args: [WHO, ENUM(PROPS), NUM("数值 ≥ 0", 0)] },
     { name: "money", usage: "gm money <who> <value>", desc: "设置碎银（CapitalType1）", args: [WHO, NUM("数额 ≥ 0", 0)] },
@@ -49,12 +49,18 @@
       armor: { label: "防具八部位（固定红词条）", args: [ENUM(ARMORS)] },
       wrist: { label: "护腕（徒手 / 暗器招式口径）", args: [] },
     })] },
-    { name: "treasure", usage: "gm treasure <who> give <configID> [n] | open <view> <slot> <1|2|3> | huohuan [n] | info <view> <slot> | reroll <view> <slot>", desc: "异宝：发放 / 火浣台 / 看行 / 重掷", args: [WHO, SUB({
+    { name: "treasure", usage: "gm treasure <who> give <configID> [n] | open <view> <slot> <1|2|3> | huohuan [n] | info <view> <slot> | reroll <view> <slot> | window <1|2|3|4>", desc: "异宝：发放 / 火浣台 / 看行 / 重掷 / 开窗", args: [WHO, SUB({
       give: { label: "发放宝物（入包掷词条）", args: [TEXT("宝物 configID"), OPT(NUM("个数"))] },
-      open: { label: "开火浣台窗", args: [NUM("view"), NUM("slot"), ENUM([["1", "精炼"], ["2", "重制"], ["3", "洗炼"]])] },
+      open: { label: "开火浣台窗（指定格）", args: [NUM("view"), NUM("slot"), ENUM([["1", "精炼"], ["2", "重制"], ["3", "洗炼"]])] },
+      window: { label: "开火浣台窗（免格位）", args: [ENUM([["1", "精炼"], ["2", "重制"], ["3", "洗炼"], ["4", "兑换"]])] },
       huohuan: { label: "发火浣台", args: [OPT(NUM("个数"))] },
       info: { label: "看行", args: [NUM("view"), NUM("slot")] },
       reroll: { label: "重掷", args: [NUM("view"), NUM("slot")] },
+    })] },
+    { name: "attire", usage: "gm attire <who> list | bind <uid> <configID> | unbind <uid>", desc: "梳妆阁图纸：看件 / 绑定 / 解绑", args: [WHO, SUB({
+      list: { label: "看身上的件与图纸", args: [] },
+      bind: { label: "绑图纸（同 692 校验，重推行与外观）", args: [TEXT("件 uid（UniqueID）"), TEXT("图纸 configID")] },
+      unbind: { label: "解绑", args: [TEXT("件 uid（UniqueID）")] },
     })] },
     { name: "mail", usage: "gm mail <who> <title> <content> [itemConfig[:amount]]", desc: "GM 系统邮件（下划线转空格；离线走 store 投递）", args: [WHO, TEXT("标题（_ 转空格）"), TEXT("正文（_ 转空格）"), OPT(TEXT("附件 configID[:数量]，- = 无"))] },
     { name: "dummy", usage: "gm dummy <who> [hp|clear] [count]", desc: "面前生成训练木桩 / 清除", args: [WHO, ANY(NUM("血量 ≥ 1", 1), ENUM([["clear", "清除全部"]])), OPT(NUM("数量", 1, 20))] },
@@ -67,7 +73,7 @@
     { name: "livespeed", usage: "gm livespeed <who> <0-1000>", desc: "历练转化速度加成 %（单个玩家）", args: [WHO, NUM("0–1000", 0, 1000)] },
     { name: "actratio", usage: "gm actratio <who> [倍率|reset]", desc: "演武收益倍率读 / 设（与 gm ratio act 同一处值）", args: [WHO, RATIO_VALUE] },
     { name: "five", usage: "gm five <who>", desc: "读五维四来源分量", args: [WHO] },
-    { name: "jingmai", usage: "gm jingmai <who> info | list | reset | open <经脉ID|all> | cultivate <经脉ID|-> | activate|deactivate <经脉ID> | xuewei <穴位ID…> | level <经脉ID> <周天> | actlimit <1-9> | power [实力等级|auto] | zhenqi <点数> | tonic <珍宝ID> <suiyin|yinzi> [个数] [give] | wujispent <点数>", desc: "经脉系统读数与测试动作", args: [WHO, SUB({
+    { name: "jingmai", usage: "gm jingmai <who> info | list | reset | open <经脉ID|all> | cultivate <经脉ID|-> | activate|deactivate <经脉ID> | xuewei <穴位ID…> | level <经脉ID> <周天> | actlimit <1-9> | power [实力等级|auto] | zhenqi <点数> | tonic <珍宝ID> <suiyin|yinzi> [个数] [give] | item <穴位道具ID> [give] | wujispent <点数>", desc: "经脉系统读数与测试动作", args: [WHO, SUB({
       info: { label: "读状态", args: [] },
       list: { label: "经脉列表", args: [] },
       reset: { label: "重置到建号态", args: [] },
@@ -81,6 +87,7 @@
       power: { label: "实力等级", args: [ANY(NUM("实力等级（钉住）"), ENUM([["auto", "自动推导"]]))] },
       zhenqi: { label: "给真气", args: [NUM("点数 1–10000000", 1, 10000000)] },
       tonic: { label: "珍宝", args: [TEXT("珍宝ID"), ENUM([["suiyin", "碎银档"], ["yinzi", "银子档"]]), OPT(NUM("个数")), OPT(ENUM([["give", "先发道具与药引钱"]]))] },
+      item: { label: "穴位道具", args: [TEXT("穴位道具ID（xueweitool_*）"), OPT(ENUM([["give", "先发一件"]]))] },
       wujispent: { label: "已花武技点", args: [NUM("点数 ≥ 0", 0)] },
     })] },
     { name: "title", usage: "gm title <who> <grant|wear|unwear|remove|list|clear> [id [minutes]]", desc: "头衔授予 / 佩戴 / 卸下 / 删行 / 列举 / 清空", args: [WHO, SUB({

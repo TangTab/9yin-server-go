@@ -1,13 +1,17 @@
 package entergen
 
 // 视图簇生成器：View40 武学 / View43 内功 / View46 轻功容器 / 空容器族。
-// 行属性集对齐 b-line skillRowProperties / bookFrame / grantStarterQingGong
-// （官方 c.pcapng 逐位走查定版；idx 全部按 2433 表名解析）。
+// View40 行集照官服列序与零省（大号 503 行逐列对数据，docs/combat/技能系统建模.md）；
+// View43 对齐 b-line bookFrame；View46 对齐 grantStarterQingGong（官方 c.pcapng 逐位
+// 走查定版；idx 全部按 2433 表名解析）。
 
 import (
+	"sync"
+
 	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
 	"github.com/lizhanyin/9yin-server-go/internal/fivedim"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+	"github.com/lizhanyin/9yin-server-go/internal/skilldata"
 )
 
 // 视图编号（b-line viewport 常量同源）。
@@ -31,39 +35,154 @@ const (
 
 func playerIdx(name string) uint16 { return clientdata.MustPlayerProperty(name).Index }
 
-// skillViewRow View40 单行属性集（b-line skillRowProperties；VarPropNo/
-// CD/消耗/射程无资源目录时置零，Quality/倍率/Flow 固定族）。
-func skillViewRow(skill rolestate.StarterSkill) []ViewProperty {
-	return []ViewProperty{
-		{playerIdx("ConfigID"), StringValue(skill.ConfigID)},
-		{playerIdx("StaticData"), Int32Value(int32(skill.StaticData))},
-		{playerIdx("ItemType"), Int32Value(int32(skill.ItemType))},
-		{playerIdx("Level"), ByteValue(byte(clampU8(skill.Level)))},
-		{playerIdx("MaxLevel"), Int32Value(int32(skill.MaxLevel))},
-		{playerIdx("CurFillValue"), Int32Value(0)},
-		{playerIdx("TotalFillValue"), Int32Value(int32(skill.Total))},
-		{playerIdx("PauseTime"), Int32Value(int32(skill.PauseTime))},
-		{playerIdx("CanUse"), ByteValue(1)},
-		{playerIdx("VarPropNo"), Int32Value(0)},
-		{playerIdx("Quality"), ByteValue(1)},
-		{playerIdx("WuXing"), Int32Value(0)},
-		{playerIdx("CoolDownTime"), Int32Value(0)},
-		{playerIdx("HPHealMul"), Float32Value(1)},
-		{playerIdx("MPHealMul"), Float32Value(1)},
-		{playerIdx("PhyDamageMul"), Float32Value(1)},
-		{playerIdx("StiDamageMul"), Float32Value(1)},
-		{playerIdx("JujDamageMul"), Float32Value(1)},
-		{playerIdx("NegDamageMul"), Float32Value(1)},
-		{playerIdx("MasDamageMul"), Float32Value(1)},
-		{playerIdx("Flow"), Int32Value(5)},
-	}
+// SkillRowInfo 技能行的数据面：fssoloworld 按技能目录、wuxuebaseinfo、wuxuelevelinfo、
+// 使用限制包与玩家当下状态算出（skillrows.go）。
+type SkillRowInfo struct {
+	Def       skilldata.Definition // 三层联查后的取值面（VarPropNo / 消耗 / 范围 / 冷却 / 流程包号…）
+	Quality   int32                // wuxuebaseinfo nQuality
+	WuXing    int32                // wuxuebaseinfo nWuXing（16 行与官服不符的留档见 skillrows.go）
+	TotalFill int                  // wuxuelevelinfo 当前级一行的修炼度
+	// HasTotalFill TotalFill 取到了表值（含 0——官服零省）。false＝数据面没有这一行，
+	// 回落存档列 Total。
+	HasTotalFill bool
+	CurFill      int  // 当前级已积（升级玩法未建，0）
+	Usable       bool // 使用限制包成立（CanUse）
 }
 
-// SkillViewFrames View40：建视图 + 每技能一行。
+// SkillRowSource 技能行数据面来源：按玩家状态与存档行给这一行此刻的数据；false＝目录里
+// 没有这个技能（行只有存档列与固定列）。SetSkillRowSource 由 fssoloworld 登记；没登记时
+// CanUse 按可用（此前每行恒带 CanUse=1 的口径）。
+type SkillRowSource func(state rolestate.RoleState, skill rolestate.StarterSkill) (SkillRowInfo, bool)
+
+var (
+	skillRowMu     sync.Mutex
+	skillRowSource SkillRowSource
+)
+
+// SetSkillRowSource 登记技能行数据面来源（nil 撤销）。
+func SetSkillRowSource(source SkillRowSource) {
+	skillRowMu.Lock()
+	skillRowSource = source
+	skillRowMu.Unlock()
+}
+
+func skillRowInfoOf(state rolestate.RoleState, skill rolestate.StarterSkill) SkillRowInfo {
+	skillRowMu.Lock()
+	source := skillRowSource
+	skillRowMu.Unlock()
+	if source == nil {
+		return SkillRowInfo{Usable: true}
+	}
+	info, ok := source(state, skill)
+	info.Usable = info.Usable || !ok
+	return info
+}
+
+// skillViewRow View40 单行属性集——官服列序与零省（大号 503 行＋新号 31 行逐列对数据定版，
+// docs/combat/技能系统建模.md §一）：
+//
+//	ItemType → ConfigID → [CanUse] → StaticData → [UseLimit] → Level → VarPropNo →
+//	[PauseTime] → [BreakPackage] → [MaxLevel] → [CurFillValue] → [TotalFillValue] →
+//	[Quality] → [WuXing] → [消耗族 AConsumeHP/MP/QGP/SP、PConsumeHP/MP/QGP、
+//	ConsumeItemCount、ConsumeFaculty] → [TargetShapePara1/2] → [HitShapePara1/2] →
+//	[CoolDownTime] → HPHealMul=1 → MPHealMul=1 → 五个 DamageMul=1 → [Flow] →
+//	[PrepareTime / HitTime / LeadTime / LeadSepTime]
+//
+// 方括号的列非零才带。CanUse 可用才带、MaxLevel 总带，但这两列只有登录 / 切图重入的整推行
+// 里有（login=true）——学会簇的追加行两列都不带，随后另发 MaxLevel / CanUse 单属性帧（官服
+// 新号抓包 #2445 / #2446）。数据面没有登记时只有存档列与固定列（存档的 TotalFillValue /
+// PauseTime 照发）。倍率列恒 1.0 是基值，加成走 SkillParamFrames。
+func skillViewRow(state rolestate.RoleState, skill rolestate.StarterSkill, login bool) []ViewProperty {
+	info := skillRowInfoOf(state, skill)
+	def := info.Def
+	var props []ViewProperty
+	add := func(name string, value PropertyValue) {
+		props = append(props, ViewProperty{playerIdx(name), value})
+	}
+	addInt := func(name string, v int) {
+		if v != 0 {
+			add(name, Int32Value(int32(v)))
+		}
+	}
+	addByte := func(name string, v int) {
+		if v != 0 {
+			add(name, ByteValue(byte(clampU8(v))))
+		}
+	}
+	addFloat := func(name string, v float64) {
+		if v != 0 {
+			add(name, Float32Value(float32(v)))
+		}
+	}
+	level := skill.Level
+	if level <= 0 {
+		level = 1
+	}
+	add("ItemType", Int32Value(int32(firstNonZero(skill.ItemType, def.ItemType))))
+	add("ConfigID", StringValue(skill.ConfigID))
+	if login && info.Usable {
+		add("CanUse", ByteValue(1))
+	}
+	add("StaticData", Int32Value(int32(firstNonZero(skill.StaticData, def.StaticData))))
+	addInt("UseLimit", def.UseLimit)
+	add("Level", ByteValue(byte(clampU8(level))))
+	addInt("VarPropNo", def.VarPropNo)
+	addInt("PauseTime", firstNonZero(def.PauseTimeMS, int(skill.PauseTime)))
+	addInt("BreakPackage", def.BreakPack)
+	if login {
+		add("MaxLevel", Int32Value(int32(skill.MaxLevel)))
+	}
+	addInt("CurFillValue", info.CurFill)
+	total := skill.Total
+	if info.HasTotalFill {
+		total = info.TotalFill // 表里是 0 也按 0（零省），不回落存档
+	}
+	addInt("TotalFillValue", total)
+	addByte("Quality", int(info.Quality))
+	addInt("WuXing", int(info.WuXing))
+	addInt("AConsumeHP", def.Consume.HP)
+	addInt("AConsumeMP", def.Consume.MP)
+	addInt("AConsumeQGP", def.Consume.QingGong)
+	addInt("AConsumeSP", def.Consume.SP)
+	addByte("PConsumeHP", int(def.Consume.PercentHP))
+	addByte("PConsumeMP", int(def.Consume.PercentMP))
+	addByte("PConsumeQGP", def.Consume.PercentQGP)
+	addInt("ConsumeItemCount", def.Consume.ItemCount)
+	addInt("ConsumeFaculty", def.Consume.Faculty)
+	addFloat("TargetShapePara1", def.TargetShape.Para1)
+	addFloat("TargetShapePara2", def.TargetShape.Para2)
+	addFloat("HitShapePara1", def.HitShape.Para1)
+	addFloat("HitShapePara2", def.HitShape.Para2)
+	addInt("CoolDownTime", def.CoolDownMS)
+	add("HPHealMul", Float32Value(1))
+	add("MPHealMul", Float32Value(1))
+	for _, name := range []string{"PhyDamageMul", "StiDamageMul", "JujDamageMul", "NegDamageMul", "MasDamageMul"} {
+		add(name, Float32Value(1))
+	}
+	addInt("Flow", def.FlowNo)
+	addInt("PrepareTime", def.Flow.PrepareTimeMS)
+	addInt("HitTime", def.Flow.HitTimeMS)
+	addInt("LeadTime", def.Flow.LeadTimeMS)
+	addInt("LeadSepTime", def.Flow.LeadSepTimeMS)
+	return props
+}
+
+// firstNonZero 取第一个非零值（数据面的值优先，没有数据面时回落存档列）。
+func firstNonZero(values ...int) int {
+	for _, v := range values {
+		if v != 0 {
+			return v
+		}
+	}
+	return 0
+}
+
+// SkillViewFrames View40：建视图 + 每技能一行（登录 / 切图重入的整推行，MaxLevel / CanUse
+// 是行内的列）。
 func SkillViewFrames(state rolestate.RoleState) ([][]byte, error) {
 	frames := [][]byte{mustCreateView(ViewportSkill, skillViewCapacity)}
 	for index, skill := range state.Skills {
-		frame, err := SkillRowFrame(index, skill)
+		frame, err := ViewAddFrame(ViewportSkill, uint16(index+1), skillViewRow(state, skill, true))
 		if err != nil {
 			return nil, err
 		}
@@ -72,11 +191,38 @@ func SkillViewFrames(state rolestate.RoleState) ([][]byte, error) {
 	return frames, nil
 }
 
-// SkillRowFrame View40 追加一行（行号 = 在 roleState.Skills 里的 0 基
-// 下标 + 1；武学书使用学会新招式时在登录行集之后追加——官服抓包 m31 #1
-// `0x18 view=40 idx=8` 同形）。
-func SkillRowFrame(index int, skill rolestate.StarterSkill) ([]byte, error) {
-	return ViewAddFrame(ViewportSkill, uint16(index+1), skillViewRow(skill))
+// SkillRowFrame View40 追加一行（行号 = 在 roleState.Skills 里的 0 基下标 + 1；武学书
+// 使用学会新招式时在登录行集之后追加——官服抓包 m31 #1 `0x18 view=40 idx=8` 同形；行内
+// 不带 MaxLevel / CanUse，随后另发这两个单属性帧）。
+func SkillRowFrame(state rolestate.RoleState, index int, skill rolestate.StarterSkill) ([]byte, error) {
+	return ViewAddFrame(ViewportSkill, uint16(index+1), skillViewRow(state, skill, false))
+}
+
+// SkillParam View40 技能行一个参数的当前值：Row＝行号（1 基，同 SkillRowFrame），
+// Param＝<系>DamageMul / <系>DamageAdd，Value＝当前值（倍率槽含基值 1，每击不含基值 0）。
+type SkillParam struct {
+	Row   int
+	Param string
+	Value float64
+}
+
+// SkillParamFrames View40 技能行的参数单属性帧：每个参数一帧 0x10 [View40, 行]。官服
+// 就绪簇在视图行集之后、玩家对象属性帧之前整批下发，按行号升序，只发有加成的参数
+// （A-登陆 19.203 #1835..#1843 共 9 帧：27 / 366 行 PhyDamageMul=1.1，221 / 225 / 226 /
+// 227 行 StiDamageAdd 130 / 77 / 59 / 114，159 / 162 / 163 行 JujDamageAdd 35 / 16 / 4
+// ——七行每击与异宝 skillstore [519..522] / [291 / 293 / 295] 的掷值一一对应）。行集
+// （0x18）自带的 <系>DamageMul=1.0 等列是基值，加成只走这种帧。次序由调用方给。
+func SkillParamFrames(params []SkillParam) ([][]byte, error) {
+	frames := make([][]byte, 0, len(params))
+	for _, p := range params {
+		frame, err := ObjectPropertyFrame(uint32(ViewportSkill), uint32(p.Row), 1,
+			[]IndexedProperty{NamedProperty(p.Param, ChangeProperty(p.Param, p.Value))})
+		if err != nil {
+			return nil, err
+		}
+		frames = append(frames, frame)
+	}
+	return frames, nil
 }
 
 // bookViewRow View43 书行（b-line bookFrame：ConfigID/ItemType/Level/

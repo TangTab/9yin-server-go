@@ -108,8 +108,10 @@ func (s Spawn) OrderedProperties() []Prop {
 
 	// 模板层：XML 行同名列绑定（ConfigID→ID 别名、ID 结构列不直连）。
 	// 真档含脏值（如 WalkSpeed="#N/A"）——单字段解析失败跳过（默认层兜底）。
+	// NotPositive 是服务端索敌判据（monster.go），不进头行块：0x09 表虽有
+	// 同名列（idx 1596），进帧等于改掉全部 NPC 的 0x0D。
 	for _, field := range clientdata.OfficialSceneFields() {
-		if field.Name == "ID" {
+		if field.Name == "ID" || field.Name == "NotPositive" {
 			continue
 		}
 		column := field.Name

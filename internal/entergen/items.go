@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"strings"
+	"sync/atomic"
 
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 )
@@ -85,6 +86,80 @@ func BagWireViewOf(viewID int) uint16 { return bagViewOf(viewID) }
 // 回落 0（旧行为）。
 var ItemStaticSource func(configID string) (logic, funcPack, level int)
 
+// ItemArtPackFunc 装备外观包取面：装备 ConfigID → itemartstatic.ini 的节号。
+type ItemArtPackFunc func(configID string) (int, bool)
+
+var itemArtPack atomic.Pointer[ItemArtPackFunc]
+
+// SetItemArtPack 登记装备外观包取面（nil＝撤销）。装备行帧的 ArtPack——客户端按它
+// 查装备图标（官服戴帽抓包的纸娃娃行带 ArtPack=1304；官服行不发 Photo）。nil /
+// 未命中＝行不带。
+func SetItemArtPack(fn ItemArtPackFunc) {
+	if fn == nil {
+		itemArtPack.Store(nil)
+		return
+	}
+	itemArtPack.Store(&fn)
+}
+
+// BlendSourceFunc 图纸取面：实例上绑的图纸 ConfigID → 外观包节号（行帧 ReplacePack
+// 的值）。
+type BlendSourceFunc func(blend string) (int, bool)
+
+var blendSource atomic.Pointer[BlendSourceFunc]
+
+// SetBlendSource 登记图纸取面（nil＝撤销）。nil / 未命中＝图纸不在目录里，按没绑处理。
+func SetBlendSource(fn BlendSourceFunc) {
+	if fn == nil {
+		blendSource.Store(nil)
+		return
+	}
+	blendSource.Store(&fn)
+}
+
+// blendArtOf 实例上绑的图纸 → 外观包节号；没绑 / 图纸不在目录里 / 宿主没登记给 0。
+func blendArtOf(blend string) int {
+	if blend == "" {
+		return 0
+	}
+	fn := blendSource.Load()
+	if fn == nil {
+		return 0
+	}
+	art, ok := (*fn)(blend)
+	if !ok || art <= 0 {
+		return 0
+	}
+	return art
+}
+
+// appendLookSource 装备行帧的外观来源段（官服位序：在 EquipType 之前）：绑了图纸
+// （blendArt > 0）发 ReplacePack + ReplaceID，否则发装备自己的 ArtPack（宿主登记了
+// 外观包取面才有）。
+func appendLookSource(props []ViewProperty, configID, blend string, blendArt int) []ViewProperty {
+	if blendArt > 0 {
+		return append(props,
+			ViewProperty{playerIdx("ReplacePack"), Int32Value(int32(blendArt))},
+			ViewProperty{playerIdx("ReplaceID"), StringValue(blend)},
+		)
+	}
+	if fn := itemArtPack.Load(); fn != nil {
+		if art, ok := (*fn)(configID); ok && art > 0 {
+			props = append(props, ViewProperty{playerIdx("ArtPack"), Int32Value(int32(art))})
+		}
+	}
+	return props
+}
+
+// appendPhoto 直发图标（原位序：装备域之后）；绑了图纸的件不发——客户端
+// query_equip_photo_by_sex 里直发 Photo 优先级最高，会盖住 ReplacePack，图标得跟图纸走。
+func appendPhoto(props []ViewProperty, photo string, blendArt int) []ViewProperty {
+	if photo == "" || blendArt > 0 {
+		return props
+	}
+	return append(props, ViewProperty{playerIdx("Photo"), StringValue(photo)})
+}
+
 // bagItemViewRow 背包行属性集（itemCommonProps 六项＋官服 LogicPack/
 // FuncPack；Amount 下发实际堆叠数、UniqueID 实例身份——强化/随机属性
 // 键控位，空串可省）。
@@ -126,6 +201,8 @@ func bagItemViewRow(item rolestate.BagItem) []ViewProperty {
 			colorLevel = 1
 		}
 		build, maxBuild, hardiness, maxHardiness := instanceValues(item.ItemTraits)
+		blendArt := blendArtOf(item.Blend)
+		props = appendLookSource(props, item.ConfigID, item.Blend, blendArt)
 		props = append(props,
 			ViewProperty{playerIdx("EquipType"), StringValue(item.EquipType)},
 			ViewProperty{playerIdx("MaxBuildCount"), Int32Value(maxBuild)},
@@ -136,9 +213,7 @@ func bagItemViewRow(item rolestate.BagItem) []ViewProperty {
 			ViewProperty{playerIdx("MaxHardiness"), Int32Value(maxHardiness)},
 			ViewProperty{playerIdx("Level"), ByteValue(byte(level))},
 		)
-		if item.Photo != "" {
-			props = append(props, ViewProperty{playerIdx("Photo"), StringValue(item.Photo)})
-		}
+		props = appendPhoto(props, item.Photo, blendArt)
 		if built := propBuiltOf(item.ItemTraits); built != "" {
 			props = append(props, ViewProperty{playerIdx("PropBuilt"), StringValue(built)})
 		}
@@ -213,6 +288,15 @@ func itemUIDOf(seq int64, slot int) string {
 	return hex.EncodeToString(digest[:8])
 }
 
+// ItemUIDOf 装备 / 背包件在行帧上的实例身份（导出面：宿主按客户端回传的 uid 找件——
+// 梳妆阁保存形象回传的就是行上的 UniqueID；旧档没 UID 的件按同一规则合成）。
+func ItemUIDOf(uid string, seq int64, slot int) string {
+	if uid != "" {
+		return uid
+	}
+	return itemUIDOf(seq, slot)
+}
+
 // maxAmountOf 堆叠上限：行值（入包时取自物品模板行 MaxAmount——ini/Item
 // 构建产物，itemdata 目录）> 无行值回落「与 Amount 等值、单件为 1」（物品
 // 目录缺席/旧档行；客户端聚合显示不依赖此值）。
@@ -284,15 +368,20 @@ func equipItemViewRow(item rolestate.EquipItem) []ViewProperty {
 		{playerIdx("MaxAmount"), Int32Value(1)},
 		{playerIdx("BindStatus"), Int32Value(int32(item.Bind))},
 		{playerIdx("UniqueID"), StringValue(uid)},
-		{playerIdx("EquipType"), StringValue(item.EquipType)},
-		{playerIdx("MaxBuildCount"), Int32Value(maxBuild)},
-		{playerIdx("CurBuildCount"), Int32Value(build)},
-		{playerIdx("RecoverFlag"), ByteValue(0)},
-		{playerIdx("ColorLevel"), Int32Value(int32(colorLevel))},
-		{playerIdx("Hardiness"), Int32Value(hardiness)},
-		{playerIdx("MaxHardiness"), Int32Value(maxHardiness)},
-		{playerIdx("Level"), ByteValue(byte(level))},
 	}
+	// 外观来源段：绑了图纸发 ReplacePack + ReplaceID（梳妆阁列表按 ReplaceID 认图纸），
+	// 否则发装备自己的 ArtPack（官服戴帽抓包的纸娃娃行带 ArtPack=1304）。
+	props = appendLookSource(props, item.ConfigID, item.Blend, blendArtOf(item.Blend))
+	props = append(props,
+		ViewProperty{playerIdx("EquipType"), StringValue(item.EquipType)},
+		ViewProperty{playerIdx("MaxBuildCount"), Int32Value(maxBuild)},
+		ViewProperty{playerIdx("CurBuildCount"), Int32Value(build)},
+		ViewProperty{playerIdx("RecoverFlag"), ByteValue(0)},
+		ViewProperty{playerIdx("ColorLevel"), Int32Value(int32(colorLevel))},
+		ViewProperty{playerIdx("Hardiness"), Int32Value(hardiness)},
+		ViewProperty{playerIdx("MaxHardiness"), Int32Value(maxHardiness)},
+		ViewProperty{playerIdx("Level"), ByteValue(byte(level))},
+	)
 	if built := propBuiltOf(item.ItemTraits); built != "" {
 		props = append(props, ViewProperty{playerIdx("PropBuilt"), StringValue(built)})
 	}

@@ -16,9 +16,11 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 )
 
-// markPanelSynced 整推之后调用：客户端认定的面板＝当前快照。
+// markPanelSynced 整推之后调用：客户端认定的面板＝当前快照；View40 技能行参数同位
+// 建基线（skillparam.go）。
 func (s *Server) markPanelSynced(pl *Player) {
 	pl.panelSynced = currentPanelSnapshot(pl)
+	s.markSkillParamsSynced(pl)
 }
 
 // currentPanelSnapshot 玩家当前的面板快照（统一面板背后的容器快照）。

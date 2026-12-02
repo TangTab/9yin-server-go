@@ -113,6 +113,9 @@ func TestUseItemSkillBookOfficialDialect(t *testing.T) {
 	}
 	f := newItemUseFixture(t)
 	st := &f.pl.roleState
+	// CS_base_pgd01「瞬劈直砍(单刀)」UseLimit=1「必须使用刀」：学会簇的 CanUse 只在可用时发
+	// （官服新号抓包：没暗器时学会的五个暗器招式只有 MaxLevel 帧，#5407..#5429），夹具手持单刀。
+	st.Equips = []rolestate.EquipItem{{Slot: 22, ConfigID: "blade_x", EquipType: "Weapon", ItemType: 101}}
 	st.BagItems = []rolestate.BagItem{
 		{Slot: 5, ConfigID: "book_CS_base_pgd01", ItemType: 23, ViewID: 1, Amount: 1, MaxAmount: 1, Seq: 1},
 	}

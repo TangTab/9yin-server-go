@@ -373,7 +373,7 @@ func (s *Server) triggerSkillLearn(pl *Player, text string, silent bool) bool {
 		row := rolestate.StarterSkill{ConfigID: def.ID, StaticData: def.StaticData, ItemType: def.ItemType,
 			Level: 1, MaxLevel: max(def.Levels, 1), PauseTime: float64(def.PauseTimeMS)}
 		index := len(st.Skills)
-		frame, err := entergen.SkillRowFrame(index, row)
+		frame, err := entergen.SkillRowFrame(pl.roleState, index, row)
 		if err != nil {
 			s.trace("trigger skill learn: 技能行帧编码失败 %s: %v", configID, err)
 			continue
@@ -384,15 +384,10 @@ func (s *Server) triggerSkillLearn(pl *Player, text string, silent bool) bool {
 			continue
 		}
 		s.sendToClient(pl, frame)
-		for _, prop := range []entergen.IndexedProperty{
-			entergen.NamedProperty("MaxLevel", entergen.Int32Value(int32(max(row.MaxLevel, 1)))),
-			entergen.NamedProperty("CanUse", entergen.ByteValue(1)),
-		} {
-			if frame, err := entergen.ObjectPropertyFrame(uint32(entergen.ViewportSkill), uint32(index+1), 1,
-				[]entergen.IndexedProperty{prop}); err == nil {
-				s.sendToClient(pl, frame)
-			}
-		}
+		// MaxLevel → CanUse（可用才发；applyItemUse 同位，skillrows.go）。
+		s.sendFrames(pl, s.learnedSkillRowFrames(pl, index, row, row.MaxLevel))
+		// 这一行有招式加成时跟参数帧（skillparam.go；applyItemUse 同位）。
+		s.sendFrames(pl, s.learnedSkillParamFrames(pl, index))
 		if frame, err := entergen.CustomMessageFrame(141, entergen.CustomString(configID), entergen.CustomString("Skill")); err == nil {
 			s.sendToClient(pl, frame)
 		}
