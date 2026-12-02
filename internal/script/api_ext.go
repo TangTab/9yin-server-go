@@ -86,6 +86,22 @@ type ItemContainer interface {
 	Place(item Handle) bool
 }
 
+// ItemGrant 一件发放物（配置号 × 件数）。
+type ItemGrant struct {
+	ConfigID string
+	Amount   int
+}
+
+// ItemGiver 容器的整单发放面（条件开包脚本 item/box/* 用；工具箱实现，其余容器
+// 缺席）。testplace 逐件独立查、看不到前面的件将占的位，整单发放要的是另一对：
+//
+//	CanGiveItems 整单容量预检：全部放得下才 true（纯读）
+//	GiveItems    整单发放：预检不过整单不发、返回 false
+type ItemGiver interface {
+	CanGiveItems(grants []ItemGrant) bool
+	GiveItems(grants []ItemGrant) bool
+}
+
 // ContainerExt 玩家对象上按名取容器之外的容器面（nx_get_avalcontainer）。
 type ContainerExt interface {
 	// AvalContainer 某视口下第一个还有空位的容器。
@@ -213,6 +229,7 @@ func (vm *VM) registerExt() {
 		"nx_get_container_fromconfigid": vm.fnGetChild, "nx_get_child_list": vm.fnGetChildList,
 		"nx_get_avalcontainer": vm.fnGetAvalContainer, "nx_container_can_placeitem": vm.fnContainerCanPlace,
 		"nx_container_testplace_items": vm.fnContainerTestPlace, "nx_get_capacity": vm.fnGetCapacity,
+		"nx_container_cangive_items": vm.fnContainerCanGive, "nx_container_give_items": vm.fnContainerGive,
 		"nx_get_index": vm.fnGetIndex, "nx_parent": vm.fnParent,
 		// 场景
 		"nx_switch_locate": vm.fnSwitchLocate, "nx_switch_to_subscene": vm.fnSwitchSubscene,

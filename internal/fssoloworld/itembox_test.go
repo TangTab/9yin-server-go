@@ -460,4 +460,204 @@ func TestUseItemBoxRealCatalog(t *testing.T) {
 	if got := open("Box_qycdu_009"); got["yaopin_00100"] != 1 || got["yaopin_00300"] != 1 || len(got) != 2 {
 		t.Fatalf("成都奇遇应两包各发一件: %v", got)
 	}
+	// 条件开包脚本（仓内 testdata/lua/item/box/box_20160603_txlh_fc_001.lua 体型丹药礼盒）：
+	// 按玩家 Sex 分支发不同的体型丹（男 size_02×4，女 size_01×4）。
+	st.Sex = 1
+	if got := open("box_20160603_txlh_fc_001"); got["size_02"] != 4 || len(got) != 1 {
+		t.Fatalf("体型丹药礼盒（男）应发 size_02×4: %v", got)
+	}
+	st.Sex = 0
+	if got := open("box_20160603_txlh_fc_001"); got["size_01"] != 4 || len(got) != 1 {
+		t.Fatalf("体型丹药礼盒（女）应发 size_01×4: %v", got)
+	}
+}
+
+// TestUseItemBoxLuaScriptBySexAndCapacity 条件开包脚本优先于固定对照表：
+// 脚本根里有 item/box/<箱号> 的箱让给 Lua，按玩家 Sex 分支整单发物；背包放不下时
+// can_use 拒收（不读条、不扣件、不发半单）；读条期间背包变满时 on_use 返回 1 作废
+// 不扣件且不禁用脚本（清出空位后再次打开仍可正常发物）；pick 多选一按最坏情况预检。
+func TestUseItemBoxLuaScriptBySexAndCapacity(t *testing.T) {
+	boxProduct(t)
+	withBoxTable(t, boxTestTable)
+	runtimeSrc, err := os.ReadFile(filepath.Join("..", "..", "tools", "boxgen", "box_runtime.lua"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeLuaRoot(t, map[string]string{
+		"define":                     "TYPE_PLAYER = 2\n",
+		"share/server_custom_define": "TIPSTYPE_TIPSINFO = 2\n",
+		"item/box/box_runtime":       string(runtimeSrc),
+		"item/box/box_fixed": `
+			require("item/box/box_runtime")
+			local RULE = {
+				on = "sex",
+				branches = {
+					{ when = { prop = "Sex", eq = 1 }, grants = { { "gift_a", 3 }, { "gift_b", 1 } } },
+					{ when = { prop = "Sex", eq = 0 }, grants = { { "gift_c", 5 } } },
+				},
+			}
+			function can_use(item, target) return BoxRuntime.can_use(item, target, RULE) end
+			function on_use(item, target) return BoxRuntime.on_use("box_fixed", item, target, RULE) end
+		`,
+		// pick 两个候选：gift_a×1 只需 1 格，gift_c×150 需 2 格（MaxAmount=99）。
+		"item/box/box_pack": `
+			require("item/box/box_runtime")
+			local RULE = {
+				on = "pick",
+				branches = {
+					{ when = "else", pick = { { "gift_a", 1 }, { "gift_c", 150 } } },
+				},
+			}
+			function can_use(item, target) return BoxRuntime.can_use(item, target, RULE) end
+			function on_use(item, target) return BoxRuntime.on_use("box_pack", item, target, RULE) end
+		`,
+	})
+	f := newItemUseFixture(t)
+	st := &f.pl.roleState
+
+	// 男号：按脚本走（gift_a×3 + gift_b×1），而不是 boxTestTable 里的固定项（gift_a×2 + gift_b×1）。
+	st.Sex = 1
+	seedBag(st, "box_fixed", 0)
+	f.s.dispatchCustom(f.pl, useMsg(2, 3, 1))
+	if !f.busy() {
+		t.Fatal("带读条的条件箱应进读条")
+	}
+	f.finish(t)
+	f.take()
+	if got := amounts(st); got["gift_a"] != 3 || got["gift_b"] != 1 || len(got) != 2 {
+		t.Fatalf("男号应按脚本发 gift_a×3 + gift_b×1 并扣箱: %v", got)
+	}
+
+	// 女号：gift_c×5。
+	st.Sex = 0
+	seedBag(st, "box_fixed", 0)
+	f.s.dispatchCustom(f.pl, useMsg(2, 3, 1))
+	f.finish(t)
+	f.take()
+	if got := amounts(st); got["gift_c"] != 5 || len(got) != 1 {
+		t.Fatalf("女号应按脚本发 gift_c×5 并扣箱: %v", got)
+	}
+
+	// 背包只剩 1 空位（gift_a×3 + gift_b×1 需要 2 格）：整单放不下，can_use 拒绝、不读条、不扣箱。
+	st.Sex = 1
+	seedBag(st, "box_fixed", 88)
+	f.take()
+	f.s.dispatchCustom(f.pl, useMsg(2, 3, 1))
+	if f.busy() {
+		t.Fatal("放不下整单不应进读条")
+	}
+	if got := amounts(st); got["box_fixed"] != 1 || got["gift_a"] != 0 || got["gift_b"] != 0 {
+		t.Fatalf("放不下时不应扣箱也不应发半单: %v", got)
+	}
+
+	// 读条期间背包被塞满 → on_use 返回 1：不扣箱、不发半单，且脚本不被禁用（清出空位后再开仍成功）。
+	st.Sex = 1
+	seedBag(st, "box_fixed", 87) // 2 空位，can_use 通过进读条
+	f.take()
+	f.s.dispatchCustom(f.pl, useMsg(2, 3, 1))
+	if !f.busy() {
+		t.Fatal("2 空位应通过 can_use 进入读条")
+	}
+	st.BagItems = append(st.BagItems, rolestate.BagItem{Slot: 90, ConfigID: "filler", ItemType: 1200, ViewID: 1, Amount: 1, MaxAmount: 1, Seq: 999})
+	f.finish(t)
+	f.take()
+	if got := amounts(st); got["box_fixed"] != 1 || got["gift_a"] != 0 || got["gift_b"] != 0 {
+		t.Fatalf("读条期间背包满时应作废不扣箱: %v", got)
+	}
+	// 清空再开：验证脚本没有被 VM 禁用。
+	seedBag(st, "box_fixed", 0)
+	f.s.dispatchCustom(f.pl, useMsg(2, 3, 1))
+	if !f.busy() {
+		t.Fatal("on_use 拒收后不应禁用脚本，清出空位后应可再开")
+	}
+	f.finish(t)
+	f.take()
+	if got := amounts(st); got["gift_a"] != 3 || got["gift_b"] != 1 {
+		t.Fatalf("再次打开应正常发物: %v", got)
+	}
+
+	// pick 最坏情况预检：剩 1 空位时 gift_c×150 放不下 → can_use 必须稳定拒收。
+	seedBag(st, "box_pack", 88)
+	f.take()
+	f.s.dispatchCustom(f.pl, useMsg(2, 3, 1))
+	if f.busy() || amounts(st)["box_pack"] != 1 {
+		t.Fatalf("pick 存在大件放不下时 can_use 应稳定拒收: busy=%v bag=%v", f.busy(), amounts(st))
+	}
+
+	// 未命中任何支（Sex=9）且无 fallback：can_use 拒绝、不扣箱。
+	st.Sex = 9
+	seedBag(st, "box_fixed", 0)
+	f.take()
+	f.s.dispatchCustom(f.pl, useMsg(2, 3, 1))
+	if f.busy() || amounts(st)["box_fixed"] != 1 {
+		t.Fatalf("无命中支时应拒收不扣箱: busy=%v bag=%v", f.busy(), amounts(st))
+	}
+}
+
+// TestAllRepoBoxLuaScriptsLoad 校验仓内 testdata/lua/item/box/ 下全部生成的条件开包
+// 脚本都能在真实 script.VM 中无错编译装载，且导出 can_use 与 on_use。
+func TestAllRepoBoxLuaScriptsLoad(t *testing.T) {
+	dir := filepath.Join("..", "..", "testdata", "lua", "item", "box")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Skipf("仓内条件开包脚本目录缺席: %v", err)
+	}
+	f := newItemUseFixture(t)
+	lua := f.s.combatLua()
+	if lua == nil || lua.vm == nil {
+		t.Fatal("combatLua VM 不可用")
+	}
+	count := 0
+	for _, ent := range entries {
+		name := ent.Name()
+		if ent.IsDir() || !strings.HasSuffix(name, ".lua") || name == "box_runtime.lua" {
+			continue
+		}
+		key := boxScriptDir + strings.TrimSuffix(name, ".lua")
+		if lua.vm.Function(key, "can_use") == nil {
+			t.Fatalf("%s 缺少 can_use 或装载失败", key)
+		}
+		if lua.vm.Function(key, "on_use") == nil {
+			t.Fatalf("%s 缺少 on_use 或装载失败", key)
+		}
+		count++
+	}
+	if count == 0 {
+		t.Fatal("未找到任何生成的条件开包脚本")
+	}
+	t.Logf("全部 %d 份条件开包 Lua 脚本装载通过", count)
+}
+
+// TestPlayerCondProps 玩家对象条件属性面：静态与条件属性直出，不触发战斗面板加载。
+func TestPlayerCondProps(t *testing.T) {
+	f := newItemUseFixture(t)
+	st := &f.pl.roleState
+	st.Sex = 1
+	st.GameStep = 3
+	obj := &playerObject{s: f.s, pl: f.pl}
+
+	checkInt := func(name string, want int64) {
+		t.Helper()
+		v, ok := obj.Query(name)
+		if !ok || v.IntValue() != want {
+			t.Errorf("%s: ok=%v val=%v want=%d", name, ok, v, want)
+		}
+	}
+	checkInt("Type", 2)
+	checkInt("Dead", 0)
+	checkInt("Sex", 1)
+	checkInt("PowerLevel", int64(f.s.powerLevelOf(f.pl).Level))
+	checkInt("GameStep", 3)
+
+	t.Setenv("NINEYIN_LIVEPOINT_VIP", "")
+	checkInt("VipStatus", 0)
+	t.Setenv("NINEYIN_LIVEPOINT_VIP", "true")
+	checkInt("VipStatus", 1)
+
+	for _, name := range []string{"School", "Force", "NewSchool"} {
+		v, ok := obj.Query(name)
+		if !ok || v.Text != "" {
+			t.Errorf("%s: ok=%v val=%q want empty string", name, ok, v.Text)
+		}
+	}
 }

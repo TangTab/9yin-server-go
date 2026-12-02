@@ -5,12 +5,17 @@
 //
 // 源（-root 数据根，缺省正式部署 go2 的 Res——两分支共用）：
 //
-//	share/drop/box_contents.json  箱 → 固定全发清单（按箱子描述文案重建；
-//	                              生成器在参考树 9yin-server/tools/boxgen_rebuild.py）
+//	share/drop/box_contents.json  箱 → 固定全发清单（tools/boxgen/boxgen.py 按客户端
+//	                              desc 描述还原；解不出的箱沿用 2433 线旧表的 legacy 条目。
+//	                              还原产物落仓内 testdata/share/drop/，用 -contents 指过去）
 //	share/drop/drops_mvp.json     DropID → 带权条目；只保留被箱类行引用到的包
 //	                              （全量 5,328 包里 NPC 掉落占绝大多数）
 //	ini/Item/ItemBox.xml          箱类模板行：引用集 = DropID ∪ CompensateItemRec
 //	                              的 ref（`<条件Id>,<ref>;…`）
+//
+// 按条件分支 / 随机取一的箱不在这张表里：tools/boxgen 给它们生成物品脚本
+// lua/item/box/<箱号>.lua（共用 box_runtime.lua），Box 族预检见到脚本就让位
+// （internal/fssoloworld/itembox.go）。
 //
 // 缺包兜底阶梯在 2433 是 Go 常量（cmd/protocol-probe/item_drop_packs.go
 // dropFallbackLadder，箱包偏高档），这里照抄进 <Fallback>——运行时引用到的
@@ -70,6 +75,7 @@ var fallbackLadder = []entryJSON{
 func main() {
 	root := flag.String("root", `E:/Game/9yin/9yin-server-go2/Res`, "数据根（含 share/drop 与 ini/Item）")
 	out := flag.String("out", "", "输出 XML（默认 testdata/ini/Item/item_boxes.xml）")
+	contentsFlag := flag.String("contents", "", "箱内容对照 JSON（默认 <root>/share/drop/box_contents.json；tools/boxgen 的还原产物在仓内 testdata/share/drop/）")
 	flag.Parse()
 	if *out == "" {
 		exe, err := os.Getwd() // go run 时 cwd=仓库根
@@ -79,7 +85,10 @@ func main() {
 		*out = filepath.Join(exe, "testdata", "ini", "Item", "item_boxes.xml")
 	}
 
-	contentsPath := filepath.Join(*root, "share", "drop", "box_contents.json")
+	contentsPath := *contentsFlag
+	if contentsPath == "" {
+		contentsPath = filepath.Join(*root, "share", "drop", "box_contents.json")
+	}
 	packsPath := filepath.Join(*root, "share", "drop", "drops_mvp.json")
 	itemDir := filepath.Join(*root, "ini", "Item")
 	boxPath := filepath.Join(itemDir, "ItemBox.xml")
@@ -181,8 +190,9 @@ func main() {
 
 	var b strings.Builder
 	b.WriteString("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n")
-	b.WriteString("<!-- 礼盒内容物配置（tools/gen_item_boxes 生成；请勿手改）：2433 线 share/drop/box_contents.json\n")
-	b.WriteString("     （箱 → 固定全发）+ drops_mvp.json 中被箱类行引用的权重包 + 缺包兜底阶梯。键小写；\n")
+	b.WriteString("<!-- 礼盒内容物配置（tools/gen_item_boxes 生成；请勿手改）：share/drop/box_contents.json\n")
+	b.WriteString("     （箱 → 固定全发，tools/boxgen 按客户端 desc 描述还原）+ drops_mvp.json 中被箱类行引用的权重包 +\n")
+	b.WriteString("     缺包兜底阶梯。键小写；\n")
 	b.WriteString("     箱条目数量照录源表（含 >999 的大额条目），放不放得下由使用链整单容量预检判；\n")
 	fmt.Fprintf(&b, "     箱子互含成环的条目剔除 %d 条（源表重建缺陷，开了会无限刷）。 -->\n", len(stats.cycles))
 	fmt.Fprintf(&b, "<ItemBoxes boxes=\"%d\" entries=\"%d\" packages=\"%d\" packEntries=\"%d\" source=%q>\n",

@@ -16,6 +16,12 @@ package fssoloworld
 //
 // 配置是数据根的 ini/Item/item_boxes.xml，没有内置回落：缺档 / 解不动时
 // 开包一律拒收——启动期 traceItemBoxes 记一笔，每次使用再留一笔痕。
+//
+// 条件开包箱不在这条链上：脚本根里有 item/box/<箱号> 的箱（tools/boxgen 按描述里
+// 的条件分支生成：按性别 / 九阴志阶段 / 模板行 @CompensateItemRec 分支、随机取一）
+// 让给物品脚本（itemuselua.go luaItemKey），发放走
+// nx_container_cangive_items / nx_container_give_items——同一对 boxGrantsFit 预检
+// 与 grantItemUnits 落包，放不下整单不发。
 
 import (
 	"errors"
@@ -80,6 +86,10 @@ func dropRefsOf(def *itemdata.Definition) []string {
 // planBoxItems Box 族：开出清单 → 目录过滤 → 容量整单预检。配置不可用
 // （缺档 / 解不动）→ 拒收留痕，不读条不扣件。
 func planBoxItems(s *Server, pl *Player, def *itemdata.Definition) (itemUsePlan, bool) {
+	// 条件开包脚本优先：脚本根里有这份的箱只报脚本键，planItemUse 转物品脚本链。
+	if key := s.luaItemKey(def); strings.HasPrefix(key, boxScriptDir) {
+		return itemUsePlan{lua: key}, true
+	}
 	table, err := itemBoxTable()
 	if table == nil {
 		if err == nil {

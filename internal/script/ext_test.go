@@ -303,6 +303,73 @@ func TestExplicitStubsTracedOnce(t *testing.T) {
 	}
 }
 
+// giverObject 带 ItemGiver 能力的假容器对象（测试 nx_container_cangive_items / give_items）。
+type giverObject struct {
+	fakeObject
+	allow bool
+	given []ItemGrant
+}
+
+func (o *giverObject) CanGiveItems(grants []ItemGrant) bool { return o.allow }
+func (o *giverObject) GiveItems(grants []ItemGrant) bool {
+	if !o.allow {
+		return false
+	}
+	o.given = append(o.given, grants...)
+	return true
+}
+
+// TestContainerItemGiverAPIs nx_container_cangive_items / give_items 的规格解析、
+// 同物品合并、空清单拒收与能力缺席降级。
+func TestContainerItemGiverAPIs(t *testing.T) {
+	fake := &fakeWorld{objects: map[Handle]*fakeObject{}}
+	fake.scene = fake.add(KindScene, nil)
+	world := &extWorld{fake: fake, objs: map[Handle]Object{}}
+	box := Handle{Kind: KindItem, ID: 11}
+	giver := &giverObject{fakeObject: fakeObject{kind: KindItem, props: map[string]Value{}}, allow: true}
+	plain := Handle{Kind: KindItem, ID: 12}
+	world.objs[box] = giver
+	world.objs[plain] = &fakeObject{kind: KindItem, props: map[string]Value{}}
+
+	vm := newTestVM(t, world, map[string]string{"x/give.lua": `
+		function run(box, plain)
+			local empty = nx_container_cangive_items(box)
+			local bad = nx_container_cangive_items(box, "", "onlyid")
+			local ok = nx_container_cangive_items(box, "a 2", "b 3|a 1;c 0")
+			local g = nx_container_give_items(box, "a 2", "b 3|a 1;c 0")
+			local absent = nx_container_give_items(plain, "a 1")
+			return empty, bad, ok, g, absent
+		end
+		function full(box)
+			return nx_container_cangive_items(box, "a 1"), nx_container_give_items(box, "a 1")
+		end
+	`})
+	out, ok, err := vm.Call("x/give", "run", Ref(box), Ref(plain))
+	if err != nil || !ok {
+		t.Fatalf("call: ok=%v err=%v", ok, err)
+	}
+	want := []Value{Int(0), Int(0), Int(1), Int(1), Int(0)}
+	for i := range want {
+		if out[i] != want[i] {
+			t.Errorf("第 %d 个返回 %v，要 %v", i+1, out[i], want[i])
+		}
+	}
+	wantGrants := []ItemGrant{{ConfigID: "a", Amount: 3}, {ConfigID: "b", Amount: 3}, {ConfigID: "c", Amount: 1}}
+	if len(giver.given) != len(wantGrants) {
+		t.Fatalf("合并后发放清单不对: %+v", giver.given)
+	}
+	for i := range wantGrants {
+		if giver.given[i] != wantGrants[i] {
+			t.Fatalf("第 %d 项 %+v，要 %+v", i, giver.given[i], wantGrants[i])
+		}
+	}
+	giver.allow = false
+	out, ok, err = vm.Call("x/give", "full", Ref(box))
+	if err != nil || !ok || out[0] != Int(0) || out[1] != Int(0) {
+		t.Fatalf("放不下时应返回 0/0: ok=%v err=%v out=%v", ok, err, out)
+	}
+}
+
 // DoStringForTest 测试用：在全局环境执行一段源。
 func (vm *VM) DoStringForTest(src string) error {
 	vm.lock()

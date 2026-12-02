@@ -350,7 +350,13 @@ func (s *Server) planItemUse(pl *Player, item rolestate.BagItem, def *itemdata.D
 	if !ok {
 		return s.planLuaItemUse(pl, item, def)
 	}
-	return planner(s, pl, def)
+	plan, ok := planner(s, pl, def)
+	if ok && plan.lua != "" {
+		// 族预检把效果面让给了物品脚本（Box 族的条件开包：planBoxItems 见到
+		// item/box/<箱号> 脚本就只报脚本键）。
+		return s.planLuaItemUse(pl, item, def)
+	}
+	return plan, ok
 }
 
 // planLearnSkill 武学书预检：学习包目标里挑出「招式且未学」者、「内功且

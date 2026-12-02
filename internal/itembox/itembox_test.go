@@ -20,19 +20,29 @@ func repoTable(t *testing.T) *Table {
 	return table
 }
 
-// 仓内表：规模与生成器统计对齐（2433 线 box_contents.json 3,053 箱 / 8,616
-// 条，剔除 2 条箱子互含成环的条目后 3,052 箱 / 8,614 条；drops_mvp.json 里被
-// 箱类行引用到的 40 包 / 330 条；兜底阶梯 4 条）。
+// 仓内表：规模与生成器统计对齐（tools/boxgen 按客户端描述还原的 box_contents.json
+// 6,933 箱 / 18,305 条，剔除 8 条箱子互含成环的条目后 6,927 箱 / 18,299 条；
+// drops_mvp.json 里被箱类行引用到的 40 包 / 330 条；兜底阶梯 4 条）。
 func TestRepoTable(t *testing.T) {
 	table := repoTable(t)
-	if got, want := table.Size(), (Size{Boxes: 3052, Rewards: 8614, Packages: 40, Entries: 330, FallbackLen: 4}); got != want {
+	if got, want := table.Size(), (Size{Boxes: 6927, Rewards: 18299, Packages: 40, Entries: 330, FallbackLen: 4}); got != want {
 		t.Fatalf("仓内表规模异常: %+v", got)
 	}
 	if src := table.Source(); !strings.HasPrefix(src, "item_boxes:") || !strings.Contains(src, "item_boxes.xml") {
 		t.Fatalf("来源描述应带路径: %q", src)
 	}
-	if got := table.Contents("9ygc_huodong_001"); len(got) != 1 || got[0] != (Reward{Item: "ronghe_50003", Amount: 1}) {
+	// 描述清单：施毒石礼包「右键点击打开，可以获得20个施毒石」。
+	if got := table.Contents("9ygc_huodong_001"); len(got) != 1 || got[0] != (Reward{Item: "ronghe_50003", Amount: 20}) {
 		t.Fatalf("箱内容对照异常: %+v", got)
+	}
+	// 内功层页包：「右键打开可获得第73-81层书页」→ 凌云心经第 73～81 层九页。
+	if got := table.Contents("box_drop_books_ng_book_cf_73_81"); len(got) != 9 || got[0] != (Reward{Item: "ng_book_cf_00273_fc_jh_2y", Amount: 1}) ||
+		got[8] != (Reward{Item: "ng_book_cf_00281_fc_jh_2y", Amount: 1}) {
+		t.Fatalf("内功层页包异常: %+v", got)
+	}
+	// 武学套装包：捻花功古谱礼包（入门篇）→ 七招各两页入门篇。
+	if got := table.Contents("huodong_lzs_002"); len(got) != 14 || got[0] != (Reward{Item: "book_CS_sl_lzs0101", Amount: 1}) {
+		t.Fatalf("武学套装包异常: %+v", got)
 	}
 	if got := table.Pack("comb_ai_drop_box_chinajoy_2026_giftbox"); len(got) != 4 || got[0] != (Entry{Item: "yaopin_00100", Min: 1, Max: 3, Weight: 50}) {
 		t.Fatalf("权重包异常: %+v", got)
@@ -41,13 +51,23 @@ func TestRepoTable(t *testing.T) {
 	if got := table.Fallback(); len(got) != 4 || got[3] != (Entry{Item: "yaopin_00700", Min: 1, Max: 1, Weight: 5}) {
 		t.Fatalf("兜底阶梯异常: %+v", got)
 	}
-	// 源表里把自身列进内容物的两个箱：金猪送福礼包只剩稀世珍宝箱；大明祈福
-	// 奖励包（1）剔空整箱删（运行时走 DropID → 兜底）。
+	// 源表里把自身列进内容物的箱：金猪送福礼包只剩稀世珍宝箱。
 	if got := table.Contents("box_201900124_goldpiggift"); len(got) != 1 || got[0].Item != "box_power_redeem_fc" {
 		t.Fatalf("金猪送福礼包应只剩稀世珍宝箱: %+v", got)
 	}
-	if table.Contents("box_20240919_dmfs_fc_001") != nil {
-		t.Fatal("只含自身的大明祈福奖励包（1）应被剔除")
+	// 互含成环的条目剔除、不成环的嵌套链保留：新春福利包（一）↔（二）互含的两条
+	// 剔掉，两箱各自其余内容物与（二）→（三）→（四）的链原样。
+	one, two := table.Contents("box_sxfclb_fc_001"), table.Contents("box_sxfclb_fc_002")
+	if len(one) != 3 || len(two) != 3 {
+		t.Fatalf("互含成环的箱应只剔成环条目: %+v %+v", one, two)
+	}
+	for _, reward := range append(one, two...) {
+		if reward.Item == "box_sxfclb_fc_001" || reward.Item == "box_sxfclb_fc_002" {
+			t.Fatalf("成环条目应被剔除: %+v", reward)
+		}
+	}
+	if got := table.Contents("box_sxfclb_fc_003"); len(got) != 4 || got[3] != (Reward{Item: "box_sxfclb_fc_004", Amount: 1}) {
+		t.Fatalf("不成环的嵌套链应保留: %+v", got)
 	}
 }
 

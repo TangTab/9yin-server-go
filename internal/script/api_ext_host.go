@@ -222,6 +222,76 @@ func (vm *VM) fnContainerTestPlace(L *lua.LState) int {
 	return 1
 }
 
+// grantSpecs nx_container_cangive_items / nx_container_give_items 的规格实参：
+// 每个实参一个「id amount」串（或用 | / ; 连起来的多件，同 testplace），同号合并。
+func grantSpecs(L *lua.LState) []ItemGrant {
+	var out []ItemGrant
+	at := map[string]int{}
+	for i := 2; i <= L.GetTop(); i++ {
+		for _, part := range strings.FieldsFunc(L.CheckString(i), func(r rune) bool { return r == '|' || r == ';' }) {
+			fields := strings.Fields(part)
+			if len(fields) < 2 {
+				continue
+			}
+			num, err := strconv.Atoi(fields[1])
+			if err != nil || num <= 0 {
+				num = 1
+			}
+			if pos, ok := at[fields[0]]; ok {
+				out[pos].Amount += num
+				continue
+			}
+			at[fields[0]] = len(out)
+			out = append(out, ItemGrant{ConfigID: fields[0], Amount: num})
+		}
+	}
+	return out
+}
+
+// itemGiver 第 1 位的容器有整单发放面才给；没有（非工具箱）留痕一次。
+func (vm *VM) itemGiver(L *lua.LState, want string) ItemGiver {
+	if obj := vm.object(L, 1); obj != nil {
+		if giver, ok := obj.(ItemGiver); ok {
+			return giver
+		}
+		vm.absent(want, "ItemGiver")
+	}
+	return nil
+}
+
+func pushFlag(L *lua.LState, ok bool) {
+	n := 0
+	if ok {
+		n = 1
+	}
+	L.Push(lua.LNumber(n))
+}
+
+// fnContainerCanGive nx_container_cangive_items(container, spec…) → 1/0：整单容量
+// 预检（放不下整单 0）。没有规格按 0。
+func (vm *VM) fnContainerCanGive(L *lua.LState) int {
+	ok := false
+	if giver := vm.itemGiver(L, "nx_container_cangive_items"); giver != nil {
+		if grants := grantSpecs(L); len(grants) > 0 {
+			ok = giver.CanGiveItems(grants)
+		}
+	}
+	pushFlag(L, ok)
+	return 1
+}
+
+// fnContainerGive nx_container_give_items(container, spec…) → 1/0：整单发放。
+func (vm *VM) fnContainerGive(L *lua.LState) int {
+	ok := false
+	if giver := vm.itemGiver(L, "nx_container_give_items"); giver != nil {
+		if grants := grantSpecs(L); len(grants) > 0 {
+			ok = giver.GiveItems(grants)
+		}
+	}
+	pushFlag(L, ok)
+	return 1
+}
+
 func (vm *VM) fnGetCapacity(L *lua.LState) int {
 	n := -1
 	if box := vm.itemContainer(L, 1, "nx_get_capacity"); box != nil {

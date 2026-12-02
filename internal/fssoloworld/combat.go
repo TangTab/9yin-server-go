@@ -32,6 +32,7 @@ package fssoloworld
 import (
 	"container/heap"
 	"os"
+	"strconv"
 	"sync"
 	"time"
 
@@ -348,10 +349,6 @@ func (o *playerObject) live(name string) (script.Value, bool) {
 		return script.Int(int64(live.parry)), true
 	case "MaxParry":
 		return script.Int(int64(o.s.parryValueTotal(o.pl))), true
-	case "Type":
-		return script.Int(int64(script.KindPlayer)), true // TYPE_PLAYER（脚本 nx_query_property(target, "Type")）
-	case "Dead":
-		return script.Int(0), true // 玩家死亡未接（致命伤钳到 1 点，见 damagePlayer）
 	case "LogicState":
 		return script.Int(int64(live.logic)), true
 	case "Hits":
@@ -378,11 +375,42 @@ func (o *playerObject) live(name string) (script.Value, bool) {
 }
 
 func (o *playerObject) Query(name string) (script.Value, bool) {
+	// 静态与条件属性不碰战斗面板（ensureLiveLocked 首次会懒加载全量内功与 buff
+	// 目录，在 50ms 脚本调用预算内不应被 Type / Sex 一类查询触发）。
+	switch name {
+	case "Type":
+		return script.Int(int64(script.KindPlayer)), true // TYPE_PLAYER（脚本 nx_query_property(target, "Type")）
+	case "Dead":
+		return script.Int(0), true // 玩家死亡未接（致命伤钳到 1 点，见 damagePlayer）
+	}
+	if v, ok := o.condProp(name); ok {
+		return v, true
+	}
 	if v, ok := o.live(name); ok {
 		return v, true
 	}
 	if value, ok := o.s.playerPanel(o.pl)[name]; ok {
 		return script.Float(value), true
+	}
+	return script.Nil(), false
+}
+
+// condProp 物品脚本的条件开包（item/box/*，tools/boxgen 生成）按它分支的玩家状态：
+// Sex / PowerLevel / GameStep 与触发器条件求值同源（triggerProp）；VipStatus 按名俊
+// 开关（livepointVip：NINEYIN_LIVEPOINT_VIP＝全员名俊）；门派域三件与登录数据同源
+// ——建号无门派、门派未建模，恒为空串（按门派分支的箱无门派不开，不白扣件）。
+// 其余属性名不在这一面（取不到＝脚本里的「判不了」）。
+func (o *playerObject) condProp(name string) (script.Value, bool) {
+	switch name {
+	case "Sex", "PowerLevel", "GameStep":
+		if v, ok := o.s.triggerProp(o.pl, name); ok {
+			n, _ := strconv.ParseInt(v, 10, 64)
+			return script.Int(n), true
+		}
+	case "VipStatus":
+		return script.Int(int64(btoi(livepointVip()))), true
+	case "School", "Force", "NewSchool":
+		return script.String(""), true
 	}
 	return script.Nil(), false
 }

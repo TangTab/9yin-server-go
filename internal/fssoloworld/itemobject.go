@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
+	"github.com/lizhanyin/9yin-server-go/internal/itembox"
 	"github.com/lizhanyin/9yin-server-go/internal/itemdata"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 	"github.com/lizhanyin/9yin-server-go/internal/script"
@@ -244,6 +245,70 @@ func (o *containerObject) CanPlaceUnits(configID string, num int) bool {
 	}
 	return bagFitsUnits(&pl.roleState, configID, entry, num)
 }
+
+// boxGrants 规格转开包发放清单；目录里没有的物品按发不出算（ok=false）。
+func (o *containerObject) boxGrants(specs []script.ItemGrant) ([]itembox.Grant, bool) {
+	catalog := o.s.itemCatalogOf()
+	grants := make([]itembox.Grant, 0, len(specs))
+	for _, spec := range specs {
+		if _, found := catalog.Lookup(spec.ConfigID); !found {
+			o.s.trace("item give: 物品 %s 无目录条目，整单不发", spec.ConfigID)
+			return nil, false
+		}
+		grants = append(grants, itembox.Grant{Item: spec.ConfigID, Amount: spec.Amount})
+	}
+	return grants, true
+}
+
+// planGive 校验目标为工具箱、开出物全在目录、且整单能放进背包。
+func (o *containerObject) planGive(specs []script.ItemGrant) (*Player, []itembox.Grant, bool) {
+	pl := o.playerOf()
+	if pl == nil || o.name != boxToolBox {
+		return nil, nil, false
+	}
+	grants, ok := o.boxGrants(specs)
+	if !ok || !boxGrantsFit(&pl.roleState, o.s.itemCatalogOf(), grants) {
+		return nil, nil, false
+	}
+	return pl, grants, true
+}
+
+// CanGiveItems 整单容量预检（nx_container_cangive_items）：Go 开包链同一对纯函数
+// boxGrantsFit——逐件独立查看不到前面的件将占的位，整单要空推一遍。
+func (o *containerObject) CanGiveItems(specs []script.ItemGrant) bool {
+	_, _, ok := o.planGive(specs)
+	return ok
+}
+
+// GiveItems 整单发放（nx_container_give_items）：预检不过整单不发、返回 false。
+// 逐件走 grantItemUnits（与 Go 开包的 applyBoxGrants 同一条落包），入包帧经
+// sendFrames——物品脚本里被读条尾段的帧收集接走，排在扣件帧之前。
+func (o *containerObject) GiveItems(specs []script.ItemGrant) bool {
+	pl, grants, ok := o.planGive(specs)
+	if !ok {
+		return false
+	}
+	given := true
+	for _, grant := range grants {
+		ok := o.s.grantItemUnits(pl, grant.Item, grant.Amount, "lua give items", func(row rolestate.BagItem, _ string) {
+			push, err := entergen.BagItemPushFrames(row)
+			if err != nil {
+				o.s.trace("item give: 物品 %s 入包帧编码失败: %v", grant.Item, err)
+				return
+			}
+			o.s.sendFrames(pl, push)
+		})
+		if !ok { // 预检刚过还发不出（读条期间背包变了）：已发的照发，这一单记一笔
+			o.s.trace("item give: %s x%d 预检后仍发不出（整单余下部分未发）", grant.Item, grant.Amount)
+			given = false
+			break
+		}
+	}
+	o.s.sendRoleSave(pl)
+	return given
+}
+
+var _ script.ItemGiver = (*containerObject)(nil)
 
 // ItemCount 按 ConfigID 计件。
 func (o *containerObject) ItemCount(configID string) int {

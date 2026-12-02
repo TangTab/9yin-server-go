@@ -1,0 +1,27 @@
+-----------------------------------------
+-- @ 脚本名称: item/box/box_allrank_slwx_ggzj_001_5.lua
+-- @ 脚本功能: 过关斩将全服排名奖励（条件开包；tools/boxgen/boxgen.py 按描述还原生成，请勿手改）
+-----------------------------------------
+-- 描述：打开后可获得万象玉牌*10 / 九阴志“天心取米”事件开启，可随机获得琉璃符（血刀堂）、琉璃符（五仙教）、琉璃符（神机营） / 使用条件：需要江湖名俊 / 右键打开
+-- 分支（随机取一）：
+--   随机取一 → 随机取一：琉璃符（血刀堂）×1; 琉璃符（五仙教）×1; 琉璃符（神机营）×1
+-- 各支都发：万象玉牌×10
+require("item/box/box_runtime")
+
+local RULE = {
+    on = "pick",
+    base = { { "item_newcard_tickt_001", 10 } },
+    branches = {
+        { when = "else",
+          pick = { { "item_yswj_xdt", 1 }, { "item_yswj_wxj", 1 }, { "item_yswj_sjy", 1 } },
+        },
+    },
+}
+
+function can_use(item, target)
+    return BoxRuntime.can_use(item, target, RULE)
+end
+
+function on_use(item, target)
+    return BoxRuntime.on_use("box_allrank_slwx_ggzj_001_5", item, target, RULE)
+end

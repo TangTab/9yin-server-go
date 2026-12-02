@@ -7,9 +7,10 @@ package fssoloworld
 //	on_use(item, target)    使用效果（官服注释：返回 0 成功 / 1 失败——语料里两种
 //	                        写法都有，宿主不看返回值，只看脚本有没有自己扣件）
 //
-// 走到 Lua 的只有「Go 没有效果面」的物品：武学书 / 钱袋 / 扩容包 / 礼盒这些官服
-// 对齐过的类照旧走 Go 预检（itemclass.go 的类树分派优先）；类树没挂预检、或
-// script 未登记时按数据形态也判不出的，再看 LuaScript 有没有 on_use。
+// 走到 Lua 的只有「Go 没有效果面」的物品：武学书 / 钱袋 / 扩容包 / 固定清单的礼盒
+// 这些官服对齐过的类照旧走 Go 预检（itemclass.go 的类树分派优先）；类树没挂预检、或
+// script 未登记时按数据形态也判不出的，再看 LuaScript 有没有 on_use。例外是条件
+// 开包箱（item/box/<箱号>，luaItemKey）：Box 族预检见到它就让位。
 //
 // 扣件契约：宿主在效果之后扣 1 件（msg31 读条链同一条 consumeItemFrame）；脚本
 // 自己 nx_inc_property(item, "Amount", -1) 扣过的，宿主不再扣（官服
@@ -38,9 +39,29 @@ func itemLuaScript(def *itemdata.Definition) string {
 	return strings.TrimSpace(pack.LuaScript)
 }
 
+// boxScriptDir 条件开包脚本的目录键（item/box/<箱号>，tools/boxgen 按描述里的
+// 条件分支生成，共用 box_runtime.lua）。
+const boxScriptDir = "item/box/"
+
+// luaItemKey 物品走 Lua 的脚本键（空＝没有脚本）：
+//   - 条件开包脚本 item/box/<箱号> 优先——Box 族的固定清单 / 权重包表达不了
+//     「按门派 / 性别 / 阶段分支」，脚本根里有这份的箱，开包让给脚本；
+//   - 其次功能包 LuaScript 列。
+func (s *Server) luaItemKey(def *itemdata.Definition) string {
+	if key := boxScriptDir + strings.ToLower(def.ID()); s.luaHasScript(key) {
+		return key
+	}
+	return itemLuaScript(def)
+}
+
+func (s *Server) luaHasScript(key string) bool {
+	lua := s.combatLua()
+	return lua != nil && lua.vm != nil && lua.vm.HasScript(key)
+}
+
 // planLuaItemUse Lua 使用预检：脚本有 on_use 才成立；can_use 返回 0 不成立。
 func (s *Server) planLuaItemUse(pl *Player, item rolestate.BagItem, def *itemdata.Definition) (itemUsePlan, bool) {
-	key := itemLuaScript(def)
+	key := s.luaItemKey(def)
 	if key == "" {
 		return itemUsePlan{}, false
 	}
@@ -122,6 +143,8 @@ func (s *Server) consumeItemBySeq(pl *Player, seq int64) [][]byte {
 // applyLuaItemUse 跑 on_use：帧收进本批（排在扣件帧之前）；脚本自己扣了件的
 // 记 plan.luaConsumed，宿主不再扣。钩子跑不起来（脚本在预检后被禁用）或跑出错
 // 且没扣件 → plan.skipUse：整次使用作废（不读条、不扣件——不能让玩家白吃一件）。
+// 条件开包脚本（item/box/*）由本仓生成，约定返回非 0＝发不出（读条期间背包满
+// 或无命中分支），同样作废不扣件——不能靠 error() 拒收，否则 VM 会把脚本永久禁用。
 func (s *Server) applyLuaItemUse(pl *Player, item rolestate.BagItem, plan *itemUsePlan, b *frameBuilder) {
 	lua := s.combatLua()
 	if lua == nil || lua.vm == nil {
@@ -136,18 +159,24 @@ func (s *Server) applyLuaItemUse(pl *Player, item rolestate.BagItem, plan *itemU
 	h := s.luaBagItemHandleBySeq(pl, item.Seq)
 	before := s.luaItemAmount(pl, item.Seq)
 	var hookErr error
+	boxRefused := false
 	b.frames = append(b.frames, s.collectFrames(pl, func() {
 		prev := s.luaObjs.context()
 		s.luaObjs.setContext(playerHandle(pl))
 		defer s.luaObjs.setContext(prev)
-		if _, err := fn.Call(script.Ref(h), script.Ref(playerHandle(pl))); err != nil {
+		out, err := fn.Call(script.Ref(h), script.Ref(playerHandle(pl)))
+		if err != nil {
 			hookErr = err
 			s.trace("item use: %s 脚本 on_use 出错 client=%d: %v", item.ConfigID, pl.Conn1, err)
+			return
+		}
+		if strings.HasPrefix(plan.lua, boxScriptDir) && len(out) > 0 && out[0].IntValue() != 0 {
+			boxRefused = true
 		}
 	})...)
 	after := s.luaItemAmount(pl, item.Seq)
 	plan.luaConsumed = after < before
-	if hookErr != nil && !plan.luaConsumed {
+	if (hookErr != nil || boxRefused) && !plan.luaConsumed {
 		plan.skipUse = true
 	}
 	if plan.luaConsumed {
@@ -175,7 +204,7 @@ func (s *Server) luaItemCanUse(pl *Player, it *itemObject) bool {
 	if !ok {
 		return true
 	}
-	key := itemLuaScript(def)
+	key := s.luaItemKey(def)
 	if key == "" {
 		return true
 	}
