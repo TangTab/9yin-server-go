@@ -616,8 +616,9 @@ func (s *Server) jingMaiTickPlayer(pl *Player, sys *jingmai.System) {
 		mult = 1
 	}
 	// 攒满一批再入账（官服的得真气提示是逐次事件——战斗每击一次；修炼的推送
-	// 节奏没有抓到样本，逐点推会每 1.4 秒刷一条系统提示）。
-	pl.jingMai.credit += float64(speed) * mult / 60
+	// 节奏没有抓到样本，逐点推会每 1.4 秒刷一条系统提示）。全服「真气获取
+	// 倍率」（gm ratio zhenqi）放大累积速度；今日配额不放大。
+	pl.jingMai.credit += float64(speed) * mult * float64(zhenqiRatio.Load()) / 1000 / 60
 	if pl.jingMai.credit < float64(jingMaiTickBatch) {
 		return
 	}

@@ -475,7 +475,7 @@ func TestEchoPlistKick(t *testing.T) {
 	rd := bufio.NewReader(conn)
 	rd.ReadString('\r') // welcome
 
-	// plist：>player 1 头 + 数据行（account|name|state|scene|loginAt|activeAt）+ >end
+	// plist：>player 1 头 + 数据行（account|name|state|scene|loginAt|activeAt|sceneKey）+ >end
 	conn.Write([]byte("plist\r"))
 	head, _ := rd.ReadString('\r')
 	if !strings.Contains(head, ">player 1") {
@@ -483,16 +483,29 @@ func TestEchoPlistKick(t *testing.T) {
 	}
 	row, _ := rd.ReadString('\r')
 	f := strings.Split(strings.TrimSuffix(row, "\r"), "|")
-	if len(f) != 6 || f[0] != "test001" || f[1] != "角色甲" || f[2] != "Online" {
+	if len(f) != 7 || f[0] != "test001" || f[1] != "角色甲" || f[2] != "Online" {
 		t.Fatalf("plist row %q", row)
 	}
 	if f[3] != "0" || f[4] == "0" || f[4] == "" { // scene=0（无场景写入点）、loginAt 非零
 		t.Fatalf("plist row fields %q", row)
 	}
+	if f[6] != "" { // 未载入 roleState：sceneKey 空
+		t.Fatalf("plist sceneKey %q", f[6])
+	}
 	end, _ := rd.ReadString('\r')
 	if strings.TrimSpace(end) != ">end" {
 		t.Fatalf("plist end %q", end)
 	}
+	// 载入 roleState 后 sceneKey = 场景 resource 短名（面板显示场景中文名）
+	pl.roleState = rolestate.RoleState{Resource: "city02"}
+	pl.haveRoleState = true
+	conn.Write([]byte("plist\r"))
+	rd.ReadString('\r')
+	row, _ = rd.ReadString('\r')
+	if f = strings.Split(strings.TrimSuffix(row, "\r"), "|"); len(f) != 7 || f[6] != "city02" {
+		t.Fatalf("plist row with role state %q", row)
+	}
+	rd.ReadString('\r') // >end
 
 	// kick 命中（角色名与账号同权）→ sent；未命中 → not found
 	conn.Write([]byte("kick 角色甲\r"))

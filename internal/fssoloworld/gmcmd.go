@@ -89,8 +89,14 @@ func moneyFrame(pl *Player) ([]byte, error) {
 // 返回行沿用 plist 方言：逐行 `>…` + `>end` 收尾。
 func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 	s := e.srv
+	// gm ratio 是全服热值（无目标玩家；裸 `gm ratio` = 列全部）：分流在长度
+	// 校验与目标解析之前。
+	if len(fields) >= 1 && fields[0] == "ratio" {
+		e.gmRatioCommand(nc, fields)
+		return
+	}
 	if len(fields) < 2 {
-		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|items|equiptmpl|treasure|mail|dummy|scene|guide|rage|move|livepoint|holdfaculty|livespeed|actratio|five|jingmai|title|origin|ngpoint|binglu|trigger|save> <who> [args]\r>end\r")
+		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|equiptmpl|treasure|mail|dummy|scene|guide|rage|move|livepoint|holdfaculty|livespeed|actratio|five|jingmai|title|origin|ngpoint|binglu|trigger|save> <who> [args]\r>gm ratio [key [倍率|reset]] / gm items <query> [viewID] [limit]：无目标玩家\r>end\r")
 		return
 	}
 	sub, who := fields[0], fields[1]
@@ -315,33 +321,6 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		// 异宝：发放宝物（入包掷词条）/ 开火浣台窗 / 发火浣台 / 看行 / 重掷
 		//（treasure.go）。
 		s.gmTreasure(pl, nc, fields)
-	case "items":
-		// 物品目录检索：gm items <query> [viewID 0-4] [limit]——面板「货币
-		// 与物品」子页的发放搜索共用。行协议 `>configID|name|view|
-		// equipType|maxAmount`（参考 2433 线 /api/items 行形态裁剪），
-		// 末行回执命中数；空 query = 全量前 limit 行。
-		if len(fields) < 2 {
-			fmt.Fprint(nc, ">usage: gm items <query> [viewID 0-4] [limit 1-300]\r")
-			return
-		}
-		query := fields[1]
-		viewID, limit := 0, 50
-		if len(fields) >= 3 {
-			if v, err := strconv.Atoi(fields[2]); err == nil && v >= 0 && v <= 4 {
-				viewID = v
-			}
-		}
-		if len(fields) >= 4 {
-			if v, err := strconv.Atoi(fields[3]); err == nil && v > 0 && v <= 300 {
-				limit = v
-			}
-		}
-		rows := gmItemSearch(s.gmItemSearchIndex(), query, viewID, limit)
-		for _, row := range rows {
-			fmt.Fprintf(nc, ">%s|%s|%d|%s|%d\r", row.ConfigID, row.Name, row.ViewID, row.EquipType, row.MaxAmount)
-		}
-		fmt.Fprintf(nc, ">gm items: %d 行（query=%q view=%d limit=%d；发放走 gm item <who> <configID> [amount]）\r",
-			len(rows), query, viewID, limit)
 	case "mail":
 		// gm mail <who> <title> <content> [itemConfig[:amount]]——下划线转
 		// 空格；在线直推+落档（离线分支在玩家查找失败处）。

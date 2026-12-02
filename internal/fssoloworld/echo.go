@@ -152,15 +152,15 @@ func (e *EchoConsole) command(nc net.Conn, line string) bool {
 			s.players.Count(), s.players.CountOnline(), s.players.CountOffline(),
 			s.players.CountActive(), s.players.CountQueue()))
 	case "plist":
-		// 面板（gmpanel）在线名单方言：计数头 + 每玩家一行 + >end 收尾。
-		// 字段 account|name|state|scene|loginAt|activeAt（时间为 unix 秒）。
-		list := s.players.Snapshot()
-		fmt.Fprintf(nc, ">player %d\r", len(list))
-		for _, p := range list {
-			fmt.Fprintf(nc, "%s|%s|%s|%d|%d|%d\r",
-				p.Account, p.Name, p.State, p.sceneID, p.loginAt.Unix(), p.activeAt.Unix())
-		}
-		fmt.Fprintf(nc, ">end\r")
+		// 面板（gmpanel）在线名单方言：>player N 计数头 + 每玩家一行 + >end 收尾。
+		// 行 = account|name|state|scene|loginAt|activeAt|sceneKey（时间 unix 秒；
+		// sceneKey = 场景 resource 短名，未进场为空——面板据它显示场景中文名，
+		// 旧面板按 6 字段解析不受影响）。读的是玩家 / roleState（事件循环写）：
+		// 取数投回事件循环（同 gm 命令），echo 协程不裸读；事件循环上只拼串，
+		// 写 socket 留在 echo 协程（对端不读时 write 会卡，不能卡住整个 world）。
+		var rows []string
+		s.onEventLoopSync(echoGmSyncTimeout, func() { rows = e.plistRows() })
+		e.plistCommand(nc, rows)
 	case "open":
 		if s.State() == "Opened" {
 			resp("game server already opened")
@@ -187,6 +187,30 @@ func (e *EchoConsole) command(nc net.Conn, line string) bool {
 		resp("undefined command: " + line)
 	}
 	return false
+}
+
+// plistRows 名单快照拼行（在事件循环上执行，见 command 的 plist；不碰 socket）。
+func (e *EchoConsole) plistRows() []string {
+	list := e.srv.players.Snapshot()
+	rows := make([]string, 0, len(list))
+	for _, p := range list {
+		key := ""
+		if p.haveRoleState {
+			key = p.roleState.Resource
+		}
+		rows = append(rows, fmt.Sprintf("%s|%s|%s|%d|%d|%d|%s",
+			p.Account, p.Name, p.State, p.sceneID, p.loginAt.Unix(), p.activeAt.Unix(), key))
+	}
+	return rows
+}
+
+// plistCommand 把名单快照写回面板（echo 协程执行）。
+func (e *EchoConsole) plistCommand(nc net.Conn, rows []string) {
+	fmt.Fprintf(nc, ">player %d\r", len(rows))
+	for _, r := range rows {
+		fmt.Fprintf(nc, "%s\r", r)
+	}
+	fmt.Fprintf(nc, ">end\r")
 }
 
 // Stop 关闭控制台。

@@ -366,7 +366,9 @@ func (s *Server) advanceFaculty(pl *Player, now time.Time) (uint16, bool, bool) 
 		facultyStop(st)
 		return 0, false, false
 	}
-	fill := int64(st.FacultyFillSpeed) * int64(minutes)
+	// 表速 × 分钟数＝这一拍进修度的量（修为 1:1 等额扣）；全服「内修转化
+	// 倍率」（gm ratio faculty）整体放大。
+	fill := ratioScale(int64(st.FacultyFillSpeed)*int64(minutes), &facultyRatio)
 	if fill > int64(st.Faculty) {
 		fill = int64(st.Faculty)
 	}
@@ -491,7 +493,9 @@ func convertLivepoint(st *rolestate.RoleState) bool {
 		if st.LiveGrooves[i] <= 0 {
 			continue
 		}
-		full := int64(grooveBaseSpeed[i-1]) * int64(100+st.LiveSpeedPower) / 100
+		// 官服公式：base ×（100 + 历练转化速度加成 %）/ 100；全服「历练转化速度
+		// 倍率」（gm ratio livepoint）再整体放大这一步的转化量。
+		full := ratioScale(int64(grooveBaseSpeed[i-1])*int64(100+st.LiveSpeedPower)/100, &livepointRatio)
 		actual := int32(min(int64(st.LiveGrooves[i]), full))
 		st.LiveGrooves[i] -= actual
 		if vip {
