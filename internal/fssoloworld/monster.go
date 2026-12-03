@@ -92,7 +92,15 @@ func npcCorpseKeep(f *npcFighter) time.Duration {
 // respawn；没给沿用既有推断口径（尸体停留 + 15s，同乘倍率）。总不短于尸体
 // 停留 + 1s（重生必在尸体移除之后）。
 func npcRespawnDelayOf(f *npcFighter) time.Duration {
-	keep := npcCorpseKeep(f)
+	return npcRespawnDelayWithKeep(f, npcCorpseKeep(f))
+}
+
+// npcRespawnDelayWithKeep 指定有效尸体停留时长（含掉落时为 max(DestroyTime2, DestroyTime1)）
+// 计算重生延迟，保证重生恒 >= keep + 1s。
+func npcRespawnDelayWithKeep(f *npcFighter, keep time.Duration) time.Duration {
+	if keep <= 0 {
+		keep = npcCorpseKeep(f)
+	}
 	base := f.spawn.Refresh
 	if base <= 0 {
 		return keep + time.Duration(ratioScale(npcRespawnDelay.Milliseconds(), &respawnRatio))*time.Millisecond
@@ -144,4 +152,19 @@ func (c *npcCatalog) targetPos(spawn npcfeed.Spawn) (pos [4]float64, dead bool) 
 	pos, dead = f.pos, f.dead
 	f.mu.Unlock()
 	return pos, dead
+}
+
+// isCombatControlled 巡逻跳过判据：战斗体已死亡、战斗中或追击/回归移动中时
+// 由战斗循环接管位置与 State，巡逻广播不得再向尸体或交战怪推 walk/stand/0x21。
+func (c *npcCatalog) isCombatControlled(objectID uint32) bool {
+	c.combatMu.Lock()
+	f := c.combat[objectID]
+	c.combatMu.Unlock()
+	if f == nil {
+		return false
+	}
+	f.mu.Lock()
+	controlled := f.dead || f.logic == logicFighting || f.moving
+	f.mu.Unlock()
+	return controlled
 }

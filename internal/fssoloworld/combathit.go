@@ -196,14 +196,15 @@ func (s *Server) resolveSkillHit(pl *Player, def skilldata.Definition, cast skil
 			entergen.NamedProperty("CurTargetCount", entergen.Int32Value(int32(len(targets))))}))
 	}
 	type landing struct {
-		f    *npcFighter
-		sink *frameSink
+		f      *npcFighter
+		sink   *frameSink
+		killed bool
 	}
 	var hit []landing
 	for _, f := range targets {
 		sub := s.sinkFor(pl)
-		if s.hitNPC(pl, def, f, plan.hurt, len(targets), skillObj, stagger, index, plan.action, sub) {
-			hit = append(hit, landing{f: f, sink: sub})
+		if landed, killed := s.hitNPC(pl, def, f, plan.hurt, len(targets), skillObj, stagger, index, plan.action, sub); landed {
+			hit = append(hit, landing{f: f, sink: sub, killed: killed})
 		} else {
 			sink.absorb(sub) // 闪避等帧原位保留
 		}
@@ -219,10 +220,15 @@ func (s *Server) resolveSkillHit(pl *Player, def skilldata.Definition, cast skil
 		sink.absorb(item.sink)
 	}
 	values := []entergen.CustomValue{sink.playerObject(), entergen.CustomString(def.ID)}
+	var killed []*npcFighter
 	for _, item := range hit {
 		values = append(values, sink.npcValue(item.f))
+		if item.killed {
+			killed = append(killed, item.f)
+		}
 	}
 	sink.pubCustom(205, values...)
+	sink.npcDeathAllProps(killed)
 
 	// 末击：收招（抓包 208.741：CurSkillID="" → [m169 挂 buff] →
 	// CurSkillTarget=None → m189；非锁定技只清 CurSkillID）。
@@ -236,6 +242,15 @@ func (s *Server) resolveSkillHit(pl *Player, def skilldata.Definition, cast skil
 			s.emitLockBuff(sink, pl, def, landed)
 			sink.priv("CurSkillTarget", entergen.ObjectValue(0, 0))
 			sink.pubCustom(189, sink.playerObject())
+		}
+	}
+	// 主动释放非锁定技打中存活目标且玩家当前未选中任何目标时，自动选中首个被命中的存活目标。
+	if def.Script != skilldata.ScriptLock && !cast.hasTarget {
+		for _, item := range hit {
+			if !item.killed && !item.f.isDead() {
+				s.autoSelectCombatTarget(pl, item.f, sink)
+				break
+			}
 		}
 	}
 	sink.flush()
@@ -320,7 +335,8 @@ func inShape(def skilldata.Definition, origin, target [4]float64) bool {
 	shape := def.HitShape
 	switch shape.Kind {
 	case 1:
-		return math.Hypot(dx, dz) <= shape.Para2
+		d := math.Hypot(dx, dz)
+		return d >= shape.Para1 && d <= shape.Para2
 	case 3, 4:
 		// 朝向约定 atan2(dx, dz)：前向 (sin, cos)、右向 (cos, -sin)。
 		sin, cos := math.Sin(float64(origin[3])), math.Cos(float64(origin[3]))
@@ -337,7 +353,7 @@ func inShape(def skilldata.Definition, origin, target [4]float64) bool {
 	return math.Hypot(dx, dz) <= shape.Para2
 }
 
-// hitNPC 对一个 NPC 结算一击；返回是否有效命中（闪避/已死亡为假）。
+// hitNPC 对一个 NPC 结算一击；返回 (有效命中, 本击致死)（闪避/已死亡为假）。
 // stagger = 本拍判定帧不带受击者动画（受击反应由服务端下发，见 combatreact.go）。
 //
 // 单个目标的帧序（抓包 357.896 非致死 / 358.469 击杀 / 730.436 多目标）：
@@ -349,7 +365,7 @@ func inShape(def skilldata.Definition, origin, target [4]float64) bool {
 //	击杀    摘 buff → 关系行删 → m24 29 → m18 hurt_half → [m24 10 / MaxHits]
 //	        → [m24 40] → [m24 13]
 func (s *Server) hitNPC(pl *Player, def skilldata.Definition, f *npcFighter, hurt, count int, skillObj uint64, stagger bool,
-	beat int, action string, sink *frameSink) bool {
+	beat int, action string, sink *frameSink) (bool, bool) {
 	st := &pl.combat
 	key := uint64(f.spawn.ObjectID) | uint64(f.spawn.OwnerID)<<32
 	now := combatNow()
@@ -358,7 +374,7 @@ func (s *Server) hitNPC(pl *Player, def skilldata.Definition, f *npcFighter, hur
 	if f.dead {
 		f.mu.Unlock()
 		st.mu.Unlock()
-		return false
+		return false, false
 	}
 	first := f.logic != logicFighting
 	if first {
@@ -403,17 +419,29 @@ func (s *Server) hitNPC(pl *Player, def skilldata.Definition, f *npcFighter, hur
 			sink.pubCustom(20, sink.npcValue(f), entergen.CustomString(dodge), sink.playerObject())
 			sink.custom(707, entergen.CustomInt(useSkillResultDodged))
 		}
-		return false
+		return false, false
 	}
 
 	spec := hitSpecOf(def.ID)
 	dealt := int(result.Damage)
 	f.mu.Lock()
+	if f.dead {
+		f.mu.Unlock()
+		if added {
+			st.mu.Lock()
+			if idx := relationIndex(st.live.relations, key); idx >= 0 {
+				st.live.relations = append(st.live.relations[:idx], st.live.relations[idx+1:]...)
+			}
+			st.mu.Unlock()
+		}
+		return false, false
+	}
 	dealt = min(dealt, f.hp)
 	f.hp -= dealt
 	killed := f.hp <= 0
+	var clearState, wasCasting bool
 	if killed {
-		f.dead, f.deathAt, f.cast = true, now, nil
+		clearState, wasCasting = killNpcLocked(f, now)
 	}
 	f.mu.Unlock()
 	var removals [][]byte
@@ -450,6 +478,7 @@ func (s *Server) hitNPC(pl *Player, def skilldata.Definition, f *npcFighter, hur
 		sink.relationDel(uint16(delRow))
 	}
 	if killed {
+		sink.npcDeathClearFrames(f, clearState, wasCasting)
 		sink.pubCustom(24, sink.npcValue(f), entergen.CustomInt(29), sink.playerObject(),
 			entergen.CustomString(targetName), entergen.CustomString(pl.Name))
 		// 受击动作由技能自己的帧序先行下发的（闪击通道波，skillflash.go）这里
@@ -478,21 +507,21 @@ func (s *Server) hitNPC(pl *Player, def skilldata.Definition, f *npcFighter, hur
 		}
 		// 兵录：击杀按手持武器行记一次进度（升级即 0x13 原位写，binglu.go）。
 		s.bingluKillProgress(pl, sink)
-		s.afterNpcDeath(f)
+		s.afterNpcDeath(f, pl)
 	}
 	if hook := s.combatLua().vm.Function(def.LuaScript, "skill_after_hit"); hook != nil {
 		hook.Call(script.Ref(playerHandle(pl)),
 			script.Ref(script.Handle{Kind: script.KindHelper, Helper: script.HelperSkill, ID: skillObj}),
 			script.Ref(npcHandle(f)))
 	}
-	return true
+	return true, killed
 }
 
 // rollHit 一次命中的结算：技能脚本 get_damage（返回 5 系伤害）优先，否则
 // 伤害计算包 × 公式引擎（Lua），引擎回退时走 Go 面板×倍率。
 func (s *Server) rollHit(pl *Player, def skilldata.Definition, f *npcFighter, hurt, count int, skillObj uint64) script.HitResult {
 	lua := s.combatLua()
-	ctx := s.hitContext(playerCombatProps(pl, s), f.props, hurt, count,
+	ctx := s.hitContext(playerCombatProps(pl, s), f.combatProps(), hurt, count,
 		math.Hypot(pl.roleState.Position[0]-f.pos[0], pl.roleState.Position[2]-f.pos[2]), false)
 	// 兵录「增加伤害」：整招总量按段数分摊，防御后平加、不吃暴伤；一击只加一次（伤害
 	// 计算行有多条时不能每条都加）。娃娃位（攻方 <系>FinalDamageAdd − 守方 <系>FinalDamageReduce，

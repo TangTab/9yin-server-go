@@ -35,14 +35,14 @@ func (s *Server) applyDamage(attacker, defender script.Handle, result script.Hit
 		}
 		healed := amount < 0
 		dealt, killed := 0, false
-		if healed {
-			f.hp = min(f.hp-amount, int(f.props["MaxHP"]))
+		var clearState, wasCasting bool
+			if healed {
+				f.hp = min(f.hp-amount, f.maxHPLocked())
 		} else {
 			dealt = min(amount, f.hp)
 			f.hp -= dealt
 			if killed = f.hp <= 0; killed {
-				f.dead, f.deathAt = true, combatNow()
-				f.cast = nil
+				clearState, wasCasting = killNpcLocked(f, combatNow())
 			}
 		}
 		f.mu.Unlock()
@@ -65,17 +65,19 @@ func (s *Server) applyDamage(attacker, defender script.Handle, result script.Hit
 			s.fireBuffCommand(attacker, cmdDamageTarget, attacker, float64(dealt), 0)
 		}
 		if killed {
-			// 击杀簇同 hitNPC（摘 buff → m24 29 → m18 → [m24 13]，无连击帧）。
+			// 击杀簇同 hitNPC（摘 buff → 清理状态/施法 → m24 29 → m18 → [m24 13] → 0x2D 死亡属性）。
 			for _, frame := range s.stripNpcBuffs(f) {
 				sink.pub(frame, nil)
 			}
+			sink.npcDeathClearFrames(f, clearState, wasCasting)
 			sink.pubCustom(24, sink.npcValue(f), entergen.CustomInt(29), s.objectValue(attacker),
 				entergen.CustomString(f.spawn.ConfigID), entergen.CustomString(attackerName))
 			sink.pubCustom(18, sink.npcValue(f), entergen.CustomString("hurt_half"), entergen.CustomInt(0), s.objectValue(attacker))
 			if hitSpecOf(src.skill).deathMark {
 				sink.pubCustom(24, sink.npcValue(f), entergen.CustomInt(13))
 			}
-			s.afterNpcDeath(f)
+			s.afterNpcDeath(f, attackerPlayer)
+			sink.npcDeathAllProps([]*npcFighter{f})
 		}
 		if killed && !src.byBuff {
 			s.fireBuffCommand(attacker, cmdKillTarget, attacker, float64(dealt), 0)
@@ -113,6 +115,9 @@ func (s *Server) applyDamage(attacker, defender script.Handle, result script.Hit
 		}
 		if !src.byBuff { // 玩家受击 614 BEDAMAGE（luabuff.go）
 			s.fireBuffCommand(defender, cmdBeDamage, attacker, float64(dealt), 0)
+			if dealt > 0 && attacker.Kind == script.KindNPC {
+				s.autoSelectCombatTarget(pl, s.fighterByHandle(attacker.ID), sink)
+			}
 		}
 		sink.flush()
 		return float64(dealt)

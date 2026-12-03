@@ -321,7 +321,8 @@ func TestFlashChannelEndsWhenNoTargetLeft(t *testing.T) {
 	got := f.pumpChannel(180 * time.Millisecond)
 	text := wantText(got)
 	for _, part := range []string{"m24(npc,i:17,", " | m24(npc,i:29,me,s:test_monster,s:) | ", " | " + victimHurt + " | " + victimBuffAdd + " | ",
-		"m24(npc,i:71,npc,s:,i:1,me,f:30.000,f:0.000,s:,f:0.000,s:)"} {
+		"m24(npc,i:71,npc,s:,i:1,me,f:30.000,f:0.000,s:,f:0.000,s:)",
+		"allprop(npc:HPRatio=0,HitHPRatio=0,Dead=1,LastObject=o:0/0)"} {
 		if !strings.Contains(text, part) {
 			t.Fatalf("首跳击杀的波 1 缺 %q:\n%s", part, text)
 		}

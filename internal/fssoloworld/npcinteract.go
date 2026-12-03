@@ -219,6 +219,16 @@ func (s *Server) handleNPCObjectRequest(pl *Player, req npcObjectRequest) bool {
 		s.trace("npc interact: 未知对象 id=%d owner=%d scene=%s", req.ObjectID, req.OwnerID, scene)
 		return true
 	}
+	// 可拾取尸体优先于战斗类拦截：已死亡且带掉落箱直接开 View 80（无读条）。
+	if f := s.existingFighter(scene, req.ObjectID); f != nil {
+		f.mu.Lock()
+		hasLoot := f.dead && f.loot != nil
+		f.mu.Unlock()
+		if hasLoot {
+			s.handleCorpseLootOpen(pl, f)
+			return true
+		}
+	}
 	// 战斗类（AttackNpc 族）：战斗选靶通道（LastObject），绝不弹虚构对话。
 	if combatClass(spawn.Script) {
 		s.trace("npc interact: %s (%s) 战斗类仅选中", spawn.ConfigID, spawn.Script)
@@ -226,8 +236,11 @@ func (s *Server) handleNPCObjectRequest(pl *Player, req npcObjectRequest) bool {
 	}
 	// 先回选中双帧（npc.pcapng 点击时序定版：op07 首段应答=0x10
 	// LastObject+AutoSelectObject 双帧先行——C++ 对话流程依赖选中态，
-	// 缺它 m4 聚合链不跑=窗不开）。
+	// 缺它 m4 聚合链不跑=窗不开），并镜像 combat.selected 防自动选靶切走对话目标。
 	s.sendSelectTargetFrames(pl, spawn.ObjectID, spawn.OwnerID)
+	pl.combat.mu.Lock()
+	pl.combat.selected = uint64(spawn.ObjectID) | uint64(spawn.OwnerID)<<32
+	pl.combat.mu.Unlock()
 	services := npcServicesOf(spawn.Template)
 	// 「火浣台兑换宝物」NPC（运营管理专员）追加火浣台三窗＋官服兑换行（treasureentry.go）。
 	services = append(services, s.treasureMenuServices(pl, spawn.ConfigID)...)
@@ -611,8 +624,9 @@ var npcSelectWatchdog = 5 * time.Second
 // sendSelectTargetFrames 选中双帧（LastObject+AutoSelectObject 两个 0x10
 // 属性帧，npc.pcapng 点击应答时序的首步）。
 func (s *Server) sendSelectTargetFrames(pl *Player, targetID, targetOwner uint32) {
+	ident := pl.wireIdent().orFixed()
 	for _, name := range []string{"LastObject", "AutoSelectObject"} {
-		frame, err := entergen.ObjectPropertyFrame(1, 1, 0, []entergen.IndexedProperty{
+		frame, err := entergen.ObjectPropertyFrame(ident.objectID, ident.ownerID, 0, []entergen.IndexedProperty{
 			entergen.NamedProperty(name, entergen.ObjectValue(targetID, targetOwner)),
 		})
 		if err != nil {
@@ -637,6 +651,12 @@ func (s *Server) handleNPCSelectTarget(pl *Player, message entergen.CustomInboun
 	pl.combat.mu.Unlock()
 	if targetID == 0 {
 		s.trace("npc select: 清除目标 client=%d", pl.Conn1)
+		return
+	}
+	// 点尸体紧随而来的 m431：跳过 m25 skill_pause，避免开箱后客户端被锁 5 秒。
+	// 已拾空 / 无掉落的死尸体同样跳过——尸体不是可攻击目标，锁输入只会卡住摸尸。
+	if s.isDeadCorpse(pl, targetID, targetOwner) {
+		s.trace("npc select: 尸体跳过 m25 id=%d client=%d", targetID, pl.Conn1)
 		return
 	}
 	pause, err := entergen.CustomMessageFrame(25, entergen.CustomInt(30000), entergen.CustomString("skill_pause"))

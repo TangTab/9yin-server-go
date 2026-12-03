@@ -151,6 +151,42 @@ func ObjectPropertyFrame(objectID, ownerID uint32, isViewObject byte, props []In
 	return msg, nil
 }
 
+// AllPropEntry 0x2D 多对象属性帧里的单个对象属性批。
+type AllPropEntry struct {
+	ObjectID uint32
+	OwnerID  uint32
+	Props    []IndexedProperty
+}
+
+// ServerAllPropFrame 0x2D 多对象属性帧（官服非实时公共属性同步通道：
+// NPC/他人血量比例、死亡标记 Dead、LastObject、BufferInfo、PickMember 等）。
+// 布局（官服女号包 #3162 逐字节定版）：
+//
+//	[0x2D][对象数 u16]{[obj u32][own u32][属性数 u16]{[下标 u16][值]}}
+func ServerAllPropFrame(entries []AllPropEntry) ([]byte, error) {
+	if len(entries) == 0 {
+		return nil, nil
+	}
+	if len(entries) > 0xffff {
+		return nil, fmt.Errorf("all-prop entry count %d overflows u16", len(entries))
+	}
+	msg := make([]byte, 3, 3+len(entries)*32)
+	msg[0] = 0x2D
+	binary.LittleEndian.PutUint16(msg[1:], uint16(len(entries)))
+	for _, entry := range entries {
+		if len(entry.Props) > 0xffff {
+			return nil, fmt.Errorf("all-prop object %x property count %d overflows u16", entry.ObjectID, len(entry.Props))
+		}
+		msg = binary.LittleEndian.AppendUint32(msg, entry.ObjectID)
+		msg = binary.LittleEndian.AppendUint32(msg, entry.OwnerID)
+		msg = binary.LittleEndian.AppendUint16(msg, uint16(len(entry.Props)))
+		for _, prop := range entry.Props {
+			msg = appendProperty(msg, prop)
+		}
+	}
+	return msg, nil
+}
+
 // LocationFrame 0x1F 位置帧（25B 无 mode 形）。
 func LocationFrame(objectID, ownerID uint32, x, y, z, orient float32) []byte {
 	msg := make([]byte, 25)
@@ -415,6 +451,14 @@ func CreateViewFrame(viewID, capacity uint16, props []ViewProperty) ([]byte, err
 		msg = appendProperty(msg, IndexedProperty{Index: prop.Index, Value: prop.Value})
 	}
 	return msg, nil
+}
+
+// DeleteViewFrame 0x16 删视图：[16][u16 viewID]（定长 3B，opcodes.json:1221-1252）。
+func DeleteViewFrame(viewID uint16) []byte {
+	msg := make([]byte, 3)
+	msg[0] = 0x16
+	binary.LittleEndian.PutUint16(msg[1:], viewID)
+	return msg
 }
 
 // ViewPropertyFrame 0x17 视图属性帧：[17][u16 vid][u16 n][归档]。

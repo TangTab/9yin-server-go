@@ -145,6 +145,14 @@ func (s *Server) dispatchCustom(pl *Player, message entergen.CustomInbound) {
 		if s.requireRoleState(pl, id) {
 			s.handleDeleteItem(pl, message)
 		}
+	case clientCustomPickupDropItem:
+		// msg380 怪物掉落箱单格拾取（全部拾取由客户端倒序发 m380，loot.go）。
+		if s.requireRoleState(pl, id) {
+			s.handlePickupDropItem(pl, message)
+		}
+	case clientCustomCloseDropBox:
+		// msg382 手动关闭怪物掉落箱（loot.go）。
+		s.handleCloseDropBox(pl)
 	case clientCustomTersure:
 		// msg688 异宝火浣台（CLIENT_CUSTOMMSG_TERSURE）：重制/洗炼/锁定/精炼/
 		// 技能洗炼/套路指定/副套路（treasure.go）。

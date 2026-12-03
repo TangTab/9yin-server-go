@@ -197,6 +197,19 @@ func (s Spawn) CorpseKeepDelay() time.Duration {
 	return time.Duration(seconds) * time.Second
 }
 
+// CorpseLootKeepDelay 带掉落物尸体停留：模板 DestroyTime2（列注释「最大消失时间」，
+// 秒，钳 1..3600）；非怪物族或没给返回 0（调用方回落缺省 60s）。
+func (s Spawn) CorpseLootKeepDelay() time.Duration {
+	if !s.Monster {
+		return 0
+	}
+	seconds, err := strconv.Atoi(strings.TrimSpace(s.Template["DestroyTime2"]))
+	if err != nil || seconds <= 0 || seconds > 3600 {
+		return 0
+	}
+	return time.Duration(seconds) * time.Second
+}
+
 func intOf(s string) int {
 	n, err := strconv.Atoi(strings.TrimSpace(s))
 	if err != nil {

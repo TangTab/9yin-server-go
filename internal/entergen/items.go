@@ -310,6 +310,38 @@ func maxAmountOf(item rolestate.BagItem) int {
 	return 1
 }
 
+// ViewItemPushFrames 任意视窗（如 VIEWPORT_DROP_BOX=80）的单格物品同步帧：
+// 0x18(viewID, slot, props) + 装备/宝物 0x11(target=1, obj=viewID, owner=slot)。
+// 复用 bagItemViewRow(item) 与 itemRecordFrames；不发背包镜像页 0x19；
+// 非装备行补发 ColorLevel（form_droppick.lua:254 全行着色依赖）。
+func ViewItemPushFrames(viewID, slot uint16, item rolestate.BagItem) ([][]byte, error) {
+	props := bagItemViewRow(item)
+	colorIdx := playerIdx("ColorLevel")
+	hasColor := false
+	for _, p := range props {
+		if p.Index == colorIdx {
+			hasColor = true
+			break
+		}
+	}
+	if !hasColor {
+		colorLevel := item.ColorLevel
+		if colorLevel <= 0 {
+			colorLevel = 1
+		}
+		props = append(props, ViewProperty{colorIdx, Int32Value(int32(colorLevel))})
+	}
+	row, err := ViewAddFrame(viewID, slot, props)
+	if err != nil {
+		return nil, err
+	}
+	records, err := itemRecordFrames(uint32(viewID), slot, item.ConfigID, item.EquipType, item.ItemType, item.ItemTraits)
+	if err != nil {
+		return nil, err
+	}
+	return append([][]byte{row}, records...), nil
+}
+
 // BagItemPushFrames 单件入包推送（三元组：0x19 预清 + 0x18 行 + 0x19
 // 镜像页清位——2433 线 pushBagItemFrames 同款，镜像清位防客户端计数器
 // 误删 add 行；GM 发放/后续拾取链共用；slot=行 objectIndex）。带词条的件

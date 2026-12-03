@@ -141,7 +141,7 @@ func registerAttrSources(s *Server, catalog *neigongdata.Catalog) {
 		return catalog.RunningEquipPacks(staticData, int32(book.Level)), true
 	})
 	entergen.SetFormulaEval(s.attrFormulaEval)
-	if packs, err := modifypack.Load(catalog.Source(), modifypack.Prop, modifypack.Equip); err == nil { // 条件属性包（equippack）一并
+		if packs, err := modifypack.Load(catalog.Source(), modifypack.Prop, modifypack.Equip, modifypack.NpcInit); err == nil { // 条件属性包（equippack）与 NPC 实力包（proppack_fornpcinit）一并
 		modifypack.SetDefault(packs)
 	} else {
 		modifypack.SetDefault(nil)

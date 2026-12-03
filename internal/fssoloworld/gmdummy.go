@@ -309,19 +309,43 @@ func (s *Server) releasePlayerDummies(pl *Player) {
 	}
 }
 
-// afterNpcDeath 排定死亡收尾：尸体停留后移除（npcCorpseRemove）；一次性
-// 对象（Spawn.Once）随后注销，其余隔重生延迟复活。停留与重生时长按摆放
-// 数据取（monster.go：模板 DestroyTime1 / 摆放 RefreshTime × gm ratio
-// respawn；没给沿用常量）。死亡态同时登记进目录——重生前不再被物化。
-func (s *Server) afterNpcDeath(f *npcFighter) {
+// afterNpcDeath 排定死亡收尾：先调 Lua on_npc_drop 生成掉落箱（早于 0x2D 死亡帧
+// 以便同帧附带 PickMember/CanPick），再排 2s 后退战斗逻辑态（npcDeathCalm）、
+// 尸体停留后移除（有掉落走 max(DestroyTime2, DestroyTime1)，无掉落走 DestroyTime1）；
+// 一次性对象（Spawn.Once）随后注销，其余隔重生延迟（恒 >= keep+1s）复活。
+func (s *Server) afterNpcDeath(f *npcFighter, killer *Player) {
 	s.markNpcDead(f, true)
+	f.mu.Lock()
+	deathSeq := f.deathSeq
+	pos := f.pos
+	f.mu.Unlock()
+	lootBox := s.generateNpcLoot(f, killer, deathSeq, pos)
+	if lootBox != nil {
+		attached := false
+		f.mu.Lock()
+		if f.dead && f.deathSeq == deathSeq {
+			f.loot = lootBox
+			attached = true
+		}
+		f.mu.Unlock()
+		if !attached {
+			s.unregisterLootBox(lootBox.helperID)
+			lootBox = nil
+		}
+	}
 	keep := npcCorpseKeep(f)
-	s.after(keep, func() { s.npcCorpseRemove(f) })
+	if lootBox != nil {
+		keep = max(keep, npcCorpseLootKeep(f))
+	}
+	if keep > npcCalmDelay {
+		s.after(npcCalmDelay, func() { s.npcDeathCalm(f, deathSeq) })
+	}
+	s.after(keep, func() { s.npcCorpseRemove(f, deathSeq) })
 	if f.spawn.Once {
 		s.after(keep, func() { s.releaseDynamic(f.spawn.ObjectID, false) })
 		return
 	}
-	s.after(npcRespawnDelayOf(f), func() { s.npcRespawn(f) })
+	s.after(npcRespawnDelayWithKeep(f, keep), func() { s.npcRespawn(f, deathSeq) })
 }
 
 // releaseDynamic 注销一条运行时对象：登记表、战斗体、玩家视口簿记、玩家
@@ -367,6 +391,7 @@ func (s *Server) releaseDynamic(objectID uint32, remove bool) bool {
 // 回调见 dead 即返回，buff 回调查不到句柄），起手与 buff 占用的辅助对象
 // 摘除。
 func (s *Server) retireFighter(f *npcFighter) {
+	s.clearNpcLoot(f)
 	f.mu.Lock()
 	var auxIDs []uint64
 	if f.cast != nil {
@@ -377,9 +402,10 @@ func (s *Server) retireFighter(f *npcFighter) {
 			auxIDs = append(auxIDs, buff.handle)
 		}
 	}
-	f.dead, f.cast, f.buffs, f.logic, f.target = true, nil, nil, logicNormal, 0
-	f.castSeq++ // 死前的余击作废
-	f.stunSeq++ // 死前的硬直收尾回调作废
+	f.dead, f.cast, f.buffs, f.logic, f.target, f.moving = true, nil, nil, logicNormal, 0, false
+	f.castSeq++  // 死前的余击作废
+	f.stunSeq++  // 死前的硬直收尾回调作废
+	f.deathSeq++ // 死前的清尸/重生回调作废
 	f.mu.Unlock()
 	if len(auxIDs) == 0 {
 		return

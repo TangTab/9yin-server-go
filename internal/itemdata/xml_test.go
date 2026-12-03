@@ -128,6 +128,13 @@ func TestLoadXMLLookupAndPacks(t *testing.T) {
 	}
 
 	// 装载后不持有文件句柄：产物可原地重写（服务运行期间重生成）。
+	var useIDs []string
+	catalog.EachByType("ItemUse", func(def *Definition) {
+		useIDs = append(useIDs, def.ID())
+	})
+	if len(useIDs) != 5 {
+		t.Fatalf("EachByType(ItemUse) 应跳过重复行并返 5 条，got %v", useIDs)
+	}
 	writeProduct(t, dir, "ItemUse.xml", `<Object><Property ID="rewritten" script="ToolItem" ItemType="1"/></Object>`)
 }
 

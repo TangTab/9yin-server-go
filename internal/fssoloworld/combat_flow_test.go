@@ -120,8 +120,8 @@ func TestCombatLockSkillHitsAndAttachesBuff(t *testing.T) {
 	}
 }
 
-// 击杀：末击致死走击杀簇（关系行删 → m24 29 → m18 → m24 13），尸体停留
-// 后重生回满血。
+// 击杀：末击致死走击杀簇（关系行删 → m24 29 → m18 → m205 → 0x2D 死亡属性），
+// 2s 后退战斗态，尸体停留后移除并重生回满血。
 func TestCombatKillEmitsDeathCluster(t *testing.T) {
 	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "4"})
 	f.s.handleSkillCast(f.pl, castMessage(basicAttack, 100, 5, 200, 1.571, f.target(), 101, 5, 200))
@@ -134,14 +134,19 @@ func TestCombatKillEmitsDeathCluster(t *testing.T) {
 	want := "me:FP=4 | me:SP=4 | me:rec114[0.1]=T | " + hitNormal +
 		" | me:rec114-row0 | m24(npc,i:29,me,s:test_monster,s:) | m18(npc,s:hurt_half,i:0,me)" +
 		" | m24(me,i:10,i:2) | me:MaxHits=2 | " + bingluFirstKillDesc() +
-		" | m205(me,s:zs_normal_00,npc) | me:CurSkillID="
+		" | m205(me,s:zs_normal_00,npc) | allprop(npc:HPRatio=0,HitHPRatio=0,Dead=1,LastObject=o:0/0) | me:CurSkillID="
 	if strings.Join(got, " | ") != want {
 		t.Fatalf("击杀帧序不符:\n got: %s\nwant: %s", strings.Join(got, " | "), want)
 	}
 	if !f.monster.isDead() || f.hp() != 0 {
 		t.Fatal("击杀后怪物应死亡且 HP 归零")
 	}
-	f.pump(corpseKeep)
+	// 死后 2s：NPC 退战斗逻辑态（官服实证 LogicState=0）。
+	calm := f.pump(npcCalmDelay)
+	if !strings.Contains(strings.Join(calm, " | "), "npc:LogicState=0") {
+		t.Fatalf("击杀 2s 后应推 NPC LogicState=0: %v", calm)
+	}
+	f.pump(corpseKeep - npcCalmDelay)
 	f.pump(npcRespawnDelay)
 	if f.monster.isDead() || f.hp() != 4 {
 		t.Fatalf("重生后应满血存活: dead=%t hp=%d", f.monster.isDead(), f.hp())
@@ -253,6 +258,7 @@ func (f *combatFixture) hookCast(t *testing.T, luaScript string) (skilldata.Defi
 	st := &f.pl.combat
 	st.mu.Lock()
 	st.curSkill, st.castSeq = def.ID, st.castSeq+1
+	st.selected = uint64(f.monster.spawn.ObjectID) | uint64(f.monster.spawn.OwnerID)<<32
 	st.skillObj = f.s.registerAux(&auxObject{kind: script.HelperSkill, config: def.ID, script: def.LuaScript,
 		def: def, owner: playerHandle(f.pl), props: map[string]script.Value{}, records: map[string][][]script.Value{}}).ID
 	seq := st.castSeq

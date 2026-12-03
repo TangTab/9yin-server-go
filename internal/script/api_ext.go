@@ -198,6 +198,33 @@ type MiscHost interface {
 	ConfigProperty(configID string, prop string) (Value, bool)
 }
 
+// LootEntry 掉落表抽取的一条原始产出（物品 ID × 数量）。
+type LootEntry struct {
+	ConfigID string
+	Amount   int
+}
+
+// LootHost 怪物掉落宿主能力面（nx_loot_* 原语的后端，见怪物掉落与拾取系统设计书 §3.1）。
+type LootHost interface {
+	// LootRollTable 查真实掉落表（优先级：monster_drops.xml → item_boxes.xml <Package> →
+	// 经 itemdata 过滤的 ini/Drop/*.xml）。未命中或无合法九阴物品时返回 nil, false。
+	LootRollTable(dropID string) ([]LootEntry, bool)
+	// LootPickEquip 从预索引装备池按 (grade, colorLevel) 随机抽一件合法常规装备 ConfigID。
+	LootPickEquip(grade, colorLevel int) (string, bool)
+	// LootPickMedicine 从预索引红蓝药池按 (kind, tier) 随机抽一件药品 ConfigID。
+	LootPickMedicine(kind string, tier int) (string, bool)
+	// LootItemValid 校验 ConfigID 是否在当前九阴物品目录中存在。
+	LootItemValid(configID string) bool
+	// LootGetParam 读 GM 全局掉落热参数（"mode" / "ratio"）。
+	LootGetParam(key string) (Value, bool)
+	// LootAddItem 向掉落箱（dropbox 句柄）追加物品，上限 16 格。
+	LootAddItem(dropbox Handle, configID string, amount int) bool
+	// LootSetOwner 设置掉落箱的拾取归属（members 单人长度 1 无尾逗号，组队多人逗号拼接）。
+	LootSetOwner(dropbox Handle, members []string, allocMode int, teamID uint64) bool
+	// LootHasScript 检查脚本根里是否存在指定掉落脚本键（如 "drop/npc/bossworld002"）。
+	LootHasScript(key string) bool
+}
+
 // registerExt 登记扩展面（register 调用）。
 func (vm *VM) registerExt() {
 	L := vm.l
@@ -257,6 +284,11 @@ func (vm *VM) registerExt() {
 		"nx_is_owned_origin": vm.fnIsOwnedOrigin, "nx_command": vm.fnCommand,
 		"nx_item_static_query": vm.fnItemStaticQuery, "nx_canuse": vm.fnItemCanUse,
 		"nx_item_decpkvalue": vm.fnItemDecPKValue, "nx_get_config_property": vm.fnConfigProperty,
+		// 怪物掉落（宿主）
+		"nx_loot_roll_table": vm.fnLootRollTable, "nx_loot_pick_equip": vm.fnLootPickEquip,
+		"nx_loot_pick_medicine": vm.fnLootPickMedicine, "nx_loot_item_valid": vm.fnLootItemValid,
+		"nx_loot_get_param": vm.fnLootGetParam, "nx_loot_add_item": vm.fnLootAddItem,
+		"nx_loot_set_owner": vm.fnLootSetOwner, "nx_loot_has_script": vm.fnLootHasScript,
 	} {
 		L.SetGlobal(name, L.NewFunction(vm.wrap(fn)))
 	}

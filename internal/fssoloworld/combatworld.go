@@ -65,6 +65,12 @@ func (w *combatWorld) Lookup(h script.Handle) (script.Object, bool) {
 			return &npcObject{s: s, f: f}, true
 		}
 	case script.KindHelper:
+		if h.Helper == script.HelperDropBox {
+			if box := s.lootBoxByHandle(h.ID); box != nil {
+				return &dropboxObject{s: s, box: box}, true
+			}
+			return nil, false
+		}
 		if aux := s.auxByHandle(h.ID); aux != nil {
 			return aux, true
 		}

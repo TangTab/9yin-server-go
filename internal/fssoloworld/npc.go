@@ -571,6 +571,10 @@ func patrolFrames(catalog *npcCatalog, visible map[uint32]bool, moveState map[ui
 		if spawn.Schedule == nil || !visible[spawn.ObjectID] {
 			continue
 		}
+		if catalog.isDead(spawn.ObjectID) || catalog.isCombatControlled(spawn.ObjectID) {
+			delete(moveState, spawn.ObjectID)
+			continue
+		}
 		pauseAt, isPaused := paused[spawn.ObjectID]
 		if isPaused && nowMs-pauseAt > 60*1000 { // 兜底过期
 			isPaused = false

@@ -26,7 +26,7 @@
 
   // 词表（表单页与补全共用一份）
   const PROPS = [["str", "臂力"], ["dex", "身法"], ["ing", "内息"], ["spi", "气血"], ["sta", "体魄"], ["hp", "HP（含上限）"], ["mp", "MP（含上限）"], ["parry", "招架"], ["money", "碎银"], ["official", "官银"], ["gold", "黄金"]];
-  const RATIO_KEYS = [["act", "演武收益"], ["livepoint", "历练转化速度"], ["faculty", "内修转化"], ["zhenqi", "真气获取"], ["respawn", "怪物重生间隔"]];
+  const RATIO_KEYS = [["act", "演武收益"], ["livepoint", "历练转化速度"], ["faculty", "内修转化"], ["zhenqi", "真气获取"], ["respawn", "怪物重生间隔"], ["drop", "怪物掉落"]];
   // world equiptmpl.go：武器 ItemType（60501 家族）/ 防具八部位 / 制作口径
   const WEAPONS = [["101", "单刀"], ["102", "单剑"], ["103", "匕首"], ["104", "双刀"], ["105", "双剑"], ["106", "双刺"], ["107", "长棍"], ["108", "短棍"], ["122", "重剑"]];
   const ARMORS = [["helmet", "帽子"], ["amulet", "项链"], ["cloth", "衣服"], ["pants", "裤子"], ["leg", "绑腿"], ["shoes", "鞋子"], ["ear", "耳环"], ["ring", "戒指"]];
@@ -34,7 +34,8 @@
   const RATIO_VALUE = ANY(ENUM([["reset", "回 env 缺省"]]), NUM("倍率 0.001–1000", 0.001, 1000));
 
   const COMMANDS = [
-    { name: "ratio", target: false, usage: "gm ratio [key [倍率|reset]]", desc: "全服倍率读 / 设（演武 / 历练转化 / 内修 / 真气 / 怪物重生间隔）；裸命令列全部，热值重启回 env", args: [ENUM(RATIO_KEYS), RATIO_VALUE] },
+    { name: "ratio", target: false, usage: "gm ratio [key [倍率|reset]]", desc: "全服倍率读 / 设（演武 / 历练转化 / 内修 / 真气 / 怪物重生间隔 / 怪物掉落）；裸命令列全部，热值重启回 env", args: [ENUM(RATIO_KEYS), RATIO_VALUE] },
+    { name: "loot", target: false, usage: "gm loot [normal|always|off|reset]", desc: "怪物掉落策略热切（normal 适中偏保守 / always 必掉 / off 关闭 / reset 回 env 缺省）", args: [ENUM([["normal", "适中偏保守"], ["always", "必掉"], ["off", "关闭"], ["reset", "回 env 缺省"]])] },
     { name: "state", usage: "gm state <who>", desc: "读角色状态快照（五维 / 资源 / 货币 / 场景坐标 / 武学）", args: [WHO] },
     { name: "set", usage: "gm set <who> <prop> <value>", desc: "热改角色属性（0x10 单属性帧即时生效；白名单属性）", args: [WHO, ENUM(PROPS), NUM("数值 ≥ 0", 0)] },
     { name: "money", usage: "gm money <who> <value>", desc: "设置碎银（CapitalType1）", args: [WHO, NUM("数额 ≥ 0", 0)] },

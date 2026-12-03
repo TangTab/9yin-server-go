@@ -60,15 +60,22 @@ func newSkillFixture(t *testing.T) *skillFixture {
 		// 作废本夹具遗留的真实时钟定时器（序号对不上即空转）。
 		pl.combat.mu.Lock()
 		pl.combat.castSeq++
-		if stage := pl.combat.staged; stage != nil {
-			if stage.expiry != nil {
-				stage.expiry.Stop()
+			if stage := pl.combat.staged; stage != nil {
+				if stage.expiry != nil {
+					stage.expiry.Stop()
+				}
+				if stage.landing != nil {
+					stage.landing.Stop()
+				}
+				if stage.airFollow != nil {
+					stage.airFollow.Stop()
+				}
+				pl.combat.staged = nil
 			}
-			if stage.landing != nil {
-				stage.landing.Stop()
+			if pl.combat.areaRush != nil {
+				pl.combat.areaRush.Stop()
+				pl.combat.areaRush = nil
 			}
-			pl.combat.staged = nil
-		}
 		pl.combat.mu.Unlock()
 	})
 	return &skillFixture{s: s, pl: pl, out: &frames, clock: &now, origin: now}

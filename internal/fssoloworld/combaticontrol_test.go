@@ -57,7 +57,7 @@ func TestItemSkillCastNormalSkillHasNoPositionFrames(t *testing.T) {
 	got = wantText(f.pump(533 * time.Millisecond))
 	want = wantText([]string{"view41.1:CurTargetCount=1", "me:FP=2", "me:SP=2", f.aggro(),
 		f.hit17("skill_musejuben_2", "SkillNormal", hp-f.hp()), "m18(npc,s:hurt_half,i:0,me)", "me:MaxHits=1",
-		"m205(me,s:skill_musejuben_2,npc)"})
+		"m205(me,s:skill_musejuben_2,npc)", "me:LastObject=npc", "me:AutoSelectObject=npc"})
 	if got != want {
 		t.Fatalf("m270 首击帧序不符:\n got: %s\nwant: %s", got, want)
 	}
@@ -197,7 +197,7 @@ func TestQuestPushPullSkillControl(t *testing.T) {
 		"m169(i:0,s:buf_skill_musejuben_42,npc,me,s:test_monster,s:,i:T64,i:4198405)",
 		"npc:State=hurt_stun_2",
 		"m169(i:0,s:buf_CS_wd_tjq08,npc,me,s:test_monster,s:,i:T64,i:8201)",
-		"m205(me,s:skill_musejuben_4,npc)"})
+		"m205(me,s:skill_musejuben_4,npc)", "me:LastObject=npc", "me:AutoSelectObject=npc"})
 	if got != want {
 		t.Fatalf("首击受控帧序不符:\n got: %s\nwant: %s", got, want)
 	}
@@ -273,7 +273,8 @@ func TestQuestControlInterruptsCastingNpc(t *testing.T) {
 	f.s.resolveSkillHit(f.pl, def, cast, pushPullPlan(), 1, seq)
 	got := wantText(combatText(f.s, f.pl, f.monster, f.take()))
 	want := " | npc:State=hurt_stun_2 | npc:State= | npc:CurSkillID= | m189(npc) | m24(npc,i:56) | " +
-		"m169(i:0,s:buf_CS_wd_tjq08,npc,me,s:test_monster,s:,i:T64,i:8201) | m205(me,s:skill_musejuben_4,npc)"
+		"m169(i:0,s:buf_CS_wd_tjq08,npc,me,s:test_monster,s:,i:T64,i:8201) | m205(me,s:skill_musejuben_4,npc)" +
+		" | me:LastObject=npc | me:AutoSelectObject=npc"
 	if !strings.HasSuffix(got, want) {
 		t.Fatalf("打断出招的受击者帧序不符:\n got: %s\nwant 尾部: %s", got, want)
 	}

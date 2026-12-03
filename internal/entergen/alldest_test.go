@@ -4,9 +4,14 @@ package entergen
 // rotate 槽）、0x10 State 翻转、0x0E 移除。
 
 import (
+	"bytes"
 	"encoding/binary"
+	"encoding/hex"
 	"math"
+	"strings"
 	"testing"
+
+	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 )
 
 // TestServerAllDestFrameLayout 0x21 帧：op | u16 count | count×44B；槽序
@@ -105,6 +110,105 @@ func TestSceneRemoveObjectFrame(t *testing.T) {
 	}
 	if own := binary.LittleEndian.Uint32(frame[5:]); own != 0x00660005 {
 		t.Fatalf("own=%#x", own)
+	}
+}
+
+// TestServerAllPropFrameMatchesOfficialBytes 0x2D 多对象属性帧逐字节对拍：
+// 官服女号包 #3162（击杀 35000154 后的死亡属性同步，57B）。
+func TestServerAllPropFrameMatchesOfficialBytes(t *testing.T) {
+	if got, err := ServerAllPropFrame(nil); err != nil || got != nil {
+		t.Fatalf("空集应返回 nil: got=%x err=%v", got, err)
+	}
+	got, err := ServerAllPropFrame([]AllPropEntry{{
+		ObjectID: 0x35000154,
+		OwnerID:  0x000010cd,
+		Props: []IndexedProperty{
+			NamedProperty("HPRatio", Int32Value(0)),
+			NamedProperty("Dead", ByteValue(1)),
+			NamedProperty("LastObject", ObjectValue(0, 0)),
+			NamedProperty("BufferInfo1", StringValue("")),
+			NamedProperty("PickMember", WideValue("艾文")),
+			NamedProperty("HitHPRatio", Int32Value(0)),
+		},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantHex := strings.ReplaceAll(
+		"2d 01 00 54 01 00 35 cd 10 00 00 06 00 "+
+			"d7 01 00 00 00 00 "+
+			"d2 01 01 "+
+			"a0 01 00 00 00 00 00 00 00 00 "+
+			"77 02 01 00 00 00 00 "+
+			"3f 06 06 00 00 00 7e 82 87 65 00 00 "+
+			"e4 01 00 00 00 00",
+		" ", "")
+	want, err := hex.DecodeString(wantHex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("0x2D 字节不符:\n got: % x\nwant: % x", got, want)
+	}
+}
+
+// TestDeleteViewFrameAndViewItemPushFrames 验证 0x16 DeleteViewFrame(80) 与
+// ViewItemPushFrames(80, slot, item) 字节形态（非装备行带 ColorLevel、装备带词条 0x11、不发 0x19）。
+func TestDeleteViewFrameAndViewItemPushFrames(t *testing.T) {
+	del := DeleteViewFrame(80)
+	if want := []byte{0x16, 0x50, 0x00}; !bytes.Equal(del, want) {
+		t.Fatalf("DeleteViewFrame(80) = % x, want % x", del, want)
+	}
+	medFrames, err := ViewItemPushFrames(80, 1, rolestate.BagItem{
+		ConfigID:   "yaopin_00100",
+		ItemType:   1,
+		Amount:     3,
+		MaxAmount:  99,
+		ViewID:     1,
+		ColorLevel: 2,
+		Slot:       1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(medFrames) != 1 {
+		t.Fatalf("普通药品应仅 1 帧(0x18), got %d", len(medFrames))
+	}
+	if medFrames[0][0] != 0x18 || binary.LittleEndian.Uint16(medFrames[0][1:3]) != 80 || binary.LittleEndian.Uint16(medFrames[0][3:5]) != 1 {
+		t.Fatalf("药品行帧头异常: % x", medFrames[0][:7])
+	}
+	colorIdx := playerIdx("ColorLevel")
+	colorBytes := []byte{byte(colorIdx), byte(colorIdx >> 8), 0x02, 0x00, 0x00, 0x00}
+	if !bytes.Contains(medFrames[0], colorBytes) {
+		t.Fatalf("非装备行缺少 ColorLevel=2: % x", medFrames[0])
+	}
+
+	eqFrames, err := ViewItemPushFrames(80, 2, rolestate.BagItem{
+		ConfigID:   "blade_10102",
+		ItemType:   101,
+		Amount:     1,
+		MaxAmount:  1,
+		ViewID:     2,
+		EquipType:  "Weapon",
+		Slot:       2,
+		ItemTraits: rolestate.ItemTraits{ColorLevel: 4, Props: []string{"13047"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(eqFrames) < 2 {
+		t.Fatalf("带词条装备应至少 2 帧(0x18 + 0x11), got %d", len(eqFrames))
+	}
+	if eqFrames[0][0] != 0x18 {
+		t.Fatalf("首帧应 0x18, got %#x", eqFrames[0][0])
+	}
+	for _, f := range eqFrames {
+		if f[0] == 0x19 {
+			t.Fatalf("掉落视窗不应包含背包镜像页 0x19")
+		}
+	}
+	if eqFrames[1][0] != 0x11 || eqFrames[1][1] != 1 || binary.LittleEndian.Uint32(eqFrames[1][2:6]) != 80 || binary.LittleEndian.Uint32(eqFrames[1][6:10]) != 2 {
+		t.Fatalf("装备词条 0x11 target/obj/owner 异常: % x", eqFrames[1][:12])
 	}
 }
 

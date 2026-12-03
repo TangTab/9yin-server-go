@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
@@ -65,6 +66,7 @@ func newCombatFixture(t *testing.T, dx float64, combat map[string]string) *comba
 		combatRoll, combatAfterFunc = prevRoll, time.AfterFunc
 	})
 	t.Setenv("NINEYIN_NPC_AI", "off")
+	t.Setenv("NINEYIN_LOOT_MODE", "off")
 	if lua := f.s.combatLua(); !lua.engine.Enabled() || lua.actions == nil {
 		t.Skip("公式引擎或招式节拍产物缺席（go run ./tools/datagen skill action）")
 	}
@@ -110,6 +112,80 @@ func combatText(s *Server, pl *Player, monster *npcFighter, frames [][]byte) []s
 		}
 		return fmt.Sprintf("o:%d/%d", obj, own)
 	}
+	decodeProps := func(frame []byte, offset, count int) ([]string, int) {
+		var pairs []string
+		for i := 0; i < count && offset+2 <= len(frame); i++ {
+			entry, ok := clientdata.PropertyByIndex(le16(frame[offset:]))
+			offset += 2
+			if !ok {
+				pairs = append(pairs, "<未知属性>")
+				return pairs, len(frame)
+			}
+			var value string
+			switch entry.Type {
+			case clientdata.WireByte:
+				if offset+1 > len(frame) {
+					return append(pairs, entry.Name+"=<截断>"), len(frame)
+				}
+				value, offset = fmt.Sprint(frame[offset]), offset+1
+			case clientdata.WireWord:
+				if offset+2 > len(frame) {
+					return append(pairs, entry.Name+"=<截断>"), len(frame)
+				}
+				value, offset = fmt.Sprint(binary.LittleEndian.Uint16(frame[offset:])), offset+2
+			case clientdata.WireInt32:
+				if offset+4 > len(frame) {
+					return append(pairs, entry.Name+"=<截断>"), len(frame)
+				}
+				value, offset = fmt.Sprint(int32(le32(frame[offset:]))), offset+4
+			case clientdata.WireInt64:
+				if offset+8 > len(frame) {
+					return append(pairs, entry.Name+"=<截断>"), len(frame)
+				}
+				value, offset = "T", offset+8
+			case clientdata.WireFloat32:
+				if offset+4 > len(frame) {
+					return append(pairs, entry.Name+"=<截断>"), len(frame)
+				}
+				value, offset = fmt.Sprintf("%.3f", math.Float32frombits(le32(frame[offset:]))), offset+4
+			case clientdata.WireString:
+				if offset+4 > len(frame) {
+					return append(pairs, entry.Name+"=<截断>"), len(frame)
+				}
+				length := int(le32(frame[offset:]))
+				if length < 1 || offset+4+length > len(frame) {
+					return append(pairs, entry.Name+"=<截断>"), len(frame)
+				}
+				value, offset = string(frame[offset+4:offset+4+length-1]), offset+4+length
+			case clientdata.WireWideString:
+				if offset+4 > len(frame) {
+					return append(pairs, entry.Name+"=<截断>"), len(frame)
+				}
+				length := int(le32(frame[offset:]))
+				if length < 2 || length%2 != 0 || offset+4+length > len(frame) {
+					return append(pairs, entry.Name+"=<截断>"), len(frame)
+				}
+				units := make([]uint16, 0, length/2)
+				for p := offset + 4; p+1 < offset+4+length; p += 2 {
+					u := binary.LittleEndian.Uint16(frame[p:])
+					if u == 0 {
+						break
+					}
+					units = append(units, u)
+				}
+				value, offset = string(utf16.Decode(units)), offset+4+length
+			case clientdata.WireObject:
+				if offset+8 > len(frame) {
+					return append(pairs, entry.Name+"=<截断>"), len(frame)
+				}
+				value, offset = label(le32(frame[offset:]), le32(frame[offset+4:])), offset+8
+			default:
+				return append(pairs, entry.Name+"=?"), len(frame)
+			}
+			pairs = append(pairs, fmt.Sprintf("%s=%s", entry.Name, value))
+		}
+		return pairs, offset
+	}
 	out := make([]string, 0, len(frames))
 	for _, frame := range frames {
 		if len(frame) == 0 {
@@ -121,34 +197,9 @@ func combatText(s *Server, pl *Player, monster *npcFighter, frames [][]byte) []s
 			if frame[1] == 1 {
 				who = fmt.Sprintf("view%d.%d", le32(frame[2:]), le32(frame[6:]))
 			}
-			for i, offset := 0, 12; i < le16(frame[10:]) && offset+2 <= len(frame); i++ {
-				entry, ok := clientdata.PropertyByIndex(le16(frame[offset:]))
-				offset += 2
-				if !ok {
-					out = append(out, who+":<未知属性>")
-					break
-				}
-				var value string
-				switch entry.Type {
-				case clientdata.WireByte:
-					value, offset = fmt.Sprint(frame[offset]), offset+1
-				case clientdata.WireWord:
-					value, offset = fmt.Sprint(binary.LittleEndian.Uint16(frame[offset:])), offset+2
-				case clientdata.WireInt32:
-					value, offset = fmt.Sprint(int32(le32(frame[offset:]))), offset+4
-				case clientdata.WireInt64:
-					value, offset = "T", offset+8
-				case clientdata.WireFloat32:
-					value, offset = fmt.Sprintf("%.3f", math.Float32frombits(le32(frame[offset:]))), offset+4
-				case clientdata.WireString:
-					length := int(le32(frame[offset:]))
-					value, offset = string(frame[offset+4:offset+4+length-1]), offset+4+length
-				case clientdata.WireObject:
-					value, offset = label(le32(frame[offset:]), le32(frame[offset+4:])), offset+8
-				default:
-					value, offset = "?", len(frame)
-				}
-				out = append(out, fmt.Sprintf("%s:%s=%s", who, entry.Name, value))
+			pairs, _ := decodeProps(frame, 12, le16(frame[10:]))
+			for _, pair := range pairs {
+				out = append(out, who+":"+pair)
 			}
 		case 0x11, 0x12, 0x13:
 			record, _ := clientdata.RecordSchemaByIndex(le16(frame[10:]))
@@ -205,6 +256,19 @@ func combatText(s *Server, pl *Player, monster *npcFighter, frames [][]byte) []s
 					label(le32(frame[at:]), le32(frame[at+4:])), f32(at+8), f32(at+12), f32(at+16), f32(at+20),
 					f32(at+24), f32(at+32), f32(at+36), le32(frame[at+40:])))
 			}
+		case 0x2D:
+			// ServerAllProp 多对象属性帧（entergen.ServerAllPropFrame 布局）。
+			count := le16(frame[1:])
+			offset := 3
+			var objs []string
+			for j := 0; j < count && offset+10 <= len(frame); j++ {
+				who := label(le32(frame[offset:]), le32(frame[offset+4:]))
+				nprops := le16(frame[offset+8:])
+				var pairs []string
+				pairs, offset = decodeProps(frame, offset+10, nprops)
+				objs = append(objs, fmt.Sprintf("%s:%s", who, strings.Join(pairs, ",")))
+			}
+			out = append(out, fmt.Sprintf("allprop(%s)", strings.Join(objs, ";")))
 		default:
 			out = append(out, fmt.Sprintf("op%02X", frame[0]))
 		}

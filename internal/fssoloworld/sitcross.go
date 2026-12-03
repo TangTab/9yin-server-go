@@ -91,14 +91,23 @@ func (s *Server) handleSitcross(pl *Player, message entergen.CustomInbound) {
 		st.mu.Unlock()
 		return
 	case enter && !st.live.fightAt.IsZero():
+		// 战斗/脱战过渡中拒绝进入：掉落箱照旧开着，不发关箱帧（此前先关箱再拒，
+		// 箱被关掉还推了一帧 LogicState）。
 		st.mu.Unlock()
 		s.trace("sitcross: 战斗/脱战过渡中拒绝进入 client=%d", pl.Conn1)
 		return
+	}
+	st.mu.Unlock()
+	// 准入通过后才关掉落箱：翻找态（104）与打坐态（102）互斥，关箱按服务端当前
+	// 逻辑态回落，随后的打坐帧会把客户端带到 102。
+	if enter && pl.openLoot != nil {
+		s.closeCorpseLootBox(pl, true)
 	}
 	to, action := byte(logicNormal), msg24SitcrossExit
 	if enter {
 		to, action = logicSitcross, msg24SitcrossEnter
 	}
+	st.mu.Lock()
 	st.live.logic = int(to)
 	// 外服权威进出簇（FsGame 实时打坐段逐字节实证，2433 文档 §五）：
 	// 0x10 n=1 LogicState=102/0 单属性帧 + m24 四值 [24, obj, 40|41,
@@ -112,6 +121,24 @@ func (s *Server) handleSitcross(pl *Player, message entergen.CustomInbound) {
 	st.mu.Unlock()
 	s.sendFrames(pl, frames)
 	s.trace("sitcross: native state %d -> %d via LogicState + dazuo_old action client=%d", from, to, pl.Conn1)
+}
+
+// exitSitcrossForAction 非打坐动作（如摸尸开箱）切入前若处于打坐态则规范退坐：
+// 清服务端 logicSitcross（停 sitTickLocked 回复）并下发 m24(41, "dazuo_old")；
+// 紧随动作自身会推目标 LogicState，故不额外发 LogicState=0。
+func (s *Server) exitSitcrossForAction(pl *Player) {
+	st := &pl.combat
+	st.mu.Lock()
+	if !st.live.ready || st.live.logic != logicSitcross {
+		st.mu.Unlock()
+		return
+	}
+	st.live.logic = logicNormal
+	b := newFrameBuilder(pl)
+	b.custom(24, b.selfValue(), entergen.CustomInt(msg24SitcrossExit), entergen.CustomString(sitcrossAction))
+	frames := b.frames
+	st.mu.Unlock()
+	s.sendFrames(pl, frames)
 }
 
 // sitTickLocked 打坐回复一跳（combatTick 每秒调，调用方持 combatState.mu）。

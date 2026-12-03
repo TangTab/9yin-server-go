@@ -46,6 +46,8 @@ const (
 	KindQingGong
 	// KindMisc 任务属性奖励 / 道具永久加成 / GM。
 	KindMisc
+	// KindNpcPack NPC 实力包（proppack_fornpcinit）。
+	KindNpcPack
 )
 
 func (k SourceKind) String() string {
@@ -62,6 +64,8 @@ func (k SourceKind) String() string {
 		return "qinggong"
 	case KindMisc:
 		return "misc"
+	case KindNpcPack:
+		return "npcpack"
 	}
 	return "source(" + strconv.Itoa(int(k)) + ")"
 }

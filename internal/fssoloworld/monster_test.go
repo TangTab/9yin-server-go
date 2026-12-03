@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/lizhanyin/9yin-server-go/internal/npcfeed"
+	"github.com/lizhanyin/9yin-server-go/internal/script"
 )
 
 // monsterize 夹具怪标成怪物族并补摆放字段（目录与战斗体两处的摆放同步）。
@@ -400,5 +401,138 @@ func TestNpcDeadMarkOnFighterCatalog(t *testing.T) {
 	s.markNpcDead(f, false)
 	if catalog.isDead(spawn.ObjectID) {
 		t.Error("清死亡态应落在同一份目录上")
+	}
+}
+
+// TestMonsterKillClearsStateAndEmitsDeathAllProp 怪物在追击/起手中被击杀：
+// 清 State="" / CurSkillID="" / CurSkillTarget=0 → m24 29 → m205 → 0x2D
+// （HPRatio=0 / HitHPRatio=0 / Dead=1 / LastObject=0），2s 后推 LogicState=0。
+func TestMonsterKillClearsStateAndEmitsDeathAllProp(t *testing.T) {
+	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "2"})
+	f.monster.mu.Lock()
+	f.monster.moving = true
+	f.monster.cast = &npcCast{seq: 1}
+	f.monster.mu.Unlock()
+
+	f.s.handleSkillCast(f.pl, castMessage(basicAttack, 100, 5, 200, 1.571, f.target(), 101, 5, 200))
+	f.take()
+	got := strings.Join(f.pump(467*time.Millisecond), " | ")
+	for _, want := range []string{
+		"npc:State=",
+		"npc:CurSkillID=",
+		"npc:CurSkillTarget=o:0/0",
+		"m24(npc,i:29,me,s:test_monster,s:)",
+		"allprop(npc:HPRatio=0,HitHPRatio=0,Dead=1,LastObject=o:0/0)",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("击杀帧缺 %q:\n%s", want, got)
+		}
+	}
+	f.monster.mu.Lock()
+	moving, casting := f.monster.moving, f.monster.cast != nil
+	f.monster.mu.Unlock()
+	if moving || casting {
+		t.Fatalf("击杀后 moving/cast 应清空: moving=%t casting=%t", moving, casting)
+	}
+	calm := strings.Join(f.pump(npcCalmDelay), " | ")
+	if !strings.Contains(calm, "npc:LogicState=0") {
+		t.Fatalf("击杀 2s 后应推 NPC LogicState=0:\n%s", calm)
+	}
+}
+
+// TestMonsterBuffDotKillEmitsDeathAllProp 脚本/buff 致死伤害同样走 0x2D 推
+// Dead=1 / HPRatio=0 / HitHPRatio=0，避免客户端不播倒地与尸体循环动画。
+func TestMonsterBuffDotKillEmitsDeathAllProp(t *testing.T) {
+	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "10"})
+	dealt := f.s.applyDamage(playerHandle(f.pl), npcHandle(f.monster),
+		script.HitResult{Damage: 20}, damageSource{skill: "buf_test_dot", class: "Buffer", byBuff: true})
+	if dealt != 10 || !f.monster.isDead() {
+		t.Fatalf("buff 伤害应击杀怪物: dealt=%v dead=%t", dealt, f.monster.isDead())
+	}
+	got := strings.Join(combatText(f.s, f.pl, f.monster, f.take()), " | ")
+	for _, want := range []string{
+		"m24(npc,i:29,me,s:test_monster,s:)",
+		"allprop(npc:HPRatio=0,HitHPRatio=0,Dead=1,LastObject=o:0/0)",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("buff 致死缺 %q:\n%s", want, got)
+		}
+	}
+}
+
+// TestPatrolSkipsDeadAndFightingMonster 巡逻怪在尸体停留期（仍在 visible）与
+// 交战期，巡逻广播不再发 State=walk/stand 或 0x21 移动帧；重生脱战后恢复。
+func TestPatrolSkipsDeadAndFightingMonster(t *testing.T) {
+	route := &npcfeed.Route{PathID: "AI_mon_patrol", Waypoints: []npcfeed.Waypoint{
+		{X: 0, Y: 0, Z: 0, Arrival: "stand", DwellMs: 1000},
+		{X: 10, Y: 0, Z: 0, Arrival: "stand", DwellMs: 1000},
+	}}
+	spawn := npcfeed.Spawn{ObjectID: 0x0E000201, OwnerID: 0x2001, BornAction: "stand",
+		Schedule: npcfeed.BuildSchedule(route, 2, 4, 0)}
+	fighter := &npcFighter{spawn: spawn, logic: logicNormal}
+	catalog := &npcCatalog{
+		spawns: []npcfeed.Spawn{spawn},
+		combat: map[uint32]*npcFighter{spawn.ObjectID: fighter},
+	}
+	visible := map[uint32]bool{spawn.ObjectID: true}
+	moveState := map[uint32]string{}
+
+	if frames := patrolFrames(catalog, visible, moveState, 2_000, nil); len(frames) == 0 {
+		t.Fatal("活着的非交战巡逻怪应正常下发巡逻帧")
+	}
+	catalog.setDead(spawn.ObjectID, true)
+	if frames := patrolFrames(catalog, visible, moveState, 3_000, nil); len(frames) != 0 {
+		t.Fatalf("尸体停留期内不应再下发巡逻 State / 0x21 帧: got %d frames", len(frames))
+	}
+	if _, exists := moveState[spawn.ObjectID]; exists {
+		t.Fatal("死亡后应清掉巡逻状态水位，重生时重新对齐")
+	}
+	catalog.setDead(spawn.ObjectID, false)
+	fighter.mu.Lock()
+	fighter.logic = logicFighting
+	fighter.mu.Unlock()
+	if frames := patrolFrames(catalog, visible, moveState, 4_000, nil); len(frames) != 0 {
+		t.Fatalf("交战中的巡逻怪不应被巡逻广播覆写 State / 0x21: got %d frames", len(frames))
+	}
+	fighter.mu.Lock()
+	fighter.logic = logicNormal
+	fighter.mu.Unlock()
+	if frames := patrolFrames(catalog, visible, moveState, 5_000, nil); len(frames) == 0 {
+		t.Fatal("重生/脱战后应恢复巡逻帧下发")
+	}
+}
+
+// TestPatrolMonsterKilledWithoutChaseClearsStateAndMoveWaterline 巡逻怪未进追击
+// 直接被击杀：击杀前清 State=""（避免残留 walk），清尸与重生同步清
+// pl.npcMoveState 水位，重生后巡逻首拍能重新下发 State。
+func TestPatrolMonsterKilledWithoutChaseClearsStateAndMoveWaterline(t *testing.T) {
+	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "2"})
+	route := &npcfeed.Route{PathID: "AI_mon_walk", Waypoints: []npcfeed.Waypoint{
+		{X: 100, Y: 5, Z: 200, Arrival: "stand", DwellMs: 1000},
+		{X: 110, Y: 5, Z: 200, Arrival: "stand", DwellMs: 1000},
+	}}
+	sched := npcfeed.BuildSchedule(route, 2, 4, 0)
+	monsterize(f, func(spawn *npcfeed.Spawn) { spawn.Schedule = sched })
+	id := f.monster.spawn.ObjectID
+	f.pl.npcMu.Lock()
+	f.pl.npcVisible = map[uint32]bool{id: true}
+	f.pl.npcMoveState = map[uint32]string{id: "walk"}
+	f.pl.npcMu.Unlock()
+
+	f.s.handleSkillCast(f.pl, castMessage(basicAttack, 100, 5, 200, 1.571, f.target(), 101, 5, 200))
+	f.take()
+	got := strings.Join(f.pump(467*time.Millisecond), " | ")
+	if !strings.Contains(got, "npc:State=") {
+		t.Fatalf("巡逻怪未追击原地被杀也应清 State=\"\":\n%s", got)
+	}
+	if strings.Count(got, "allprop(") != 1 {
+		t.Fatalf("单次击杀应只发 1 帧 0x2D:\n%s", got)
+	}
+	f.pump(corpseKeep)
+	f.pl.npcMu.Lock()
+	_, kept := f.pl.npcMoveState[id]
+	f.pl.npcMu.Unlock()
+	if kept {
+		t.Fatal("清尸后应清掉 pl.npcMoveState 水位")
 	}
 }

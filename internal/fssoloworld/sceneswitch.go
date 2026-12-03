@@ -73,6 +73,7 @@ func (s *Server) transferPlayer(pl *Player, dest sceneDestination, source string
 		return fmt.Errorf("bad destination (config=%q resource=%q)", dest.Config, dest.Resource)
 	}
 	if dest.Resource == pl.roleState.Resource {
+		s.closeCorpseLootBox(pl, true)
 		// 同场景传送：0x1F 落位 + 存档（gm tp 同款；不动 NPC 视口）。
 		pl.roleState.Position = dest.Position
 		ident := pl.wireIdent()
@@ -84,8 +85,8 @@ func (s *Server) transferPlayer(pl *Player, dest sceneDestination, source string
 			dest.Position[0], dest.Position[1], dest.Position[2])
 		return nil
 	}
-	// 离场：摘掉 LeaveSceneClear 的 buff（buff_static 标志表驱动，设计书 §2.8；
-	// 摘除簇先于 0x0C 发出）。
+	// 离场：关闭掉落箱视图并摘掉 LeaveSceneClear 的 buff（先于 0x0C 发出）。
+	s.closeCorpseLootBox(pl, true)
 	s.detachPlayerBuffsWhere(pl, func(buff combatBuff) bool { return buff.leaveSceneClear })
 	// 跨场景：先落权威态（重登/中断兜底也指向新场景），开图点亮新场景位。
 	pl.roleState.Scene = dest.Config

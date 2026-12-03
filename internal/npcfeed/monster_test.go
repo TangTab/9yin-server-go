@@ -158,6 +158,20 @@ func TestAggroRadiusAndCorpseKeep(t *testing.T) {
 			t.Errorf("尸体停留 %+v = %v，应为 0（用缺省）", s, got)
 		}
 	}
+	tplLoot := map[string]string{"DestroyTime2": "60"}
+	if got := (Spawn{Monster: true, Template: tplLoot}).CorpseLootKeepDelay(); got != 60*time.Second {
+		t.Errorf("掉落尸体停留 = %v，应为 60s", got)
+	}
+	for _, s := range []Spawn{
+		{Template: tplLoot},
+		{Monster: true},
+		{Monster: true, Template: map[string]string{"DestroyTime2": "0"}},
+		{Monster: true, Template: map[string]string{"DestroyTime2": "9999"}},
+	} {
+		if got := s.CorpseLootKeepDelay(); got != 0 {
+			t.Errorf("掉落尸体停留 %+v = %v，应为 0（用缺省）", s, got)
+		}
+	}
 }
 
 // writeMonsterRoot 假数据根（XML 产物方言：每场景单档 npc_creator.xml，行带

@@ -14,16 +14,19 @@ package fssoloworld
 //	          m24[目标,17,伤害,0,0,技能,逻辑类,目标名,攻击者名,暴击] →
 //	          [第 2 击起 m24[攻击者,10,累计击数] + MaxHits] →
 //	          [非普攻 m24[目标,40,"body_hit_3_self",攻击者]] → m205[攻击者,技能,目标…]。
-//	击杀      m24[目标,17…] → 关系行删 → m24[目标,29,攻击者,目标名,攻击者名]
-//	          → m18[目标,"hurt_half",0,攻击者] → m24[目标,13] → m205。
+//	击杀      m24[目标,17…] → 摘 buff → 关系行删 → [State=""/CurSkillID=""/CurSkillTarget=0]
+//	          → m24[目标,29,攻击者,目标名,攻击者名] → m18[目标,"hurt_half",0,攻击者]
+//	          → [m24[目标,13]] → m205 → 0x2D[目标:HPRatio=0,HitHPRatio=0,Dead=1,LastObject=0]
+//	          → 2s 后 NPC.LogicState=0（客户端凭 Dead=1 触发 on_dead → diedown / diedownloop）。
 //	闪避      m24[目标,7,1,攻击者,技能,目标名,攻击者名,100]（锁定技另配
 //	          m20[目标,"<技能>_dodge",攻击者]）。
 //	招架      m24[目标,8,1,攻击者,技能,目标名,攻击者名] → 招架耐力 −5 →
 //	          m24[目标,17,穿透后伤害…]。
 //	buff      m169[0 挂/1 摘,buffID,目标,施法者,目标名,施法者名,到期毫秒,Category]。
 //
-// NPC 的 HP 不以属性帧下发（客户端凭 m24 17 自行扣减）；HP/HPRatio 帧
-// 只发给受击玩家本人。
+// NPC 非致死时的 HP 暂不逐击推属性帧；致死时经 0x2D 同步 HPRatio=0 /
+// HitHPRatio=0 / Dead=1 / LastObject=0（官服女号包 / 挑战包 0x2D 实证）；
+// 实时 HP/HPRatio 属性帧只发给受击玩家本人。
 //
 // 每击结算与技能钩子走 Lua 引擎（internal/script）：公式 → 未命中 → 暴击
 // → 招架；引擎不可用时回退 Go 面板×倍率。NINEYIN_COMBAT=off 关停全部
@@ -33,10 +36,12 @@ import (
 	"container/heap"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
+	"github.com/lizhanyin/9yin-server-go/internal/attrspace"
 	"github.com/lizhanyin/9yin-server-go/internal/npcfeed"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 	"github.com/lizhanyin/9yin-server-go/internal/skilldata"
@@ -173,10 +178,11 @@ type npcFighter struct {
 	spawn    npcfeed.Spawn
 	scene    string
 	pos      [4]float64 // 当前位（出生位起步，追击时推进）
-	props    map[string]float64
+	space    *attrspace.Space
 	hp       int
 	dead     bool
 	deathAt  time.Time
+	deathSeq int // 每次死亡递增：作废前一次死亡的脱战/清尸/重生定时器
 	logic    int
 	target   uint64 // 仇恨目标（玩家连接键；0 = 无）
 	fightAt  time.Time
@@ -201,6 +207,8 @@ type npcFighter struct {
 	// catalog 所属场景目录（死亡态登记走它，monster.go；fighterFor 建体时挂上——
 	// 不按场景名反查，目录按首次装载的键缓存，别名键会反查成另一份）
 	catalog *npcCatalog
+	// loot 死亡后挂接的怪物掉落箱（loot.go；f.mu 护；清尸/拾空/重生时清空）
+	loot *npcLootBox
 }
 
 // combatFrame 带可见性标记的下行帧：private 只发攻击者本人，public 同时
@@ -383,6 +391,8 @@ func (o *playerObject) Query(name string) (script.Value, bool) {
 	switch name {
 	case "Type":
 		return script.Int(int64(script.KindPlayer)), true // TYPE_PLAYER（脚本 nx_query_property(target, "Type")）
+	case "Name":
+		return script.String(o.pl.Name), true
 	case "Dead":
 		return script.Int(0), true // 玩家死亡未接（致命伤钳到 1 点，见 damagePlayer）
 	}
@@ -480,6 +490,28 @@ func (o *npcObject) Query(name string) (script.Value, bool) {
 		return script.Int(int64(f.hp)), true
 	case "Type":
 		return script.Int(int64(script.KindNPC)), true // TYPE_NPC
+	case "ConfigID":
+		return script.String(f.spawn.ConfigID), true
+	case "Script":
+		return script.String(f.spawn.Script), true
+	case "WorldDropID":
+		return script.String(strings.TrimSpace(f.spawn.Template["WorldDropID"])), true
+	case "CantAttack":
+		return script.Int(int64(btoi(passive(f.spawn)))), true
+	case "Once":
+		return script.Int(int64(btoi(f.spawn.Once))), true
+	case "Monster":
+		return script.Int(int64(btoi(f.spawn.Monster))), true
+	case "Level":
+		if f.spawn.Combat != nil {
+			if lv := f.spawn.Combat.Int("Level"); lv > 0 {
+				return script.Int(int64(lv)), true
+			}
+		}
+		if lv, err := strconv.Atoi(strings.TrimSpace(f.spawn.Template["Level"])); err == nil && lv > 0 {
+			return script.Int(int64(lv)), true
+		}
+		return script.Int(1), true
 	case "Dead":
 		return script.Int(int64(btoi(f.dead))), true
 	case "LogicState":
@@ -503,7 +535,7 @@ func (o *npcObject) Query(name string) (script.Value, bool) {
 		}
 		return script.Nil(), false
 	}
-	if value, ok := f.props[name]; ok {
+	if value, ok := f.propValueLocked(name); ok {
 		return script.Float(value), true
 	}
 	return script.Nil(), false
@@ -515,7 +547,7 @@ func (o *npcObject) Set(name string, v script.Value) bool {
 	defer f.mu.Unlock()
 	switch name {
 	case "HP":
-		f.hp = clampInt(int(v.Number()), 0, int(f.props["MaxHP"]))
+		f.hp = clampInt(int(v.Number()), 0, f.maxHPLocked())
 	case "LogicState":
 		f.logic = int(v.Number())
 		if f.logic == logicNormal {

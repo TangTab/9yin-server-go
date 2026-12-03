@@ -180,9 +180,9 @@ func playerVitalBatchProps(ctx Context) []IndexedProperty {
 		ap("LandRushSpeed", Float32Value(25)), ap("LandRushSpeedAdd", panelSlot("LandRushSpeedAdd")),
 		ap("LandRushDist", Float32Value(6.5)), ap("LandRushDistAdd", panelSlot("LandRushDistAdd")),
 		ap("ClimbSpeed", Float32Value(7.5)), ap("ClimbSpeedAdd", panelSlot("ClimbSpeedAdd")),
-		ap("GRushRange", Float32Value(5.0)), ap("GRushRangeAdd", Float32Value(1.5)),
-		ap("ARushRange", Float32Value(8.0)), ap("ARushRangeAdd", Float32Value(6.5)),
-		ap("WRushRange", Float32Value(8.0)), ap("WRushRangeAdd", Float32Value(6.5)),
+		ap("GRushRange", Float32Value(5.0)), ap("GRushRangeAdd", Float32Value(1.5+float32(panel.Snapshot().Slot("GRushRangeAdd")))),
+		ap("ARushRange", Float32Value(8.0)), ap("ARushRangeAdd", Float32Value(6.5+float32(panel.Snapshot().Slot("ARushRangeAdd")))),
+		ap("WRushRange", Float32Value(8.0)), ap("WRushRangeAdd", Float32Value(6.5+float32(panel.Snapshot().Slot("WRushRangeAdd")))),
 	)
 
 	// ---- progress：内功书域 + 历练/团练 + 五维 + 攻防面板 ----

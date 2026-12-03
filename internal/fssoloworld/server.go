@@ -97,6 +97,10 @@ type Server struct {
 	// aux 共用 nextHandle 取号）。
 	luaObjs luaObjectRegistry
 
+	// lootBoxes 怪物死亡掉落箱辅助对象登记表（loot.go；零值可用）。
+	lootMu    sync.Mutex
+	lootBoxes map[uint64]*npcLootBox
+
 	// dynamic 运行时生成的场景对象登记表（GM 训练木桩；gmdummy.go）。零值
 	// 可用，不经 New 装配。
 	dynamic dynamicRegistry
@@ -593,6 +597,7 @@ func (s *Server) clearSceneBatch() {
 
 // playerLeave 官方离线链（Offline 态清理语义）。
 func (s *Server) playerLeave(p *Player) {
+	s.closeCorpseLootBox(p, false)
 	s.releasePlayerDummies(p)
 	s.releaseLuaObjects(p) // Lua 宿主侧对象与会话态（luahost.go）
 	s.players.RemovePlayer(p.Conn1, p.Conn2)

@@ -74,6 +74,12 @@ type Item struct {
 	//（宝物 → rule/randomequiprule/template.ini；娃娃 → newtersure/newtemplate.ini）。
 	NeedRandom       int
 	TemplateRandomID int
+	// ValidTime 限时装备标识（非空＝限时件）。
+	ValidTime string
+	// EquipDrop 装备掉落池标记（equipment.ini EquipDrop=1）。
+	EquipDrop bool
+	// IsMarketItem 常规可流通/商城标记（equipment.ini IsMarketItem=1）。
+	IsMarketItem bool
 }
 
 // Grade 等级（品级）：Level ≥ 11 时 (Level−1)/10；新手档（1 / 4 / 7）与缺省为 0。
@@ -352,6 +358,12 @@ func (c *Catalog) onEquipment(section, key, value string) {
 		item.NeedRandom = atoi(value)
 	case "TemplateRandomID":
 		item.TemplateRandomID = atoi(value)
+	case "ValidTime":
+		item.ValidTime = value
+	case "EquipDrop":
+		item.EquipDrop = value == "1"
+	case "IsMarketItem":
+		item.IsMarketItem = value == "1"
 	default:
 		if directNames[key] {
 			if v, err := strconv.ParseFloat(value, 64); err == nil {

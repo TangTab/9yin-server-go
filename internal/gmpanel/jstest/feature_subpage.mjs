@@ -248,15 +248,17 @@ const acActive = (view) => acItems(view).find((n) => n._class.split(" ").include
   const view = new El("div");
   ctx2.Pages.ratio.mount(view);
   await settle();
-  eq(w.posted, ["gm ratio"], "挂载读一次 gm ratio");
+  eq(w.posted, ["gm ratio", "gm loot"], "挂载读一次 gm ratio 与 gm loot");
   const rows = view.collect("TR").slice(1);
-  eq(rows.length, 4, "四个倍率");
+  eq(rows.length, 6, "六个倍率（含 respawn / drop）");
   const rowText = (tr) => tr.children.map((td) => td.textContent);
   eq(rowText(rows[0]), ["演武收益倍率act", "×1", "NINEYIN_ACT_RATIO = 1", "每张卡收益与等额修为消耗，费用不变", "设置回缺省"], "第一行：演武");
   eq(rowText(rows[1]), ["历练转化速度倍率livepoint", "×1", "NINEYIN_LIVEPOINT_RATIO = 1", "每 100s 一步的历练转化量", "设置回缺省"], "第二行：历练转化速度");
   ok(!view.textContent.includes("null"), "条件子节点不留 null 文本");
   eq(rowText(rows[2])[0], "内修转化倍率faculty");
   eq(rowText(rows[3])[0], "真气获取倍率zhenqi");
+  eq(rowText(rows[4])[0], "怪物重生间隔倍率respawn");
+  eq(rowText(rows[5])[0], "怪物掉落倍率drop");
 
   // 非法入参不发；合法入参 → gm ratio <key> <倍率> → 重读 → 热值标记
   const liveRow = rows[1];
@@ -265,18 +267,41 @@ const acActive = (view) => acItems(view).find((n) => n._class.split(" ").include
   inp.value = "abc";
   rowBtn("设置").fire("click");
   await settle();
-  eq(w.posted, ["gm ratio"], "非法入参不发");
+  eq(w.posted, ["gm ratio", "gm loot"], "非法入参不发");
   inp.value = "10";
   rowBtn("设置").fire("click");
   await settle();
-  eq(w.posted.slice(-2), ["gm ratio livepoint 10", "gm ratio"], "设置后重读");
+  eq(w.posted.slice(-3), ["gm ratio livepoint 10", "gm ratio", "gm loot"], "设置后重读");
   eq(rowText(liveRow).slice(0, 2), ["历练转化速度倍率livepoint", "×10热值"], "改过的标热值");
   eq(rowText(rows[0])[1], "×1", "别的行不变");
   ok(inp.value === "", "设置后清空输入");
   rowBtn("回缺省").fire("click");
   await settle();
-  eq(w.posted.slice(-2), ["gm ratio livepoint reset", "gm ratio"], "回缺省");
+  eq(w.posted.slice(-3), ["gm ratio livepoint reset", "gm ratio", "gm loot"], "回缺省");
   eq(rowText(liveRow)[1], "×1", "回到缺省、热值标记消失");
+
+  // 怪物掉落倍率 drop 设置
+  const dropRow = rows[5];
+  const dropInp = dropRow.find((n) => n.tagName === "INPUT");
+  const dropBtn = (label) => dropRow.find((n) => n.tagName === "BUTTON" && n.textContent === label);
+  dropInp.value = "2";
+  dropBtn("设置").fire("click");
+  await settle();
+  eq(w.posted.slice(-3), ["gm ratio drop 2", "gm ratio", "gm loot"], "drop 设置后重读");
+  eq(rowText(dropRow).slice(0, 2), ["怪物掉落倍率drop", "×2热值"], "drop 标热值");
+
+  // 怪物掉落策略卡片（gm loot 热切 + 回缺省）
+  ok(view.textContent.includes("怪物掉落策略"), "展示怪物掉落策略卡片");
+  ok(view.textContent.includes("NINEYIN_LOOT_MODE = normal"), "展示 env 缺省");
+  button(view, "必掉 (always)").fire("click");
+  await settle();
+  eq(w.posted.slice(-3), ["gm loot always", "gm ratio", "gm loot"], "切换到 always 并重读");
+  ok(view.textContent.includes("必掉 (always)热值"), "always 标热值");
+  const lootCard = view.find((n) => n._class === "card" && n.textContent.includes("怪物掉落策略"));
+  lootCard.find((n) => n.tagName === "BUTTON" && n.textContent === "回缺省").fire("click");
+  await settle();
+  eq(w.posted.slice(-3), ["gm loot reset", "gm ratio", "gm loot"], "loot 回缺省");
+  ok(!view.textContent.includes("必掉 (always)热值"), "回缺省后热值标记消失");
 
   // world 不可达：横幅给原因与重试
   w.rawError = "echo 127.0.0.1:15001 不可达: dial tcp";

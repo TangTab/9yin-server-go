@@ -90,6 +90,8 @@ func (s *Server) addBuff(target script.Handle, buff combatBuff, life time.Durati
 	var own [][]byte
 	if pl := s.playerByKey(target.ID); target.Kind == script.KindPlayer && pl != nil {
 		own = s.buffAttachOwnFrames(pl, &buff)
+	} else if f := s.fighterByHandle(target.ID); target.Kind == script.KindNPC && f != nil {
+		s.syncNPCBuffAttach(f, buff)
 	}
 	if fn := lua.Function(buff.lua, "buffer_active"); fn != nil && buff.handle != 0 {
 		fn.Call(script.Ref(target), script.Ref(script.Handle{Kind: script.KindHelper, Helper: script.HelperBuffer, ID: buff.handle}))

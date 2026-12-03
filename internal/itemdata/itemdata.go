@@ -100,6 +100,33 @@ func (c *Catalog) Each(visit func(Entry)) {
 	}
 }
 
+// EachByType 按 path_config.xml 登记的 Type 流式遍历对应模板档（如 "ItemUse"）：
+// XML 产物模式仅顺序扫目标文件（避免 Each 逐条回读 10.5 万行）；INI 回退模式
+// 则遍历目录条目并拼装最小 Definition（无静态包）。
+func (c *Catalog) EachByType(typ string, visit func(*Definition)) {
+	if c == nil || visit == nil {
+		return
+	}
+	if c.xml != nil {
+		c.xml.eachByType(typ, visit)
+		return
+	}
+	for _, entry := range c.entries {
+		attrs := map[string]string{
+			"ID":         entry.ConfigID,
+			"ItemType":   strconv.Itoa(entry.ItemType),
+			"MaxAmount":  strconv.Itoa(entry.MaxAmount),
+			"ViewID":     strconv.Itoa(entry.ViewID),
+			"EquipType":  entry.EquipType,
+			"ColorLevel": strconv.Itoa(entry.ColorLevel),
+			"Photo":      entry.Photo,
+			"Name":       entry.Name,
+			"script":     entry.Script,
+		}
+		visit(&Definition{id: entry.ConfigID, attrs: attrs})
+	}
+}
+
 // FromXML 是否构建产物来源。
 func (c *Catalog) FromXML() bool { return c != nil && c.xml != nil }
 

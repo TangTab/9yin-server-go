@@ -54,9 +54,12 @@ func (s *Server) absorbPlayerPosition(pl *Player, pos [4]float64) {
 	}
 	s.npcReconcile(pl, pos)
 	// 冲锋暂存中：位置上报驱动进带判定（无暂存即时返回）。
-	s.rushOnReport(pl, pos[0], pos[2])
+	s.rushOnReport(pl, pos[0], pos[1], pos[2])
 	if !pl.haveRoleState {
 		return
+	}
+	if pl.openLoot != nil && math.Hypot(pos[0]-pl.openLootPos[0], pos[2]-pl.openLootPos[2]) > lootMoveCloseThreshold {
+		s.closeCorpseLootBox(pl, true)
 	}
 	pl.roleState.Position = pos
 	if now := time.Now(); now.Sub(pl.posSaveAt) >= positionSaveInterval {
@@ -93,6 +96,9 @@ func (s *Server) handleMovementUpload(pl *Player, message entergen.CustomInbound
 		}
 	}
 	if state == 7 {
+		if pl.openLoot != nil {
+			s.closeCorpseLootBox(pl, true)
+		}
 		// 行走态位移＝玩家已不在剧情副本里（官服副本期间只有原地站立态
 		// 上报）：任务影像在途态立即收尾，位移照常收编。
 		s.npcTaskLocked(pl, func() {

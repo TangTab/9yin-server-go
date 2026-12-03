@@ -114,6 +114,9 @@ type Player struct {
 	// combat 技能/冷却会话态（skill.go；连接生命周期，不落库）：冷却表
 	// 行镜像、进行中技能、MP、冲锋暂存。
 	combat combatState
+	// openLoot 当前正打开的怪物尸体掉落箱与开箱时刻坐标（loot.go；事件循环读写）。
+	openLoot    *npcLootBox
+	openLootPos [4]float64
 	// panel 登录面板数值属性视图（combatcore.go playerPanel 懒建；公式与
 	// 脚本按属性名取值）。
 	panel map[string]float64

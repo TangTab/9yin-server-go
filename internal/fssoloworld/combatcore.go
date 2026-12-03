@@ -8,11 +8,11 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/lizhanyin/9yin-server-go/internal/actiondata"
+	"github.com/lizhanyin/9yin-server-go/internal/attrspace"
 	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/mpq/res"
@@ -238,11 +238,14 @@ func (s *Server) fighterFor(scene string, spawn npcfeed.Spawn) *npcFighter {
 	s.nextHandle++
 	handle := s.nextHandle
 	s.combatMu.Unlock()
-	f := &npcFighter{
-		handle: handle, spawn: spawn, scene: catalog.dir, catalog: catalog, logic: logicNormal,
-		pos:   [4]float64{float64(spawn.X), float64(spawn.Y), float64(spawn.Z), float64(spawn.Orient)},
-		props: npcCombatProps(spawn), hp: int(npcCombatMaxHP(spawn)), hurtBy: map[uint64]bool{},
-	}
+		space := newNPCSpace(spawn, &attrspace.EvalContext{Expr: true, Formula: s.attrFormulaEval})
+		f := &npcFighter{
+			handle: handle, spawn: spawn, scene: catalog.dir, catalog: catalog, logic: logicNormal,
+			pos:    [4]float64{float64(spawn.X), float64(spawn.Y), float64(spawn.Z), float64(spawn.Orient)},
+			space:  space,
+			hurtBy: map[uint64]bool{},
+		}
+		f.hp = f.maxHPLocked()
 	catalog.combat[spawn.ObjectID] = f
 	s.combatMu.Lock()
 	s.fighters[handle] = f
@@ -264,43 +267,9 @@ func npcCombatMaxHP(spawn npcfeed.Spawn) float64 {
 	return 1
 }
 
-// npcCombatProps 战斗行 → 官方属性词汇（公式与脚本的属性名）。
+// npcCombatProps 战斗行＋实力包 → 官方属性词汇（经 attrspace 容器聚合）。
 func npcCombatProps(spawn npcfeed.Spawn) map[string]float64 {
-	props := map[string]float64{"MaxHP": npcCombatMaxHP(spawn)}
-	if spawn.Combat == nil {
-		return props
-	}
-	row := spawn.Combat
-	number := func(names ...string) float64 {
-		for _, name := range names {
-			if f, err := strconv.ParseFloat(strings.TrimSpace(row.Attrs[name]), 64); err == nil {
-				return f
-			}
-		}
-		return 0
-	}
-	base, spread := number("MeleeWeaponDamageBase"), number("MeleeWeaponDamageRand")
-	props["MinMeleeDamage"], props["MaxMeleeDamage"] = base, base+spread
-	rbase, rspread := number("RangeWeaponDamageBase"), number("RangeWeaponDamageRand")
-	props["MinShotDamage"], props["MaxShotDamage"] = rbase, rbase+rspread
-	props["Level"] = number("Level")
-	props["Dodge"] = number("Dodge")
-	props["PhyHit"] = number("PhysicsAttackHit")
-	props["MagicHit"] = number("SolarMagicHit")
-	props["PhyVa"] = number("PhysicsCriticalStrike")
-	props["MagicVa"] = number("SolarCriticalStrike")
-	props["PhyDef"] = number("PhysicsShieldBase")
-	props["MagicDef"] = number("SolarMagicDefence")
-	// 五维/威力：战斗行不带，取常量基线（强度由技能公式里的武器区间承载）。
-	for _, name := range []string{"Str", "Dex", "Ing", "Spi", "Sta", "StrAdd", "DexAdd", "IngAdd", "SpiAdd", "StaAdd",
-		"MeleePower", "MeleePowerAdd", "ShotPower", "ShotPowerAdd", "MagicPower", "MagicPowerAdd",
-		"PhyHitAdd", "DodgeAdd", "PhyVaAdd", "MagicVaAdd", "VaDef"} {
-		props[name] = 0
-	}
-	props["PhyHit"] = math.Max(props["PhyHit"], 3)
-	props["Dodge"] = math.Max(props["Dodge"], 3)
-	props["PhyVa"] = math.Max(props["PhyVa"], 3)
-	return props
+	return npcSnapshotProps(newNPCSpace(spawn, nil).Snapshot(), spawn)
 }
 
 // ---- 帧汇 ----
@@ -348,6 +317,37 @@ func (k *frameSink) priv(name string, value entergen.PropertyValue) {
 		[]entergen.IndexedProperty{entergen.NamedProperty(name, value)}))
 }
 
+// autoSelectCombatTarget 战斗自动选中目标：仅在玩家被攻击后或主动释放非锁定技打中目标、
+// 且玩家当前完全没有选中目标（combat.selected == 0）时自动选中该存活目标并同步 LastObject +
+// AutoSelectObject 双 0x10 属性帧；已有任何选中目标（存活怪 / 待拾取尸体 / 功能 NPC）时
+// 绝不切换选中。调用方不得持有 pl.combat.mu 或 f.mu。
+func (s *Server) autoSelectCombatTarget(pl *Player, f *npcFighter, sink *frameSink) {
+	if pl == nil || f == nil || sink == nil || f.isDead() {
+		return
+	}
+	key := uint64(f.spawn.ObjectID) | uint64(f.spawn.OwnerID)<<32
+	if key == 0 {
+		return
+	}
+	pl.npcMu.Lock()
+	scene := pl.npcScene
+	pl.npcMu.Unlock()
+	if scene == "" || scene != f.scene {
+		return
+	}
+	st := &pl.combat
+	st.mu.Lock()
+	if st.selected != 0 {
+		st.mu.Unlock()
+		return
+	}
+	st.selected = key
+	st.mu.Unlock()
+	obj := entergen.ObjectValue(f.spawn.ObjectID, f.spawn.OwnerID)
+	sink.priv("LastObject", obj)
+	sink.priv("AutoSelectObject", obj)
+}
+
 // custom 本人自定义帧。
 func (k *frameSink) custom(messageID int32, values ...entergen.CustomValue) {
 	k.pri(entergen.CustomMessageFrame(messageID, values...))
@@ -357,6 +357,73 @@ func (k *frameSink) custom(messageID int32, values ...entergen.CustomValue) {
 func (k *frameSink) npcProp(f *npcFighter, name string, value entergen.PropertyValue) {
 	k.pub(entergen.ObjectPropertyFrame(f.spawn.ObjectID, f.spawn.OwnerID, 0,
 		[]entergen.IndexedProperty{entergen.NamedProperty(name, value)}))
+}
+
+// killNpcLocked 把 NPC 战斗体切进死亡态并作废在途起手 / 硬直 / 追击标志。
+// 调用方持 f.mu；返回死亡前是否处于移动、巡逻或受控状态（需清 State=""）以及
+// 是否正在施法（需清 CurSkillID="" / CurSkillTarget=0）。
+func killNpcLocked(f *npcFighter, now time.Time) (clearState, wasCasting bool) {
+	clearState = f.moving || f.spawn.Schedule != nil || now.Before(f.stunUntil)
+	wasCasting = f.cast != nil
+	f.dead, f.deathAt = true, now
+	f.cast, f.moving, f.target = nil, false, 0
+	f.stunUntil = time.Time{}
+	f.castSeq++
+	f.stunSeq++
+	f.deathSeq++
+	return clearState, wasCasting
+}
+
+// npcDeathClearFrames 死亡前清理在途状态/施法属性（官服女号包 #10280：硬直中
+// 致死先清 State="" 再 m24 29；起手中致死清 CurSkillID="" / CurSkillTarget=0）。
+func (k *frameSink) npcDeathClearFrames(f *npcFighter, clearState, wasCasting bool) {
+	if clearState {
+		k.npcProp(f, "State", entergen.StringValue(""))
+	}
+	if wasCasting {
+		k.npcProp(f, "CurSkillID", entergen.StringValue(""))
+		k.npcProp(f, "CurSkillTarget", entergen.ObjectValue(0, 0))
+	}
+}
+
+// npcDeathAllProps 击杀后经 0x2D 同步死亡与归零属性（官服女号包 #3162 / 挑战包
+// #1134：HPRatio=0、HitHPRatio=0、Dead=1、LastObject=0）。客户端由 Dead=1 触发
+// on_dead → Fight::DeadChange → 切 STATE_DEAD 播 diedown / diedownloop。
+func (k *frameSink) npcDeathAllProps(killed []*npcFighter) {
+	if len(killed) == 0 {
+		return
+	}
+	entries := make([]entergen.AllPropEntry, 0, len(killed))
+	for _, f := range killed {
+		if f == nil {
+			continue
+		}
+		k.subject(f)
+		props := []entergen.IndexedProperty{
+			entergen.NamedProperty("HPRatio", entergen.Int32Value(0)),
+			entergen.NamedProperty("HitHPRatio", entergen.Int32Value(0)),
+			entergen.NamedProperty("Dead", entergen.ByteValue(1)),
+			entergen.NamedProperty("LastObject", entergen.ObjectValue(0, 0)),
+		}
+		f.mu.Lock()
+		lootBox := f.loot
+		f.mu.Unlock()
+		if lootBox != nil && lootBox.itemCount() > 0 {
+			props = append(props,
+				entergen.NamedProperty("PickMember", entergen.WideValue(lootBox.pickMemberString())),
+				entergen.NamedProperty("CanPick", entergen.ByteValue(1)),
+			)
+		}
+		entries = append(entries, entergen.AllPropEntry{
+			ObjectID: f.spawn.ObjectID,
+			OwnerID:  f.spawn.OwnerID,
+			Props:    props,
+		})
+	}
+	if len(entries) == 0 {
+		return
+	}
+	k.pub(entergen.ServerAllPropFrame(entries))
 }
 
 // engageFrames 玩家与 NPC 的交手帧：首次交手 = NPC 进战斗态 → 关系行加行 →
@@ -517,11 +584,14 @@ func (s *Server) playerCalm(pl *Player) {
 	}
 	idle := combatNow().Sub(st.live.fightAt)
 	b := newFrameBuilder(pl)
+	looting := pl.openLoot != nil
 	switch {
 	case idle >= playerCalmDelay:
 		st.live.logic = logicNormal
 		st.live.fightAt, st.calmAt = time.Time{}, time.Time{}
-		b.prop("LogicState", entergen.ByteValue(logicNormal))
+		if !looting {
+			b.prop("LogicState", entergen.ByteValue(logicNormal))
+		}
 	case idle >= playerLeaveFight && st.live.logic == logicFighting:
 		st.live.logic = logicWarning
 		if st.live.fp > 0 {
@@ -531,7 +601,9 @@ func (s *Server) playerCalm(pl *Player) {
 			b.prop("SP", entergen.Int32Value(0))
 		}
 		st.live.fp, st.live.sp = 0, 0
-		b.prop("LogicState", entergen.ByteValue(logicWarning))
+		if !looting {
+			b.prop("LogicState", entergen.ByteValue(logicWarning))
+		}
 		s.after(playerCalmDelay-playerLeaveFight, func() { s.playerCalm(pl) })
 	default:
 		// 更晚的活动已另排检查，本次作废。

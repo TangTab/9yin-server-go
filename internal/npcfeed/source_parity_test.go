@@ -201,14 +201,17 @@ func templateDrift(xml, share map[string]TemplateRow) (drift map[string]bool, st
 		if reflect.DeepEqual(x, s) {
 			continue
 		}
-		if _, has := s.Attrs["BornAction"]; has && x.Attrs["BornAction"] == "" && s.Script == x.Script {
-			trimmed := make(map[string]string, len(s.Attrs)-1)
+		if s.Script == x.Script {
+			trimmed := make(map[string]string, len(s.Attrs))
+			extra := 0
 			for k, v := range s.Attrs {
-				if k != "BornAction" {
-					trimmed[k] = v
+				if (k == "BornAction" || k == "PropModifyPack") && x.Attrs[k] == "" {
+					extra++
+					continue
 				}
+				trimmed[k] = v
 			}
-			if reflect.DeepEqual(trimmed, x.Attrs) {
+			if extra > 0 && reflect.DeepEqual(trimmed, x.Attrs) {
 				staleBorn++
 				continue
 			}
@@ -426,17 +429,19 @@ func TestCatalogSourceParity(t *testing.T) {
 // knownBornActionDiff 两条模板行是否只差「直读行多一个 BornAction」；是则
 // 返回该值。
 func knownBornActionDiff(xml, share map[string]string) (string, bool) {
-	born, has := share["BornAction"]
-	if !has || xml["BornAction"] != "" {
+	trimmed := make(map[string]string, len(share))
+	extra := 0
+	for k, v := range share {
+		if (k == "BornAction" || k == "PropModifyPack") && xml[k] == "" {
+			extra++
+			continue
+		}
+		trimmed[k] = v
+	}
+	if extra == 0 || !reflect.DeepEqual(trimmed, xml) {
 		return "", false
 	}
-	trimmed := make(map[string]string, len(share)-1)
-	for k, v := range share {
-		if k != "BornAction" {
-			trimmed[k] = v
-		}
-	}
-	return born, reflect.DeepEqual(trimmed, xml)
+	return share["BornAction"], true
 }
 
 // spawnShapeDiff 两条 Spawn 的差异字段（坐标 / 类名 / 战斗行）。

@@ -6,6 +6,7 @@ package entergen
 // 走查定版；idx 全部按 2433 表名解析）。
 
 import (
+	"math"
 	"sync"
 
 	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
@@ -297,11 +298,20 @@ type SkillParam struct {
 // 227 行 StiDamageAdd 130 / 77 / 59 / 114，159 / 162 / 163 行 JujDamageAdd 35 / 16 / 4
 // ——七行每击与异宝 skillstore [519..522] / [291 / 293 / 295] 的掷值一一对应）。行集
 // （0x18）自带的 <系>DamageMul=1.0 等列是基值，加成只走这种帧。次序由调用方给。
+// skillParamPropertyValue 技能行单属性帧的值编码：Byte 型百分比消耗列（PConsumeHP/MP/QGP）
+// 取 0..255，不走面板布尔标志位的 [0,1] 钳制；其余类型沿用 ChangeProperty。
+func skillParamPropertyValue(name string, v float64) PropertyValue {
+	if entry, ok := clientdata.PlayerProperty(name); ok && entry.Type == clientdata.WireByte {
+		return ByteValue(byte(clampU8(int(math.Round(v)))))
+	}
+	return ChangeProperty(name, v)
+}
+
 func SkillParamFrames(params []SkillParam) ([][]byte, error) {
 	frames := make([][]byte, 0, len(params))
 	for _, p := range params {
 		frame, err := ObjectPropertyFrame(uint32(ViewportSkill), uint32(p.Row), 1,
-			[]IndexedProperty{NamedProperty(p.Param, ChangeProperty(p.Param, p.Value))})
+			[]IndexedProperty{NamedProperty(p.Param, skillParamPropertyValue(p.Param, p.Value))})
 		if err != nil {
 			return nil, err
 		}

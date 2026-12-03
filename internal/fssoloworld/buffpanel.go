@@ -197,6 +197,10 @@ func (s *Server) buffDetachCluster(target script.Handle, removed combatBuff) (m1
 		if pl := s.playerByKey(target.ID); pl != nil {
 			own = s.buffDetachOwnFrames(pl, removed)
 		}
+	} else if target.Kind == script.KindNPC {
+		if f := s.fighterByHandle(target.ID); f != nil {
+			s.syncNPCBuffDetach(f, removed.id)
+		}
 	}
 	return m169, own
 }

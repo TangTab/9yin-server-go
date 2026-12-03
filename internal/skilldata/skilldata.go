@@ -155,8 +155,14 @@ type Definition struct {
 	SkillType        int
 	LaunchType       int // LauchType：0 主动 / 1 被动
 	NoLimit          bool
-	CanRush          bool // CanRush：冲锋技（远距受理 → 进带授予 c61）
+	CanRush          bool    // CanRush：冲锋技（远距受理 → 进带授予 c61）
 	CanAirUse        bool
+	IgnorCoolDown    bool    // IgnorCoolDown：无视个人冷却（静态包 / skillpack）
+	NotPubCoolDown   bool    // NotPubCoolDown：不参与公共冷却（静态包）
+	RushRange        float64 // RushRange：静态包自带冲锋距离上限（0 = 走 rush_range 全局档）
+	RushGroundAdd    float64 // 技能参数修改包叠加的地面冲锋距离加成（运行期计算，目录缓存恒 0）
+	RushAirAdd       float64 // 技能参数修改包叠加的空中冲锋距离加成（运行期计算，目录缓存恒 0）
+	RushWaterAdd     float64 // 技能参数修改包叠加的水中冲锋距离加成（运行期计算，目录缓存恒 0）
 	HeightDiff       float64 // HeightDiff：攻击高度差上限
 	HitCount         int     // HitCount：范围最大影响人数
 
@@ -371,6 +377,9 @@ func (c *Catalog) compile(id string, level int) (def Definition, err error) {
 	def.NoLimit = static.flag("NoLimit")
 	def.CanRush = static.flag("CanRush")
 	def.CanAirUse = static.flag("CanAirUse")
+	def.IgnorCoolDown = static.flag("IgnorCoolDown")
+	def.NotPubCoolDown = static.flag("NotPubCoolDown")
+	def.RushRange = static.float("RushRange", 0)
 	def.LuaScript = static.text("LuaScript")
 
 	// 逐级可变属性行：静态行 Min..MaxVarPropNo 区间内取 Level 相符者。

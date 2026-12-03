@@ -772,3 +772,151 @@ func (vm *VM) fnItemDecPKValue(L *lua.LState) int {
 	L.Push(lua.LBool(ok))
 	return 1
 }
+
+// ---- 怪物掉落（LootHost） ----
+
+func (vm *VM) lootHost(want string) LootHost {
+	if h, ok := vm.world.(LootHost); ok {
+		return h
+	}
+	vm.absent(want, "LootHost")
+	return nil
+}
+
+// fnLootRollTable nx_loot_roll_table(drop_id) → { {id=..., amount=...}, ... } | nil。
+// 宿主 ok=true 即「该掉落包有真实配置」：即便本次概率全未中（空产出）也回空表，
+// 让脚本能区分「表在但没掉」与「无表」（nil）——后者才走随机兜底。
+func (vm *VM) fnLootRollTable(L *lua.LState) int {
+	if h := vm.lootHost("nx_loot_roll_table"); h != nil {
+		dropID := strings.TrimSpace(argValue(L, 1).Text)
+		if dropID != "" {
+			if rows, ok := h.LootRollTable(dropID); ok {
+				tbl := L.NewTable()
+				for i, entry := range rows {
+					row := L.NewTable()
+					row.RawSetString("id", lua.LString(entry.ConfigID))
+					row.RawSetString("amount", lua.LNumber(entry.Amount))
+					tbl.RawSetInt(i+1, row)
+				}
+				L.Push(tbl)
+				return 1
+			}
+		}
+	}
+	L.Push(lua.LNil)
+	return 1
+}
+
+// fnLootPickEquip nx_loot_pick_equip(grade, color) → string | nil。
+func (vm *VM) fnLootPickEquip(L *lua.LState) int {
+	if h := vm.lootHost("nx_loot_pick_equip"); h != nil {
+		grade := int(argValue(L, 1).Number())
+		color := int(argValue(L, 2).Number())
+		if id, ok := h.LootPickEquip(grade, color); ok && id != "" {
+			L.Push(lua.LString(id))
+			return 1
+		}
+	}
+	L.Push(lua.LNil)
+	return 1
+}
+
+// fnLootPickMedicine nx_loot_pick_medicine(kind, tier) → string | nil。
+func (vm *VM) fnLootPickMedicine(L *lua.LState) int {
+	if h := vm.lootHost("nx_loot_pick_medicine"); h != nil {
+		kind := strings.TrimSpace(argValue(L, 1).Text)
+		tier := int(argValue(L, 2).Number())
+		if id, ok := h.LootPickMedicine(kind, tier); ok && id != "" {
+			L.Push(lua.LString(id))
+			return 1
+		}
+	}
+	L.Push(lua.LNil)
+	return 1
+}
+
+// fnLootItemValid nx_loot_item_valid(config_id) → bool。
+func (vm *VM) fnLootItemValid(L *lua.LState) int {
+	ok := false
+	if h := vm.lootHost("nx_loot_item_valid"); h != nil {
+		if id := strings.TrimSpace(argValue(L, 1).Text); id != "" {
+			ok = h.LootItemValid(id)
+		}
+	}
+	L.Push(lua.LBool(ok))
+	return 1
+}
+
+// fnLootGetParam nx_loot_get_param(key) → value | nil。
+func (vm *VM) fnLootGetParam(L *lua.LState) int {
+	if h := vm.lootHost("nx_loot_get_param"); h != nil {
+		if key := strings.TrimSpace(argValue(L, 1).Text); key != "" {
+			if val, ok := h.LootGetParam(key); ok {
+				L.Push(toLua(L, val))
+				return 1
+			}
+		}
+	}
+	L.Push(lua.LNil)
+	return 1
+}
+
+// fnLootAddItem nx_loot_add_item(dropbox, config_id, amount) → bool。
+func (vm *VM) fnLootAddItem(L *lua.LState) int {
+	ok := false
+	if h := vm.lootHost("nx_loot_add_item"); h != nil {
+		if box, valid := toHandle(L, 1); valid {
+			id := strings.TrimSpace(argValue(L, 2).Text)
+			amount := int(argValue(L, 3).Number())
+			if id != "" && amount > 0 {
+				ok = h.LootAddItem(box, id, amount)
+			}
+		}
+	}
+	L.Push(lua.LBool(ok))
+	return 1
+}
+
+// fnLootSetOwner nx_loot_set_owner(dropbox, members_tbl [, alloc_mode, team_id]) → bool。
+func (vm *VM) fnLootSetOwner(L *lua.LState) int {
+	ok := false
+	if h := vm.lootHost("nx_loot_set_owner"); h != nil {
+		if box, valid := toHandle(L, 1); valid {
+			var members []string
+			switch v := L.Get(2).(type) {
+			case *lua.LTable:
+				for i := 1; i <= v.Len(); i++ {
+					if s, isStr := v.RawGetInt(i).(lua.LString); isStr {
+						if name := strings.TrimSpace(string(s)); name != "" {
+							members = append(members, name)
+						}
+					}
+				}
+			case lua.LString:
+				if name := strings.TrimSpace(string(v)); name != "" {
+					members = append(members, name)
+				}
+			}
+			allocMode := int(argValue(L, 3).Number())
+			teamID := uint64(0)
+			if tid := argValue(L, 4).IntValue(); tid > 0 {
+				teamID = uint64(tid)
+			}
+			ok = h.LootSetOwner(box, members, allocMode, teamID)
+		}
+	}
+	L.Push(lua.LBool(ok))
+	return 1
+}
+
+// fnLootHasScript nx_loot_has_script(key) → bool。
+func (vm *VM) fnLootHasScript(L *lua.LState) int {
+	ok := false
+	if h := vm.lootHost("nx_loot_has_script"); h != nil {
+		if key := strings.TrimSpace(argValue(L, 1).Text); key != "" {
+			ok = h.LootHasScript(key)
+		}
+	}
+	L.Push(lua.LBool(ok))
+	return 1
+}

@@ -38,7 +38,7 @@ const vals = (line, c = full) => {
 };
 
 /* ---- 1. 命令表 ---- */
-assert.equal(G.COMMANDS.length, 32, "命令条数（world gmcmd.go 的 case + ratio / items / taolu 三个无目标分流）");
+assert.equal(G.COMMANDS.length, 33, "命令条数（world gmcmd.go 的 case + ratio / loot / items / taolu 四个无目标分流）");
 assert.equal(new Set(G.COMMANDS.map((c) => c.name)).size, G.COMMANDS.length, "命令名不重复");
 assert.equal(G.COMMANDS[0].name, "ratio", "补全列表按表的语义序（ratio / 读状态 / 改属性打头），不按字典序");
 for (const c of G.COMMANDS) {
@@ -78,6 +78,8 @@ eq(vals("gm view 叶孤鸿 "), ["40", "41", "43", "46"]);
 eq(vals("gm view 叶孤鸿 武"), ["40"], "按说明文字过滤（武学）");
 eq(vals("gm view 叶孤鸿 普"), ["41"], "按说明文字过滤（普攻）");
 eq(vals("gm guide 叶孤鸿 "), ["start", "skip"]);
+eq(vals("gm ratio "), ["act", "livepoint", "faculty", "zhenqi", "respawn", "drop"], "ratio 全服键含 drop");
+eq(vals("gm loot "), ["normal", "always", "off", "reset"], "loot 策略枚举");
 
 // 自由参数位：没有候选，只给提示；用法行照常
 let r = res("gm set 叶孤鸿 hp ");
@@ -110,7 +112,7 @@ eq(vals("gm title 叶孤鸿 grant t1 "), [], "grant 的第二参数是自由文�
 eq(vals("gm trigger 叶孤鸿 reset "), ["*"], "reset <号|*>：枚举 * + 数值提示");
 
 // anyOf：倍率位 = reset 枚举 + 数值提示
-eq(vals("gm ratio "), ["act", "livepoint", "faculty", "zhenqi", "respawn"], "ratio 无目标：第二位就是键");
+eq(vals("gm ratio "), ["act", "livepoint", "faculty", "zhenqi", "respawn", "drop"], "ratio 无目标：第二位就是键");
 eq(vals("gm ratio livepoint "), ["reset"]);
 assert.equal(res("gm ratio livepoint ").hint, "倍率 0.001–1000");
 assert.equal(res("gm ratio livepoint reset ").open, true);

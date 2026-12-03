@@ -29,9 +29,10 @@ export function makeWorld(opts = {}) {
     holdNext: false,
     held: [],
     rawError: null,
-    ratios: { act: "1", livepoint: "1", faculty: "1", zhenqi: "1" },
-    ratioNotes: { act: "演武收益倍率", livepoint: "历练转化速度倍率", faculty: "内修转化倍率", zhenqi: "真气获取倍率" },
-    ratioDescs: { act: "每张卡收益与等额修为消耗，费用不变", livepoint: "每 100s 一步的历练转化量", faculty: "内修每分钟进度（修为等额消耗）", zhenqi: "经脉修炼真气累积速度（今日配额不变）" },
+    ratios: { act: "1", livepoint: "1", faculty: "1", zhenqi: "1", respawn: "1", drop: "1" },
+    ratioNotes: { act: "演武收益倍率", livepoint: "历练转化速度倍率", faculty: "内修转化倍率", zhenqi: "真气获取倍率", respawn: "怪物重生间隔倍率", drop: "怪物掉落倍率" },
+    ratioDescs: { act: "每张卡收益与等额修为消耗，费用不变", livepoint: "每 100s 一步的历练转化量", faculty: "内修每分钟进度（修为等额消耗）", zhenqi: "经脉修炼真气累积速度（今日配额不变）", respawn: "怪死亡到重生的间隔（尸体停留不变）", drop: "缩放兜底与数据表掉落概率（1=标准，对之后死亡的怪生效）" },
+    lootMode: "normal",
     answer: (line) => ["ok"],
     // gm state 方言桩（gmcmd.go state 分支六行）；应答内容在请求时刻定格
     //（迟到应答仍是旧值）
@@ -70,10 +71,18 @@ export function makeWorld(opts = {}) {
         return new Promise((resolve) => w.held.push(() => resolve(reply({ lines }))));
       }
       if (/^gm jingmai \S+ info$/.test(line)) return reply({ lines: [w.jingmaiInfo.replace("%WHO%", line.split(" ")[2])] });
-      if (line === "gm ratio") return reply({ lines: ["gm ratio: 4 项（全服热值，重启回 env）"].concat(ratioLines()) });
+      if (line === "gm ratio") return reply({ lines: ["gm ratio: " + Object.keys(w.ratios).length + " 项（全服热值，重启回 env）"].concat(ratioLines()) });
+      if (line === "gm loot") return reply({ lines: ["gm loot: mode=" + w.lootMode + " env=NINEYIN_LOOT_MODE:normal（normal=适中偏保守 / always=必掉 / off=关闭）"] });
+      const lm = /^gm loot (\S+)$/.exec(line);
+      if (lm) {
+        if (lm[1] === "reset") w.lootMode = "normal";
+        else if (["normal", "always", "off"].includes(lm[1])) w.lootMode = lm[1];
+        else return reply({ lines: ["usage: gm loot [normal|always|off|reset]"] });
+        return reply({ lines: ["gm loot: mode=" + w.lootMode + " env=NINEYIN_LOOT_MODE:normal"] });
+      }
       const rm = /^gm ratio ([a-z]+)(?: (\S+))?$/.exec(line);
       if (rm) {
-        if (!w.ratios[rm[1]]) return reply({ lines: ["usage: gm ratio [key [倍率 0.001-1000 | reset]]（key: act livepoint faculty zhenqi）"] });
+        if (!w.ratios[rm[1]]) return reply({ lines: ["usage: gm ratio [key [倍率 0.001-1000 | reset]]（key: act livepoint faculty zhenqi respawn drop）"] });
         if (!rm[2]) return reply({ lines: ["gm ratio " + rm[1] + ": " + w.ratioNotes[rm[1]] + "=" + w.ratios[rm[1]] + "（env NINEYIN_" + rm[1].toUpperCase() + "_RATIO=1；note）"] });
         w.ratios[rm[1]] = rm[2] === "reset" ? "1" : rm[2];
         return reply({ lines: ["gm ratio " + rm[1] + ": " + w.ratioNotes[rm[1]] + "=" + w.ratios[rm[1]]] });

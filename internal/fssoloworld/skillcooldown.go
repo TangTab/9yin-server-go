@@ -60,9 +60,9 @@ type cooldownRow struct {
 // filetimeMS 官服冷却表时间基准（1601 纪元毫秒）。
 func filetimeMS(now time.Time) int64 { return now.UnixMilli() + cooldownFiletimeEpoch }
 
-// publicCooldownRow 本次施放的公共行（AddCoolDownTime<=0 或无分组则无）。
+// publicCooldownRow 本次施放的公共行（NotPubCoolDown / AddCoolDownTime<=0 或无分组则无）。
 func publicCooldownRow(def skilldata.Definition, nowMS int64) (cooldownRow, bool) {
-	if def.PublicCoolDownMS <= 0 || def.CoolDownTeam <= 0 {
+	if def.NotPubCoolDown || def.PublicCoolDownMS <= 0 || def.CoolDownTeam <= 0 {
 		return cooldownRow{}, false
 	}
 	end := nowMS + int64(def.PublicCoolDownMS)
@@ -84,12 +84,12 @@ func cooldownLive(rows []cooldownRow, category uint32, nowMS int64) bool {
 
 // cooldownGate 冷却闸：命中返回原因（空串 = 放行）。在清扫后的行表上判定。
 // 官服对冷却中的按键零应答（客户端按冷却表自行拦键——397.08/397.45 两次
-// 普攻静默即此）。
+// 普攻静默即此）。IgnorCoolDown 跳过个人冷却；NotPubCoolDown 跳过公共冷却。
 func cooldownGate(rows []cooldownRow, lastTaoLu string, def skilldata.Definition, nowMS int64) string {
-	if def.CoolDownMS > 0 && cooldownLive(rows, uint32(def.CoolDownCategory), nowMS) {
+	if !def.IgnorCoolDown && def.CoolDownMS > 0 && cooldownLive(rows, uint32(def.CoolDownCategory), nowMS) {
 		return "个人冷却"
 	}
-	if def.PublicCoolDownMS <= 0 || def.CoolDownTeam <= 0 {
+	if def.NotPubCoolDown || def.PublicCoolDownMS <= 0 || def.CoolDownTeam <= 0 {
 		return ""
 	}
 	if def.CoolEffectType == 2 {

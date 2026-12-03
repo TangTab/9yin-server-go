@@ -26,6 +26,7 @@ func (f *combatFixture) castAs(t *testing.T, skill string) (skilldata.Definition
 	st := &f.pl.combat
 	st.mu.Lock()
 	st.curSkill, st.castSeq = def.ID, st.castSeq+1
+	st.selected = uint64(f.monster.spawn.ObjectID) | uint64(f.monster.spawn.OwnerID)<<32
 	st.skillObj = f.s.registerAux(&auxObject{kind: script.HelperSkill, config: def.ID, script: def.LuaScript,
 		def: def, owner: playerHandle(f.pl), props: map[string]script.Value{}, records: map[string][][]script.Value{}}).ID
 	seq := st.castSeq
@@ -59,9 +60,10 @@ func TestCombatStaggerBeatHitReaction(t *testing.T) {
 	cast()
 	hp := f.hp()
 	got := f.pump(1280 * time.Millisecond)
-	want := wantText([]string{"view41.1:CurTargetCount=1", "me:FP=2", "me:SP=2", f.aggro(),
-		f.hit17(areaSkill, "SkillNormal", hp-f.hp()), "m18(npc,s:hurt_half,i:0,me)", "me:MaxHits=1",
-		"m24(npc,i:40,s:body_hit_3_self,me)", "m205(me,s:" + areaSkill + ",npc)", "me:CurSkillID="})
+		want := wantText([]string{"view41.1:CurTargetCount=1", "me:FP=2", "me:SP=2", f.aggro(),
+			f.hit17(areaSkill, "SkillNormal", hp-f.hp()), "m18(npc,s:hurt_half,i:0,me)", "me:MaxHits=1",
+			"m24(npc,i:40,s:body_hit_3_self,me)", "m205(me,s:" + areaSkill + ",npc)", "me:CurSkillID=",
+			"me:LastObject=npc", "me:AutoSelectObject=npc"})
 	if wantText(got) != want {
 		t.Fatalf("首次交手的受击帧序不符:\n got: %s\nwant: %s", wantText(got), want)
 	}
@@ -224,7 +226,7 @@ func TestCombatKillStripsBuffs(t *testing.T) {
 		f.hit17(basicAttack, "SkillNormal", hp-f.hp()),
 		"m169(i:1,s:buf_CS_jh_cqgf01,npc,me,s:test_monster,s:,i:T64,i:73)", "me:rec114-row0",
 		"m24(npc,i:29,me,s:test_monster,s:)", "m18(npc,s:hurt_half,i:0,me)", bingluFirstKillDesc(),
-		"m205(me,s:zs_normal_00,npc)"})
+		"m205(me,s:zs_normal_00,npc)", "allprop(npc:HPRatio=0,HitHPRatio=0,Dead=1,LastObject=o:0/0)"})
 	if wantText(got) != want {
 		t.Fatalf("击杀帧序不符:\n got: %s\nwant: %s", wantText(got), want)
 	}
@@ -251,7 +253,7 @@ func TestCombatDeathMarkSkillEmitsCorpseState(t *testing.T) {
 	want := wantText([]string{"view41.1:CurTargetCount=1", "me:FP=2", "me:SP=2", f.aggro(),
 		f.hit17(skill, "SkillLock", 50), "me:rec114-row0", "m24(npc,i:29,me,s:test_monster,s:)",
 		"m18(npc,s:hurt_half,i:0,me)", "me:MaxHits=1", "m24(npc,i:13)", bingluFirstKillDesc(),
-		"m205(me,s:" + skill + ",npc)",
+		"m205(me,s:" + skill + ",npc)", "allprop(npc:HPRatio=0,HitHPRatio=0,Dead=1,LastObject=o:0/0)",
 		"me:CurSkillID=", "me:CurSkillTarget=o:0/0", "m189(me)"})
 	if got != want {
 		t.Fatalf("死亡标记技能的击杀帧序不符:\n got: %s\nwant: %s", got, want)
@@ -282,8 +284,9 @@ func TestCombatMultiTargetRageAndComboPerTarget(t *testing.T) {
 		"me:FP=4", "me:SP=4", o + ":LogicState=1", "me:rec114+row1{c0=obj(234881281/4096),c1=T}",
 		"m24(" + o + ",i:37,s:npc_foundplayer)", "m24(" + o + ",i:17,i:33,i:0,i:0,s:" + areaSkill + ",s:SkillNormal,s:test_monster,s:,i:0)",
 		"m18(" + o + ",s:hurt_half,i:0,me)", "m24(me,i:10,i:2)", "me:MaxHits=2",
-		"m24(" + o + ",i:40,s:body_hit_3_self,me)",
-		"m205(me,s:" + areaSkill + ",npc," + o + ")", "me:CurSkillID="})
+			"m24(" + o + ",i:40,s:body_hit_3_self,me)",
+			"m205(me,s:" + areaSkill + ",npc," + o + ")", "me:CurSkillID=",
+			"me:LastObject=npc", "me:AutoSelectObject=npc"})
 	if wantText(got) != want {
 		t.Fatalf("多目标命中帧序不符:\n got: %s\nwant: %s", wantText(got), want)
 	}

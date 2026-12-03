@@ -35,6 +35,7 @@ import (
 	"time"
 
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
+	"github.com/lizhanyin/9yin-server-go/internal/modifypack"
 	"github.com/lizhanyin/9yin-server-go/internal/script"
 	"github.com/lizhanyin/9yin-server-go/internal/skilldata"
 )
@@ -280,6 +281,35 @@ func (s *Server) closeChannelLocked(pl *Player, st *combatState, state *channelS
 
 // ---- 波次 ----
 
+// effectiveChannelSpec 闪击通道技的生效参数：把针对本技能的 AConsumeSP 与面板
+// SPConsumeMul 叠加到每波扣怒（spPerWave）上；无修改时原样返回。
+func (s *Server) effectiveChannelSpec(pl *Player, def skilldata.Definition, base channelSpec) channelSpec {
+	if pl == nil {
+		return base
+	}
+	var add, pct float64
+	hasMod := false
+	for _, b := range s.activeSkillBonus(&pl.roleState, def.ID) {
+		if b.Raw != "" || b.Param != "AConsumeSP" {
+			continue
+		}
+		hasMod = true
+		switch b.Mode {
+		case modifypack.ModeAdd:
+			add += b.Value
+		case modifypack.ModePercent:
+			pct += b.Value
+		}
+	}
+	if hasMod {
+		base.spPerWave = applyIntMod(base.spPerWave, add, pct)
+	}
+	if mul := s.playerPanel(pl)["SPConsumeMul"]; mul != 0 && base.spPerWave > 0 {
+		base.spPerWave = applyRatioInt(base.spPerWave, mul)
+	}
+	return base
+}
+
 // launchChannel 闪击通道技登记（受理帧已落地后调用）：各拍按受理时刻的绝对
 // 偏移排在战斗时钟上（逐拍相对排会累积泵的节拍抖动）。index 0..waves-1 是
 // 波，waves 是只摘 buff 的收尾拍。
@@ -297,7 +327,8 @@ func (s *Server) launchChannel(pl *Player, def skilldata.Definition, cast skillC
 	pl.npcMu.Lock()
 	scene := pl.npcScene
 	pl.npcMu.Unlock()
-	state := &channelState{def: def, spec: channelSpecs[def.ID], seq: seq, start: combatNow(), scene: scene,
+	spec := s.effectiveChannelSpec(pl, def, channelSpecs[def.ID])
+	state := &channelState{def: def, spec: spec, seq: seq, start: combatNow(), scene: scene,
 		action: action, target: cast.targetKey(), skill: skillObj}
 	st.mu.Lock()
 	st.channel = state
@@ -432,11 +463,11 @@ func (s *Server) channelWave(pl *Player, state *channelState, index int, victim 
 	if !first {
 		st.live.sp -= spec.spPerWave
 	}
-	landed := true
+	landed, killed := true, false
 	if first {
 		// 未命中（被闪避）时只留交手帧与闪避帧。
 		st.mu.Unlock()
-		landed = s.hitNPC(pl, state.def, victim, 1, 1, skillObj, false, index+1, state.action, sink)
+		landed, killed = s.hitNPC(pl, state.def, victim, 1, 1, skillObj, false, index+1, state.action, sink)
 		st.mu.Lock()
 		if st.channel != state {
 			st.mu.Unlock()
@@ -463,7 +494,7 @@ func (s *Server) channelWave(pl *Player, state *channelState, index int, victim 
 	}
 	settled := len(sink.frames)
 	if !first {
-		landed = s.hitNPC(pl, state.def, victim, 1, 1, skillObj, false, index+1, state.action, sink)
+		landed, killed = s.hitNPC(pl, state.def, victim, 1, 1, skillObj, false, index+1, state.action, sink)
 		if !landed {
 			sink.frames = append(sink.frames[:mark], sink.frames[settled:]...)
 		}
@@ -471,6 +502,9 @@ func (s *Server) channelWave(pl *Player, state *channelState, index int, victim 
 	if landed && first {
 		// m205 一次施放只发一次（挑战包 6 次施放逐帧：都在波 1 的 c71 之后）。
 		sink.pubCustom(205, sink.playerObject(), entergen.CustomString(state.def.ID), sink.npcValue(victim))
+	}
+	if killed {
+		sink.npcDeathAllProps([]*npcFighter{victim})
 	}
 	st.mu.Lock()
 	open := st.channel == state

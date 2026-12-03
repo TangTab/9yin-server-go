@@ -33,8 +33,8 @@ func writeTree(t *testing.T, files map[string]string) string {
 func TestLoadFixture(t *testing.T) {
 	c, err := Load(writeTree(t, map[string]string{
 		"share/item/equipment.ini": "" +
-			"[cloth_b0001]\nEquipType=Cloth\nItemType=141\nPhyDef=6\nNeedSex=0\nHardiness=100\nMaxHardiness=100\n" +
-			"[weapon_x]\nEquipType=Weapon\nItemType=129\nColorLevel=6\nLevel=51\nNeedSex=2\nMinMeleeDamage=15\nMaxMeleeDamage=25\nArtPack=55521\n" +
+			"[cloth_b0001]\nEquipType=Cloth\nItemType=141\nPhyDef=6\nNeedSex=0\nHardiness=100\nMaxHardiness=100\nEquipDrop=1\nIsMarketItem=1\n" +
+			"[weapon_x]\nEquipType=Weapon\nItemType=129\nColorLevel=6\nLevel=51\nNeedSex=2\nMinMeleeDamage=15\nMaxMeleeDamage=25\nArtPack=55521\nValidTime=7\n" +
 			"@PropModifyPackRec=13047\n@PropModifyPackRec=13047\n@PropModifyPackRec=14884 , 14885\n@SkillModifyPackRec=4666\n" +
 			"EffectPackID=1041\nTaozhuangID=10001\nEquipConditionID=121212\n" +
 			"[cloth_b0001]\nEquipType=Dup\nPhyDef=999\n" + // 重名节：只认首见
@@ -53,12 +53,12 @@ func TestLoadFixture(t *testing.T) {
 		found bool
 	}{
 		{"cloth_b0001", Item{ConfigID: "cloth_b0001", EquipType: "Cloth", ItemType: 141, Hardiness: 100, MaxHardiness: 100,
-			Direct: []Prop{{"PhyDef", 6}}}, true},
+			Direct: []Prop{{"PhyDef", 6}}, EquipDrop: true, IsMarketItem: true}, true},
 		{"weapon_x", Item{ConfigID: "weapon_x", EquipType: "Weapon", ItemType: 129, ColorLevel: 6, Level: 51, NeedSex: 2,
 			Direct:     []Prop{{"MinMeleeDamage", 15}, {"MaxMeleeDamage", 25}},
 			Packs:      []string{"13047", "13047", "14884", "14885"}, // 重复引用重复出现
 			SkillPacks: []string{"4666"}, EffectPackID: "1041", TaozhuangID: "10001", EquipConditionID: "121212",
-			ArtPack: 55521}, true},
+			ArtPack: 55521, ValidTime: "7"}, true},
 		{"odd", Item{ConfigID: "odd", Direct: []Prop{{"MinShotDamage", 3}, {"MaxShotDamage", 9}}, EffectPackID: "-1"}, true}, // 解析不了的值丢
 		{"nope", Item{}, false},
 	} {
@@ -210,10 +210,10 @@ func TestRealData(t *testing.T) {
 		id   string
 		item Item
 	}{
-		{"cloth_b0001", Item{ConfigID: "cloth_b0001", EquipType: "Cloth", ItemType: 141, ColorLevel: 1, NeedSex: 0, ArtPack: 1401, Direct: []Prop{{"PhyDef", 6}}}},
-		{"pants_g0001", Item{ConfigID: "pants_g0001", EquipType: "Pants", ItemType: 142, ColorLevel: 1, NeedSex: 1, ArtPack: 1601, Direct: []Prop{{"PhyDef", 6}}}}, // 1＝女
+		{"cloth_b0001", Item{ConfigID: "cloth_b0001", EquipType: "Cloth", ItemType: 141, ColorLevel: 1, NeedSex: 0, ArtPack: 1401, Direct: []Prop{{"PhyDef", 6}}, IsMarketItem: true}},
+		{"pants_g0001", Item{ConfigID: "pants_g0001", EquipType: "Pants", ItemType: 142, ColorLevel: 1, NeedSex: 1, ArtPack: 1601, Direct: []Prop{{"PhyDef", 6}}, IsMarketItem: true}}, // 1＝女
 		{"axe_leader_xt_master_60501", Item{ConfigID: "axe_leader_xt_master_60501", EquipType: "Weapon", ItemType: 129,
-			ColorLevel: 6, Level: 51, NeedSex: 2, EffectPackID: "1041", TaozhuangID: "10001", EquipConditionID: "121212", ArtPack: 55521,
+			ColorLevel: 6, Level: 51, NeedSex: 2, EffectPackID: "1041", TaozhuangID: "10001", EquipConditionID: "121212", ArtPack: 55521, ValidTime: "31",
 			Direct: []Prop{{"MaxMeleeDamage", 42}, {"MinMeleeDamage", 25}},
 			Packs:  []string{"13060", "13060", "13060", "13060", "13060", "13060", "14884", "14885", "14886", "14887"}}},
 	} {

@@ -89,14 +89,17 @@ func moneyFrame(pl *Player) ([]byte, error) {
 // 返回行沿用 plist 方言：逐行 `>…` + `>end` 收尾。
 func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 	s := e.srv
-	// gm ratio 是全服热值（无目标玩家；裸 `gm ratio` = 列全部）：分流在长度
-	// 校验与目标解析之前。
+	// gm ratio / gm loot 是全服热值（无目标玩家）：分流在长度校验与目标解析之前。
 	if len(fields) >= 1 && fields[0] == "ratio" {
 		e.gmRatioCommand(nc, fields)
 		return
 	}
+	if len(fields) >= 1 && fields[0] == "loot" {
+		e.gmLootCommand(nc, fields)
+		return
+	}
 	if len(fields) < 2 {
-		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|equiptmpl|treasure|mail|dummy|scene|guide|rage|move|livepoint|holdfaculty|livespeed|actratio|five|jingmai|title|origin|ngpoint|binglu|trigger|save> <who> [args]\r>gm ratio [key [倍率|reset]] / gm items <query> [viewID] [limit] / gm taolu <type>：无目标玩家\r>end\r")
+		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|equiptmpl|treasure|mail|dummy|scene|guide|rage|move|livepoint|holdfaculty|livespeed|actratio|five|jingmai|title|origin|ngpoint|binglu|trigger|save> <who> [args]\r>gm ratio [key [倍率|reset]] / gm loot [normal|always|off|reset] / gm items <query> [viewID] [limit] / gm taolu <type>：无目标玩家\r>end\r")
 		return
 	}
 	sub, who := fields[0], fields[1]
@@ -222,6 +225,7 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 				v[3] = f
 			}
 		}
+		s.closeCorpseLootBox(pl, true)
 		pl.roleState.Position = v
 		s.sendToClient(pl, entergen.LocationFrame(1, 1, float32(v[0]), float32(v[1]), float32(v[2]), float32(v[3])))
 		fmt.Fprintf(nc, ">gm tp %s → %.3f,%.3f,%.3f,%.3f sent (0x1F)\r", who, v[0], v[1], v[2], v[3])

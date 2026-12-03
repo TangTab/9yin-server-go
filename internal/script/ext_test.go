@@ -370,6 +370,117 @@ func TestContainerItemGiverAPIs(t *testing.T) {
 	}
 }
 
+type fakeLootWorld struct {
+	*fakeWorld
+	params    map[string]Value
+	added     []LootEntry
+	owners    []string
+	allocMode int
+	teamID    uint64
+}
+
+func (w *fakeLootWorld) LootRollTable(dropID string) ([]LootEntry, bool) {
+	if dropID == "pack_1" {
+		return []LootEntry{{ConfigID: "yaopin_00100", Amount: 2}}, true
+	}
+	return nil, false
+}
+func (w *fakeLootWorld) LootPickEquip(grade, colorLevel int) (string, bool) {
+	if grade == 1 && colorLevel == 2 {
+		return "blade_10102", true
+	}
+	return "", false
+}
+func (w *fakeLootWorld) LootPickMedicine(kind string, tier int) (string, bool) {
+	if kind == "hp" && tier == 1 {
+		return "yaopin_00100", true
+	}
+	return "", false
+}
+func (w *fakeLootWorld) LootItemValid(configID string) bool { return configID == "blade_10102" }
+func (w *fakeLootWorld) LootGetParam(key string) (Value, bool) {
+	v, ok := w.params[key]
+	return v, ok
+}
+func (w *fakeLootWorld) LootAddItem(dropbox Handle, configID string, amount int) bool {
+	if dropbox.Helper != HelperDropBox {
+		return false
+	}
+	w.added = append(w.added, LootEntry{ConfigID: configID, Amount: amount})
+	return true
+}
+func (w *fakeLootWorld) LootSetOwner(dropbox Handle, members []string, allocMode int, teamID uint64) bool {
+	w.owners = append([]string(nil), members...)
+	w.allocMode = allocMode
+	w.teamID = teamID
+	return true
+}
+func (w *fakeLootWorld) LootHasScript(key string) bool { return key == "drop/npc/boss1" }
+
+// TestLootHostAPIs 验证 nx_loot_* 原语的正常读写、能力缺席降级与异常隔离。
+func TestLootHostAPIs(t *testing.T) {
+	base := &fakeWorld{objects: map[Handle]*fakeObject{}}
+	base.scene = base.add(KindScene, nil)
+	world := &fakeLootWorld{
+		fakeWorld: base,
+		params:    map[string]Value{"mode": String("always"), "ratio": Float(1.5)},
+	}
+	box := Handle{Kind: KindHelper, Helper: HelperDropBox, ID: 99}
+	vm := newTestVM(t, world, map[string]string{
+		"drop/test.lua": `
+			function run(box)
+				local mode = nx_loot_get_param("mode")
+				local ratio = nx_loot_get_param("ratio")
+				local rows = nx_loot_roll_table("pack_1")
+				local miss = nx_loot_roll_table("absent")
+				local eq = nx_loot_pick_equip(1, 2)
+				local med = nx_loot_pick_medicine("hp", 1)
+				local valid = nx_loot_item_valid("blade_10102")
+				local invalid = nx_loot_item_valid("bad")
+				local has = nx_loot_has_script("drop/npc/boss1")
+				nx_loot_set_owner(box, {"张三"}, 0, 0)
+				nx_loot_add_item(box, rows[1].id, rows[1].amount)
+				nx_loot_add_item(box, eq, 1)
+				return mode, ratio, miss == nil, eq, med, valid, invalid, has
+			end
+		`,
+	})
+	out, ok, err := vm.Call("drop/test", "run", Ref(box))
+	if err != nil || !ok {
+		t.Fatalf("call failed: ok=%v err=%v", ok, err)
+	}
+	if len(out) != 8 || out[0].Text != "always" || out[1].Number() != 1.5 || !out[2].Flag ||
+		out[3].Text != "blade_10102" || out[4].Text != "yaopin_00100" || !out[5].Flag || out[6].Flag || !out[7].Flag {
+		t.Fatalf("unexpected outputs: %+v", out)
+	}
+	if len(world.owners) != 1 || world.owners[0] != "张三" {
+		t.Fatalf("owners=%v", world.owners)
+	}
+	if len(world.added) != 2 || world.added[0] != (LootEntry{"yaopin_00100", 2}) || world.added[1] != (LootEntry{"blade_10102", 1}) {
+		t.Fatalf("added=%+v", world.added)
+	}
+
+	// 能力缺席时返回零值且不禁用脚本。
+	noLootVM := newTestVM(t, base, map[string]string{
+		"drop/absent.lua": `
+			function run(box)
+				return nx_loot_roll_table("x") == nil,
+					nx_loot_pick_equip(1, 1) == nil,
+					nx_loot_pick_medicine("hp", 1) == nil,
+					nx_loot_item_valid("x"),
+					nx_loot_get_param("mode") == nil,
+					nx_loot_add_item(box, "x", 1),
+					nx_loot_set_owner(box, {"a"}),
+					nx_loot_has_script("drop/x")
+			end
+		`,
+	})
+	out, ok, err = noLootVM.Call("drop/absent", "run", Ref(box))
+	if err != nil || !ok || len(out) != 8 || !out[0].Flag || !out[1].Flag || !out[2].Flag || out[3].Flag || !out[4].Flag || out[5].Flag || out[6].Flag || out[7].Flag {
+		t.Fatalf("absent fallback failed: ok=%v err=%v out=%+v", ok, err, out)
+	}
+}
+
 // DoStringForTest 测试用：在全局环境执行一段源。
 func (vm *VM) DoStringForTest(src string) error {
 	vm.lock()

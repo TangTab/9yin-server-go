@@ -72,6 +72,7 @@ type xmlFile struct {
 // xmlCatalog 构建产物的索引态。
 type xmlCatalog struct {
 	dir     string
+	files   []*xmlFile        // path_config.xml 登记档（原序）
 	index   map[string]rowPos // ConfigID → 行位置（首行胜出）
 	packs   map[string]packTable
 	cache   defCache
@@ -131,6 +132,7 @@ func LoadXML(dir string) (*Catalog, error) {
 		if err := xc.indexFile(file); err != nil {
 			return nil, err
 		}
+		xc.files = append(xc.files, file)
 	}
 	if len(xc.index) == 0 {
 		return nil, fmt.Errorf("itemdata: %s 登记表下无物品行", dir)
@@ -218,6 +220,41 @@ func (x *xmlCatalog) lookup(id string) (*Definition, bool) {
 	def := &Definition{id: id, attrs: attrs, packs: x.packs}
 	x.cache.put(id, def)
 	return def, true
+}
+
+// eachByType 按 path_config.xml 登记的 Type 顺序流式扫对应模板档，逐行回调
+// 模板定义（不经 defCache，避免冲刷热缓存；同 ID 仍按索引首行胜出）。
+func (x *xmlCatalog) eachByType(typ string, visit func(*Definition)) {
+	for _, file := range x.files {
+		if !strings.EqualFold(file.typ, typ) {
+			continue
+		}
+		raw, err := res.ReadFileShared(file.path)
+		if err != nil {
+			continue
+		}
+		for offset := 0; ; {
+			at := bytes.Index(raw[offset:], []byte("<Property"))
+			if at < 0 {
+				break
+			}
+			start := offset + at
+			attrs := map[string]string{}
+			end, id := scanAttributes(raw, start+len("<Property"), attrs)
+			if end < 0 {
+				break
+			}
+			offset = end
+			if id == "" || id == "-1" || id == "0" {
+				continue
+			}
+			pos, ok := x.index[id]
+			if !ok || pos.file != file || pos.off != int64(start) {
+				continue
+			}
+			visit(&Definition{id: id, attrs: attrs, packs: x.packs})
+		}
+	}
 }
 
 // scanAttributes 自元素名之后扫描属性直至元素结束：attrs 非 nil 时收集

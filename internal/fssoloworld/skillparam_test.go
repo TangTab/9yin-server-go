@@ -73,15 +73,16 @@ func sameParams(t *testing.T, got, want []entergen.SkillParam) {
 }
 
 // TestSkillParamValues 取值：倍率＝1＋Σ（直加行取比例值、百分比行取值/100），每击＝Σ直加行
-// ＋宝物掷值；每击不认百分比行；未激活的副套路槽不计；非本面参数（冷却）不计；回到基值的
-// 不列；按行号、同行按表序。
+// ＋宝物掷值；每击不认百分比行；未激活的副套路槽不计；消耗/冷却/射程/范围/冲锋加成接入；
+// 非本面参数（UnknownParam / HitCount）不计；回到基值的不列；按行号、同行按表序。
 func TestSkillParamValues(t *testing.T) {
 	f := newCombatFixture(t, 1, nil)
 	s, pl := f.s, f.pl
 	installSkillPacks(t, s, "[91001]\nr=CS_a_01,PhyDamageMul,0.25,0\nr=CS_a_01,StiDamageAdd,7,0\n"+
 		"[91002]\nr=CS_a_01,PhyDamageMul,25,1\nr=CS_a_01,JujDamageAdd,50,1\nr=CS_a_02,JujDamageMul,-0.25,0\n"+
 		"[91003]\nr=CS_a_03,PhyDamageMul,0.3,0\nr=CS_a_03,PhyDamageMul,-0.3,0\n"+
-		"[91004]\nr=CS_a_01,CoolDownTime,500,0\n")
+		"[91004]\nr=CS_a_01,CoolDownTime,500,0\nr=CS_a_01,HitCount,10,0\nr=CS_a_01,UnknownParam,99,0\n"+
+		"[91005]\nr=CS_a_02,GRushRange,10,0\nr=CS_a_02,TargetShapePara2,3.5,0\n")
 	installSkillStore(t, s, "[519]\nSubSkill=CS_a_03,StiDamageAdd\nTaoLu=CS_a\n"+
 		"[520]\nSubSkill=CS_a_01,StiDamageAdd\nTaoLu=CS_a\n[291]\nSubSkill=CS_a_01,JujDamageAdd\nTaoLu=CS_a\n")
 	pl.roleState.Skills = skillRows("CS_a_01", "CS_a_02", "CS_a_03", "CS_z_01")
@@ -89,16 +90,19 @@ func TestSkillParamValues(t *testing.T) {
 	if got := s.skillParamValues(&pl.roleState); len(got) != 0 {
 		t.Fatalf("没有穿戴：参数值 = %v, want 空", got)
 	}
-	pl.roleState.Equips = []rolestate.EquipItem{skillEquip("91001", "91002", "91003", "91004")}
+	pl.roleState.Equips = []rolestate.EquipItem{skillEquip("91001", "91002", "91003", "91004", "91005")}
 	pl.roleState.Equips = append(pl.roleState.Equips, treasureEquip(
 		rolestate.TreasureSkill{ID: 519, Value: 59}, rolestate.TreasureSkill{ID: 520, Value: 130},
 		rolestate.TreasureSkill{ID: 291, Value: 4},
 		rolestate.TreasureSkill{ID: 520, Value: 999, TaoLuType: 1})) // 未激活的副套路槽
 	sameParams(t, s.skillParamValues(&pl.roleState), []entergen.SkillParam{
+		{Row: 1, Param: "CoolDownTime", Value: 500},
 		{Row: 1, Param: "PhyDamageMul", Value: 1.5}, // 0.25 ＋ 25%
 		{Row: 1, Param: "StiDamageAdd", Value: 137}, // 装备 7 ＋ 宝物 130
 		{Row: 1, Param: "JujDamageAdd", Value: 4},   // 宝物 4；百分比行 50 不计
+		{Row: 2, Param: "TargetShapePara2", Value: 3.5},
 		{Row: 2, Param: "JujDamageMul", Value: 0.75},
+		{Row: 2, Param: "GRushRange", Value: 10},
 		{Row: 3, Param: "StiDamageAdd", Value: 59}, // 行 3 的 +0.3 / −0.3 抵消，倍率不列
 	})
 }

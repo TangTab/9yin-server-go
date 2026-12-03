@@ -55,6 +55,7 @@ const (
 // （女号包 721~815s 任务技能段 237 次施放的统计）。
 const (
 	useSkillResultBase              = 9000
+	useSkillResultHPLess            = 20 // 气血不足
 	useSkillResultMPLess            = 21 // 能量不足
 	useSkillResultNoTarget          = 30 // 没有选择技能使用目标
 	useSkillResultOtherSkillHitting = 33 // 其他技能正在使用中
@@ -64,6 +65,9 @@ const (
 	// useSkillResultHitStun 受击硬直中：定义文件无此码，抓包 725.942 被击
 	// （atkhit3）后 80ms 施放任务技能即回 m1[2,"9023"]。
 	useSkillResultHitStun = 23
+	// useSkillResultTooNear / TooFar 目标过滤距离错误（skill_error_define.lua 40 / 41）。
+	useSkillResultTooNear = 40
+	useSkillResultTooFar  = 41
 	// useSkillStateNoTarget m270 无目标时紧跟 m1[2,"9030"] 的 m707（抓包
 	// 722.992）。
 	useSkillStateNoTarget = 7
@@ -97,8 +101,9 @@ type combatState struct {
 	castSkill string // 本次施放的技能号（命中引擎清了 curSkill 之后收招钩子还要它；luaskill.go）
 	curTarget uint64 // 最近一次下发的 CurSkillTarget（0 = None）
 	castSeq   int    // 施放序号（收招定时器防串）
-	locked    bool   // CantMove/CantParry 置位中（锁定义簇 / 冲锋在途）
-	staged    *stagedRush
+	locked   bool // CantMove/CantParry 置位中（锁定义簇 / 冲锋在途）
+	staged   *stagedRush
+	areaRush *time.Timer // 范围点地冲锋在途 ETA 定时器（防连按重入，取消/换技停表）
 	// channel 进行中的闪击通道（skillflash.go；nil = 无）。
 	channel *channelState
 	// selected 最近一次选靶（msg431）；m211 不带目标时回落。
@@ -138,6 +143,10 @@ type skillCast struct {
 	skill       string
 	x, y, z     float32
 	orient      float32
+	groundX     float32
+	groundY     float32
+	groundZ     float32
+	hasGround   bool
 	targetID    uint32
 	targetOwner uint32
 	targetX     float32
@@ -179,6 +188,14 @@ func parseSkillCast(values []entergen.CustomInboundValue) (skillCast, bool) {
 		coords[i] = value
 	}
 	cast.x, cast.y, cast.z, cast.orient = coords[0], coords[1], coords[2], coords[3]
+	if len(values) >= 9 {
+		gx, okX := finiteFloat(values[6])
+		gy, okY := finiteFloat(values[7])
+		gz, okZ := finiteFloat(values[8])
+		if okX && okY && okZ && (gx != 0 || gy != 0 || gz != 0) {
+			cast.groundX, cast.groundY, cast.groundZ, cast.hasGround = gx, gy, gz, true
+		}
+	}
 	if len(values) >= 11 && values[10].Type == 8 {
 		cast.targetID = binary.LittleEndian.Uint32(values[10].Raw[:])
 		cast.targetOwner = binary.LittleEndian.Uint32(values[10].Raw[4:])
@@ -338,23 +355,31 @@ func (s *Server) skillCatalog() *skilldata.Catalog {
 	return skillCatalogCache.catalog
 }
 
-// skillDefinition 按 ConfigID 取技能定义（等级取玩家已学等级，未学按 1 级）。
+// skillDefinition 按 ConfigID 取生效技能定义（等级取玩家已学等级，未学按 1 级；
+// 叠加当前装备 / buff 的 skillpack 参数修改及面板内部倍率，不污染目录缓存）。
 func (s *Server) skillDefinition(pl *Player, id string) (skilldata.Definition, bool) {
 	catalog := s.skillCatalog()
 	if catalog == nil {
 		return skilldata.Definition{}, false
 	}
 	level := 1
-	for _, learned := range pl.roleState.Skills {
-		if learned.ConfigID == id && learned.Level > 0 {
-			level = learned.Level
-			break
+	if pl != nil {
+		for _, learned := range pl.roleState.Skills {
+			if learned.ConfigID == id && learned.Level > 0 {
+				level = learned.Level
+				break
+			}
 		}
 	}
 	def, err := catalog.Definition(id, level)
 	if err != nil {
-		s.trace("skill %s unavailable client=%d: %v", id, pl.Conn1, err)
+		if pl != nil {
+			s.trace("skill %s unavailable client=%d: %v", id, pl.Conn1, err)
+		}
 		return def, false
+	}
+	if pl != nil {
+		def = s.applySkillParamModifiers(&pl.roleState, def, s.playerPanel(pl))
 	}
 	return def, true
 }
@@ -399,7 +424,7 @@ type skillTarget struct {
 	known  bool
 }
 
-// resolveSkillTarget 目标的服务端位置/朝向/名字（NPC 目录；未知对象 known=false）。
+// resolveSkillTarget 目标的服务端实时位置/朝向/名字（NPC 目录；未知对象 known=false）。
 func (s *Server) resolveSkillTarget(pl *Player, cast *skillCast) skillTarget {
 	if !cast.hasTarget {
 		return skillTarget{}
@@ -411,8 +436,29 @@ func (s *Server) resolveSkillTarget(pl *Player, cast *skillCast) skillTarget {
 	if !ok || spawn.OwnerID != cast.targetOwner {
 		return skillTarget{}
 	}
-	return skillTarget{pos: [3]float64{float64(spawn.X), float64(spawn.Y), float64(spawn.Z)},
-		orient: spawn.Orient, name: spawn.ConfigID, known: true}
+	pos, _ := s.sceneNPCCatalog(scene).targetPos(spawn)
+	return skillTarget{pos: [3]float64{pos[0], pos[1], pos[2]},
+		orient: float32(pos[3]), name: spawn.ConfigID, known: true}
+}
+
+// effectiveSkillConsume 计算技能当次施放的生效消耗（直耗 + 百分比耗，均含 skillpack 与面板倍率）。
+func effectiveSkillConsume(pl *Player, st *combatState, def skilldata.Definition) (hpCost, mpCost, spCost, qgCost int) {
+	hpCost = def.Consume.HP
+	if def.Consume.PercentHP > 0 && st.live.maxHP > 0 {
+		hpCost += int(math.Floor(float64(st.live.maxHP) * def.Consume.PercentHP / 100))
+	}
+	mpCost = def.Consume.MP
+	if def.Consume.PercentMP > 0 {
+		if maxMP := playerMaxMP(pl); maxMP > 0 {
+			mpCost += int(math.Floor(float64(maxMP) * def.Consume.PercentMP / 100))
+		}
+	}
+	spCost = def.Consume.SP
+	qgCost = def.Consume.QingGong
+	if def.Consume.PercentQGP > 0 {
+		qgCost += int(math.Floor(float64(defaultQingGongPoint) * float64(def.Consume.PercentQGP) / 100))
+	}
+	return max(hpCost, 0), max(mpCost, 0), max(spCost, 0), max(qgCost, 0)
 }
 
 // ---- 主入口 ----
@@ -428,6 +474,9 @@ func (s *Server) handleSkillCast(pl *Player, message entergen.CustomInbound) {
 	def, ok := s.skillDefinition(pl, cast.skill)
 	if !ok {
 		return
+	}
+	if pl.openLoot != nil {
+		s.closeCorpseLootBox(pl, true)
 	}
 	frames, followUp := s.planSkillCast(pl, def, cast)
 	if len(frames) > 0 {
@@ -450,6 +499,9 @@ func (s *Server) handleItemSkillCast(pl *Player, message entergen.CustomInbound)
 	def, ok := s.skillDefinition(pl, message.Values[1].Text)
 	if !ok {
 		return
+	}
+	if pl.openLoot != nil {
+		s.closeCorpseLootBox(pl, true)
 	}
 	pos := pl.roleState.Position
 	cast := skillCast{skill: def.ID, item: true, x: float32(pos[0]), y: float32(pos[1]), z: float32(pos[2]),
@@ -515,6 +567,7 @@ func (s *Server) planSkillCast(pl *Player, def skilldata.Definition, cast skillC
 	// 零回帧，连冷却清扫都没有）。
 	channel, isChannel := channelSpecs[def.ID]
 	if isChannel {
+		channel = s.effectiveChannelSpec(pl, def, channel)
 		s.ensureLiveLocked(st, pl)
 		if st.live.sp < channel.spPerWave {
 			s.trace("skill %s channel swallowed sp=%d client=%d", def.ID, st.live.sp, pl.Conn1)
@@ -544,16 +597,20 @@ func (s *Server) planSkillCast(pl *Player, def skilldata.Definition, cast skillC
 		}
 		return b.done()
 	}
-	// MP。
+	// 消耗检查（MP / 战意 / 气血，均含直耗 + 百分比耗与 skillpack/面板修正）。
 	st.ensureVitals(pl)
-	if def.Consume.MP > st.mp {
+	s.ensureLiveLocked(st, pl)
+	hpCost, mpCost, spCost, qgCost := effectiveSkillConsume(pl, st, def)
+	if mpCost > st.mp {
 		b.custom(707, entergen.CustomInt(useSkillResultBase+useSkillResultMPLess))
 		return b.done()
 	}
-	// 战意（任务技能 musejuben_4/7/8/9 的消耗是 AConsumeSP）。
-	s.ensureLiveLocked(st, pl)
-	if def.Consume.SP > st.live.sp {
+	if !isChannel && spCost > st.live.sp {
 		b.custom(707, entergen.CustomInt(useSkillResultBase+useSkillResultSPLess))
+		return b.done()
+	}
+	if hpCost > 0 && st.live.hp <= hpCost {
+		b.custom(707, entergen.CustomInt(useSkillResultBase+useSkillResultHPLess))
 		return b.done()
 	}
 	// 目标与射程。目标不在服务端目录时位置回落 m211 自报位（朝向无从得知，
@@ -583,36 +640,54 @@ func (s *Server) planSkillCast(pl *Player, def skilldata.Definition, cast skillC
 		}
 	}
 	if cast.hasTarget && needsTarget {
-		if def.CanRush && distance > def.CastRange+rushDirectBandExtra {
-			// 冲锋暂存：冷却/MP 在授予（c61）时结算，此处只发暂存簇。
-			window := def.PauseTimeMS
-			if window <= 0 {
-				window = 30000
+		if def.CanRush {
+			heightGap := math.Abs(target.pos[1] - float64(cast.y))
+			if distance > rushDirectBand(def) || heightGap > rushHeightLayerGate {
+				// 冲锋暂存：冷却/消耗在授予（c61）时结算，此处只发暂存簇。
+				window := def.PauseTimeMS
+				if window <= 0 {
+					window = 30000
+				}
+				airborne := rushIsAirborne(float64(cast.y), target.pos[1])
+				b.prop("CurSkillID", entergen.StringValue(def.ID))
+				b.skillTarget(cast.targetKey(), st)
+				if airborne {
+					b.prop("CurIsAirSkill", entergen.ByteValue(4))
+				}
+				b.custom(25, entergen.CustomInt(int32(window)), entergen.CustomString("skill_pause"))
+				b.prop("PauseSkill", entergen.StringValue(def.ID))
+				b.custom(707, entergen.CustomInt(useSkillStateStaged))
+				st.castSeq++
+				stage := &stagedRush{def: def, seq: st.castSeq, target: cast.targetKey(),
+					targetPos: target.pos, targetName: target.name, airborne: airborne}
+				stage.expiry = time.AfterFunc(time.Duration(window)*time.Millisecond,
+					func() { s.expireStaged(pl, stage.seq) })
+				st.staged, st.curSkill, st.curTarget = stage, def.ID, cast.targetKey()
+				s.trace("skill %s staged rush dist=%.2f air=%t client=%d", def.ID, distance, airborne, pl.Conn1)
+				return b.done()
 			}
-			b.prop("CurSkillID", entergen.StringValue(def.ID))
-			b.skillTarget(cast.targetKey(), st)
-			b.custom(25, entergen.CustomInt(int32(window)), entergen.CustomString("skill_pause"))
-			b.prop("PauseSkill", entergen.StringValue(def.ID))
-			b.custom(707, entergen.CustomInt(useSkillStateStaged))
-			st.castSeq++
-			stage := &stagedRush{def: def, seq: st.castSeq, target: cast.targetKey(),
-				targetPos: target.pos, targetName: target.name}
-			stage.expiry = time.AfterFunc(time.Duration(window)*time.Millisecond,
-				func() { s.expireStaged(pl, stage.seq) })
-			st.staged, st.curSkill, st.curTarget = stage, def.ID, cast.targetKey()
-			s.trace("skill %s staged rush dist=%.2f client=%d", def.ID, distance, pl.Conn1)
-			return b.done()
+		} else {
+			if def.TargetShape.Kind == 1 && def.TargetShape.Para1 > 0 && distance < def.TargetShape.Para1 {
+				b.custom(707, entergen.CustomInt(useSkillResultBase+useSkillResultTooNear))
+				s.trace("skill %s too near dist=%.2f min=%.2f client=%d", def.ID, distance, def.TargetShape.Para1, pl.Conn1)
+				return b.done()
+			}
+			heightExceeded := def.HeightDiff > 0 && math.Abs(target.pos[1]-float64(cast.y)) > def.HeightDiff
+			if (def.TargetShape.Kind != 0 && distance > def.CastRange) || heightExceeded {
+				// 超距：回目标当前的服务端位置与朝向，客户端据此接近。末位浮点是
+				// 目标朝向——女号抓包 7 条拒绝帧均与此前该目标最近一条服务端位置
+				// 记录（0x1F / 0x21 条目 / m337）的朝向逐位相同
+				//（tools/pcapskill/reject80.py）。
+				b.custom(24, targetValue(cast.targetKey()), entergen.CustomInt(80),
+					entergen.CustomFloat32(float32(target.pos[0])), entergen.CustomFloat32(float32(target.pos[1])),
+					entergen.CustomFloat32(float32(target.pos[2])), entergen.CustomFloat32(target.orient))
+				s.trace("skill %s out of range dist=%.2f range=%.2f client=%d", def.ID, distance, def.CastRange, pl.Conn1)
+				return b.done()
+			}
 		}
-		if distance > def.CastRange {
-			// 超距：回目标当前的服务端位置与朝向，客户端据此接近。末位浮点是
-			// 目标朝向——女号抓包 7 条拒绝帧均与此前该目标最近一条服务端位置
-			// 记录（0x1F / 0x21 条目 / m337）的朝向逐位相同
-			//（tools/pcapskill/reject80.py）。
-			b.custom(24, targetValue(cast.targetKey()), entergen.CustomInt(80),
-				entergen.CustomFloat32(float32(target.pos[0])), entergen.CustomFloat32(float32(target.pos[1])),
-				entergen.CustomFloat32(float32(target.pos[2])), entergen.CustomFloat32(target.orient))
-			s.trace("skill %s out of range dist=%.2f range=%.2f client=%d", def.ID, distance, def.CastRange, pl.Conn1)
-			return b.done()
+	} else if def.CanRush && !needsTarget && cast.hasGround {
+		if frames, follow, handled := s.tryPlanAreaGroundRushLocked(pl, st, b, def, cast); handled {
+			return frames, follow
 		}
 	}
 
@@ -633,18 +708,23 @@ func (s *Server) planSkillCast(pl *Player, def skilldata.Definition, cast skillC
 	}
 	b.frames = append(b.frames, rowFrames...)
 	st.cooldowns = rows
-	if def.Consume.MP > 0 {
-		b.prop("MPRatio", entergen.Int32Value(mpRatio(st.mp-def.Consume.MP, playerMaxMP(pl))))
-		b.prop("MP", entergen.Int32Value(int32(st.mp-def.Consume.MP)))
+	if mpCost > 0 {
+		b.prop("MPRatio", entergen.Int32Value(mpRatio(st.mp-mpCost, playerMaxMP(pl))))
+		b.prop("MP", entergen.Int32Value(int32(st.mp-mpCost)))
 	}
-	st.mp -= def.Consume.MP
-	if def.Consume.QingGong > 0 && st.qinggong > 0 {
-		st.qinggong = max(st.qinggong-def.Consume.QingGong, 0)
+	st.mp -= mpCost
+	if hpCost > 0 {
+		st.live.hp = max(st.live.hp-hpCost, 1)
+		b.prop("HPRatio", entergen.Int32Value(hpRatio(st.live.hp, st.live.maxHP)))
+		b.prop("HP", entergen.Int32Value(int32(st.live.hp)))
+	}
+	if qgCost > 0 && st.qinggong > 0 {
+		st.qinggong = max(st.qinggong-qgCost, 0)
 		b.prop("QingGongPoint", entergen.Int32Value(int32(st.qinggong)))
 	}
 	// 闪击通道技的怒气逐波扣（skillflash.go），受理时不预扣。
-	if def.Consume.SP > 0 && !isChannel {
-		st.live.sp = max(st.live.sp-def.Consume.SP, 0)
+	if spCost > 0 && !isChannel {
+		st.live.sp = max(st.live.sp-spCost, 0)
 		b.prop("SP", entergen.Int32Value(int32(st.live.sp)))
 	}
 	// 施放期间的自身 buff（技能事件包）：属性位 → buff 槽串 → m169 挂载。

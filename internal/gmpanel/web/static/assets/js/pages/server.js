@@ -19,6 +19,8 @@
     NINEYIN_FACULTY_RATIO: "内修转化倍率缺省值（gm ratio faculty 可热改）",
     NINEYIN_ZHENQI_RATIO: "真气获取倍率缺省值（gm ratio zhenqi 可热改）",
     NINEYIN_RESPAWN_RATIO: "怪物重生间隔倍率缺省值（gm ratio respawn 可热改）",
+    NINEYIN_DROP_RATIO: "怪物掉落倍率缺省值（gm ratio drop 可热改）",
+    NINEYIN_LOOT_MODE: "怪物掉落策略缺省值 normal | always | off（gm loot 可热改）",
     NINEYIN_FACULTY_SEED: "建号初始修为种子",
     NINEYIN_LIVEPOINT_PRICE: "历练→修为 转化速度档（10..200）",
     NINEYIN_NPC_PATROL: "NPC 巡逻（share/creator/mappath 路线）",

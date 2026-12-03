@@ -194,6 +194,16 @@
     return out;
   }
 
+  // parseLootLine `gm loot` 的应答行 → {mode, env, envDefault}（world loot.go 方言：
+  // `gm loot: mode=<cur> env=NINEYIN_LOOT_MODE:<def>...`）；无匹配回 null。
+  function parseLootLine(lines) {
+    for (const line of lines || []) {
+      const m = /^gm loot:\s*mode=([a-z]+)\s+env=([A-Z0-9_]+):([a-z]+)/.exec(String(line).replace(/^>/, "").trim());
+      if (m) return { mode: m[1], env: m[2], envDefault: m[3] };
+    }
+    return null;
+  }
+
   // parseTaoluLines `gm taolu <武器类型>` 的应答行 → [{key, name, shi, xu, nu}]。行方言
   // （world equiptaolu.go）：`>键|名|实n 虚n 怒n`；>end、usage 与别的行跳过。
   function parseTaoluLines(lines) {
@@ -258,7 +268,7 @@
     env: null, // /api/env
 
     // ---- 词表 / 纯函数（页面与单测共用） ----
-    parseCounts, worldShort, alertTypeLabel, groupScenes, parsePos, parseState, levelOf, parseLogLine, fmtLogDT, appendedSince, parseRatioLines, parseTaoluLines, parseJingmaiInfo,
+    parseCounts, worldShort, alertTypeLabel, groupScenes, parsePos, parseState, levelOf, parseLogLine, fmtLogDT, appendedSince, parseRatioLines, parseLootLine, parseTaoluLines, parseJingmaiInfo,
     SCENE_PRESETS, ALERT_TYPES,
 
     /* ---- 派生 ---- */
@@ -507,6 +517,23 @@
     // setRatio(key, value) value = 倍率字面 | "reset"；应答行原样返回。
     setRatio(key, value) {
       return this.gmRaw("gm ratio " + key + " " + value);
+    },
+
+    /* ---- 怪物掉落策略（world echo gm loot；无目标玩家） ---- */
+    lootMode: null,
+    lootError: "",
+    loadLootMode() {
+      return this.gmRaw("gm loot").then((lines) => {
+        this.lootMode = parseLootLine(lines);
+        this.lootError = this.lootMode ? "" : (lines && lines[0]) || "（无应答）";
+        return this.lootMode;
+      }, (e) => {
+        this.lootError = e.message || String(e);
+        return null;
+      });
+    },
+    setLootMode(mode) {
+      return this.gmRaw("gm loot " + mode);
     },
   };
 

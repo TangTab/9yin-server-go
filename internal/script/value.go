@@ -36,6 +36,7 @@ const (
 	HelperBuffer
 	HelperItem      // 物品（背包行 / 新建未放置的物品；Type 报 TYPE_ITEM）
 	HelperContainer // 容器（ToolBox / EquipBox / ShopBox …）
+	HelperDropBox   // 怪物死亡掉落箱辅助对象
 )
 
 // Handle 对象句柄。

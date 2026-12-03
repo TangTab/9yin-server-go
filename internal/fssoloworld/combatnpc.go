@@ -267,7 +267,7 @@ func (s *Server) npcResolveHit(f *npcFighter, seq int, ref npcSkillRef, plan hit
 
 	distance := math.Hypot(playerPos[0]-npcPos[0], playerPos[2]-npcPos[2])
 	// 攻方 = NPC、守方 = 玩家。
-	ctx := s.hitContext(f.props, props, plan.hurt, 1, distance, parrying)
+	ctx := s.hitContext(f.combatProps(), props, plan.hurt, 1, distance, parrying)
 	result := s.npcRoll(ref.def, ctx)
 	class := string(ref.def.Script)
 	if class == "" {
@@ -361,6 +361,7 @@ func (s *Server) npcResolveHit(f *npcFighter, seq int, ref npcSkillRef, plan hit
 		sink.pubCustom(189, sink.npcValue(f))
 		s.after(npcAttackPeriod-plan.last(), func() { s.npcThink(f) })
 	}
+	s.autoSelectCombatTarget(pl, f, sink)
 	sink.flush()
 	// 被挡下的那一击把格挡值打到 0：自动松架（parryvalue.go；用户 2026-12-02 裁决）——
 	// 松开簇跟在本击的帧之后。
@@ -460,7 +461,8 @@ func (s *Server) npcReturn(f *npcFighter) {
 		for _, buff := range f.buffs {
 			removals = append(removals, s.buffFrame(false, npcHandle(f), buff))
 		}
-		f.pos, f.hp, f.buffs, f.moving = home, int(f.props["MaxHP"]), nil, false
+		f.clearBuffSourcesLocked()
+		f.pos, f.hp, f.buffs, f.moving = home, f.maxHPLocked(), nil, false
 		rest := f.spawn.RestAction()
 		if frame := npcProperty(f, "State", entergen.StringValue(rest)); frame != nil {
 			frames = append(frames, frame)
@@ -482,38 +484,72 @@ func (s *Server) npcReturn(f *npcFighter) {
 	s.npcBroadcast(f, append(frames, removals...)...)
 }
 
-// npcCorpseRemove 尸体消失：对看得见它的玩家发 0x0E 移除并清视口簿记。
-func (s *Server) npcCorpseRemove(f *npcFighter) {
-	if !f.isDead() {
-		return
-	}
-	frame := entergen.SceneRemoveObjectFrame(f.spawn.ObjectID, f.spawn.OwnerID)
-	for _, pl := range s.players.Snapshot() {
-		if pl.State != PlOnline {
-			continue
-		}
-		pl.npcMu.Lock()
-		ok := pl.npcScene == f.scene && pl.npcVisible != nil && pl.npcVisible[f.spawn.ObjectID]
-		if ok {
-			delete(pl.npcVisible, f.spawn.ObjectID)
-			delete(pl.taskMarks, f.spawn.ObjectID)
-		}
-		pl.npcMu.Unlock()
-		if ok {
-			s.sendToClient(pl, frame)
-		}
-	}
-}
-
-// npcRespawn 重生：回出生位满血，对同场景玩家重新物化。
-func (s *Server) npcRespawn(f *npcFighter) {
+// npcDeathCalm 死后 2s 退战斗逻辑态（官服女号包 / 挑战包实证：击杀约 +2.0s
+// 后推 0x10 LogicState=0）。
+func (s *Server) npcDeathCalm(f *npcFighter, deathSeq int) {
 	f.mu.Lock()
-	if !f.dead {
+	if !f.dead || (deathSeq > 0 && f.deathSeq != deathSeq) || f.logic == logicNormal {
 		f.mu.Unlock()
 		return
 	}
-	f.dead, f.hp, f.buffs = false, int(f.props["MaxHP"]), nil
-	f.logic, f.target, f.cast, f.fightAt = logicNormal, 0, nil, time.Time{}
+	f.logic = logicNormal
+	f.mu.Unlock()
+	if frame := npcProperty(f, "LogicState", entergen.ByteValue(logicNormal)); frame != nil {
+		s.npcBroadcast(f, frame)
+	}
+}
+
+// npcCorpseRemove 尸体消失：先关掉所有正在看此掉落箱的玩家视图，再对看得见它的玩家发 0x0E 移除并清视口簿记。
+func (s *Server) npcCorpseRemove(f *npcFighter, deathSeq int) {
+	f.mu.Lock()
+	skip := !f.dead || (deathSeq > 0 && f.deathSeq != deathSeq)
+	f.mu.Unlock()
+	if skip {
+		return
+	}
+		s.clearNpcLoot(f)
+		corpseKey := uint64(f.spawn.ObjectID) | uint64(f.spawn.OwnerID)<<32
+		frame := entergen.SceneRemoveObjectFrame(f.spawn.ObjectID, f.spawn.OwnerID)
+		for _, pl := range s.players.Snapshot() {
+			if pl.State != PlOnline {
+				continue
+			}
+			pl.npcMu.Lock()
+			ok := pl.npcScene == f.scene && pl.npcVisible != nil && pl.npcVisible[f.spawn.ObjectID]
+			if ok {
+				delete(pl.npcVisible, f.spawn.ObjectID)
+				delete(pl.npcMoveState, f.spawn.ObjectID)
+				delete(pl.taskMarks, f.spawn.ObjectID)
+			}
+			pl.npcMu.Unlock()
+			if ok {
+				pl.combat.mu.Lock()
+				if pl.combat.selected == corpseKey {
+					pl.combat.selected = 0
+				}
+				pl.combat.mu.Unlock()
+				s.sendToClient(pl, frame)
+			}
+		}
+}
+
+// npcRespawn 重生：回出生位满血，对同场景玩家重新物化。
+func (s *Server) npcRespawn(f *npcFighter, deathSeq int) {
+	f.mu.Lock()
+	if !f.dead || (deathSeq > 0 && f.deathSeq != deathSeq) {
+		f.mu.Unlock()
+		return
+	}
+	f.mu.Unlock()
+	s.clearNpcLoot(f)
+	f.mu.Lock()
+	if !f.dead || (deathSeq > 0 && f.deathSeq != deathSeq) {
+		f.mu.Unlock()
+		return
+	}
+	f.clearBuffSourcesLocked()
+	f.dead, f.hp, f.buffs = false, f.maxHPLocked(), nil
+	f.logic, f.target, f.cast, f.fightAt, f.moving = logicNormal, 0, nil, time.Time{}, false
 	f.stunUntil, f.knockbacks = time.Time{}, 0
 	f.stunSeq++ // 死前的硬直收尾回调作废
 	f.pos = [4]float64{float64(f.spawn.X), float64(f.spawn.Y), float64(f.spawn.Z), float64(f.spawn.Orient)}
@@ -537,6 +573,7 @@ func (s *Server) npcRespawn(f *npcFighter) {
 		}
 		if ok && pl.npcVisible != nil {
 			pl.npcVisible[spawn.ObjectID] = true
+			delete(pl.npcMoveState, spawn.ObjectID)
 		}
 		pl.npcMu.Unlock()
 		if ok {
