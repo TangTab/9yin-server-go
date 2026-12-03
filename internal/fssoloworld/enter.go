@@ -156,6 +156,8 @@ func (s *Server) enterContext(pl *Player, materializeNPC bool) entergen.Context 
 	// 梳妆阁图纸取面（blend_collect_rec 整推 / 行帧 ReplacePack / 模型图纸层，attire.go）
 	// 同理要在建帧前登记：目录首次装载后登记一次，之后是缓存命中。
 	s.registerAttire()
+	// 风物志 / 身份装的装饰层取面与 View40 卡牌技能行（card.go）同理。
+	s.registerCosmetic()
 	// View40 技能行上有加成的参数（宝物每击 / 装备与 buff 的招式威力；skillparam.go）——就绪簇
 	// 在玩家对象属性帧之前逐参数发单属性帧（官服 A-登陆 #1835..#1843）。放发帧侧：
 	// roleContext 还被 playerPanel 重建面板时调用，那里用不着。
@@ -254,6 +256,9 @@ func (s *Server) storeLoadEnter(id1 uint32, p []byte) bool {
 	s.normalAttackLoginPrepare(pl)
 	// 绑定登录自愈：已穿件 / 包里的拾取绑定件补 BindStatus（itembind.go）。
 	s.bindLoginPrepare(pl)
+	// 风物志登录自愈：背包里的卡牌道具收进收集集、穿戴表剔目录外卡号（card.go；记录表在
+	// ClientReady 尾整推）。
+	s.cardLoginPrepare(pl)
 	// player:OnEntry（官方 player 类生命周期；档装载完、进场帧未发）——静默
 	// 发射：行为的帧丢弃，效果随进场 / 就绪簇整推（events.go firePlayerEntry）。
 	s.firePlayerEntry(pl)
@@ -346,8 +351,10 @@ func (s *Server) clientReady(pl *Player) {
 		// 身份位图四表整表重放（origin.go；空集合也整表——客户端按行数
 		// 判状态，缺行=未激活）。
 		origins := s.pushOriginRecords(pl)
-		s.trace("ready native %d frames client=%d letters=%d titles=%d origins=%d",
-			len(frames), pl.Conn1, letters, titles, origins)
+		// 风物志 / 身份装四张记录表整推 + 面具 buff（card.go；空集时只有面具 diff 零帧）。
+		cardRows := s.pushCardRecords(pl)
+		s.trace("ready native %d frames client=%d letters=%d titles=%d origins=%d cardRows=%d",
+			len(frames), pl.Conn1, letters, titles, origins, cardRows)
 		// player:OnReady（就绪簇尾；切图重入的 reentryReady 不发）：登录类
 		// 触发器在这里落——邮件 / 入包 / 开脉的帧都在整表重放之后直推。
 		s.firePlayerEvent(pl, eventOnReady, nil)

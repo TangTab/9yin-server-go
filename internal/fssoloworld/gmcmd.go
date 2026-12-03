@@ -344,6 +344,12 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 	case "attire":
 		// 梳妆阁图纸：看件上的图纸 / 手工绑定解绑（attire.go）。
 		s.gmAttire(pl, nc, fields)
+	case "card":
+		// 风物志卡牌：收集 / 穿戴 / 一键全开 / 发卡牌道具 / 重推记录表（card.go）。
+		s.gmCard(pl, nc, fields)
+	case "fashion":
+		// 身份装 / 时装：栏位与激活集 / 一键全激活 / 手工穿脱（fashion.go）。
+		s.gmFashion(pl, nc, fields)
 	case "mail":
 		// gm mail <who> <title> <content> [itemConfig[:amount]]——下划线转
 		// 空格；在线直推+落档（离线分支在玩家查找失败处）。

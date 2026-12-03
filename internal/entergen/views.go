@@ -188,7 +188,7 @@ func firstNonZero(values ...int) int {
 }
 
 // SkillViewFrames View40：建视图 + 每技能一行（登录 / 切图重入的整推行，MaxLevel / CanUse
-// 是行内的列）。
+// 是行内的列）+ 卡牌技能预留段（cardframes.go，宿主登记取面后才有）。
 func SkillViewFrames(state rolestate.RoleState) ([][]byte, error) {
 	frames := [][]byte{mustCreateView(ViewportSkill, skillViewCapacity)}
 	for index, skill := range state.Skills {
@@ -198,7 +198,11 @@ func SkillViewFrames(state rolestate.RoleState) ([][]byte, error) {
 		}
 		frames = append(frames, frame)
 	}
-	return frames, nil
+	card, err := CardSkillViewRowsFor(state)
+	if err != nil {
+		return nil, err
+	}
+	return append(frames, card...), nil
 }
 
 // SkillRowFrame View40 追加一行（行号 = 在 roleState.Skills 里的 0 基下标 + 1；武学书

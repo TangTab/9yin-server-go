@@ -337,6 +337,7 @@ func (s *Server) grantBagItemTraits(pl *Player, configID string, amount, viewID 
 		return rolestate.BagItem{}, nil, err
 	}
 	pl.roleState.BagItems = append(pl.roleState.BagItems, item)
+	s.cardCollectItem(pl, configID) // 风物志：卡牌道具持有即解锁（card.go）
 	return item, push, nil
 }
 

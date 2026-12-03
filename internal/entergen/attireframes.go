@@ -57,18 +57,7 @@ func BlendCollectFrames(objectID, ownerID uint32, configIDs []string) ([][]byte,
 // 行：0x11 加行是再插一遍，不先删表会翻倍（参考仓 clear-before-repush 同理）。rows＝上次
 // 推的行数，从尾行倒序 0x12（行号重编号永不参与）；rows≤0 零帧。
 func BlendCollectClearFrames(objectID, ownerID uint32, rows int) [][]byte {
-	if rows <= 0 {
-		return nil
-	}
-	if rows > 0xFFFF {
-		rows = 0xFFFF
-	}
-	record := clientdata.MustRecordIndexByName("blend_collect_rec")
-	frames := make([][]byte, 0, rows)
-	for row := rows - 1; row >= 0; row-- {
-		frames = append(frames, RecordDelRowFrame(objectID, ownerID, record, uint16(row)))
-	}
-	return frames
+	return RecordClearFrames(objectID, ownerID, clientdata.MustRecordIndexByName("blend_collect_rec"), rows)
 }
 
 // BlendCollectFramesFor 就绪簇 / 切图重入用的整推：没有登记目录或本性别没有图纸

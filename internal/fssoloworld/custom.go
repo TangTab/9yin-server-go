@@ -61,6 +61,17 @@ const (
 	clientCustomShowEquipType    int32 = 61
 )
 
+// 风物志 / 身份装（card.go / fashion.go）：卡牌穿脱、保存形象、卡牌技能；时装穿脱、激活。
+const (
+	clientCustomCard        int32 = 180
+	clientCustomFashion     int32 = 19
+	clientCustomCardSkill   int32 = 2  // 180 子令：施放风物志技能
+	clientCustomCardSave    int32 = 11 // 180 子令：保存形象
+	clientCustomFashionWear int32 = 1  // 19 子令：穿戴
+	clientCustomFashionOff  int32 = 2  // 19 子令：卸下
+	clientCustomFashionUse  int32 = 3  // 19 子令：激活（购买位；全解锁免费）
+)
+
 // customizingConfigLimit / keybindValueLimit 引擎侧串宽上限（Java
 // handleKeybindUpload 校验同口径）。
 const (
@@ -176,6 +187,18 @@ func (s *Server) dispatchCustom(pl *Player, message entergen.CustomInbound) {
 		// 落档 + 外观 0x10（attire.go）。
 		if s.requireRoleState(pl, id) {
 			s.handleShowEquipType(pl, message)
+		}
+	case clientCustomCard:
+		// msg180 风物志卡牌（form_card_* → custom_card）：穿 / 脱 / 保存形象 /
+		// 卡牌技能施放（card.go）。
+		if s.requireRoleState(pl, id) {
+			s.handleCard(pl, message)
+		}
+	case clientCustomFashion:
+		// msg19 时装 / 身份装（form_new_rp_arm → custom_fashion_suit）：穿戴 /
+		// 右键卸下 / 激活（fashion.go）。
+		if s.requireRoleState(pl, id) {
+			s.handleFashionSuit(pl, message)
 		}
 	case clientCustomMovementUpload:
 		s.handleMovementUpload(pl, message)

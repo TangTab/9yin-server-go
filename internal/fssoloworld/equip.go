@@ -29,11 +29,14 @@ const equipViewWire int32 = 1
 // Weapon=22、ShotWeapon=23、Treasure=25-29、NewTreasure=30-34…；双槽类型优先空槽）。
 // 暗器此前错并进武器槽 22——引擎的暗器普攻读的是槽 23 那一行（GetNormalAnqiAttackSkillID
 // GetViewObj("1","23").ItemType），穿暗器还会把武器顶回背包。
+// 身份装 / 时装两套槽：旧体型 Suit=16 / FashionCoat=17 / FashionHat=18 / FashionShoes=19，
+// 新体型 NewSuit=40 / NewFashionCoat=41 / NewFashionHat=42 / NewFashionShoes=43（客户端
+// form_new_rp_arm 按 IsNewBodyType 二选一显示 suit_grid / new_equip_grid——不是镜像）。
 var equipSlotsByType = map[string][]int{
 	"hat": {1}, "cloth": {3}, "pants": {4}, "wrist": {6}, "leg": {7}, "shoes": {8},
 	"earring": {11, 12}, "necklace": {13}, "fingerring": {14, 15},
-	"suit": {16}, "newsuit": {16},
-	"fashioncoat": {17}, "newfashioncoat": {17}, "fashionhat": {18}, "fashionshoes": {19},
+	"suit": {16}, "fashioncoat": {17}, "fashionhat": {18}, "fashionshoes": {19},
+	"newsuit": {40}, "newfashioncoat": {41}, "newfashionhat": {42}, "newfashionshoes": {43},
 	"weapon": {22}, "shotweapon": {23}, "innerweapon": {22},
 	"treasure":    {25, 26, 27, 28, 29},
 	"newtreasure": {30, 31, 32, 33, 34},
@@ -185,6 +188,13 @@ func (s *Server) equipmentRow(configID, equipType string) bool {
 // 翡翠墨玉璜曾并进包里那一行成 Amount=2（目录 MaxAmount=2 算「还能叠」；没标
 // 上限的装备按不限更甚），一律新开一行。
 func (s *Server) stackOrAddBagItem(pl *Player, item rolestate.BagItem) ([][]byte, error) {
+	frames, err := s.stackOrAddBagItemRaw(pl, item)
+	s.cardCollectItem(pl, item.ConfigID) // 风物志：卡牌道具持有即解锁（card.go）
+	return frames, err
+}
+
+// stackOrAddBagItemRaw stackOrAddBagItem 的入包主体（风物志收集钩子在包装层）。
+func (s *Server) stackOrAddBagItemRaw(pl *Player, item rolestate.BagItem) ([][]byte, error) {
 	st := &pl.roleState
 	if item.Amount == 1 && !s.equipmentRow(item.ConfigID, item.EquipType) {
 		limit := item.MaxAmount
@@ -230,9 +240,14 @@ func (s *Server) pushEquipSlotModel(pl *Player, slot int) {
 }
 
 // pushEquipAppearance op10 外观整刷（2433 参考端 appearanceFrame 方言：
-// ShowEquipType+已穿槽位模型+武器三属性恒写）。
+// ShowEquipType+已穿槽位模型+武器三属性恒写）。装饰层（卡牌 / 身份装 / 时装）顶过客户端的
+// Hair / WeaponMode 撤掉之后，回推帧并在同一帧里（card.go cosmeticRestoreProps）。
+// 哪张武器卡生效取决于手持武器种类：生效卡牌技能表（CardSkillRec + View40 预留段）随每次
+// 外观变化对齐，没变零帧（card.go pushCardSkills）。
 func (s *Server) pushEquipAppearance(pl *Player) {
-	frame, err := playerPropertyFrame(pl, entergen.EquipAppearanceProps(&pl.roleState)...)
+	s.pushCardSkills(pl)
+	props := append(entergen.EquipAppearanceProps(&pl.roleState), s.cosmeticRestoreProps(pl)...)
+	frame, err := playerPropertyFrame(pl, props...)
 	if err != nil {
 		s.trace("equip move: appearance 帧编码失败: %v", err)
 		return
@@ -301,6 +316,8 @@ func (s *Server) moveUnequip(pl *Player, srcSlot, dstView, dstSlot int32) {
 		s.sendToClient(pl, frame)
 	}
 	s.pushEquipAppearance(pl)
+	// 身份装 / 时装件（槽 16–19 / 40–43）：装饰层撤了，身体四槽显式回推（fashion.go；别的槽零帧）。
+	s.pushFashionSlotModels(pl, int(srcSlot))
 	s.pushEquipSlotModel(pl, int(srcSlot)) // 官服方言：空槽显式回推裸身
 	s.pushEquipPanel(pl)                   // 面板 diff：PhyDef 等变化的位（equippanel.go）
 	s.sendRoleSave(pl)
@@ -416,6 +433,8 @@ func (s *Server) moveEquip(pl *Player, srcView, srcSlot, dstSlot int32) {
 	// 差分 → ActionSet / Weapon 外观帧 → 面板。CanUse 必须先于 ActionSet。
 	s.pushEquipCanUse(pl)
 	s.pushEquipAppearance(pl)
+	// 身份装 / 时装件（槽 16–19 / 40–43）：装饰层顶上了，身体四槽显式回推（fashion.go；别的槽零帧）。
+	s.pushFashionSlotModels(pl, slot)
 	s.pushEquipPanel(pl) // 面板 diff：PhyDef 等变化的位（equippanel.go）
 	s.sendRoleSave(pl)
 	s.trace("equip move: 穿 %s（%s）→ 槽 %d（换装退件 %t）client=%d",

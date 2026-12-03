@@ -1,7 +1,7 @@
 // Package itembox 礼盒内容物配置：2433 线（official-2433-b-line）开包三源的
-// 仓内配置形态——tools/gen_item_boxes 生成数据根的 ini/Item/item_boxes.xml
-// （仓内先落 testdata/ 散文件，验证后并入 b006.rep 层；部署根同位），服务端
-// 经资源仓读，运行时零对 share/drop 的依赖。
+// 仓内配置形态——tools/boxgen（boxgen.py build / itemboxes）生成数据根的
+// ini/Item/item_boxes.xml（仓内先落 testdata/ 散文件，验证后并入 b006.rep 层；部署根
+// 同位），服务端经资源仓读，运行时零对 share/drop 的依赖。
 //
 // 三块：
 //   - Box       箱 → 固定全发清单（按箱子描述文案重建的对照，优先级最高）；
@@ -228,7 +228,7 @@ func Resolve() (*Table, error) {
 		cached, loadErr = Load(path) // 有档但解不动：负面缓存，不逐次重读
 		return cached, loadErr
 	}
-	loadErr = fmt.Errorf("itembox: 数据根没有 %s（礼盒开包一律拒收；go run ./tools/gen_item_boxes 生成后放到数据根；%s 未设时找 Res / 仓内 testdata）",
+	loadErr = fmt.Errorf("itembox: 数据根没有 %s（礼盒开包一律拒收；python -I tools/boxgen/boxgen.py itemboxes 生成后放到数据根；%s 未设时找 Res / 仓内 testdata）",
 		relPath, dataRootEnv)
 	return nil, loadErr
 }

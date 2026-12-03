@@ -20,7 +20,7 @@ func repoTable(t *testing.T) *Table {
 	return table
 }
 
-// 仓内表：规模与生成器统计对齐（tools/boxgen 按客户端描述还原的 box_contents.json
+// 仓内表：规模与生成器统计对齐（tools/boxgen 按客户端描述还原的 box_contents.xml
 // 6,933 箱 / 18,305 条，剔除 8 条箱子互含成环的条目后 6,927 箱 / 18,299 条；
 // drops_mvp.json 里被箱类行引用到的 40 包 / 330 条；兜底阶梯 4 条）。
 func TestRepoTable(t *testing.T) {

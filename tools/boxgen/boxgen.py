@@ -11,13 +11,13 @@ drop packs」，是 2433 线合成的 3～4 条药品阶梯，不采信）。客
   text/chineses/stringname.idres 物品显示名
   text/chineses/desc*.idres      物品描述（desc_<cfg> / desc_<cfg>_N 分页）
   share/rule/condition*.ini      条件号语义（@CompensateItemRec 的条件门）
-  share/drop/box_contents.json   上一版对照表（本工具解不出的箱按「legacy」沿用）
+  share/drop/box_contents.xml    上一版对照表（本工具解不出的箱按「legacy」沿用；数据根里只有旧版 .json 的照读）
 
 还原手法（按优先序）：
   1. 数据分支  @CompensateItemRec 的条件号 → condition.ini 翻成判定；ref 是物品 /
                箱子号的直接成支（ref 是 drop_* 掉落包的正文缺失，解不出）
   2. 文案分支  「男性角色可获得 A，女性角色可获得 B」「九阴志 X 开启后可随机获得 A、B」
-               一类条件句 → 分支 / 随机规则（box_conditional.json → Lua）
+               一类条件句 → 分支 / 随机规则（box_conditional.xml → Lua）
   3. 文案清单  给予动词之后的内容段做物品名词典最长匹配，量词取名字前后的 *N / N个
   4. 书页包    「X 第 N 层书页」「第 A-B 层书页」按武学 / 内功书页目录展开
   5. 箱名直配  箱名（剥「礼包/礼盒/锦盒…」）＝某件非箱物品的本名 → 开出本体
@@ -27,21 +27,31 @@ drop packs」，是 2433 线合成的 3～4 条药品阶梯，不采信）。客
 指定的那一支（生成器只给「全部分支都建立在读不到的属性上」的箱设 fallback＝首支），
 读得到但都不匹配（如无门派开按门派分支的箱）则不开——不白扣件。
 
-输出（-out 目录；默认数据根）：
-  share/drop/box_contents.json       固定全发清单（tools/gen_item_boxes 的箱内容源）
-  share/drop/box_conditional.json    条件分支 / 随机箱的规则表（Lua 的生成源，也是人读的还原结论）
+输出（-out 目录，缺省仓内 testdata）：
+  share/drop/box_contents.xml        固定全发清单（item_boxes.xml 的箱内容源）
+  share/drop/box_conditional.xml     条件分支 / 随机箱的规则表（Lua 的生成源，也是人读的还原结论）
   lua/item/box/<箱id>.lua            条件箱的物品脚本（can_use / on_use；共用 box_runtime.lua）
   lua/item/box/box_runtime.lua       共用运行时（tools/boxgen/box_runtime.lua 原样拷贝）
   share/drop/boxgen_report.tsv       逐箱还原状态（source / 未解析片段），抽样复核用
+  ini/Item/item_boxes.xml            服务端礼盒内容物配置（固定清单 + drops_mvp.json 权重包 + 缺包兜底
+                                     阶梯；internal/itembox 读它。build 自动生成，也可单跑 itemboxes）
+
+两张表的 XML 方言：箱是 <Box id>，开出物是 <Item item min max>（固定清单）/ <Item item
+amount name>（规则表）；判定树是 <When>——else / 属性比较（prop 与 eq|ne|ge|le）/ unk 写成
+属性，all / any / not 是 <All> <Any> <Not> 子组。读写互逆（when_el / when_dict、put_rule /
+rule_dict），人工覆写表 overrides.xml 用同一套方言。
 
 用法：
   python -I tools/boxgen/boxgen.py -root <Res> -text <Res>/text/chineses -text <另一处 text/chineses> -out testdata
+  python -I tools/boxgen/boxgen.py itemboxes -root <Res>    只重建 item_boxes.xml（手里已有 box_contents.xml 时）
 """
 import argparse
 import bisect
 import collections
 import csv
 import glob
+import hashlib
+import io
 import json
 import os
 import re
@@ -57,7 +67,7 @@ REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 DEFAULT_ROOT = r"E:/Game/9yin/9yin-server-go2/Res"
 DEFAULT_OUT = os.path.join(REPO_ROOT, "testdata")
 DEFAULT_EXTRA_TEXTS = [r"E:/Workspace/project/game/resources/text/chineses"]
-DEFAULT_OVERRIDES = os.path.join(HERE, "overrides.json")
+DEFAULT_OVERRIDES = os.path.join(HERE, "overrides.xml")
 
 # Box 族逻辑类。GCBoxItem（限时多用匣）/ ChoiceBoxItem（自选窗）/ TreasureChest /
 # FurnitureBox 走各自的界面链路，不是「开了就发」，单列排除。
@@ -417,13 +427,7 @@ class Context(object):
                     self.page_index[nm[:2]].append((nm, cfg))
 
         self.boxes = {c: kv for c, kv in self.items.items() if kv.get("script") in BOX_SCRIPTS}
-        self.legacy = {}
-        legacy_path = os.path.join(root, "share", "drop", "box_contents.json")
-        if os.path.exists(legacy_path):
-            try:
-                self.legacy = json.load(open(legacy_path, encoding="utf-8")).get("boxes", {})
-            except ValueError:
-                self.legacy = {}
+        self.legacy = load_legacy(root)
 
     def plain_index(self, prefix, left):
         """排序表里以 prefix 开头的区间端点（二分）。"""
@@ -1220,27 +1224,450 @@ def name_candidates(name):
 # ---- 输出 ----
 LUA_DIR = os.path.join("lua", "item", "box")
 GEN_MARKER = "tools/boxgen/boxgen.py"
-
-
-def grants_json(ctx, grants):
-    return [{"item": g.item, "amount": g.amount, "name": ctx.name_of(g.item)} for g in grants]
+_INT_ATTR = ("min", "max", "amount")  # 清单条目里取整数的属性
 
 
 def grants_text(ctx, grants):
     return "; ".join("%s×%d" % (ctx.name_of(g.item), g.amount) for g in grants)
 
 
-def rule_json(ctx, r):
-    return {
-        "name": r.name,
-        "desc": r.desc[:400],
-        "on": r.rule["on"],
-        "fallback": r.rule.get("fallback"),
-        "base": grants_json(ctx, r.rule["base"]),
-        "branches": [{"when": b["when"], "label": b["label"], "grants": grants_json(ctx, b["grants"]),
-                      "pick": grants_json(ctx, b["pick"]), "unknown": b.get("unknown", "")} for b in r.rule["branches"]],
-        "note": r.note,
-    }
+# ---- XML 方言（写 / 读互逆） ----
+
+def write_xml(root, path):
+    """规范写出：UTF-8、带声明、两格缩进、LF。写完回读自检——描述里混进 XML 1.0 装不下的
+    字符（控制字符一类）时 ElementTree 写出不拦，这里让它响亮失败，不落坏档。返回写出的字节。"""
+    tree = ET.ElementTree(root)
+    ET.indent(tree, space="  ")
+    buf = io.BytesIO()
+    tree.write(buf, encoding="utf-8", xml_declaration=True)
+    buf.write(b"\n")
+    data = buf.getvalue()
+    ET.fromstring(data)
+    with open(path, "wb") as f:
+        f.write(data)
+    return data
+
+
+def num(v):
+    """属性值：整数字面量转 int，其余去首尾空白原样（Context._val 同款，比较值两边同口径）。"""
+    v = v.strip()
+    try:
+        return int(v)
+    except ValueError:
+        return v
+
+
+def item_dict(el):
+    """<Item> → 清单条目：属性原样（min / max / amount 转整数）；没写 item 属性的拿文本当物品号。"""
+    out = {k: num(v) if k in _INT_ATTR else v for k, v in el.attrib.items()}
+    if "item" not in out and (el.text or "").strip():
+        out["item"] = el.text.strip()
+    return out
+
+
+def items_of(el, path):
+    """el 下 path（Fixed / Base / Grants / Pick）处的清单条目；没有该节点就是空。"""
+    return [item_dict(x) for x in el.findall(path + "/Item")]
+
+
+def item_el(grant, name):
+    """一件开出物 → <Item item amount name>。"""
+    return ET.Element("Item", {"item": grant.item, "amount": str(grant.amount), "name": name})
+
+
+def when_el(when):
+    """判定树 → <When>：else / 属性比较 / unk 写成属性，all / any / not 是子组。"""
+    if when == "else":
+        return ET.Element("When", {"else": "1"})
+    el = ET.Element("When")
+    for k in ("prop", "eq", "ne", "ge", "le", "unk"):
+        if k in when:
+            el.set(k, str(when[k]))
+    for k, tag in (("all", "All"), ("any", "Any")):
+        if k in when:
+            ET.SubElement(el, tag).extend(when_el(x) for x in when[k])
+    if "not" in when:
+        ET.SubElement(el, "Not").append(when_el(when["not"]))
+    return el
+
+
+def when_dict(el):
+    """<When> → 判定树（when_el 的逆）。"""
+    if el.get("else"):
+        return "else"
+    when = {}
+    for k in ("prop", "eq", "ne", "ge", "le", "unk"):
+        if el.get(k) is not None:
+            when[k] = el.get(k) if k in ("prop", "unk") else num(el.get(k))
+    for k, tag in (("all", "All"), ("any", "Any")):
+        group = el.find(tag)
+        if group is not None:
+            when[k] = [when_dict(x) for x in group.findall("When")]
+    inner = el.find("Not")
+    if inner is not None:
+        if inner.find("When") is None:
+            raise ValueError("<Not> 里缺 <When>")
+        when["not"] = when_dict(inner.find("When"))
+    return when
+
+
+def put_rule(el, rule, ctx):
+    """规则写到 el（<Box> 或 <Rule>）上：on / fallback 是属性，各支都发 <Base>，每支一个
+    <Branch label unknown><When/>…<Grants/>…<Pick/>…；空清单不写节点。"""
+    el.set("on", rule["on"])
+    if rule.get("fallback") is not None:
+        el.set("fallback", str(rule["fallback"]))
+    if rule["base"]:
+        ET.SubElement(el, "Base").extend(item_el(g, ctx.name_of(g.item)) for g in rule["base"])
+    for b in rule["branches"]:
+        branch = ET.SubElement(el, "Branch", {"label": b["label"] or ""})
+        if b.get("unknown"):
+            branch.set("unknown", b["unknown"])
+        branch.append(when_el(b["when"]))
+        for tag, grants in (("Grants", b["grants"]), ("Pick", b["pick"])):
+            if grants:
+                ET.SubElement(branch, tag).extend(item_el(g, ctx.name_of(g.item)) for g in grants)
+
+
+def rule_dict(el):
+    """el（<Box> 或 <Rule>）上的规则 → dict（put_rule 的逆）：on / fallback / base / branches；
+    没写 <When> 的分支是 else。"""
+    fallback = el.get("fallback")
+    rule = {"on": el.get("on", ""), "fallback": None if fallback is None else num(fallback),
+            "base": items_of(el, "Base"), "branches": []}
+    for branch in el.findall("Branch"):
+        when = branch.find("When")
+        rule["branches"].append({"when": "else" if when is None else when_dict(when), "label": branch.get("label", ""),
+                                 "grants": items_of(branch, "Grants"), "pick": items_of(branch, "Pick"),
+                                 "unknown": branch.get("unknown", "")})
+    return rule
+
+
+def contents_doc(fixed):
+    """固定全发清单 → <BoxContents>；fixed 是 {箱号: [Grant]}。"""
+    root = ET.Element("BoxContents", {"note": "箱子→内容物对照（tools/boxgen/boxgen.py 按客户端 desc 描述还原，固定全发；"
+                                             "legacy 条目沿用 2433 线旧表）。条件 / 随机箱见 box_conditional.xml 与 lua/item/box/。"})
+    for key in sorted(fixed):
+        box = ET.SubElement(root, "Box", {"id": key})
+        for g in fixed[key]:
+            ET.SubElement(box, "Item", {"item": g.item, "min": str(g.amount), "max": str(g.amount)})
+    return root
+
+
+def read_contents(path):
+    """box_contents.xml → {箱号: [清单条目]}（上一版对照表 / verify 用）。"""
+    return contents_of(ET.parse(path).getroot())
+
+
+def contents_of(root):
+    """<BoxContents> 根 → {箱号: [清单条目]}：同号后到者胜。"""
+    return {box.get("id", ""): [item_dict(x) for x in box.findall("Item")] for box in root.findall("Box")}
+
+
+def load_legacy(root):
+    """上一版对照表 {箱号: [清单条目]}（本工具解不出的箱按它沿用）：先读数据根 share/drop/box_contents.xml，
+    只有旧版 box_contents.json 的读它；都没有就是空表，解不动也当空表但留一笔痕。"""
+    for ext in ("xml", "json"):
+        path = os.path.join(root, "share", "drop", "box_contents." + ext)
+        if not os.path.exists(path):
+            continue
+        try:
+            if ext == "xml":
+                return read_contents(path)
+            with open(path, encoding="utf-8") as f:
+                return json.load(f).get("boxes", {})
+        except (ValueError, ET.ParseError) as e:
+            print("警告: 上一版对照表 %s 读不了，按没有旧表处理: %s" % (path, e), file=sys.stderr)
+            return {}
+    return {}
+
+
+def conditional_doc(ctx, conds):
+    """条件 / 随机箱的规则表 → <BoxConditional>；conds 是 {箱号: Recon}（rule 非空）。"""
+    root = ET.Element("BoxConditional", {"note": "条件开包箱的规则表（tools/boxgen/boxgen.py 生成；lua/item/box/ 下各箱 .lua 的源）。"
+                                                "when 判定树写在 When 元素上：属性比较用 prop 与 eq|ne|ge|le，unk 是读不到的条件，"
+                                                "else=\"1\" 是无条件支；All / Any / Not 是子组。"})
+    for key in sorted(conds):
+        r = conds[key]
+        box = ET.SubElement(root, "Box", {"id": key, "name": r.name})
+        ET.SubElement(box, "Desc").text = r.desc[:400]
+        put_rule(box, r.rule, ctx)
+        if r.note:
+            ET.SubElement(box, "Note").text = r.note
+    return root
+
+
+def read_rules(path):
+    """box_conditional.xml → {箱号: 规则 + name / desc / note}（conditional_doc 的逆；verify 用）。"""
+    out = {}
+    for box in ET.parse(path).getroot().findall("Box"):
+        desc, note = box.find("Desc"), box.find("Note")
+        rule = rule_dict(box)
+        rule.update(name=box.get("name", ""), desc="" if desc is None else desc.text or "",
+                    note="" if note is None else note.text or "")
+        out[box.get("id", "")] = rule
+    return out
+
+
+# ---- item_boxes.xml：礼盒内容物配置（原独立工具 tools/gen_item_boxes，并入本工具）----
+#
+# 三源合成服务端开包配置（internal/itembox 读它，包头注释就是格式说明）：
+#   <Box>      box_contents.xml 的固定全发——键小写合并，开出物 ID 按模板行规范大小写；
+#   <Package>  数据根 share/drop/drops_mvp.json 的权重包，只保留被箱类行引用到的
+#              （ini/Item/ItemBox.xml 的 DropID ∪ CompensateItemRec 的 ref；ItemBox.xml 缺席就不按引用过滤）；
+#   <Fallback> 缺包兜底阶梯（2433 线 dropFallbackLadder 原样；空表＝未配置的箱拒收）。
+# 条目校验：箱条目物品号非空且数量 ≥1（>999 的大额条目照录，放不放得下由使用链整单容量预检判）；
+# 包条目 weight>0、min≥1、max≥min、max≤999。箱子互含成环的条目剔除（drop_box_cycles）。输出按键
+# 排序，同一份源两次生成逐字节一致；XML 头带三份源的 md5。
+
+ITEM_BOXES_REL = os.path.join("ini", "Item", "item_boxes.xml")
+# 缺包兜底阶梯：2433 DropPacks（item_drop_packs.go 的 dropFallbackLadder 原样）。
+FALLBACK_LADDER = [("yaopin_00100", 1, 2, 50), ("yaopin_00300", 1, 2, 30),
+                   ("yaopin_00500", 1, 1, 15), ("yaopin_00700", 1, 1, 5)]
+
+
+def fail(msg):
+    sys.exit("boxgen: " + str(msg))
+
+
+def read_bytes(path, missing_ok=False):
+    """整档读成字节；读不了响亮退出（missing_ok 时缺档返回 None）。"""
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except OSError as e:
+        if missing_ok and isinstance(e, FileNotFoundError):
+            return None
+        fail("读 %s: %s" % (path, e))
+
+
+def md5(data):
+    return hashlib.md5(data).hexdigest()
+
+
+def read_properties(source, visit):
+    """流式读模板档的行属性：只认 Property 元素（任意深度），边读边清——十几 MB 的大档不整棵进内存。"""
+    for event, el in ET.iterparse(source, events=("start", "end")):
+        if event == "end":
+            el.clear()
+        elif el.tag == "Property":
+            visit(el.attrib)
+
+
+def drop_box_cycles(boxes):
+    """剔除箱子互含成环的条目：内容物里的箱子若能沿内容物回到本箱（含直接列出自身的），这条就是环——
+    开了扣 1 件又发回自身，无限刷。原地改 boxes（{箱号: [(物品号, 数量)]}），剔空的箱一并删；
+    返回「箱 → 物品」。"""
+    def reachables(start):
+        seen, stack = set(), [start]
+        while stack:
+            for item, _ in boxes[stack.pop()]:
+                nxt = key_of(item)
+                if nxt in boxes and nxt not in seen:
+                    seen.add(nxt)
+                    stack.append(nxt)
+        return seen
+
+    reaches = {box: reachables(box) for box in boxes}
+    dropped = []
+    for box in list(boxes):
+        kept = []
+        for entry in boxes[box]:
+            if box in reaches.get(key_of(entry[0]), ()):
+                dropped.append("%s → %s" % (box, entry[0]))
+            else:
+                kept.append(entry)
+        if kept:
+            boxes[box] = kept
+        else:
+            del boxes[box]
+    return sorted(dropped)
+
+
+def xml_attr(value):
+    """XML 属性值：本表的值只有 ASCII 标识符与整数，出现要转义的字符（引号 / 尖括号 / & / 控制字符）直接报错。"""
+    if any(c in '"<>&' or ord(c) < 0x20 or ord(c) == 0x7f for c in value):
+        fail("属性值 %r 含需转义字符" % value)
+    return value
+
+
+def pack_entry(raw):
+    """drops_mvp.json 的一条权重条目 → (物品号, min, max, weight)；缺的字段当 0，不是整数是坏档。"""
+    if not isinstance(raw, dict):
+        fail("drops_mvp.json 的权重条目不是对象: %r" % (raw,))
+    vals = []
+    for k in ("min", "max", "weight"):
+        v = raw.get(k)
+        v = 0 if v is None else v
+        if isinstance(v, bool) or not isinstance(v, int):
+            fail("drops_mvp.json 的权重条目 %r 的 %s 不是整数" % (raw, k))
+        vals.append(v)
+    return (raw.get("item") or "",) + tuple(vals)
+
+
+def pack_item(entry):
+    item, lo, hi, weight = entry
+    return '    <Item id="%s" min="%d" max="%d" weight="%d"/>\n' % (xml_attr(item), lo, hi, weight)
+
+
+def item_boxes_xml(fixed, contents_md5, root):
+    """box_contents 的固定清单 + 数据根 → (item_boxes.xml 文本, 统计)。fixed 是 {箱号: [(物品号, 数量)]}，
+    contents_md5 是那张表写出字节的 md5（进 XML 头）。"""
+    stats = {"boxes": 0, "entries": 0, "dropped": 0, "merged": 0, "cycles": [], "items": 0, "rewritten": 0,
+             "missing": [], "packs": 0, "pack_entries": 0, "pack_dropped": 0, "pack_clash": 0, "packs_read": 0,
+             "pack_entries_read": 0, "referenced": 0, "packs_missing": 0, "box_err": None}
+    item_dir = os.path.join(root, "ini", "Item")
+    # 模板行：全物品 ID（开出物规范大小写 / 目录缺席统计）+ 箱类引用集。
+    canonical, items, missing = {}, set(), []
+
+    def remember(attrs):
+        if attrs.get("ID"):
+            canonical[key_of(attrs["ID"])] = attrs["ID"]
+
+    for path in sorted(glob.glob(os.path.join(item_dir, "*.xml"))):
+        read_properties(path, remember)
+
+    def item_id(item):
+        """开出物 ID 按模板行规范大小写；模板里没有的原样保留（运行时跳过不发）。"""
+        known = canonical.get(key_of(item))
+        absent = known is None
+        if absent:
+            known = item
+        elif known != item:
+            stats["rewritten"] += 1
+        if known not in items:
+            items.add(known)
+            if absent:
+                missing.append(item)
+        return known
+
+    # ItemBox.xml 缺席就不按引用过滤（权重包保留全量），并记下来提示。
+    box_path = os.path.join(item_dir, "ItemBox.xml")
+    box_raw = read_bytes(box_path, missing_ok=True)
+    referenced = None
+    if box_raw is None:
+        stats["box_err"] = "缺档"
+    else:
+        referenced = set()
+
+        def collect(attrs):
+            drop_id = attrs.get("DropID", "").strip()
+            if drop_id:
+                referenced.add(key_of(drop_id))
+            for pair in attrs.get("CompensateItemRec", "").split(";"):
+                _, sep, ref = pair.partition(",")
+                if sep and ref.strip():
+                    referenced.add(key_of(ref.strip()))
+
+        read_properties(io.BytesIO(box_raw), collect)
+
+    # 箱内容对照：键小写，条目按源表顺序；键按序处理——小写后撞键的合并顺序才不随迭代序漂。
+    boxes = {}
+    for key in sorted(fixed):
+        kept = []
+        for item, amount in fixed[key]:
+            if not item or amount < 1:
+                stats["dropped"] += 1
+                continue
+            kept.append((item_id(item), amount))
+        if not kept:
+            continue
+        lower = key_of(key)
+        if lower in boxes:
+            stats["merged"] += 1
+        boxes[lower] = boxes.get(lower, []) + kept
+    stats["cycles"] = drop_box_cycles(boxes)
+    stats["boxes"], stats["entries"] = len(boxes), sum(len(v) for v in boxes.values())
+
+    # 权重包：只保留被箱类行引用到的（键按序处理，撞键先到者胜）。
+    packs_raw = read_bytes(os.path.join(root, "share", "drop", "drops_mvp.json"))
+    try:
+        packs_doc = json.loads(packs_raw.decode("utf-8-sig"))
+    except ValueError as e:
+        fail("drops_mvp.json 解析: %s" % e)
+    packs = packs_doc.get("packages", {}) if isinstance(packs_doc, dict) else None
+    if not isinstance(packs, dict):
+        fail("drops_mvp.json 的 packages 不是对象")
+    packages = {}
+    for key in sorted(packs):
+        lst = packs[key]
+        if not isinstance(lst, list):
+            fail("drops_mvp.json 的包 %s 不是数组" % key)
+        stats["packs_read"] += 1
+        stats["pack_entries_read"] += len(lst)
+        if referenced is not None and key_of(key) not in referenced:
+            continue
+        kept = []
+        for raw in lst:
+            entry = pack_entry(raw)
+            if not entry[0] or entry[3] <= 0 or entry[1] < 1 or entry[2] < entry[1] or entry[2] > 999:
+                stats["pack_dropped"] += 1
+                continue
+            kept.append((item_id(entry[0]),) + entry[1:])
+        if not kept:
+            continue
+        lower = key_of(key)
+        if lower in packages:
+            stats["pack_clash"] += 1  # 小写撞键（运行时查表不分大小写，只能留一份）：先到者胜
+            continue
+        packages[lower] = kept
+        stats["pack_entries"] += len(kept)
+    stats["packs"] = len(packages)
+    if referenced is not None:
+        stats["referenced"] = len(referenced)
+        stats["packs_missing"] = sum(1 for ref in referenced if ref not in packages)
+    ladder = [(item_id(entry[0]),) + entry[1:] for entry in FALLBACK_LADDER]
+    stats["items"], stats["missing"] = len(items), missing
+
+    out = ['<?xml version="1.0" encoding="utf-8"?>\n',
+           "<!-- 礼盒内容物配置（tools/boxgen/boxgen.py 生成；请勿手改）：share/drop/box_contents.xml\n"
+           "     （箱 → 固定全发，tools/boxgen 按客户端 desc 描述还原）+ drops_mvp.json 中被箱类行引用的权重包 +\n"
+           "     缺包兜底阶梯。键小写；\n"
+           "     箱条目数量照录源表（含 >999 的大额条目），放不放得下由使用链整单容量预检判；\n"
+           "     箱子互含成环的条目剔除 %d 条（源表重建缺陷，开了会无限刷）。 -->\n" % len(stats["cycles"]),
+           '<ItemBoxes boxes="%d" entries="%d" packages="%d" packEntries="%d" '
+           'source="box_contents.xml md5=%s; drops_mvp.json md5=%s; ItemBox.xml md5=%s">\n' % (
+               stats["boxes"], stats["entries"], stats["packs"], stats["pack_entries"],
+               contents_md5, md5(packs_raw), md5(box_raw or b""))]
+    for key in sorted(boxes):
+        out.append('  <Box id="%s">\n' % xml_attr(key))
+        out.extend('    <Item id="%s" amount="%d"/>\n' % (xml_attr(item), amount) for item, amount in boxes[key])
+        out.append("  </Box>\n")
+    for key in sorted(packages):
+        out.append('  <Package id="%s">\n' % xml_attr(key))
+        out.extend(pack_item(entry) for entry in packages[key])
+        out.append("  </Package>\n")
+    out.append("  <Fallback>\n")
+    out.extend(pack_item(entry) for entry in ladder)
+    out.append("  </Fallback>\n</ItemBoxes>\n")
+    return "".join(out), stats
+
+
+def write_item_boxes(fixed, contents_md5, root, out):
+    """合成 item_boxes.xml 写到 out 并打印统计。"""
+    text, stats = item_boxes_xml(fixed, contents_md5, root)
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)  # 散目录平时不存在，写出前建好
+    with open(out, "wb") as f:
+        f.write(text.encode("utf-8"))
+    if stats["box_err"]:
+        print("item boxes: %s 不可读（%s）——权重包未按引用过滤，保留全量" % (os.path.join(root, "ini", "Item", "ItemBox.xml"), stats["box_err"]))
+    print("item boxes: 箱 %d（条目 %d，丢弃无效 %d，键合并 %d，成环剔除 %d）" % (
+        stats["boxes"], stats["entries"], stats["dropped"], stats["merged"], len(stats["cycles"])))
+    for cycle in stats["cycles"]:
+        print("item boxes:   成环剔除 %s" % cycle)
+    print("item boxes: 箱类引用 %d 个 → 权重包命中 %d / 缺失 %d（读入 %d 包 %d 条目，丢弃无效条目 %d，小写撞键 %d）" % (
+        stats["referenced"], stats["packs"], stats["packs_missing"], stats["packs_read"], stats["pack_entries_read"],
+        stats["pack_dropped"], stats["pack_clash"]))
+    print("item boxes: 开出物 %d 种，大小写规范化 %d 处，模板行缺席 %d 种" % (stats["items"], stats["rewritten"], len(stats["missing"])))
+    if stats["missing"]:
+        print("item boxes: 模板行缺席的开出物（运行时跳过不发）：%s" % " ".join(sorted(stats["missing"])))
+    print("item boxes: → %s" % out)
+    return stats
+
+
+def fixed_pairs(entries):
+    """box_contents 的清单条目 → [(物品号, 数量)]（固定全发取 max；没写的当 0，后面按无效条目丢弃）。"""
+    return [(entry.get("item", ""), entry.get("max", 0)) for entry in entries]
 
 
 def lua_str(s):
@@ -1313,14 +1740,23 @@ def lua_script(ctx, r):
 
 
 def load_overrides(path):
-    """可选人工覆写表（tools/boxgen/overrides.json）：给未还原或需微调的箱补固定清单或条件规则。
-    格式：{"boxes": {"<箱号>": {"fixed": [{"item": "…", "amount": 1}]} | {"rule": {...}}}}"""
+    """可选人工覆写表（tools/boxgen/overrides.xml）：给未还原或需微调的箱补固定清单或条件规则。
+    格式：<Overrides><Box id note><Fixed><Item item amount/></Fixed> | <Rule>（同 box_conditional.xml
+    的 <Box>：Base / Branch / When / Grants / Pick）</Rule></Box></Overrides>"""
     if not path or not os.path.isfile(path):
         return {}
-    with open(path, encoding="utf-8-sig") as f:
-        raw = json.load(f)
-    boxes = raw.get("boxes", raw) if isinstance(raw, dict) else {}
-    return {key_of(k): v for k, v in boxes.items() if isinstance(v, dict)}
+    out = {}
+    for box in ET.parse(path).getroot().findall("Box"):
+        if not (box.get("id") or "").strip():
+            raise ValueError("overrides 里有 Box 没写 id")
+        spec = {"note": box.get("note", "")}
+        rule = box.find("Rule")
+        if rule is not None:
+            spec["rule"] = rule_dict(rule)
+        elif box.find("Fixed") is not None:
+            spec["fixed"] = items_of(box, "Fixed")
+        out[key_of(box.get("id"))] = spec
+    return out
 
 
 def apply_override(ctx, r, spec):
@@ -1353,7 +1789,7 @@ def apply_override(ctx, r, spec):
                 "pick": to_grants(b.get("pick")),
                 "unknown": b.get("unknown", ""),
             })
-        rule = {"on": raw.get("on", "override"), "base": to_grants(raw.get("base")), "branches": branches}
+        rule = {"on": raw.get("on") or "override", "base": to_grants(raw.get("base")), "branches": branches}
         if raw.get("fallback") is not None:
             rule["fallback"] = int(raw["fallback"])
         r.rule = rule
@@ -1362,24 +1798,22 @@ def apply_override(ctx, r, spec):
         r.fixed = to_grants(spec["fixed"])
         r.status = "fixed/override"
     else:
-        raise ValueError("overrides 中箱 %s 缺少 fixed 或 rule 字段" % r.key)
+        raise ValueError("overrides 中箱 %s 缺少 Fixed 或 Rule 节点" % r.key)
     r.note = ("人工覆写" + ("：" + note if note else ""))
 
 
-def write_outputs(ctx, results, out, write_lua=True):
+def write_outputs(ctx, results, out, write_lua=True, item_boxes_root=None):
+    """落盘全部产物；item_boxes_root 给了数据根就顺带重建 ini/Item/item_boxes.xml（None＝不重建）。"""
     drop_dir = os.path.join(out, "share", "drop")
     os.makedirs(drop_dir, exist_ok=True)
-    fixed = {r.key: [{"item": g.item, "min": g.amount, "max": g.amount} for g in r.fixed]
-             for r in results if r.status.startswith("fixed/") and r.fixed}
-    conds = {r.key: rule_json(ctx, r) for r in results if r.rule is not None}
-    with open(os.path.join(drop_dir, "box_contents.json"), "w", encoding="utf-8", newline="\n") as f:
-        json.dump({"note": "箱子→内容物对照（tools/boxgen/boxgen.py 按客户端 desc 描述还原，固定全发；"
-                           "legacy 条目沿用 2433 线旧表）。条件 / 随机箱见 box_conditional.json 与 lua/item/box/。",
-                   "boxes": dict(sorted(fixed.items()))}, f, ensure_ascii=False, indent=1)
-    with open(os.path.join(drop_dir, "box_conditional.json"), "w", encoding="utf-8", newline="\n") as f:
-        json.dump({"note": "条件开包箱的规则表（tools/boxgen/boxgen.py 生成；lua/item/box/<箱号>.lua 的源）。"
-                           "when 判定树：{prop, eq|ne|ge, le} / {all|any: […]} / {not: …} / {unk: 读不到的条件} / \"else\"。",
-                   "boxes": dict(sorted(conds.items()))}, f, ensure_ascii=False, indent=1)
+    fixed = {r.key: r.fixed for r in results if r.status.startswith("fixed/") and r.fixed}
+    conds = {r.key: r for r in results if r.rule is not None}
+    contents = write_xml(contents_doc(fixed), os.path.join(drop_dir, "box_contents.xml"))
+    write_xml(conditional_doc(ctx, conds), os.path.join(drop_dir, "box_conditional.xml"))
+    if item_boxes_root is not None:
+        # 同一份清单直接进 item_boxes.xml（XML 头记的就是刚写出字节的 md5）
+        write_item_boxes({key: [(g.item, g.amount) for g in grants] for key, grants in fixed.items()},
+                         md5(contents), item_boxes_root, os.path.join(out, ITEM_BOXES_REL))
     with open(os.path.join(drop_dir, "boxgen_report.tsv"), "w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f, delimiter="\t")
         w.writerow(["id", "name", "script", "status", "legacy", "grants", "residual", "note"])
@@ -1496,7 +1930,7 @@ def cmd_build(args):
     overrides = load_overrides(args.overrides)
     ctx = Context(args.root, text_dirs)
     results = run_reconstruct(ctx, overrides)
-    written = write_outputs(ctx, results, out, not args.no_lua)
+    written = write_outputs(ctx, results, out, not args.no_lua, None if args.no_xml else args.root)
 
     cnt = collections.Counter(r.status for r in results)
     print("箱类物品 %d（物品名词典 %d 名，人工覆写 %d 个）→ %s" % (len(results), len(ctx.by_name), len(overrides), out))
@@ -1507,14 +1941,20 @@ def cmd_build(args):
     if written:
         print("Lua：%d 个箱脚本，清理过期 %d 个" % (written["scripts"], written["stale_removed"]))
 
-    if not args.no_xml:
-        sys.stdout.flush()
-        contents_json = os.path.join(out, "share", "drop", "box_contents.json")
-        xml_out = os.path.join(out, "ini", "Item", "item_boxes.xml")
-        cmd = ["go", "run", "./tools/gen_item_boxes", "-root", args.root, "-contents", contents_json, "-out", xml_out]
-        res = subprocess.run(cmd, cwd=REPO_ROOT)
-        if res.returncode != 0:
-            sys.exit(res.returncode)
+
+def cmd_itemboxes(args):
+    """只做最后一步：手里已有 box_contents.xml（build 会自动做，这里单用）。"""
+    out = args.out or os.path.join(DEFAULT_OUT, ITEM_BOXES_REL)
+    path = args.contents or os.path.join(args.root, "share", "drop", "box_contents.xml")
+    raw = read_bytes(path)
+    try:
+        contents = contents_of(ET.fromstring(raw))
+    except ET.ParseError as e:
+        fail("%s: %s" % (path, e))
+    for key in contents:
+        if not key.strip():
+            fail("%s: Box %r 缺 id" % (path, key))
+    write_item_boxes({key: fixed_pairs(entries) for key, entries in contents.items()}, md5(raw), args.root, out)
 
 
 def cmd_inspect(args):
@@ -1592,6 +2032,12 @@ def cmd_stats(args):
 
 
 def cmd_verify(args):
+    # 0. 编解码回归（tools/boxgen/test_boxgen.py）：判定树的嵌套形态真实数据里少见，靠它兜
+    sys.stdout.flush()
+    res = subprocess.run([sys.executable, "-I", os.path.join(HERE, "test_boxgen.py"), "-q"])
+    if res.returncode != 0:
+        sys.exit(res.returncode)
+
     out = args.out or DEFAULT_OUT
     item_dir = os.path.join(args.root, "ini", "Item")
     cat_ids = set()
@@ -1607,17 +2053,19 @@ def cmd_verify(args):
     cat_low = {c.lower(): c for c in cat_ids}
 
     errors = []
-    # 1. 核对 box_contents.json
-    contents_path = os.path.join(out, "share", "drop", "box_contents.json")
-    with open(contents_path, encoding="utf-8") as f:
-        boxes = json.load(f)["boxes"]
-    for box_id, entries in boxes.items():
-        for e in entries:
-            item = e["item"]
-            if item.lower() == box_id.lower():
-                errors.append("box_contents 自引用: %s" % box_id)
-            if item not in cat_ids:
-                errors.append("box_contents 物品 %s(%s) 不在模板目录（匹配 %s）" % (item, box_id, cat_low.get(item.lower(), "无")))
+    # 1. 核对 box_contents.xml（固定清单）与 box_conditional.xml（各支的发放 / 随机取一）
+    rules = read_rules(os.path.join(out, "share", "drop", "box_conditional.xml"))
+    tables = [("box_contents", read_contents(os.path.join(out, "share", "drop", "box_contents.xml"))),
+              ("box_conditional", {box_id: rule["base"] + [g for b in rule["branches"] for g in b["grants"] + b["pick"]]
+                                   for box_id, rule in rules.items()})]
+    for label, boxes in tables:
+        for box_id, entries in boxes.items():
+            for e in entries:
+                item = e["item"]
+                if item.lower() == box_id.lower():
+                    errors.append("%s 自引用: %s" % (label, box_id))
+                if item not in cat_ids:
+                    errors.append("%s 物品 %s(%s) 不在模板目录（匹配 %s）" % (label, item, box_id, cat_low.get(item.lower(), "无")))
 
     # 2. 核对全部生成的 lua/item/box/*.lua
     box_dir = os.path.join(out, LUA_DIR)
@@ -1638,8 +2086,8 @@ def cmd_verify(args):
             if item_id not in cat_ids:
                 errors.append("Lua 脚本 %s 物品 %s 不在模板目录（匹配 %s）" % (bn, item_id, cat_low.get(item_id.lower(), "无")))
 
-    print("verify: 模板目录 %d 件，box_contents %d 箱，Lua 脚本 %d 份，异常 %d 处" % (
-        len(cat_ids), len(boxes), script_cnt, len(errors)))
+    print("verify: 模板目录 %d 件，box_contents %d 箱，box_conditional %d 箱，Lua 脚本 %d 份，异常 %d 处" % (
+        len(cat_ids), len(tables[0][1]), len(rules), script_cnt, len(errors)))
     for e in errors[:20]:
         print("  [ERR]", e)
     if errors:
@@ -1687,12 +2135,12 @@ def add_common_args(p):
     p.add_argument("-root", default=DEFAULT_ROOT, help="数据根（含 share/、ini/Item/ 与 text/）")
     p.add_argument("-text", action="append", default=[], help="文本目录 text/chineses（可多处，先给的优先；缺省自动拼）")
     p.add_argument("-out", default=DEFAULT_OUT, help="产物输出目录（默认仓内 testdata）")
-    p.add_argument("-overrides", default=DEFAULT_OVERRIDES, help="可选人工覆写 JSON（默认 tools/boxgen/overrides.json）")
+    p.add_argument("-overrides", default=DEFAULT_OVERRIDES, help="可选人工覆写 XML（默认 tools/boxgen/overrides.xml）")
 
 
 def main():
     # 兼容旧调用形态（无子命令时直接走 build / -show 走 inspect）
-    subcmds = {"build", "inspect", "search", "stats", "verify", "deploy"}
+    subcmds = {"build", "itemboxes", "inspect", "search", "stats", "verify", "deploy"}
     argv = sys.argv[1:]
     if argv and argv[0] == "-show":
         argv = ["inspect"] + [a for a in argv[1:] if a != "-show"]
@@ -1702,11 +2150,18 @@ def main():
     ap = argparse.ArgumentParser(prog="boxgen.py", description="九阴包裹/武学包/内功包还原与条件脚本工具")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    p_build = sub.add_parser("build", help="全量还原：box_contents.json + Lua 脚本 + item_boxes.xml")
+    p_build = sub.add_parser("build", help="全量还原：box_contents.xml + box_conditional.xml + Lua 脚本 + item_boxes.xml")
     add_common_args(p_build)
     p_build.add_argument("-no-lua", "--no-lua", action="store_true", help="不写 Lua 脚本")
-    p_build.add_argument("-no-xml", "--no-xml", action="store_true", help="不调用 gen_item_boxes 重建 item_boxes.xml")
+    p_build.add_argument("-no-xml", "--no-xml", action="store_true", help="不重建 ini/Item/item_boxes.xml")
     p_build.set_defaults(func=cmd_build)
+
+    p_ib = sub.add_parser("itemboxes", help="只重建 ini/Item/item_boxes.xml：box_contents.xml + 数据根的 drops_mvp.json / "
+                                            "ItemBox.xml（build 会自动做；手里只有现成对照表时单用）")
+    p_ib.add_argument("-root", default=DEFAULT_ROOT, help="数据根（含 share/drop 与 ini/Item）")
+    p_ib.add_argument("-contents", default="", help="箱内容对照 XML（默认 <root>/share/drop/box_contents.xml）")
+    p_ib.add_argument("-out", default="", help="输出文件（默认 testdata/ini/Item/item_boxes.xml）")
+    p_ib.set_defaults(func=cmd_itemboxes)
 
     p_insp = sub.add_parser("inspect", help="查看单个或多个箱的还原详情（支持 ID 或名称子串）")
     add_common_args(p_insp)
@@ -1725,7 +2180,7 @@ def main():
     p_stats.add_argument("-out", default=DEFAULT_OUT, help="产物目录（默认 testdata）")
     p_stats.set_defaults(func=cmd_stats)
 
-    p_ver = sub.add_parser("verify", help="校验所有还原结果与 Lua 脚本的物品 ID / 自引用 / 可选跑 Go 测试")
+    p_ver = sub.add_parser("verify", help="先跑编解码回归（test_boxgen.py），再校验还原结果 XML 与 Lua 脚本的物品 ID / 自引用 / 可选跑 Go 测试")
     p_ver.add_argument("-root", default=DEFAULT_ROOT, help="数据根（读 ini/Item/*.xml 模板目录）")
     p_ver.add_argument("-out", default=DEFAULT_OUT, help="产物目录（默认 testdata）")
     p_ver.add_argument("--go-test", action="store_true", help="同步运行 Go 侧箱包与脚本装载测试")

@@ -12,6 +12,7 @@
     { id: "item", title: "货币与物品", icon: "coins", desc: "三币设置 + 物品目录检索发放（gm items / gm item）" },
     { id: "equip", title: "定制装备", icon: "package", desc: "60501 家族金装模板生成（gm equiptmpl：武器 / 防具 / 护腕）" },
     { id: "treasure", title: "火浣台", icon: "layers", desc: "宝物发放（gm treasure give）+ 免格位开窗（window：精炼 / 属性值重制 / 洗炼 / 兑换）" },
+    { id: "card", title: "风物志 / 身份装", icon: "sword", desc: "风物志卡牌收集与穿戴（gm card）+ 身份装 / 时装激活与穿脱（gm fashion）" },
     { id: "jingmai", title: "经脉", icon: "activity", desc: "经脉读数（gm jingmai info / list）与重置经脉数据（reset）" },
     { id: "mail", title: "邮件", icon: "mail", desc: "GM 系统邮件（文本 + 物品附件）" },
     { id: "skill", title: "武学与修炼", icon: "grad", desc: "重发武学 View40 / 内功 View43 / 轻功 View46 + 内功点数 + 演武倍率" },
@@ -649,6 +650,46 @@
         );
       }
 
+      /* ---- 风物志 / 身份装（world card.go / fashion.go）：卡牌收集穿戴 + 时装激活穿脱 ---- */
+      function subCard(box) {
+        const cardNo = h("input", { class: "inp", type: "number", min: "1", placeholder: "卡号", style: { width: "96px" }, "aria-label": "卡号" });
+        const suit = field("服装 configID（equipment.ini 节名，如 shaolin01）", "", "w-lg");
+        const slotSel = h("select", { class: "sel" }, [["", "全部服装槽"], ["Suit", "16 门派套装"], ["FashionCoat", "17 时装外套"], ["FashionHat", "18 时装帽"], ["FashionShoes", "19 时装鞋"], ["NewSuit", "40 新体型套装"], ["NewFashionCoat", "41"], ["NewFashionHat", "42"], ["NewFashionShoes", "43"]].map(([v, l]) => h("option", { value: v }, [l])));
+        const cardNoOk = () => {
+          if (!need()) return false;
+          if (!num(cardNo.value) || Number(cardNo.value) < 1) {
+            UI.toast("先填卡号", "warn");
+            return false;
+          }
+          return true;
+        };
+        box.append(
+          title("sword", "风物志卡牌", hint("gm card：持有卡牌道具即解锁；一键全收集后可在风物志面板里穿戴")),
+          h("div", { class: "frow" }, [h("label", {}, ["卡牌"]),
+            act("一键全收集", () => need() && send("gm card " + who() + " grantall"), "btn-primary"),
+            act("看收集 / 穿戴", () => need() && send("gm card " + who() + " list")),
+            act("重推卡牌表", () => need() && send("gm card " + who() + " push"))]),
+          h("div", { class: "frow" }, [h("label", {}, ["卡号"]), cardNo,
+            act("发卡牌道具", () => cardNoOk() && send("gm card " + who() + " give " + Number(cardNo.value))),
+            act("穿戴此卡", () => cardNoOk() && send("gm card " + who() + " equip " + Number(cardNo.value))),
+            act("脱此卡", () => cardNoOk() && send("gm card " + who() + " unequip " + Number(cardNo.value))),
+            act("全脱", () => need() && send("gm card " + who() + " unequip"))]),
+          title("package", "身份装 / 时装", hint("gm fashion：栏位 16–19（旧体型）/ 40–43（新体型）；穿戴时背包有件穿上、没有就造件")),
+          h("div", { class: "frow" }, [h("label", {}, ["时装"]),
+            act("一键全激活", () => need() && send("gm fashion " + who() + " grantall"), "btn-primary"),
+            act("看栏位 / 激活", () => need() && send("gm fashion " + who() + " list")),
+            act("重推时装表", () => need() && send("gm fashion " + who() + " push"))]),
+          h("div", { class: "frow" }, [h("label", {}, ["穿 / 脱"]), suit,
+            act("穿戴此装", () => {
+              if (!need()) return;
+              if (!suit.value.trim()) return UI.toast("先填服装 configID", "warn");
+              return send("gm fashion " + who() + " wear " + suit.value.trim());
+            }, "btn-primary"),
+            slotSel,
+            act("卸下", () => need() && send("gm fashion " + who() + " unequip" + (slotSel.value ? " " + slotSel.value : "")))]),
+        );
+      }
+
       /* ---- 经脉（world jingmai.go）：读数 + 重置经脉数据 ---- */
       function subJingmai(box) {
         const grid = h("div", { class: "state-grid" });
@@ -698,7 +739,7 @@
         readInfo();
       }
 
-      ({ role: subRole, item: subItem, equip: subEquip, treasure: subTreasure, jingmai: subJingmai, mail: subMail, skill: subSkill, dummy: subDummy, scene: subScene, debug: subDebug, archive: subArchive }[sub])(cBd);
+      ({ role: subRole, item: subItem, equip: subEquip, treasure: subTreasure, card: subCard, jingmai: subJingmai, mail: subMail, skill: subSkill, dummy: subDummy, scene: subScene, debug: subDebug, archive: subArchive }[sub])(cBd);
       renderOut();
       // 有读数的子页在上面已按当前目标做过首读（目标来自 App.gmTarget 或上次选择）；
       // 这里记下，之后换目标才再读

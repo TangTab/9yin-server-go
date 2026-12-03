@@ -236,6 +236,24 @@ type RoleState struct {
 	// ShowEquipType 人物面板的显示档位（C2S 61 选择）：0 江湖装（真实装备）/ 1 身份装 /
 	// 2 时装。0x0D 与外观 0x10 都发；非 0 时物化帧也带（fssoloworld/attire.go）。
 	ShowEquipType int32 `json:"showEquipType,omitempty"`
+	// Cards 风物志：Collected 已收集的卡号（持有卡牌道具即收集；CardRec 位图）、Equipped
+	// 穿戴中的卡号（按穿戴序；同部位后者覆盖前者；UseCardRec 一行一张）。
+	Cards Cards `json:"cards,omitempty"`
+	// Fashion 身份装 / 时装：Suits 已激活的整套服装（equipment.ini 节名，FashionSuitRec 一行
+	// 一套；客户端 IsFashionSuitActived 的数据源）。穿戴是真实栏位件（装备槽 16–19 /
+	// 40–43），不在这里另记。
+	Fashion Fashion `json:"fashion,omitempty"`
+}
+
+// Cards 风物志收集与穿戴。
+type Cards struct {
+	Collected []int32 `json:"collected,omitempty"`
+	Equipped  []int32 `json:"equipped,omitempty"`
+}
+
+// Fashion 身份装 / 时装的激活集。
+type Fashion struct {
+	Suits []string `json:"suits,omitempty"`
 }
 
 // BingLuRow 一行兵录（binglu_rank_rec 三列 u16）：等级 / 进度 / 上限。

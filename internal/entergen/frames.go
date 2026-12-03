@@ -214,6 +214,12 @@ func RecordDouble(v float64) RecordCell { return RecordCell{Double: &v} }
 func RecordString(v string) RecordCell  { return RecordCell{Text: &v} }
 func RecordNullString() RecordCell      { return RecordCell{NullText: true} }
 
+// RecordFloat32 f32 列（官方表 colType 5）的一格：借 Double 载体，编码时收成 float32。
+func RecordFloat32(v float32) RecordCell {
+	f := float64(v)
+	return RecordCell{Double: &f}
+}
+
 // RecordAddCellsFrame 0x11 整行加（按官方 schema 列型写满；缺尾列补零/
 // 空串，超宽报错——b-line serverRecordAddCells 语义）。行号恒 0；要在
 // 指定行号加一行（带值）用 RecordAddRowFrame，只插空行用
@@ -301,6 +307,11 @@ func appendRecordCell(msg []byte, colType byte, cell *RecordCell) []byte {
 			return binary.LittleEndian.AppendUint64(msg, 0)
 		}
 		return binary.LittleEndian.AppendUint64(msg, uint64(*cell.Int64))
+	case 5: // f32（官方表 CardSkillRec 的半径 / 射程两列）
+		if cell == nil || cell.Double == nil {
+			return binary.LittleEndian.AppendUint32(msg, 0)
+		}
+		return binary.LittleEndian.AppendUint32(msg, math.Float32bits(float32(*cell.Double)))
 	case 6: // f64
 		if cell == nil || cell.Double == nil {
 			return binary.LittleEndian.AppendUint64(msg, 0)

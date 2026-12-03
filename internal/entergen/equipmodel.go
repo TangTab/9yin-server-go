@@ -149,6 +149,7 @@ func bodySeriesOfConfig(configID string) int {
 
 // EquipSlotModel 槽位当前应下发的身体模型路径（装备驱动）：
 //
+//	装饰层（风物志卡牌 > 身份装整套 > 时装分件，宿主登记取面才有；空槽也顶上）；
 //	槽上的件绑了梳妆阁图纸（且有模型）→ 图纸模型（先于幻化 / 自身外观：图标与
 //	模型同源于图纸，ItemTraits.Blend）；
 //	有外观数据（宿主登记的 ArtPack → itemartstatic：模型按性别）→ 用它；
@@ -159,6 +160,11 @@ func EquipSlotModel(state *rolestate.RoleState, slot int) string {
 	part := bodyPartOfSlot(slot)
 	if part == "" && slot != EquipSlotHat {
 		return ""
+	}
+	if layers, ok := CosmeticOf(state); ok {
+		if model := cosmeticModel(layers, slot); model != "" {
+			return model
+		}
 	}
 	sexChar := bodySexChar(state.Sex)
 	for _, equip := range state.Equips {
@@ -249,12 +255,18 @@ func EquipSlotPropName(slot int) string {
 
 // wornSlotModel 槽上已穿件的模型（空槽/无映射 → 空串——外观 0x10 的
 // 可选通道：空值跳过保持客户端当前值，2433 线 appearanceFrame 同款）。
-// 先看槽上的件绑的图纸（blendModel），再看外观数据（帽也在这里给出模型），
-// 没有再按 ConfigID 系号推（帽没有旧口径）。
+// 先看装饰层（卡牌 > 整套 > 分件，宿主登记取面才有；空槽也顶上），再看槽上的件
+// 绑的图纸（blendModel），再看外观数据（帽也在这里给出模型），没有再按 ConfigID
+// 系号推（帽没有旧口径）。
 func wornSlotModel(state *rolestate.RoleState, slot int) string {
 	part := bodyPartOfSlot(slot)
 	if part == "" && slot != EquipSlotHat {
 		return ""
+	}
+	if layers, ok := CosmeticOf(state); ok {
+		if model := cosmeticModel(layers, slot); model != "" {
+			return model
+		}
 	}
 	sexChar := bodySexChar(state.Sex)
 	for _, equip := range state.Equips {
@@ -342,16 +354,28 @@ func EquipShotWeaponLook(state *rolestate.RoleState) (EquipLook, bool) {
 }
 
 // EquipAppearanceProps 穿/脱后的外观 0x10 属性组（2433 线 appearanceFrame
-// 方言）：ShowEquipType（存档的显示档位：0 江湖装 / 1 身份装 / 2 时装）+ 已穿槽位
-// 模型（空槽跳过；帽只在有模型时才推——槽上的件绑了图纸或外观数据给出模型，否则
-// 保持客户端的发型）+ 暗器模型 + 武器两属性（有武器且有外观数据：Weapon=模型；
-// 否则空串＝显式收武器；ActionSet 见 weaponActionSet——没穿武器给空串）。
+// 方言）：ShowEquipType（存档的显示档位：0 江湖装 / 1 身份装 / 2 时装；宿主登记了
+// 装饰层取面时以取面为准——有卡牌穿戴＝2）+ 已穿槽位模型（空槽跳过；帽只在有模型时
+// 才推——装饰层头模 / 槽上的件绑了图纸 / 外观数据给出模型，否则保持客户端的发型）
+// + 暗器模型 + 武器两属性（有武器且有外观数据：Weapon=模型；否则空串＝显式收武器；
+// ActionSet 见 weaponActionSet——没穿武器给空串）。
 // 武器 / 暗器三列排在组尾：调用方先把技能行 CanUse 推完再发本组（官服序：
 // View40 / View41 的 CanUse → ActionSet → Weapon）。
+//
+// 装饰层（宿主登记取面后才有，没有装饰层的号这一组与旧口径逐字节一致）：
+//   - 武器卡生效时 Weapon 换成卡模型，并追加 WeaponMode（卡模型的动作集，
+//     如 blade_card_001 → blade1_1）；
+//   - 装饰层头模在位时追加 Hair＝空串（头模自带发型，叠 Hair 皮肤会破相）。头模撤掉
+//     / 卡武器撤掉后的 Hair、WeaponMode 回推由宿主发（官服戴帽只推 Hat、Hair 不动：
+//     没有装饰层时本组不带这两项）。
 func EquipAppearanceProps(state *rolestate.RoleState) []IndexedProperty {
 	show := state.ShowEquipType
 	if show < 0 || show > 2 {
 		show = 0
+	}
+	layers, hasLayers := CosmeticOf(state)
+	if hasLayers && layers.Show >= 1 && layers.Show <= 2 {
+		show = layers.Show // 取面给了档位才顶上；0＝没意见，仍发存档值
 	}
 	props := []IndexedProperty{
 		{Index: playerIdx("ShowEquipType"), Name: "ShowEquipType", Value: ByteValue(byte(show))},
@@ -362,9 +386,15 @@ func EquipAppearanceProps(state *rolestate.RoleState) []IndexedProperty {
 			props = append(props, IndexedProperty{Index: playerIdx(name), Name: name, Value: StringValue(model)})
 		}
 	}
+	if hasLayers && CosmeticHead(layers) != "" {
+		props = append(props, IndexedProperty{Index: playerIdx("Hair"), Name: "Hair", Value: StringValue("")})
+	}
 	weapon := ""
 	if look, ok := EquipWeaponLook(state); ok && look.Model != "" {
 		weapon = look.Model
+	}
+	if hasLayers && layers.Weapon != "" {
+		weapon = layers.Weapon // 武器卡：手持同类型武器时顶上
 	}
 	shotWeapon := ""
 	if look, ok := EquipShotWeaponLook(state); ok && look.Model != "" {
@@ -375,5 +405,8 @@ func EquipAppearanceProps(state *rolestate.RoleState) []IndexedProperty {
 		IndexedProperty{Index: playerIdx("Weapon"), Name: "Weapon", Value: StringValue(weapon)},
 		IndexedProperty{Index: playerIdx("ActionSet"), Name: "ActionSet", Value: StringValue(weaponActionSet(state))},
 	)
+	if hasLayers && layers.WeaponMode != "" {
+		props = append(props, IndexedProperty{Index: playerIdx("WeaponMode"), Name: "WeaponMode", Value: StringValue(layers.WeaponMode)})
+	}
 	return props
 }

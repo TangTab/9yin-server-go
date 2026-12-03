@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 礼盒内容物配置（tools/gen_item_boxes 生成；请勿手改）：share/drop/box_contents.json
+<!-- 礼盒内容物配置（tools/boxgen/boxgen.py 生成；请勿手改）：share/drop/box_contents.xml
      （箱 → 固定全发，tools/boxgen 按客户端 desc 描述还原）+ drops_mvp.json 中被箱类行引用的权重包 +
      缺包兜底阶梯。键小写；
      箱条目数量照录源表（含 >999 的大额条目），放不放得下由使用链整单容量预检判；
      箱子互含成环的条目剔除 8 条（源表重建缺陷，开了会无限刷）。 -->
-<ItemBoxes boxes="6927" entries="18299" packages="40" packEntries="330" source="box_contents.json md5=e67d0ae997022ddc50f3190f26d7f047; drops_mvp.json md5=0d55ea8b6ea23822519edf081b17a7cb; ItemBox.xml md5=c0b82f2b845043c5333b9e37b7f44ff3">
+<ItemBoxes boxes="6927" entries="18299" packages="40" packEntries="330" source="box_contents.xml md5=4ae3c95b6df745587c34c5d99c1172b9; drops_mvp.json md5=0d55ea8b6ea23822519edf081b17a7cb; ItemBox.xml md5=c0b82f2b845043c5333b9e37b7f44ff3">
   <Box id="12ynewbox_djxx_01">
     <Item id="12ynewbox_djxx_02" amount="1"/>
     <Item id="relive_clone_001" amount="2"/>

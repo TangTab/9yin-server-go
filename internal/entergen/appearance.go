@@ -150,6 +150,12 @@ func appearanceProps(ctx Context) []IndexedProperty {
 	// 帽槽：槽上的件有模型（绑了梳妆阁图纸 / 外观数据）＝该模型；无帽回填发型
 	//（官服戴帽抓包：戴上帽后 op10 单推 Hat=帽模型，Hair 不动）。
 	hat := EquipSlotModel(&state, EquipSlotHat)
+	// 装饰层（风物志卡牌 / 身份装 / 时装，cosmetic.go）：头模来自装饰层时 Hair 清空
+	// （这类头模自带发型）；真实装备帽 / 图纸帽不动 Hair（官服戴帽只推 Hat）。
+	layers, hasLayers := CosmeticOf(&state)
+	if hasLayers && CosmeticHead(layers) != "" {
+		hair = ""
+	}
 	shortcut := ctx.Keybind
 	if shortcut == "" {
 		shortcut = appearanceShortcutKey
@@ -400,13 +406,20 @@ func appearanceProps(ctx Context) []IndexedProperty {
 	// 即丢（server2 线「过图称号消失」同款修复：出生归档显式携带）。
 	props = append(props, ap("TitleID", Int32Value(state.TitleID)))
 	// 显示档位（人物面板 江湖装 / 身份装 / 时装；C2S 61 选择、落档）：非 0 才带——
-	// 0 是客户端缺省，官服初始号 0x0D 没有这一项。
-	if show := state.ShowEquipType; show != 0 {
+	// 0 是客户端缺省，官服初始号 0x0D 没有这一项。宿主登记了装饰层取面时以取面为准
+	// （有卡牌穿戴＝2）。
+	show := state.ShowEquipType
+	if hasLayers && layers.Show >= 1 && layers.Show <= 2 {
+		show = layers.Show // 取面给了档位才顶上；0＝没意见，仍按存档
+	}
+	if show != 0 {
 		if show < 0 || show > 2 {
 			show = 0
 		}
 		props = append(props, ap("ShowEquipType", ByteValue(byte(show))))
 	}
+	// 装饰层的卡武器动作集 / 披风 / 腰饰 / 背饰臂饰旗：非空才带（没有装饰层的号不出现）。
+	props = append(props, CosmeticProps(layers, hasLayers)...)
 	return withKeybindArchiveProps(props, keybindArchiveProps(state))
 }
 

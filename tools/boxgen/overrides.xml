@@ -1,0 +1,787 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 人工覆写表：2433 线旧表（go2 Res 的 share/drop/box_contents.json）里描述还原不出的箱，
+     2026-12-03 拷入。只收「没有还原」的箱；能从描述重建的箱不进这张表（覆写会盖掉自动还原）。 -->
+<Overrides>
+  <Box id="9ygc_huodong_066" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="ng_book_jh_201_rm" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="9ygc_huodong_067" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="ng_book_jh_201_jj" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="9ygc_huodong_068" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="ng_book_jh_201_zj" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="9ygc_huodong_069" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="ng_book_jh_201_gj" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="9ygc_huodong_070" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="ng_cjbook_jh_201" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="9ygc_huodong_071" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="ng_book_jh_204_rm" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="9ygc_huodong_072" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="ng_book_jh_204_jj" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="9ygc_huodong_073" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="ng_book_jh_204_zj" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="9ygc_huodong_074" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="ng_book_jh_204_gj" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="9ygc_huodong_075" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="ng_cjbook_jh_204" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="9ygc_huodong_076" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="ng_book_jh_202_rm" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="9ygc_huodong_077" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="ng_book_jh_202_jj" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="9ygc_huodong_078" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="ng_book_jh_202_zj" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="9ygc_huodong_079" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="ng_book_jh_202_gj" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="9ygc_huodong_080" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="ng_cjbook_jh_202" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="9ygc_huodong_081" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="ng_book_jh_203_rm" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="9ygc_huodong_082" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="ng_book_jh_203_jj" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="9ygc_huodong_083" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="ng_book_jh_203_zj" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="9ygc_huodong_084" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="ng_book_jh_203_gj" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="9ygc_huodong_085" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="ng_cjbook_jh_203" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="9ygc_huodong_135" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="ng_cjbook_jh_201" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_20160422_zsllb_fc" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="GUILD_CHASE_TOOL_05" amount="40"/>
+    </Fixed>
+  </Box>
+  <Box id="box_20221101_gzdyb_fc_001" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="faculty_event_02" amount="700"/>
+    </Fixed>
+  </Box>
+  <Box id="box_20230808_12zn001" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="additem_0011" amount="10"/>
+    </Fixed>
+  </Box>
+  <Box id="box_card_ly_swl_001" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="card_item_10386" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_card_my_swl_001" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="card_item_10486" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_cross_schoolwar_01a" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_schoolwar_prize_01a" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_cross_schoolwar_01b" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_schoolwar_prize_02a" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_cross_schoolwar_01c" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_schoolwar_prize_03a" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_cross_schoolwar_01d" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_schoolwar_prize_04a" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_cross_schoolwar_02a" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_schoolwar_prize_01b" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_cross_schoolwar_02b" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_schoolwar_prize_02b" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_cross_schoolwar_02c" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_schoolwar_prize_03b" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_cross_schoolwar_02d" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_schoolwar_prize_04b" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_cross_schoolwar_03a" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_schoolwar_prize_01c" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_cross_schoolwar_03b" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_schoolwar_prize_02c" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_cross_schoolwar_03c" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_schoolwar_prize_03c" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_cross_schoolwar_03d" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_schoolwar_prize_04c" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_cross_schoolwar_04a" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_schoolwar_prize_01d" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_cross_schoolwar_04b" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_schoolwar_prize_02d" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_cross_schoolwar_04c" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_schoolwar_prize_03d" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_cross_schoolwar_04d" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_schoolwar_prize_04d" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_dazhaotjh_fc" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_online_02" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_dazhaotjh_fc_01" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_online_02" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_dazhaotjh_fc_01_new" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_online_02" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_dazhaotjh_fc_02_new" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_online_02" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_ding_0606xsh001" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="zhenqi_match_003" amount="2"/>
+      <Item item="zhenqi10001" amount="2"/>
+    </Fixed>
+  </Box>
+  <Box id="box_dwj_01" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="QingmingBox_1" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_hd_dzt" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_online_02" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_hrhd_xnlb01" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_Acti_book1" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_item_xiakedao_haidibaoxiang_1" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="item_zawu_294" amount="3"/>
+      <Item item="ore_1010" amount="2"/>
+    </Fixed>
+  </Box>
+  <Box id="box_item_xiakedao_haidibaoxiang_2" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="item_zawu_294" amount="5"/>
+      <Item item="ore_1010" amount="3"/>
+      <Item item="item_zawu_262" amount="4"/>
+    </Fixed>
+  </Box>
+  <Box id="box_item_xiakedao_haidibaoxiang_3" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="item_zawu_294" amount="8"/>
+      <Item item="item_xiake_shp_021" amount="3"/>
+      <Item item="dissect_special_012" amount="5"/>
+    </Fixed>
+  </Box>
+  <Box id="box_jythc_001" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="add_prop_item00013" amount="2030"/>
+    </Fixed>
+  </Box>
+  <Box id="box_jythc_002" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="add_prop_item00013" amount="3010"/>
+    </Fixed>
+  </Box>
+  <Box id="box_jythc_003" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="add_prop_item00013" amount="3990"/>
+    </Fixed>
+  </Box>
+  <Box id="box_jythc_004" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="add_prop_item00013" amount="4970"/>
+    </Fixed>
+  </Box>
+  <Box id="box_lzy_cbt_reword_danyao" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="CJhd_box_2" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_lzy_cbt_reword_danyao001" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="CJhd_box_2" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_lzy_cbt_reword_wxsy002" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_lzy_cbt_reword_wxsy001" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_lzy_cbt_reword_wxsy003" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_lzy_cbt_reword_wxsy001" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_lzy_cbt_reword_wxsy004" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_lzy_cbt_reword_wxsy001" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_lzy_cbt_reword_wxsy005" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_lzy_cbt_reword_wxsy001" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_lzy_cbt_reword_wxsy006" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_lzy_cbt_reword_wxsy001" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_lzy_cbt_reword_wxsy007" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_lzy_cbt_reword_wxsy001" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_lzy_hd_cfsl005" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="equip_tihuan_601" amount="1"/>
+      <Item item="box_yyrenwu_002" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_lzy_qxqd202308_day01" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="item_mind_guanjian_001" amount="50"/>
+      <Item item="item_202308qdhd_bqdhq01" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_lzy_qxqd202308_day03" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="item_dwtdh_axy_fc" amount="50"/>
+      <Item item="newtreasure_grave" amount="200"/>
+    </Fixed>
+  </Box>
+  <Box id="box_lzy_qxqd202308_day04" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="item_exchange_xm_mark_01" amount="1000"/>
+    </Fixed>
+  </Box>
+  <Box id="box_lzy_qxqd202308_day05" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="equip_duihuan_002" amount="11"/>
+      <Item item="box_tyswlb_1wxsys_fc_001" amount="2"/>
+    </Fixed>
+  </Box>
+  <Box id="box_lzy_qxqd202308_day06" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="book_qinggong_fc_1" amount="1"/>
+      <Item item="zhenqi_match_002" amount="400"/>
+    </Fixed>
+  </Box>
+  <Box id="box_lzy_smzb_qinggong" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="item_lzy_smzb_dh001" amount="3"/>
+    </Fixed>
+  </Box>
+  <Box id="box_lzy_xstxt_cs_td001_1_yj" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_lzy_xstxt_cs_td001_1" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_lzy_xstxt_cs_td001_2_yj" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_lzy_xstxt_cs_td001_2" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_lzy_xstxt_cs_td001_yj" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_lzy_xstxt_cs_td001" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_lzy_xstxt_cs_td002_1_yj" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_lzy_xstxt_cs_td002_1" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_lzy_xstxt_cs_td002_2_yj" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_lzy_xstxt_cs_td002_2" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_lzy_xstxt_cs_td002_yj" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_lzy_xstxt_cs_td002" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_lzy_xstxt_cs_td003_1_yj" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_lzy_xstxt_cs_td003_1" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_lzy_xstxt_cs_td003_2_yj" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_lzy_xstxt_cs_td003_2" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_lzy_xstxt_cs_td003_yj" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_lzy_xstxt_cs_td003" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_lzy_xstxt_cs_td004_1_yj" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_lzy_xstxt_cs_td004_1" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_lzy_xstxt_cs_td004_2_yj" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_lzy_xstxt_cs_td004_2" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_lzy_xstxt_cs_td004_yj" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_lzy_xstxt_cs_td004" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_lzy_xstxt_cs_td005_1_yj" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_lzy_xstxt_cs_td005_1" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_lzy_xstxt_cs_td005_2_yj" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_lzy_xstxt_cs_td005_2" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_lzy_xstxt_cs_td005_yj" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_lzy_xstxt_cs_td005" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_lzy_xstxt_cs_td006_1_yj" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_lzy_xstxt_cs_td006_1" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_lzy_xstxt_cs_td006_2_yj" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_lzy_xstxt_cs_td006_2" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_lzy_xstxt_cs_td006_yj" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_lzy_xstxt_cs_td006" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_lzy_ylqj_baoming001" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="item_ylqj_mp001" amount="1"/>
+      <Item item="item_ylqj_mp002" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_lzy_ylqj_baoming002" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="item_ylqj_mp002" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_pld_dazaotai" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="box_online_02" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_prize_guild_boss_diji" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="item_zawu_262" amount="3"/>
+      <Item item="ore_1010" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_prize_guild_boss_dingji" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="item_zawu_262" amount="8"/>
+      <Item item="ore_1010" amount="5"/>
+      <Item item="zhenqi_item_009" amount="2"/>
+      <Item item="item_swhd_repute_jianghu" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_prize_guild_boss_zhongji" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="item_zawu_262" amount="5"/>
+      <Item item="ore_1010" amount="3"/>
+      <Item item="zhenqi_match_003" amount="2"/>
+    </Fixed>
+  </Box>
+  <Box id="box_thd_edrq_01_a" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="item_thd_jiemian_03" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_thd_edrq_01_b" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="item_thd_jiemian_03" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_thd_edrq_01_c" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="item_thd_jiemian_03" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_thd_edrq_02_a" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="item_thd_jiemian_03" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_thd_edrq_02_b" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="item_thd_jiemian_03" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_thd_edrq_02_c" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="item_thd_jiemian_03" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_thd_edrq_03_a" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="item_thd_jiemian_03" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_thd_edrq_03_b" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="item_thd_jiemian_03" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_thd_edrq_03_c" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="item_thd_jiemian_03" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_thd_edrq_bd" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="item_thd_jiemian_03" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_thd_qzyb_01_a" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="item_thd_jiemian_03" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_thd_qzyb_01_b" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="item_thd_jiemian_03" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_thd_qzyb_01_c" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="item_thd_jiemian_03" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_thd_qzyb_02_a" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="item_thd_jiemian_03" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_thd_qzyb_02_b" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="item_thd_jiemian_03" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_thd_qzyb_02_c" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="item_thd_jiemian_03" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_thd_qzyb_03_a" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="item_thd_jiemian_03" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_thd_qzyb_03_b" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="item_thd_jiemian_03" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_thd_qzyb_03_c" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="item_thd_jiemian_03" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_tyswlb_1wyshsl_fc_001" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="sd_007" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_tyswlb_5kxssl_fc_001" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="sd_006" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_tyswlb_5kxsys_fc_001" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="sd_006" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_tyswlb_5kyjsl_fc_001" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="sd_006" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_tyswlb_5kyjys_fc_001" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="sd_006" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_wgm_zhc_guj001" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="item_wgm_honour01" amount="4"/>
+    </Fixed>
+  </Box>
+  <Box id="box_wnhd_xbfy01" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="yaopin_00100" amount="2"/>
+      <Item item="yaopin_00300" amount="1"/>
+      <Item item="yaopin_00500" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="budai0006" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="bind_money_1" amount="5"/>
+      <Item item="item_lzy_cbt_dhdj003" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="budai0008" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="bind_money_1" amount="6"/>
+      <Item item="item_lzy_cbt_dhdj003" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="clone004_jl01" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="bind_money_1" amount="4"/>
+    </Fixed>
+  </Box>
+  <Box id="item_9yin_newforce_wgm" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="item_9yin_newforce" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="item_aqzw_09" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="useitemclone001003" amount="3"/>
+    </Fixed>
+  </Box>
+  <Box id="may_box" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="item_jqsjy_zyb006" amount="2"/>
+      <Item item="zhenqi_match_003" amount="2"/>
+    </Fixed>
+  </Box>
+  <Box id="qiyubao0009" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="zhenqi10001" amount="3"/>
+      <Item item="zhenqi_match_003" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="qy_box_equip_04_31" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="item_zawu_262" amount="3"/>
+      <Item item="ore_1010" amount="2"/>
+      <Item item="equip_duihuan_002" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="qy_box_tableitem_cf_01" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="cropper_20001" amount="5"/>
+      <Item item="cropper_20003" amount="3"/>
+    </Fixed>
+  </Box>
+  <Box id="qy_box_tableitem_ys" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="drug_1009" amount="3"/>
+      <Item item="taskitem_12031" amount="5"/>
+    </Fixed>
+  </Box>
+  <Box id="qy_chengdu_009" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="zhenqi10001" amount="3"/>
+      <Item item="zhenqi_match_003" amount="2"/>
+    </Fixed>
+  </Box>
+  <Box id="qy_em0006" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="zhenqi_match_003" amount="2"/>
+      <Item item="zhenqi10001" amount="2"/>
+    </Fixed>
+  </Box>
+  <Box id="qy_em0008" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="zhenqi_match_003" amount="2"/>
+      <Item item="zhenqi10001" amount="3"/>
+    </Fixed>
+  </Box>
+  <Box id="qy_jmyjl_006" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="zhenqi10001" amount="3"/>
+      <Item item="bind_money_1" amount="3"/>
+    </Fixed>
+  </Box>
+  <Box id="qy_lmkz_mazeiboss001" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="bind_money_1" amount="8"/>
+      <Item item="item_lzy_cbt_dhdj003" amount="2"/>
+    </Fixed>
+  </Box>
+  <Box id="qy_qyb_001" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="bind_money_1" amount="6"/>
+      <Item item="item_lzy_cbt_dhdj003" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="qy_suzhou_eshaobaofu" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="bind_money_1" amount="5"/>
+    </Fixed>
+  </Box>
+  <Box id="qy_suzhou_qigai" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="bind_money_1" amount="3"/>
+      <Item item="item_zawu_294" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="qy_suzhou_toulu" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="bind_money_1" amount="3"/>
+      <Item item="item_zawu_294" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="qy_xibeidl_017" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="smtzitem_wd01" amount="1"/>
+      <Item item="taskitem_014jx" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="qy_xibeidl_106" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="itmfun_tjq" amount="1"/>
+      <Item item="taskitem_014jx" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="task_huodong_chunjie_01" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="QingmingBox_1" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="tf_jn_aqsf_sen" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="bind_money_1" amount="3"/>
+      <Item item="useitem_035p" amount="2"/>
+    </Fixed>
+  </Box>
+  <Box id="tf_jn_shpf_tj" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="hcitem_cs_naij_01" amount="1"/>
+      <Item item="useitem_035p" amount="2"/>
+    </Fixed>
+  </Box>
+  <Box id="tf_jn_zf_jh" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="bind_money_1" amount="3"/>
+      <Item item="useitem_035p" amount="2"/>
+    </Fixed>
+  </Box>
+  <Box id="tf_jn_zs_pgd" note="legacy 沿用（描述还原不出）">
+    <Fixed>
+      <Item item="item_zawu_262" amount="2"/>
+      <Item item="bind_money_1" amount="3"/>
+    </Fixed>
+  </Box>
+</Overrides>

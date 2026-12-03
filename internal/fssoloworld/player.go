@@ -163,6 +163,10 @@ type Player struct {
 	// lua Lua 宿主侧会话态（luahost.go；连接生命周期，不落库）：nx_*_data 临时
 	// 数据、脚本写的非镜像记录表（StateTaskRec 等）、脚本开过的菜单。
 	lua luaSession
+	// cosmetic 风物志 / 身份装的会话态（card.go；连接生命周期，不落库）：客户端
+	// 对象上现挂的四张记录表行数、View40 预留段技能、面具 buff、被装饰层顶过的
+	// Hair / WeaponMode。
+	cosmetic cosmeticSession
 }
 
 // jingMaiSession 经脉每秒结算的会话态。

@@ -286,6 +286,13 @@ DropID），礼盒内容物只有 2433 线（`official-2433-b-line`）那份自�
 | `share/drop/drops_mvp.json`，只保留被箱类行引用到的包（`ItemBox.xml` 的 `DropID` ∪ `CompensateItemRec` ref） | `<Package>` DropID → 带权条目 | 16,984 个引用命中 40 包 / 330 条，其余 16,944 个缺包 |
 | 2433 Go 常量 `dropFallbackLadder` | `<Fallback>` 缺包兜底阶梯 | 4 条（yaopin_00100/00300/00500/00700，50/30/15/5） |
 
+- **（2026-12-03 订正）箱内容对照的来源已换代**：上表首行是 12-01 移植时的 2433 线旧表；现由本仓
+  `tools/boxgen/boxgen.py` 按客户端描述还原，产物 `share/drop/box_contents.xml`（6,933 箱 /
+  18,307 条，入表 6,927 / 18,299）。同日两步：先由 JSON 改为 XML（`drops_mvp.json` 与数据根里旧版
+  `box_contents.json` 的 legacy 兼容读取未动）；随后独立工具 `tools/gen_item_boxes` 并入
+  `tools/boxgen`——`build` 写完对照表就地合成 `ini/Item/item_boxes.xml`，手里只有现成对照表时单跑
+  `itemboxes` 子命令（Python 移植，与原 Go 工具的输出逐字节一致）。条件 / 随机箱另出
+  `box_conditional.xml` 并生成 `lua/item/box/` 物品脚本（`itembox.go` 见脚本就让位）。
 - 键一律小写（ItemBox 行 ID 1,231 个含大写；box_contents 有 5 个键仅大小写
   不同）；开出物 ID 按模板行规范大小写（244 处，目录查找是精确匹配）。1,296
   种开出物全部在模板档内（207 种只在 ItemBox.xml，是嵌套箱）。
@@ -338,14 +345,16 @@ DropID），礼盒内容物只有 2433 线（`official-2433-b-line`）那份自�
 | 工具 | 用途 |
 |---|---|
 | `tools/itemgen` | 设计态 ini → 黑金格式服务端 XML，审计报告 + `-verify` |
-| `tools/gen_item_boxes` | 2433 线开包三源 → 数据根 `ini/Item/item_boxes.xml`（礼盒内容物配置；`-root <Res>` 缺省 go2，`-out` 缺省 `testdata/ini/Item/`） |
+| `tools/boxgen` | 按客户端描述还原箱包开出物 → `share/drop/box_contents.xml`（固定全发）+ `box_conditional.xml`（条件 / 随机）+ `lua/item/box/` 脚本 + `ini/Item/item_boxes.xml`（礼盒内容物配置：对照 XML + `drops_mvp.json` 权重包 + 兜底阶梯；原独立工具 `gen_item_boxes` 已并入，`itemboxes` 子命令单做这一步）。方言与人工覆写表见 `tools/boxgen/README.md` |
 | `tools/pcapitem` | 抓包 msg31 取证：以每条 C2S 消息为锚的时间窗，按官服 0x09 属性表解视图行/属性名（`-time0/-time1` 任意窗） |
 
 复跑：
 
 ```sh
 go run ./tools/itemgen -verify
-go run ./tools/gen_item_boxes
+python -I tools/boxgen/boxgen.py build        # 还原 + box_contents / box_conditional + Lua + item_boxes.xml
+python -I tools/boxgen/boxgen.py itemboxes    # 只重建 item_boxes.xml
+python -I tools/boxgen/boxgen.py verify --go-test
 go run ./tools/pcapitem "<女号.pcapng>" 8032 0.6 2.4 31
 go test ./tools/itemgen ./internal/itemdata ./internal/itembox ./internal/fssoloworld
 ```

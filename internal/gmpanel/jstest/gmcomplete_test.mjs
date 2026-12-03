@@ -38,7 +38,7 @@ const vals = (line, c = full) => {
 };
 
 /* ---- 1. 命令表 ---- */
-assert.equal(G.COMMANDS.length, 33, "命令条数（world gmcmd.go 的 case + ratio / loot / items / taolu 四个无目标分流）");
+assert.equal(G.COMMANDS.length, 35, "命令条数（world gmcmd.go 的 case + ratio / loot / items / taolu 四个无目标分流）");
 assert.equal(new Set(G.COMMANDS.map((c) => c.name)).size, G.COMMANDS.length, "命令名不重复");
 assert.equal(G.COMMANDS[0].name, "ratio", "补全列表按表的语义序（ratio / 读状态 / 改属性打头），不按字典序");
 for (const c of G.COMMANDS) {

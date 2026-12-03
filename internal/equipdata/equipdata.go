@@ -54,6 +54,13 @@ type Item struct {
 	MaxBuildCount int
 	// ArtPack 外观包（item/itemartstatic.ini 的节）——模型 / 动作集 / 图标；0＝缺省。
 	ArtPack int
+	// HatArtPack / PlantsArtPack / ShoesArtPack 整套服装（EquipType=Suit / FashionCoat）
+	// 各部位的外观包节：ArtPack 是 Cloth 主模型，这三列只在条目声明时覆盖对应部位；
+	// 表里的 -1 哨兵（itemartstatic 恰有 [-1] 节 MaleModel=0）与 0 都当没有。键名是
+	// Plants 不是 Pants（照表）。
+	HatArtPack    int
+	PlantsArtPack int
+	ShoesArtPack  int
 	// Direct 直列属性（源表序）：PhyDef、Min/MaxMeleeDamage、Min/MaxShotDamage。
 	Direct []Prop
 	// Packs @PropModifyPackRec（源表序；重复引用重复出现）。
@@ -309,6 +316,15 @@ func atoi(s string) int {
 	return v
 }
 
+// positiveAtoi 正整数才认（-1 哨兵 / 0 / 非数字给 0）。
+func positiveAtoi(s string) int {
+	v := atoi(s)
+	if v < 0 {
+		return 0
+	}
+	return v
+}
+
 // onEquipment equipment.ini 的条目：重名节按官方口径只认首见。
 func (c *Catalog) onEquipment(section, key, value string) {
 	if c.current != section {
@@ -342,6 +358,12 @@ func (c *Catalog) onEquipment(section, key, value string) {
 		item.MaxBuildCount = atoi(value)
 	case "ArtPack":
 		item.ArtPack = atoi(value)
+	case "HatArtPack":
+		item.HatArtPack = positiveAtoi(value)
+	case "PlantsArtPack":
+		item.PlantsArtPack = positiveAtoi(value)
+	case "ShoesArtPack":
+		item.ShoesArtPack = positiveAtoi(value)
 	case "@PropModifyPackRec":
 		item.Packs = append(item.Packs, splitIDs(value)...)
 	case "@SkillModifyPackRec":
@@ -454,6 +476,50 @@ func (c *Catalog) LookOf(configID string, sex int) (Look, bool) {
 		return Look{}, false
 	}
 	return look, true
+}
+
+// SuitParts 某件服装声明的各部位外观包：ArtPack→Cloth、HatArtPack→Hat、PlantsArtPack→Pants、
+// ShoesArtPack→Shoes（没有声明的部位不在 map 里）。时装分件（FashionCoat / FashionHat /
+// FashionShoes）与整套（Suit）同一套列。
+func (c *Catalog) SuitParts(configID string) map[string]int {
+	item, ok := c.Item(configID)
+	if !ok {
+		return nil
+	}
+	var parts map[string]int
+	add := func(part string, art int) {
+		if art <= 0 {
+			return
+		}
+		if parts == nil {
+			parts = map[string]int{}
+		}
+		parts[part] = art
+	}
+	add("Cloth", item.ArtPack)
+	add("Hat", item.HatArtPack)
+	add("Pants", item.PlantsArtPack)
+	add("Shoes", item.ShoesArtPack)
+	return parts
+}
+
+// SuitLooks 某件服装按性别解析出的各部位模型（只含外观包在 itemartstatic 里且有本性别模型
+// 的部位）。ok=false＝目录里没有这件。
+func (c *Catalog) SuitLooks(configID string, sex int) (map[string]string, bool) {
+	parts := c.SuitParts(configID)
+	if parts == nil {
+		return nil, false
+	}
+	var out map[string]string
+	for part, art := range parts {
+		if look, ok := c.Look(art); ok && look.Model(sex) != "" {
+			if out == nil {
+				out = map[string]string{}
+			}
+			out[part] = look.Model(sex)
+		}
+	}
+	return out, true
 }
 
 // splitIDs 逗号 / 分号分隔的 ID 列表（空白去掉）。
