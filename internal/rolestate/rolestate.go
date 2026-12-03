@@ -557,9 +557,34 @@ func parseShortcutPos(configID, raw string) (index int32, ok bool, err error) {
 	return int32(pos - 1), true, nil
 }
 
-// starterShortcutRows StarterSkills 行 → 快捷栏建号基线（kind 恒
-// "skill"、id＝ConfigID；栏位升序）。栏位是行主键（编辑链同索引原位
-// 替换）：两个 Skill 写同一位置即资产自相矛盾，报错。
+// normalAttackFunc 普攻快捷条目：[栏位,func,normal_attack]——客户端 shortcut_game.lua
+// 对 func/normal_attack 调引擎 fight:GetNormalAttackSkillID()，按手持武器现挑普攻
+// （动作集 → zs_normal_0N；暗器普攻另走 func/normal_anqi_attack）。官服新号快捷栏
+// 首格就是它（建号.pcapng 42.430s [0,func,normal_attack]）。
+const normalAttackFunc = "normal_attack"
+
+// IsNormalAttackSkill 这个 ConfigID 是不是基础普攻招式（zs_normal_NN，武器普攻族）。
+func IsNormalAttackSkill(configID string) bool {
+	return strings.HasPrefix(configID, "zs_normal_") && len(configID) == len("zs_normal_00")
+}
+
+// NormalizeNormalAttackShortcuts 把绑死成某一招普攻（skill,zs_normal_NN）的快捷条目改成
+// 普攻函数条目（func,normal_attack）：普攻要随手持武器换（用户 2026-12-03），绑死
+// zs_normal_00 的格子穿什么兵器都是空手。返回改了几行。
+func NormalizeNormalAttackShortcuts(rows []ShortcutRow) int {
+	changed := 0
+	for i := range rows {
+		if rows[i].Kind == "skill" && IsNormalAttackSkill(rows[i].ID) {
+			rows[i].Kind, rows[i].ID = "func", normalAttackFunc
+			changed++
+		}
+	}
+	return changed
+}
+
+// starterShortcutRows StarterSkills 行 → 快捷栏建号基线（kind "skill"、id＝ConfigID；
+// 普攻招式按官服口径记 func/normal_attack；栏位升序）。栏位是行主键（编辑链同索引
+// 原位替换）：两个 Skill 写同一位置即资产自相矛盾，报错。
 func starterShortcutRows(skills []starterSkillXML) ([]ShortcutRow, error) {
 	var rows []ShortcutRow
 	for _, sk := range skills {
@@ -578,6 +603,7 @@ func starterShortcutRows(skills []starterSkillXML) ([]ShortcutRow, error) {
 		}
 		rows = append(rows, ShortcutRow{Index: index, Kind: "skill", ID: sk.ConfigID})
 	}
+	NormalizeNormalAttackShortcuts(rows)
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Index < rows[j].Index })
 	return rows, nil
 }

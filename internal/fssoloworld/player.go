@@ -126,6 +126,9 @@ type Player struct {
 	// skillCanUseSynced 客户端认定的 View40 技能行 CanUse（行号 → 可用；登录整推 / 切图重入 /
 	// 学会技能建，换装后按变化推——skillrows.go）。nil＝没推过。
 	skillCanUseSynced map[int]bool
+	// normalCanUseSynced 客户端认定的 View41 普攻容器行 CanUse（行号 → 可用；登录整推 /
+	// 切图重入建，换装后按变化推——normalattack.go）。nil＝没推过。
+	normalCanUseSynced map[int]bool
 	// gmMotion GM 调试移动参数（gmdebug.go；连接生命周期，不落库）：gm move
 	// 的会话覆写，零值 = 进场缺省。
 	gmMotion gmMotionState

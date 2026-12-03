@@ -221,6 +221,53 @@ func (e *Evaluator) Known(id string) bool {
 	return n != nil && !n.unknown
 }
 
+// Blocked 门槛口径：只认「求得了、且确实不满足」的那部分，求不了的不拦。给客户端
+// 先替玩家判过一遍的条件用（穿戴：60501 家族的 EquipConditionID=200202 是 Type 19
+// 活动函数门，全树带穿戴条件的 5267 件里 5215 件是它）——这种门服务端求不了，
+// 但客户端判不过就不让拖，能收到穿戴上行的都是客户端放行的；再拿 Satisfied
+// 当「不满足」等于把这些件全锁死。与 Satisfied 的差别只在求不了的两处：求不了
+// 的叶子、取不到的玩家属性，在 Satisfied 里恒假，这里恒真。
+func (e *Evaluator) Blocked(view View, id string) bool {
+	if e == nil || view == nil {
+		return false
+	}
+	id = strings.TrimSpace(id)
+	if id == "" || id == "0" {
+		return false
+	}
+	n := e.compile(id, map[string]bool{})
+	return n != nil && n.blocked(view)
+}
+
+// blocked 求值树的「只拦可求部分」：叶子＝求不了 / 属性取不到不拦，否则取 eval 的反；
+// & 任一支被拦即拦；| 每一支都被拦才拦（求不了的那支恒放行）。
+func (n *node) blocked(view View) bool {
+	switch n.op {
+	case 0:
+		if n.unknown || n.leaf == nil {
+			return false
+		}
+		if _, has := view.Prop(n.leaf.name); !has {
+			return false
+		}
+		return !n.leaf.eval(view)
+	case '&':
+		for _, kid := range n.kids {
+			if kid.blocked(view) {
+				return true
+			}
+		}
+	case '|':
+		for _, kid := range n.kids {
+			if !kid.blocked(view) {
+				return false
+			}
+		}
+		return len(n.kids) > 0
+	}
+	return false
+}
+
 func (n *node) eval(view View) bool {
 	switch n.op {
 	case 0:

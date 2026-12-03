@@ -96,13 +96,19 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		return
 	}
 	if len(fields) < 2 {
-		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|equiptmpl|treasure|mail|dummy|scene|guide|rage|move|livepoint|holdfaculty|livespeed|actratio|five|jingmai|title|origin|ngpoint|binglu|trigger|save> <who> [args]\r>gm ratio [key [倍率|reset]] / gm items <query> [viewID] [limit]：无目标玩家\r>end\r")
+		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|equiptmpl|treasure|mail|dummy|scene|guide|rage|move|livepoint|holdfaculty|livespeed|actratio|five|jingmai|title|origin|ngpoint|binglu|trigger|save> <who> [args]\r>gm ratio [key [倍率|reset]] / gm items <query> [viewID] [limit] / gm taolu <type>：无目标玩家\r>end\r")
 		return
 	}
 	sub, who := fields[0], fields[1]
 	// gm items 是纯目录查询（无目标玩家）：分流在目标解析之前。
 	if sub == "items" {
 		e.gmItemsCommand(nc, fields)
+		return
+	}
+	// gm taolu <type>：定制武器招式词条的套路清单（纯目录查询，无目标玩家；
+	// equiptaolu.go）。
+	if sub == "taolu" {
+		s.gmTaoluList(nc, fields)
 		return
 	}
 	pl := s.players.FindByName(who)
@@ -242,8 +248,8 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 			fmt.Fprintf(nc, ">gm msg %d(%d args) sent\r", id, len(vals))
 		}
 	case "view":
-		if len(fields) < 3 || (fields[2] != "40" && fields[2] != "43" && fields[2] != "46") {
-			fmt.Fprint(nc, ">usage: gm view <who> <40|43|46> (40=武学 43=内功 46=轻功)\r")
+		if len(fields) < 3 || (fields[2] != "40" && fields[2] != "41" && fields[2] != "43" && fields[2] != "46") {
+			fmt.Fprint(nc, ">usage: gm view <who> <40|41|43|46> (40=武学 41=普攻 43=内功 46=轻功)\r")
 			return
 		}
 		st := pl.roleState
@@ -253,6 +259,9 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		case "40":
 			s.skillCatalog() // 行的数据面随目录首次装载登记（skillrows.go）
 			frames, err = entergen.SkillViewFrames(st)
+		case "41":
+			s.skillCatalog() // 普攻容器的数据面同在目录首次装载里登记（normalattack.go）
+			frames, err = entergen.NormalAttackViewFrames(st)
 		case "43":
 			frames, err = entergen.NeiGongViewFrames(st)
 		default:
@@ -264,6 +273,9 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		}
 		for _, f := range frames {
 			s.sendToClient(pl, f)
+		}
+		if fields[2] == "41" {
+			pl.normalCanUseSynced = s.normalAttackCanUseRows(&pl.roleState) // 行里的 CanUse 即客户端认定值
 		}
 		fmt.Fprintf(nc, ">gm view %s: view %s rebuilt (%d frames)\r", who, fields[2], len(frames))
 	case "flush":

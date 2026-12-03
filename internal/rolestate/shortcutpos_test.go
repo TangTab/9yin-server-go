@@ -8,15 +8,16 @@ import (
 
 // TestStarterShortcutPosSeedsShortcutBar 建号快捷栏基线：StarterSet 的
 // ShortcutPos（1 基栏位序号）→ shortcut_rec 行（索引 = 位置 - 1）。官服
-// 新号登录 0x29 批同构（建号.pcapng 42.430s 等）：栏位 0..3 = 普攻 +
-// 三式江湖武学；没写位置的 hw_normal_fd 不上栏。
+// 新号登录 0x29 批同构（建号.pcapng 42.430s 等）：栏位 0..3 = [func,normal_attack]
+// + 三式江湖武学——普攻招式（zs_normal_NN）记成普攻函数条目，客户端按手持武器
+// 现挑普攻；没写位置的 hw_normal_fd 不上栏。
 func TestStarterShortcutPosSeedsShortcutBar(t *testing.T) {
 	state, err := BuildRoleState(DefaultBook, 1, "", 0)
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
 	want := []ShortcutRow{
-		{Index: 0, Kind: "skill", ID: "zs_normal_00"},
+		{Index: 0, Kind: "func", ID: "normal_attack"},
 		{Index: 1, Kind: "skill", ID: "CS_jh_cqgf01"},
 		{Index: 2, Kind: "skill", ID: "CS_jh_cqgf04"},
 		{Index: 3, Kind: "skill", ID: "CS_jh_cqgf06"},
@@ -161,5 +162,34 @@ func TestLegacyArchiveShortcutsUntouched(t *testing.T) {
 	}
 	if legacy.Shortcuts != nil || legacy.ShortcutsSet {
 		t.Fatalf("旧档不应凭空出现快捷栏行： %+v set=%t", legacy.Shortcuts, legacy.ShortcutsSet)
+	}
+}
+
+// TestNormalizeNormalAttackShortcuts 存量档里绑死成某一招普攻的条目改 func/normal_attack
+// （建号基线曾记 skill,zs_normal_00）；其它武学、func 条目、暗器招式不动。
+func TestNormalizeNormalAttackShortcuts(t *testing.T) {
+	rows := []ShortcutRow{
+		{Index: 0, Kind: "skill", ID: "zs_normal_00"},
+		{Index: 1, Kind: "skill", ID: "zs_normal_02"},
+		{Index: 2, Kind: "skill", ID: "CS_jh_cqgf01"},
+		{Index: 3, Kind: "func", ID: "normal_attack"},
+		{Index: 4, Kind: "func", ID: "sitcross"},
+		{Index: 5, Kind: "skill", ID: "hw_normal_fd"},
+		{Index: 6, Kind: "skill", ID: "zs_normal_00_01"}, // 招式段名，不是普攻招式
+	}
+	if changed := NormalizeNormalAttackShortcuts(rows); changed != 2 {
+		t.Fatalf("改了 %d 行, want 2", changed)
+	}
+	want := []ShortcutRow{
+		{Index: 0, Kind: "func", ID: "normal_attack"},
+		{Index: 1, Kind: "func", ID: "normal_attack"},
+		{Index: 2, Kind: "skill", ID: "CS_jh_cqgf01"},
+		{Index: 3, Kind: "func", ID: "normal_attack"},
+		{Index: 4, Kind: "func", ID: "sitcross"},
+		{Index: 5, Kind: "skill", ID: "hw_normal_fd"},
+		{Index: 6, Kind: "skill", ID: "zs_normal_00_01"},
+	}
+	if !slices.Equal(rows, want) {
+		t.Fatalf("rows = %+v，want %+v", rows, want)
 	}
 }

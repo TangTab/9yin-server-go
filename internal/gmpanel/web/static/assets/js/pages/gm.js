@@ -569,12 +569,37 @@
         refreshState();
       }
 
-      /* ---- 定制装备（world equiptmpl.go：60501 家族金装模板 + 词条烙印） ---- */
+      /* ---- 定制装备（world equiptmpl.go / equiptaolu.go：60501 家族金装模板 + 词条烙印） ---- */
       function subEquip(box) {
         const opt = (pairs) => pairs.map(([v, l]) => h("option", { value: v }, [l + "（" + v + "）"]));
         const weaponSel = h("select", { class: "sel" }, opt(GMC.WEAPONS));
         const crafterSel = h("select", { class: "sel" }, opt(GMC.CRAFTERS));
         const armorSel = h("select", { class: "sel" }, opt(GMC.ARMORS));
+        crafterSel.value = "smith"; // 缺省铁匠口径：3 属性＋实 / 虚 / 怒三条招式词条
+        // 套路下拉：按武器类型向 world 取清单（gm taolu <type>，静默读数、不进控制台）。
+        // 首项「随机」= 命令不带套路位（按武器随机套路，后两条 40% / 20% 沿用第一条的）。
+        const taoluRandom = h("option", { value: "" }, ["随机套路（后两条 40% / 20% 同套路）"]);
+        const taoluSel = h("select", { class: "sel" }, [taoluRandom]);
+        const taoluHint = h("span", { class: "hint" }, [""]);
+        let taoluSeq = 0; // 最新一次清单请求序：换武器类型后迟到的旧清单丢弃
+        const loadTaolu = async () => {
+          const seq = ++taoluSeq;
+          const type = weaponSel.value;
+          let lines;
+          try {
+            lines = await S.gmRaw("gm taolu " + type);
+          } catch (err) {
+            lines = [String((err && err.message) || err)];
+          }
+          if (seq !== taoluSeq) return;
+          const list = S.parseTaoluLines(lines);
+          taoluSel.replaceChildren(taoluRandom, ...list.map((t) => h("option", { value: t.key }, [
+            (t.name && t.name !== t.key ? t.name + "（" + t.key + "）" : t.key) + "　实" + t.shi + " 虚" + t.xu + " 怒" + t.nu,
+          ])));
+          taoluSel.value = "";
+          taoluHint.textContent = list.length ? "" : "没取到 " + type + " 的套路清单（" + ((lines && lines[0]) || "无应答") + "）";
+        };
+        weaponSel.addEventListener("change", loadTaolu);
         const last = h("div", { class: "hint" }, ["生成的装备进目标的装备背包并立即落档。"]);
         const gen = async (line) => {
           if (!need()) return;
@@ -582,12 +607,17 @@
           last.textContent = lines[0] || "";
         };
         box.append(
-          title("package", "定制装备", hint("武器带招式词条（厨师 / 铁匠两种口径）、防具八部位固定红词条、护腕走徒手 / 暗器招式口径")),
-          h("div", { class: "frow" }, [h("label", {}, ["武器"]), weaponSel, crafterSel, act("生成武器", () => gen("gm equiptmpl " + who() + " weapon " + weaponSel.value + " " + crafterSel.value), "btn-primary")]),
+          title("package", "定制装备", hint("铁匠口径带三条招式词条（实 / 虚 / 怒各一，按所选套路出；随机套路时后两条 40% / 20% 同套路）、厨师 6 属性（选了套路才带招式词条）、防具八部位固定红词条、护腕走徒手 / 暗器招式口径")),
+          h("div", { class: "frow" }, [h("label", {}, ["武器"]), weaponSel, crafterSel, taoluSel, act("生成武器", () => {
+            const taolu = taoluSel.value;
+            gen("gm equiptmpl " + who() + " weapon " + weaponSel.value + " " + crafterSel.value + (taolu ? " " + taolu : ""));
+          }, "btn-primary")]),
+          h("div", { class: "frow" }, [h("label", {}, ["套路"]), taoluHint]),
           h("div", { class: "frow" }, [h("label", {}, ["防具"]), armorSel, act("生成防具", () => gen("gm equiptmpl " + who() + " armor " + armorSel.value), "btn-primary")]),
           h("div", { class: "frow" }, [h("label", {}, ["护腕"]), act("生成护腕", () => gen("gm equiptmpl " + who() + " wrist"), "btn-primary")]),
           last,
         );
+        loadTaolu();
       }
 
       /* ---- 火浣台（world treasure.go / treasureentry.go）：宝物发放 + 免格位开窗 ---- */

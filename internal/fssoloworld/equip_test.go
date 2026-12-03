@@ -60,8 +60,9 @@ func TestMoveItemEquipUnequip(t *testing.T) {
 	if frameContains(sent, []byte("obj\\char\\b_jianghu000")) {
 		t.Fatalf("穿鞋不应推裸身模型")
 	}
-	// 穿戴帧组（2433 参考端）：0x18 view1 纸娃娃行 + appearance（ActionSet
-	// 回 1h 基线）。
+	// 穿戴帧组（2433 参考端）：0x18 view1 纸娃娃行 + appearance（没穿武器 ActionSet
+	// 推空串——官服脱武器帧同形，引擎回落空手普攻；2026-12-03 订正，不再是参考端的
+	// 1h 回落：1h 会让引擎挑 zs_normal_01、没刀不可用）。
 	doll := false
 	for _, f := range sent {
 		if f[0] == 0x18 && f[1] == 1 && f[2] == 0 && f[3] == 8 {
@@ -71,8 +72,14 @@ func TestMoveItemEquipUnequip(t *testing.T) {
 	if !doll {
 		t.Fatalf("穿鞋未发 view1 槽 8 纸娃娃行")
 	}
-	if !frameContains(sent, []byte("1h")) {
-		t.Fatalf("穿鞋未发 appearance（ActionSet 基线缺失）")
+	actionSet := entergen.NamedProperty("ActionSet", entergen.StringValue(""))
+	// 串线型：u32 长度含结尾 NUL——空串即「1,0,0,0,0」。
+	emptyActionSet := []byte{byte(actionSet.Index), byte(actionSet.Index >> 8), 1, 0, 0, 0, 0}
+	if !frameContains(sent, emptyActionSet) {
+		t.Fatalf("穿鞋未发 appearance（ActionSet 空串缺失）")
+	}
+	if frameContains(sent, []byte("1h")) {
+		t.Fatalf("没穿武器不应推 ActionSet=1h")
 	}
 	// PhyDef 同步到 6。
 	if !phyDefFrameValue(sent, 6) {

@@ -44,10 +44,11 @@ func (s *Server) ensurePanelBaseline(pl *Player) {
 // pushEquipPanel 穿 / 脱 / 换装后的面板推送：相对客户端认定的面板只推变化的位
 // （官服脱掉布衣推 PhyDef=0；带属性的装备还会推武器区间、五维 Add、受推导影响的位）。
 // 招式加成不进面板、挂在 View40 技能行上，另推变化的 (行, 参数)（skillparam.go）；
-// 手持武器 / 暗器变了，使用限制跟着变的技能行另推 CanUse（skillrows.go；官服换上飞镖
-// → 装备行之后、面板帧之前紧跟 CanUse=1）。
+// 手持武器 / 暗器变了，使用限制跟着变的技能行另推 CanUse（skillrows.go View40、
+// normalattack.go View41）。穿脱主链（equip.go）已在外观帧之前推过 CanUse 差分，
+// 这里再调一次只处理别的入口（梳妆阁、宝物）与残留。
 func (s *Server) pushEquipPanel(pl *Player) {
-	s.sendFrames(pl, s.skillCanUseDeltaFrames(pl))
+	s.pushEquipCanUse(pl)
 	s.sendFrames(pl, s.panelDeltaFrames(pl, false))
 	s.sendFrames(pl, s.skillParamDeltaFrames(pl))
 }
@@ -106,8 +107,9 @@ func resetEquipCatalog() {
 	skillPacksCached, condEvalCached = nil, nil
 	equipCatalogMu.Unlock()
 	equipTmplMu.Lock()
-	equipTmplTried, seniorRandCached, equipSkillGateCchd = "", nil, nil
+	equipTmplTried, seniorRandCached, equipSkillGateCchd, equipTaoluCchd = "", nil, nil, nil
 	equipTmplMu.Unlock()
+	resetDollTables()
 }
 
 // registerEquipPanel 给面板登记装备的三个取值面：装备属性、套装 / 特效 buff、行级条件。
@@ -207,6 +209,12 @@ func (s *Server) itemTraitsOf(configID string) rolestate.ItemTraits {
 // canWear 穿戴门槛（装备系统模型设计书 §3.4）：性别（NeedSex：0 男 / 1 女 / 2 不限）、
 // 穿戴条件（EquipConditionID → condrule）。返回拒穿原因，空串＝可穿。角色等级系统
 // 未建，等级门槛暂不做；目录里没有的件不限。
+//
+// 穿戴条件走 condrule.Blocked（只拦求得了且不满足的部分），不走 Satisfied：
+// EquipConditionID 多数是 Type 19 活动函数门（60501 家族的 200202；全树 5267 件带
+// 条件的里 5215 件是它），服务端求不了，客户端拖拽 / 右键前自己判过——此前按
+// 「求不了＝不满足」拒收，定制武器拖进装备栏零应答（2026-12-03 抓包 m30
+// [121,1,1,22]）。
 func (s *Server) canWear(st *rolestate.RoleState, configID string) string {
 	s.equipCatalogOf()
 	item, ok := equipCatalogCached.Item(configID)
@@ -220,7 +228,7 @@ func (s *Server) canWear(st *rolestate.RoleState, configID string) string {
 	if id == "" || id == "-1" || id == "0" || condEvalCached == nil {
 		return ""
 	}
-	if !condEvalCached.Satisfied(playerCondView{s: s, state: *st}, id) {
+	if condEvalCached.Blocked(playerCondView{s: s, state: *st}, id) {
 		return "穿戴条件不满足（" + id + "）"
 	}
 	return ""

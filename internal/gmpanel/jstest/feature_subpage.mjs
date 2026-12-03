@@ -2,7 +2,8 @@
 // Node 可用时调起）：
 //   - 控制台补全弹层：输入即出候选、Tab 补全、↑↓ 选、半个词上 Enter 先补全、
 //     Esc 收起、目标位按需拉名单、翻历史；
-//   - 「定制装备」子页：gm equiptmpl weapon / armor / wrist 命令行；
+//   - 「定制装备」子页：gm equiptmpl weapon / armor / wrist 命令行、套路下拉
+//     （gm taolu <type> 取清单）；
 //   - 「经脉」子页：gm jingmai info 静默读数解析、list、reset（确认框）；
 //   - 「全局参数」页：gm ratio 读 / 设 / 回缺省与热值标记、非法入参。
 // 命令行方言与 world（gmcmd.go / equiptmpl.go / jingmai.go / globalratio.go）
@@ -123,23 +124,43 @@ const acActive = (view) => acItems(view).find((n) => n._class.split(" ").include
 /* ================= 二、定制装备子页 ================= */
 {
   const w = makeWorld();
+  // gm taolu 的清单桩（world equiptaolu.go 方言 `>键|名|实n 虚n 怒n`；类型没有套路时回 usage）
+  w.answer = (line) => {
+    if (line === "gm taolu 101") return [">cs_by_xyjj|两仪剑法|实6 虚2 怒2", ">cs_wd_tjj|太极剑|实8 虚2 怒2", ">end"];
+    if (line.startsWith("gm taolu ")) return [">usage: gm taolu <101|102|103|104|105|106|107|108|122>", ">end"];
+    return ["ok"];
+  };
   const { view } = await mount("equip", w, appDir, { target: "岳绮丝" });
-  const [weaponSel, crafterSel, armorSel] = view.collect("SELECT");
-  ok(weaponSel && crafterSel && armorSel, "三个下拉");
+  const [weaponSel, crafterSel, taoluSel, armorSel] = view.collect("SELECT");
+  ok(weaponSel && crafterSel && taoluSel && armorSel, "四个下拉");
   eq(weaponSel.options.map((o) => o.value), ["101", "102", "103", "104", "105", "106", "107", "108", "122"], "武器类型");
   eq(armorSel.options.map((o) => o.value), ["helmet", "amulet", "cloth", "pants", "leg", "shoes", "ear", "ring"], "防具八部位");
+  eq(crafterSel.value, "smith", "缺省铁匠口径（带招式词条）");
   eq(w.stateQueries.length, 0, "本页没有静默读数");
+  // 装页按缺省武器类型取一次套路清单（静默，不进控制台）；下拉 = 随机 + 清单
+  eq(w.posted.filter((l) => l.startsWith("gm taolu ")), ["gm taolu 101"], "装页取缺省武器类型的套路清单");
+  ok(!view.textContent.includes("$ gm taolu"), "取清单不进控制台");
+  eq(taoluSel.options.map((o) => o.value), ["", "cs_by_xyjj", "cs_wd_tjj"], "套路下拉：随机 + 清单键");
+  eq(taoluSel.value, "", "缺省随机套路");
+  ok(taoluSel.options[2].textContent.includes("太极剑（cs_wd_tjj）") && taoluSel.options[2].textContent.includes("实8 虚2 怒2"), "选项文案：" + taoluSel.options[2].textContent);
+  ok(!view.textContent.includes("没取到"), "有清单时不出失败说明");
   const before = w.posted.length;
   await button(view, "生成武器").fire("click");
   await settle();
-  eq(w.posted.at(-1), "gm equiptmpl 岳绮丝 weapon 101 cook", "武器：缺省 101 + 厨师口径");
-  ok(consoleHas(view, "gm equiptmpl 岳绮丝 weapon 101 cook", ["ok"]), "应答进控制台");
+  eq(w.posted.at(-1), "gm equiptmpl 岳绮丝 weapon 101 smith", "武器：缺省 101 + 铁匠口径 + 随机套路（不带套路位）");
+  ok(consoleHas(view, "gm equiptmpl 岳绮丝 weapon 101 smith", ["ok"]), "应答进控制台");
   ok(view.textContent.includes("生成的装备") === false, "应答后说明行换成 world 的摘要");
-  weaponSel.value = "122";
-  crafterSel.value = "smith";
+  taoluSel.value = "cs_wd_tjj";
   await button(view, "生成武器").fire("click");
   await settle();
-  eq(w.posted.at(-1), "gm equiptmpl 岳绮丝 weapon 122 smith", "重剑 + 铁匠口径");
+  eq(w.posted.at(-1), "gm equiptmpl 岳绮丝 weapon 101 smith cs_wd_tjj", "选了套路：命令带套路键");
+  // 换武器类型：重取清单；该类型没有套路 → 只剩随机、说明行给 world 的回执
+  weaponSel.value = "122";
+  weaponSel.fire("change");
+  await settle();
+  eq(w.posted.at(-1), "gm taolu 122", "换武器类型重取清单");
+  eq(taoluSel.options.map((o) => o.value), [""], "没有套路的武器类型只剩随机");
+  ok(view.textContent.includes("没取到 122 的套路清单"), "说明行给原因");
   armorSel.value = "ring";
   await button(view, "生成防具").fire("click");
   await settle();
@@ -147,10 +168,23 @@ const acActive = (view) => acItems(view).find((n) => n._class.split(" ").include
   await button(view, "生成护腕").fire("click");
   await settle();
   eq(w.posted.at(-1), "gm equiptmpl 岳绮丝 wrist", "护腕无参数");
-  eq(w.posted.length, before + 4, "四次生成四条命令");
+  eq(w.posted.slice(before), ["gm equiptmpl 岳绮丝 weapon 101 smith", "gm equiptmpl 岳绮丝 weapon 101 smith cs_wd_tjj", "gm taolu 122", "gm equiptmpl 岳绮丝 armor ring", "gm equiptmpl 岳绮丝 wrist"], "四次生成四条命令＋一次清单重取");
   eq(w.playersCalls, 0, "名单懒加载：本页没打开下拉");
 
-  // 无目标：按钮一律不发
+  // 另一副清单：换武器类型后下拉换成新类型的清单
+  const w3 = makeWorld();
+  w3.answer = (line) => (line === "gm taolu 101" ? [">cs_wd_tjj|太极剑|实8 虚2 怒2", ">end"] : [">cs_jsz|君子腿法|实5 虚1 怒1", ">end"]);
+  const third = await mount("equip", w3, appDir, { target: "岳绮丝" });
+  const sel3 = third.view.collect("SELECT")[2];
+  eq(sel3.options.map((o) => o.value), ["", "cs_wd_tjj"], "首读 = 缺省类型的清单");
+  const weapon3 = third.view.collect("SELECT")[0];
+  weapon3.value = "122";
+  weapon3.fire("change");
+  await settle();
+  eq(sel3.options.map((o) => o.value), ["", "cs_jsz"], "新清单到位");
+  ok(sel3.options[1].textContent.includes("君子腿法（cs_jsz）"), "选项文案：" + sel3.options[1].textContent);
+
+  // 无目标：按钮一律不发（取清单本来就没有目标，不算）
   const bare = await mount("equip", makeWorld(), appDir);
   for (const label of ["生成武器", "生成防具", "生成护腕"]) await button(bare.view, label).fire("click");
   await settle();

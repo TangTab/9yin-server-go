@@ -38,7 +38,7 @@ const vals = (line, c = full) => {
 };
 
 /* ---- 1. 命令表 ---- */
-assert.equal(G.COMMANDS.length, 31, "命令条数（world gmcmd.go 30 个 case + ratio）");
+assert.equal(G.COMMANDS.length, 32, "命令条数（world gmcmd.go 的 case + ratio / items / taolu 三个无目标分流）");
 assert.equal(new Set(G.COMMANDS.map((c) => c.name)).size, G.COMMANDS.length, "命令名不重复");
 assert.equal(G.COMMANDS[0].name, "ratio", "补全列表按表的语义序（ratio / 读状态 / 改属性打头），不按字典序");
 for (const c of G.COMMANDS) {
@@ -74,8 +74,9 @@ assert.equal(res("gm state ", full).items[0].state, "Online", "候选带状态�
 // 枚举位
 eq(vals("gm set 叶孤鸿 "), ["str", "dex", "ing", "spi", "sta", "hp", "mp", "parry", "money", "official", "gold"], "set 白名单");
 eq(vals("gm set 叶孤鸿 st"), ["str", "sta"]);
-eq(vals("gm view 叶孤鸿 "), ["40", "43", "46"]);
+eq(vals("gm view 叶孤鸿 "), ["40", "41", "43", "46"]);
 eq(vals("gm view 叶孤鸿 武"), ["40"], "按说明文字过滤（武学）");
+eq(vals("gm view 叶孤鸿 普"), ["41"], "按说明文字过滤（普攻）");
 eq(vals("gm guide 叶孤鸿 "), ["start", "skip"]);
 
 // 自由参数位：没有候选，只给提示；用法行照常
@@ -92,6 +93,12 @@ assert.equal(r.hint.includes("朝向"), true, "可省略位：提示带「可省
 eq(vals("gm equiptmpl 叶孤鸿 "), ["weapon", "armor", "wrist"]);
 eq(vals("gm equiptmpl 叶孤鸿 weapon "), ["101", "102", "103", "104", "105", "106", "107", "108", "122"]);
 eq(vals("gm equiptmpl 叶孤鸿 weapon 101 "), ["cook", "smith"]);
+r = res("gm equiptmpl 叶孤鸿 weapon 101 smith ");
+assert.equal(r.items.length, 0, "套路位是自由文本（清单在 gm taolu）");
+assert.equal(r.hint.includes("gm taolu"), true, "套路位提示：用 gm taolu 列出");
+eq(vals("gm taolu "), ["101", "102", "103", "104", "105", "106", "107", "108", "122"], "taolu 无目标：第一位就是武器类型");
+eq(vals("gm taolu 10"), ["101", "102", "103", "104", "105", "106", "107", "108"]);
+assert.equal(res("gm taolu 102 ").items.length, 0, "类型之后没有更多位");
 assert.equal(res("gm equiptmpl 叶孤鸿 wrist ").items.length, 0, "wrist 无后续参数");
 eq(vals("gm equiptmpl 叶孤鸿 armor "), ["helmet", "amulet", "cloth", "pants", "leg", "shoes", "ear", "ring"]);
 assert.equal(res("gm equiptmpl 叶孤鸿 bogus ").open, false, "表外子动作：没有可补的");

@@ -121,7 +121,12 @@ func TestCanWear(t *testing.T) {
 		{"男衣给女号", &female, "cloth_b0001", false},
 		{"不限性别", &male, "cloth001", true},
 		{"目录里没有的件", &male, "no_such_item", true},
-		{"六伤玉斧要穿戴条件，新号不满足", &male, "axe_leader_xt_master_60501", false},
+		// 穿戴条件是 Type 19 活动函数门（六伤玉斧 121212＝121194&115323、60501 家族
+		// 200202）：服务端求不了、客户端拖拽前自己判过——只拦求得了且不满足的部分，
+		// 门不拦（此前按「求不了＝不满足」拒收，定制武器拖进装备栏零应答）。
+		{"六伤玉斧的穿戴条件是函数门，不拦", &male, "axe_leader_xt_master_60501", true},
+		{"定制单剑的穿戴条件是函数门，不拦", &male, "sword_60501", true},
+		{"定制单剑给女号也不拦", &female, "sword_60501", true},
 	} {
 		if reason := s.canWear(tc.state, tc.config); (reason == "") != tc.ok {
 			t.Errorf("%s：canWear = %q, want 可穿=%t", tc.name, reason, tc.ok)

@@ -249,6 +249,11 @@ func (s *Server) storeLoadEnter(id1 uint32, p []byte) bool {
 	s.originLoginPrepare(pl)
 	// 异宝登录自愈：存量宝物缺权威行重掷一次、战斗轨按权威行对齐（treasure.go）。
 	s.treasureLoginPrepare(pl)
+	// 普攻登录自愈：快捷栏普攻条目改 func/normal_attack、错穿在武器槽的暗器挪到 23 槽
+	//（normalattack.go）。
+	s.normalAttackLoginPrepare(pl)
+	// 绑定登录自愈：已穿件 / 包里的拾取绑定件补 BindStatus（itembind.go）。
+	s.bindLoginPrepare(pl)
 	// player:OnEntry（官方 player 类生命周期；档装载完、进场帧未发）——静默
 	// 发射：行为的帧丢弃，效果随进场 / 就绪簇整推（events.go firePlayerEntry）。
 	s.firePlayerEntry(pl)

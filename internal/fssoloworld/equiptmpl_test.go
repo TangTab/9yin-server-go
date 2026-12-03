@@ -148,7 +148,7 @@ func TestRollSkillAffixesScopes(t *testing.T) {
 func TestEquipTemplateWeapon(t *testing.T) {
 	s, pl := equipTmplFixture(t)
 	frames := captureEquipTmplFrames(t, pl, func() {
-		if _, err := s.equipTemplateWeapon(pl, 105, "cook"); err != nil {
+		if _, err := s.equipTemplateWeapon(pl, 105, "cook", ""); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -171,9 +171,9 @@ func TestEquipTemplateWeapon(t *testing.T) {
 	}
 	checkAffixRecordFrames(t, frames, 121, item, 3, 0)
 
-	// 铁匠：3 属性＋3 招式（唯一候选 3004，烙印去重成一条）。
+	// 铁匠：3 属性＋3 招式（武器 105 下唯一套路 sw_skill 只有实招池 3004，虚 / 怒回落到同一包，烙印去重成一条）。
 	captureEquipTmplFrames(t, pl, func() {
-		if _, err := s.equipTemplateWeapon(pl, 105, "smith"); err != nil {
+		if _, err := s.equipTemplateWeapon(pl, 105, "smith", ""); err != nil {
 			t.Fatal(err)
 		}
 	})

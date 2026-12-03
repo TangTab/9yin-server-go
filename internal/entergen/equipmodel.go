@@ -21,12 +21,23 @@ import (
 
 // 身体槽位（equipbox.ini [EquipType] 口径；官服 m30 真机印证 3/4/8）。
 const (
-	EquipSlotHat    = 1
-	EquipSlotCloth  = 3
-	EquipSlotPants  = 4
-	EquipSlotShoes  = 8
-	EquipSlotWeapon = 22
+	EquipSlotHat        = 1
+	EquipSlotCloth      = 3
+	EquipSlotPants      = 4
+	EquipSlotShoes      = 8
+	EquipSlotWeapon     = 22
+	EquipSlotShotWeapon = 23
 )
+
+// weaponActionSets 武器 ItemType → 动作集（share/item/equipment.ini 全树 Artpack 的
+// ActionSet 分布：101 刀 1h、102 单手剑 2h、103 匕首 3h、104 双刀 4h、105 双剑 5h、
+// 106 双刺 6h、107 长棍 7h、108 短棍 8h、122 重剑 22h、123 拳刃 23h、124 笔 24h、
+// 125 扇 25h、126 琴 26h、127 弓 27h、129 长斧 29h）。引擎按动作集数字挑普攻
+// （0..8 → zs_normal_0n、22..30 → zs_normal_(n-13)），外观数据查不到的武器按此回落。
+var weaponActionSets = map[int]string{
+	101: "1h", 102: "2h", 103: "3h", 104: "4h", 105: "5h", 106: "6h", 107: "7h", 108: "8h",
+	122: "22h", 123: "23h", 124: "24h", 125: "25h", 126: "26h", 127: "27h", 129: "29h",
+}
 
 // EquipLook 一件装备在某性别下的外观（宿主按装备目录的 ArtPack → itemartstatic 给出）。
 type EquipLook struct {
@@ -288,11 +299,55 @@ func EquipWeaponLook(state *rolestate.RoleState) (EquipLook, bool) {
 	return (*fn)(appearanceConfigOf(weapon), state.Sex)
 }
 
+// weaponActionSet 武器槽上武器此刻的动作集：外观数据给了就用它；查不到按 ItemType
+// 回落（weaponActionSets），再查不到给 0h。没穿武器给空串——官服脱武器推
+// ActionSet 推空串（建号-05-轻功2.pcapng #7157），引擎回落 zs_normal_00 空手普攻；
+// 推 1h 会让引擎挑 zs_normal_01、没刀又不可用，空手反而没了普攻。
+func weaponActionSet(state *rolestate.RoleState) string {
+	weapon := wornWeapon(state)
+	if weapon.ConfigID == "" {
+		return ""
+	}
+	if look, ok := EquipWeaponLook(state); ok && look.ActionSet != "" {
+		return look.ActionSet
+	}
+	if set, ok := weaponActionSets[weapon.ItemType]; ok {
+		return set
+	}
+	return "0h"
+}
+
+// wornShotWeapon 暗器槽（23）上已穿的暗器；没有返回零值。引擎的普攻（暗器）
+// GetNormalAnqiAttackSkillID 读的就是本槽这一行的 ItemType（111 针类 / 112 弹丸 /
+// 113 飞刀 / 114 飞镖 / 115 机括 → hw_normal_zl/dw/fd/fb/jk）。
+func wornShotWeapon(state *rolestate.RoleState) rolestate.EquipItem {
+	for _, equip := range state.Equips {
+		if equip.Slot == EquipSlotShotWeapon && equip.ConfigID != "" {
+			return equip
+		}
+	}
+	return rolestate.EquipItem{}
+}
+
+// EquipShotWeaponLook 暗器槽上暗器（幻化优先）的外观模型（官服穿爪刺推
+// ShotWeapon='ini\npc\hw_fz001'＝Artpack 的模型列；弹丸 / 飞镖类模型列为空）。
+// 没有暗器、或没有外观数据时 ok=false。
+func EquipShotWeaponLook(state *rolestate.RoleState) (EquipLook, bool) {
+	fn := equipLooks.Load()
+	shot := wornShotWeapon(state)
+	if fn == nil || shot.ConfigID == "" {
+		return EquipLook{}, false
+	}
+	return (*fn)(appearanceConfigOf(shot), state.Sex)
+}
+
 // EquipAppearanceProps 穿/脱后的外观 0x10 属性组（2433 线 appearanceFrame
 // 方言）：ShowEquipType（存档的显示档位：0 江湖装 / 1 身份装 / 2 时装）+ 已穿槽位
 // 模型（空槽跳过；帽只在有模型时才推——槽上的件绑了图纸或外观数据给出模型，否则
-// 保持客户端的发型）+ 武器三属性恒写（有武器且有外观数据：Weapon=模型、
-// ActionSet=外观行；否则空串=显式收武器、ActionSet 回 1h 基线——F 抓包方言）。
+// 保持客户端的发型）+ 暗器模型 + 武器两属性（有武器且有外观数据：Weapon=模型；
+// 否则空串＝显式收武器；ActionSet 见 weaponActionSet——没穿武器给空串）。
+// 武器 / 暗器三列排在组尾：调用方先把技能行 CanUse 推完再发本组（官服序：
+// View40 / View41 的 CanUse → ActionSet → Weapon）。
 func EquipAppearanceProps(state *rolestate.RoleState) []IndexedProperty {
 	show := state.ShowEquipType
 	if show < 0 || show > 2 {
@@ -307,19 +362,18 @@ func EquipAppearanceProps(state *rolestate.RoleState) []IndexedProperty {
 			props = append(props, IndexedProperty{Index: playerIdx(name), Name: name, Value: StringValue(model)})
 		}
 	}
-	weapon, actionSet := "", "1h"
-	if look, ok := EquipWeaponLook(state); ok {
-		if look.Model != "" {
-			weapon = look.Model
-		}
-		if look.ActionSet != "" {
-			actionSet = look.ActionSet
-		}
+	weapon := ""
+	if look, ok := EquipWeaponLook(state); ok && look.Model != "" {
+		weapon = look.Model
+	}
+	shotWeapon := ""
+	if look, ok := EquipShotWeaponLook(state); ok && look.Model != "" {
+		shotWeapon = look.Model
 	}
 	props = append(props,
+		IndexedProperty{Index: playerIdx("ShotWeapon"), Name: "ShotWeapon", Value: StringValue(shotWeapon)},
 		IndexedProperty{Index: playerIdx("Weapon"), Name: "Weapon", Value: StringValue(weapon)},
-		IndexedProperty{Index: playerIdx("ShotWeapon"), Name: "ShotWeapon", Value: StringValue("")},
-		IndexedProperty{Index: playerIdx("ActionSet"), Name: "ActionSet", Value: StringValue(actionSet)},
+		IndexedProperty{Index: playerIdx("ActionSet"), Name: "ActionSet", Value: StringValue(weaponActionSet(state))},
 	)
 	return props
 }

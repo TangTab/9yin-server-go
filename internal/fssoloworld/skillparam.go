@@ -129,10 +129,12 @@ func skillParamSetOf(values []entergen.SkillParam) skillParamSet {
 }
 
 // markSkillParamsSynced 整推之后调用：客户端认定的技能行参数与 CanUse＝当前值
-// （markPanelSynced 同位；CanUse 的基线与差分在 skillrows.go）。
+// （markPanelSynced 同位；CanUse 的基线与差分在 skillrows.go，View41 普攻容器
+// 的 CanUse 基线同位建——normalattack.go）。
 func (s *Server) markSkillParamsSynced(pl *Player) {
 	pl.skillParamsSynced = skillParamSetOf(s.skillParamValues(&pl.roleState))
 	pl.skillCanUseSynced = s.skillCanUseRows(&pl.roleState)
+	pl.normalCanUseSynced = s.normalAttackCanUseRows(&pl.roleState)
 }
 
 // skillParamDeltaFrames 相对客户端认定的技能行参数，变化的 (行, 参数) 各一帧，并把

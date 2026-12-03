@@ -115,7 +115,7 @@ func TestStarterEquipsSeeded(t *testing.T) {
 }
 
 // TestEquipAppearanceProps 外观 0x10 属性组：已穿槽位带模型、空槽跳过、
-// 武器三属性恒写 + ActionSet 回 1h 基线。
+// 武器三属性恒写；没穿武器 ActionSet 为空串（官服脱武器推空串，引擎回落空手普攻）。
 func TestEquipAppearanceProps(t *testing.T) {
 	state := &rolestate.RoleState{Sex: 1, Equips: []rolestate.EquipItem{
 		{Slot: EquipSlotShoes, ConfigID: "shoes_b0001", EquipType: "Shoes"},
@@ -133,7 +133,50 @@ func TestEquipAppearanceProps(t *testing.T) {
 	if _, has := found["Cloth"]; has {
 		t.Fatalf("空槽 Cloth 不应下发")
 	}
-	if found["ActionSet"] != "1h" {
-		t.Fatalf("ActionSet = %q", found["ActionSet"])
+	for _, name := range []string{"Weapon", "ShotWeapon", "ActionSet"} {
+		if prop, ok := propText(props, name); !ok || prop != "" {
+			t.Fatalf("%s = %q,%t, want 空串恒写", name, prop, ok)
+		}
 	}
+}
+
+// TestWeaponActionSet 武器动作集：外观数据给的优先；查不到按 ItemType 回落（101 刀
+// 1h … 122 重剑 22h）；ItemType 也没收录给 0h；暗器槽 23 的件不占武器位。
+func TestWeaponActionSet(t *testing.T) {
+	state := &rolestate.RoleState{Sex: 1, Equips: []rolestate.EquipItem{
+		{Slot: EquipSlotWeapon, ConfigID: "sword_60501", ItemType: 102},
+	}}
+	SetEquipLooks(nil)
+	if got := weaponActionSet(state); got != "2h" {
+		t.Fatalf("无外观数据按 ItemType 102 回落 = %q, want 2h", got)
+	}
+	state.Equips[0].ItemType = 122
+	if got := weaponActionSet(state); got != "22h" {
+		t.Fatalf("ItemType 122 = %q, want 22h", got)
+	}
+	state.Equips[0].ItemType = 0
+	if got := weaponActionSet(state); got != "0h" {
+		t.Fatalf("ItemType 没收录 = %q, want 0h", got)
+	}
+	// 外观行动作集与 ItemType 不一致时以外观数据为准。
+	SetEquipLooks(func(configID string, sex int) (EquipLook, bool) {
+		return EquipLook{Model: "sword_x", ActionSet: "3h"}, true
+	})
+	state.Equips[0].ItemType = 102
+	if got := weaponActionSet(state); got != "3h" {
+		t.Fatalf("外观数据 = %q, want 3h", got)
+	}
+	// 暗器在 23 槽：模型走 ShotWeapon，不改变武器的动作集。
+	state.Equips = append(state.Equips, rolestate.EquipItem{Slot: EquipSlotShotWeapon, ConfigID: "claws_jy_10101", ItemType: 116})
+	props := EquipAppearanceProps(state)
+	if got, _ := propText(props, "ShotWeapon"); got != "sword_x" {
+		t.Fatalf("ShotWeapon = %q, want 外观模型 sword_x", got)
+	}
+	if got := weaponActionSet(state); got != "3h" {
+		t.Fatalf("穿暗器后武器动作集 = %q, want 3h", got)
+	}
+	if shot := wornShotWeapon(state); shot.ConfigID != "claws_jy_10101" || wornWeapon(state).ConfigID != "sword_60501" {
+		t.Fatalf("武器 / 暗器槽取件错位: %+v / %+v", wornWeapon(state), shot)
+	}
+	SetEquipLooks(nil)
 }

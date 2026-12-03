@@ -215,6 +215,9 @@ func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
 	if plan.skipUse {
 		return // 落锚失败已回滚：什么都不发、不扣件
 	}
+	// 使用绑定（逻辑包 BindType=3，itembind.go）：受理即绑，余量行的扣件帧自带
+	// BindStatus=1（客户端 form_itembind_use 点「确定」后不再问）。
+	s.bindOnUse(&pl.roleState, index)
 	if deferred == nil {
 		if category > 0 && coolDownMS > 0 {
 			tail.frames = append(tail.frames, s.startItemCooldown(pl, category, coolDownMS, nowMS)...)

@@ -16,11 +16,12 @@ import (
 
 // 视图编号（b-line viewport 常量同源）。
 const (
-	ViewportSkill    = 40 // 武学技能容器
-	ViewportNeiGong  = 43 // 内功书容器
-	ViewportXueWei   = 44 // 穴位
-	ViewportJingMai  = 45 // 经脉
-	ViewportQingGong = 46 // 轻功容器
+	ViewportSkill        = 40 // 武学技能容器
+	ViewportNormalAttack = 41 // 基础普攻容器（zs_normal_00..14,16 一行一招）
+	ViewportNeiGong      = 43 // 内功书容器
+	ViewportXueWei       = 44 // 穴位
+	ViewportJingMai      = 45 // 经脉
+	ViewportQingGong     = 46 // 轻功容器
 )
 
 // 三数据视图的建视图容量（官服登录 0x15 帧实测：资料\初始账号登陆-完整
@@ -28,9 +29,10 @@ const (
 // 00 02`）。是容器上限而非登录行数——武学书使用（msg31）学会新招式要在
 // 登录行集之后追加行，按行数建容量会越界。
 const (
-	skillViewCapacity    = 800
-	neiGongViewCapacity  = 512
-	qingGongViewCapacity = 512
+	skillViewCapacity        = 800
+	normalAttackViewCapacity = 512 // 官服 CreateView v=41 cap=512（初始账号登陆-跳过引导-男 #2154）
+	neiGongViewCapacity      = 512
+	qingGongViewCapacity     = 512
 )
 
 func playerIdx(name string) uint16 { return clientdata.MustPlayerProperty(name).Index }
@@ -93,6 +95,13 @@ func skillRowInfoOf(state rolestate.RoleState, skill rolestate.StarterSkill) Ski
 // 新号抓包 #2445 / #2446）。数据面没有登记时只有存档列与固定列（存档的 TotalFillValue /
 // PauseTime 照发）。倍率列恒 1.0 是基值，加成走 SkillParamFrames。
 func skillViewRow(state rolestate.RoleState, skill rolestate.StarterSkill, login bool) []ViewProperty {
+	return skillRowProps(state, skill, login, login)
+}
+
+// skillRowProps 技能行属性集（skillViewRow 的通用形）：canUse＝行内带 CanUse（可用才带）、
+// maxLevel＝行内带 MaxLevel 列。View41 普控行是同一张行定义但不带 MaxLevel 列（官服
+// zs_normal_00 行：ItemType → ConfigID → CanUse → StaticData → Level → …，无 MaxLevel）。
+func skillRowProps(state rolestate.RoleState, skill rolestate.StarterSkill, canUse, maxLevel bool) []ViewProperty {
 	info := skillRowInfoOf(state, skill)
 	def := info.Def
 	var props []ViewProperty
@@ -120,7 +129,7 @@ func skillViewRow(state rolestate.RoleState, skill rolestate.StarterSkill, login
 	}
 	add("ItemType", Int32Value(int32(firstNonZero(skill.ItemType, def.ItemType))))
 	add("ConfigID", StringValue(skill.ConfigID))
-	if login && info.Usable {
+	if canUse && info.Usable {
 		add("CanUse", ByteValue(1))
 	}
 	add("StaticData", Int32Value(int32(firstNonZero(skill.StaticData, def.StaticData))))
@@ -129,7 +138,7 @@ func skillViewRow(state rolestate.RoleState, skill rolestate.StarterSkill, login
 	addInt("VarPropNo", def.VarPropNo)
 	addInt("PauseTime", firstNonZero(def.PauseTimeMS, int(skill.PauseTime)))
 	addInt("BreakPackage", def.BreakPack)
-	if login {
+	if maxLevel {
 		add("MaxLevel", Int32Value(int32(skill.MaxLevel)))
 	}
 	addInt("CurFillValue", info.CurFill)
@@ -196,6 +205,82 @@ func SkillViewFrames(state rolestate.RoleState) ([][]byte, error) {
 // 不带 MaxLevel / CanUse，随后另发这两个单属性帧）。
 func SkillRowFrame(state rolestate.RoleState, index int, skill rolestate.StarterSkill) ([]byte, error) {
 	return ViewAddFrame(ViewportSkill, uint16(index+1), skillViewRow(state, skill, false))
+}
+
+// ---- View41 基础普攻容器 ----
+//
+// 客户端引擎按玩家对象的 ActionSet 挑普攻（fxgamelogic GetNormalAttackSkillID：取
+// 动作集数字 n，0..8 → zs_normal_0n、22..30 → zs_normal_(n-13)，空串 / 其它回落
+// zs_normal_00），再在本容器里找这一行；行不在、或 CanUse 不为 1 就没有普攻。官服
+// 行集（初始账号登陆-跳过引导-男：CreateView v=41 cap=512，idx 1..16）：
+//
+//	zs_normal_00 .. zs_normal_14, zs_normal_16（没有 15）；ItemType=1000；zs_normal_00
+//	恒 CanUse=1，其余 UseLimit 1..8 / 554..557 / 570 / 589 / 637（持对应兵器才可用），
+//	行里不带 MaxLevel。
+//
+// 换武器时官服另推：View40 受限招式 CanUse → 本容器对应行 CanUse → 玩家 ActionSet
+//（单属性帧）→ Weapon（资料\建号-05-轻功2.pcapng #894..#904；脱下 #7148..#7158 同形，
+// ActionSet 推空串＝空手）。
+
+// NormalAttackRowSource 普攻容器的数据面：按玩家状态给行集（ConfigID，官服 idx 1..16 的序；
+// 目录里没有的招式不列）。nil＝没有数据面，只建空容器。SetNormalAttackRowSource 由
+// fssoloworld 登记。每行的列（含 CanUse）走 View40 同一张技能行数据面。
+type NormalAttackRowSource func(state rolestate.RoleState) []string
+
+var (
+	normalAttackMu     sync.Mutex
+	normalAttackSource NormalAttackRowSource
+)
+
+// SetNormalAttackRowSource 登记普攻容器数据面（nil 撤销）。
+func SetNormalAttackRowSource(source NormalAttackRowSource) {
+	normalAttackMu.Lock()
+	normalAttackSource = source
+	normalAttackMu.Unlock()
+}
+
+func normalAttackRows(state rolestate.RoleState) []string {
+	normalAttackMu.Lock()
+	source := normalAttackSource
+	normalAttackMu.Unlock()
+	if source == nil {
+		return nil
+	}
+	return source(state)
+}
+
+// normalAttackSkillRow 普攻一行：存档列全空（StaticData 取目录的——建号集里的 15 是旧版
+// 编号，客户端静态表 zs_normal_00 在 13），行定义与 View40 同一张，只是不带 MaxLevel。
+func normalAttackSkillRow(state rolestate.RoleState, configID string) []ViewProperty {
+	return skillRowProps(state, rolestate.StarterSkill{ConfigID: configID, Level: 1}, true, false)
+}
+
+// NormalAttackViewFrames View41：建视图 + 每个普攻一行（登录 / 切图重入的整推行，
+// CanUse 是行内的列）。没有数据面只有建视图帧。
+func NormalAttackViewFrames(state rolestate.RoleState) ([][]byte, error) {
+	frames := [][]byte{mustCreateView(ViewportNormalAttack, normalAttackViewCapacity)}
+	for index, configID := range normalAttackRows(state) {
+		if configID == "" {
+			continue
+		}
+		frame, err := ViewAddFrame(ViewportNormalAttack, uint16(index+1), normalAttackSkillRow(state, configID))
+		if err != nil {
+			return nil, err
+		}
+		frames = append(frames, frame)
+	}
+	return frames, nil
+}
+
+// NormalAttackRowCanUseFrame View41 某一行的 CanUse 单属性帧（官服 #902：0x10 x=1 obj=41
+// idx=2 CanUse=1；#7156 同行 CanUse=0）。
+func NormalAttackRowCanUseFrame(row int, usable bool) ([]byte, error) {
+	value := byte(0)
+	if usable {
+		value = 1
+	}
+	return ObjectPropertyFrame(uint32(ViewportNormalAttack), uint32(row), 1,
+		[]IndexedProperty{NamedProperty("CanUse", ByteValue(value))})
 }
 
 // SkillParam View40 技能行一个参数的当前值：Row＝行号（1 基，同 SkillRowFrame），
@@ -492,14 +577,14 @@ func QingGongRowFrame(index int, id string) ([]byte, error) {
 }
 
 // emptyContainerViews 官方登录簇的空容器视图（初始账号 30 视图集减
-// 40/43/44/45/46 数据视图与背包视图族——44 穴位建号态为空容器；45 经脉
-// 容器改由 JingMaiViewFrames 建（行集随开脉状态），背包族见
-// BagViewCreateFrames）。
+// 40/41/43/44/45/46 数据视图与背包视图族——41 普攻容器由 NormalAttackViewFrames
+// 建、44 穴位建号态为空容器；45 经脉容器改由 JingMaiViewFrames 建（行集随开脉状态），
+// 背包族见 BagViewCreateFrames）。
 var emptyContainerViews = []struct {
 	ID  uint16
 	Cap uint16
 }{
-	{165, 6}, {128, 5}, {41, 20}, {47, 32}, {48, 32}, {44, 128},
+	{165, 6}, {128, 5}, {47, 32}, {48, 32}, {44, 128},
 	{170, 8}, {64, 32}, {159, 16},
 }
 

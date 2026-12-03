@@ -327,6 +327,8 @@ func (s *Server) grantBagItemTraits(pl *Player, configID string, amount, viewID 
 	if fill != nil {
 		fill(&item)
 	}
+	// 拾取绑定（逻辑包 BindType=1）入包即绑（itembind.go）：行帧自带 BindStatus=1。
+	s.bindOnGrant(&item)
 	// 异宝：宝物件首次入包掷一套权威行（显示轨 RandomProp/SkillRec + 战斗轨，
 	// treasure.go）；入包推帧随后自动带记录行。
 	s.treasureStamp(&item)

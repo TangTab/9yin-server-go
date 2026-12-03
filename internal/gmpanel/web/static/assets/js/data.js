@@ -194,6 +194,17 @@
     return out;
   }
 
+  // parseTaoluLines `gm taolu <武器类型>` 的应答行 → [{key, name, shi, xu, nu}]。行方言
+  // （world equiptaolu.go）：`>键|名|实n 虚n 怒n`；>end、usage 与别的行跳过。
+  function parseTaoluLines(lines) {
+    const out = [];
+    for (const line of lines || []) {
+      const m = /^([^\s|]+)\|([^|]*)\|实(\d+) 虚(\d+) 怒(\d+)/.exec(String(line).replace(/^>/, "").trim());
+      if (m) out.push({ key: m[1], name: m[2], shi: +m[3], xu: +m[4], nu: +m[5] });
+    }
+    return out;
+  }
+
   // parseJingmaiInfo `gm jingmai <who> info` 的读数行 → {cur, active[], actLimit,
   // totalLevel, zhenqiToday, zhenqiCap, zhenqiLast, extra, bank, xuewei, tonics,
   // wuji, wujiMax, bonus[]}；无读数行回 null。行方言（world jingmai.go）：
@@ -247,7 +258,7 @@
     env: null, // /api/env
 
     // ---- 词表 / 纯函数（页面与单测共用） ----
-    parseCounts, worldShort, alertTypeLabel, groupScenes, parsePos, parseState, levelOf, parseLogLine, fmtLogDT, appendedSince, parseRatioLines, parseJingmaiInfo,
+    parseCounts, worldShort, alertTypeLabel, groupScenes, parsePos, parseState, levelOf, parseLogLine, fmtLogDT, appendedSince, parseRatioLines, parseTaoluLines, parseJingmaiInfo,
     SCENE_PRESETS, ALERT_TYPES,
 
     /* ---- 派生 ---- */

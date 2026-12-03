@@ -15,13 +15,13 @@ import (
 )
 
 // TestReadyFramesCarryStarterShortcutRows 就绪簇的 shortcut_rec 行 =
-// StarterSet 预置行（栏位索引 = ShortcutPos - 1、kind=skill、id=ConfigID）
-// ；行帧挂玩家对象、行号恒 0（追加语义）。打坐条目不合成（再战江湖
-// 跳线才授予，fssoloworld guide.go）。
+// StarterSet 预置行（栏位索引 = ShortcutPos - 1；普攻招式记 func/normal_attack——
+// 官服新号首格口径，其余 kind=skill、id=ConfigID）；行帧挂玩家对象、行号恒 0
+// （追加语义）。打坐条目不合成（再战江湖跳线才授予，fssoloworld guide.go）。
 func TestReadyFramesCarryStarterShortcutRows(t *testing.T) {
 	ctx := testContext(t)
 	want := []rolestate.ShortcutRow{
-		{Index: 0, Kind: "skill", ID: "zs_normal_00"},
+		{Index: 0, Kind: "func", ID: "normal_attack"},
 		{Index: 1, Kind: "skill", ID: "CS_jh_cqgf01"},
 		{Index: 2, Kind: "skill", ID: "CS_jh_cqgf04"},
 		{Index: 3, Kind: "skill", ID: "CS_jh_cqgf06"},

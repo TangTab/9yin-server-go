@@ -304,6 +304,7 @@ func (s *Server) grantItemUnits(pl *Player, configID string, total int, what str
 		return false
 	}
 	// 落包：先补未满行，再开新行。
+	pickupBound := s.bindTypeOf(configID) == bindTypePickup // 拾取绑定件：补进来的行也绑
 	remaining := int(total)
 	for i := range st.BagItems {
 		row := &st.BagItems[i]
@@ -316,6 +317,9 @@ func (s *Server) grantItemUnits(pl *Player, configID string, total int, what str
 		}
 		row.Amount += take
 		row.MaxAmount = entry.MaxAmount
+		if pickupBound {
+			row.Bind = 1
+		}
 		remaining -= take
 		if take > 0 {
 			sink(*row, configID)
@@ -344,6 +348,7 @@ func (s *Server) grantItemUnits(pl *Player, configID string, total int, what str
 			MaxAmount:  entry.MaxAmount,
 			ItemTraits: traits,
 		}
+		s.bindOnGrant(&item)   // 拾取绑定件入包即绑（itembind.go）：行帧自带 BindStatus=1
 		s.treasureStamp(&item) // 开包 / 购销开出的宝物与 grantBagItem 同口径：入包即掷词条
 		st.BagItems = append(st.BagItems, item)
 		remaining -= take

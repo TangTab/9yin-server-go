@@ -102,9 +102,13 @@ func resetTreasureTables() {
 
 // treasureStamp 入包烙印：宝物件第一次进背包时掷一套权威行（显示轨＋战斗轨）。
 // 返回是否烙了。非宝物 / 已有权威行 / 规则表不可用都不动。
+// 翡翠娃娃（NewTreasure）同一入口烙基础属性行（doll.go）。
 func (s *Server) treasureStamp(item *rolestate.BagItem) bool {
-	if item.Treasure != nil || !treasure.IsTreasure(item.ConfigID, item.EquipType, item.ItemType) {
+	if item.Treasure != nil {
 		return false
+	}
+	if !treasure.IsTreasure(item.ConfigID, item.EquipType, item.ItemType) {
+		return s.dollStamp(item)
 	}
 	tables := s.treasureTables()
 	if tables == nil {
@@ -115,19 +119,20 @@ func (s *Server) treasureStamp(item *rolestate.BagItem) bool {
 }
 
 // treasureLoginPrepare 登录自愈：存量宝物缺权威行或行非法时重掷一次（此后稳定）；
-// 顺带把战斗轨（Props/Skills）按当前规则表与权威行对齐。
+// 顺带把战斗轨（Props/Skills）按当前规则表与权威行对齐。翡翠娃娃同此：缺基础
+// 属性行的存量件补掷。
 func (s *Server) treasureLoginPrepare(pl *Player) {
 	tables := s.treasureTables()
-	if tables == nil {
-		return
-	}
 	st := &pl.roleState
-	for i := range st.BagItems {
-		s.treasureHeal(tables, &st.BagItems[i].ItemTraits, st.BagItems[i].ConfigID, st.BagItems[i].EquipType, st.BagItems[i].ItemType)
+	if tables != nil {
+		for i := range st.BagItems {
+			s.treasureHeal(tables, &st.BagItems[i].ItemTraits, st.BagItems[i].ConfigID, st.BagItems[i].EquipType, st.BagItems[i].ItemType)
+		}
+		for i := range st.Equips {
+			s.treasureHeal(tables, &st.Equips[i].ItemTraits, st.Equips[i].ConfigID, st.Equips[i].EquipType, st.Equips[i].ItemType)
+		}
 	}
-	for i := range st.Equips {
-		s.treasureHeal(tables, &st.Equips[i].ItemTraits, st.Equips[i].ConfigID, st.Equips[i].EquipType, st.Equips[i].ItemType)
-	}
+	s.dollLoginPrepare(pl)
 }
 
 func (s *Server) treasureHeal(tables *treasure.Tables, traits *rolestate.ItemTraits, configID, equipType string, itemType int) {

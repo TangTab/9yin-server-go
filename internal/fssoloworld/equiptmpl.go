@@ -4,10 +4,11 @@
 // 真机跑通）移植，词条三来源：
 //
 //   - 武器（厨师）＝ 6 条属性词条：senior_weapon_rand 该武器专属段内不重复
-//     随机（武器伤害/破防族随机档位）。
-//   - 武器（铁匠）＝ 3 条属性词条（同上随机）＋ 3 条招式词条：与官方淬炼
-//     同规则（rollSkillAffixes：已学套路、按兵器限制匹配武器 ItemType、
-//     只出 1 成档位）。
+//     随机（武器伤害/破防族随机档位）；命令带了套路位时另加 3 条招式词条。
+//   - 武器（铁匠）＝ 3 条属性词条（同上随机）＋ 3 条招式词条：按套路掷，
+//     实 / 虚 / 怒各一（equiptaolu.go；用户 2026-12-03 口径）。此前是
+//     rollSkillAffixes 的「已学招式」口径——新号没学对应套路的招式时一条都
+//     出不来；该函数现在只给护腕用。
 //   - 护腕（wrist_60501）＝ 3 条阳刚臂力固定词条（+33/+35/+35，官方模板
 //     就是两条同档 +35，保留重复）＋ 3 条招式词条（固定口径：只出徒手与
 //     暗器类，与身上武器无关）。
@@ -119,9 +120,10 @@ var (
 	equipTmplTried     string
 	seniorRandCached   map[string][]string
 	equipSkillGateCchd *equipSkillGate
+	equipTaoluCchd     *equipTaoluIndex
 )
 
-// equipTmplResources 词条池＋兵器闸门（与装备目录同一胜出根；目录不可用
+// equipTmplResources 词条池＋兵器闸门＋套路索引（与装备目录同一胜出根；目录不可用
 // 返回双 nil）。池或闸门数据缺失只降级（nil / 闸门 hardData=false），不报错。
 func (s *Server) equipTmplResources() (map[string][]string, *equipSkillGate) {
 	catalog := s.equipCatalogOf()
@@ -134,13 +136,14 @@ func (s *Server) equipTmplResources() (map[string][]string, *equipSkillGate) {
 	if root == equipTmplTried {
 		return seniorRandCached, equipSkillGateCchd
 	}
-	equipTmplTried, seniorRandCached, equipSkillGateCchd = root, nil, nil
+	equipTmplTried, seniorRandCached, equipSkillGateCchd, equipTaoluCchd = root, nil, nil, nil
 	if pool, err := loadSeniorRandPool(root); err == nil {
 		seniorRandCached = pool
 	} else {
 		s.trace("equip template: senior_weapon_rand 不可用（武器词条走全池兜底或将失败）: %v", err)
 	}
 	equipSkillGateCchd = s.loadEquipSkillGate(root)
+	equipTaoluCchd = s.buildEquipTaoluIndex(root, equipSkillGateCchd)
 	return seniorRandCached, equipSkillGateCchd
 }
 
@@ -539,9 +542,11 @@ func dedupeStrings(in []string) []string {
 	return out
 }
 
-// equipTemplateWeapon 生成一件武器模板：厨师 6 属性词条；铁匠 3 属性＋
-// 3 招式（rollSkillAffixes 失败不致命：武器照常生成，摘要里说明原因）。
-func (s *Server) equipTemplateWeapon(pl *Player, weaponType int, crafter string) (string, error) {
+// equipTemplateWeapon 生成一件武器模板：厨师 6 属性词条；铁匠 3 属性＋ 3 招式
+// （实 / 虚 / 怒各一，按套路掷——equiptaolu.go）。taoluKey 选定套路时厨师口径也带
+// 这 3 条招式词条（用户点名要这个套路的加成）；roll 失败不致命：武器照常生成，
+// 摘要里说明原因。
+func (s *Server) equipTemplateWeapon(pl *Player, weaponType int, crafter, taoluKey string) (string, error) {
 	base, ok := equipTmplWeaponBases[weaponType]
 	if !ok {
 		return "", fmt.Errorf("不支持的武器类型 %d（支持 %v）", weaponType, equipTmplWeaponTypes())
@@ -563,12 +568,14 @@ func (s *Server) equipTemplateWeapon(pl *Player, weaponType int, crafter string)
 	props := rollDistinct(section, propCount)
 	var skills []string
 	skillNote := ""
-	if crafter == equipTmplCrafterBlacksmith {
-		rolled, err := s.rollSkillAffixes(pl, equipTmplSkillAffixCount, &equipSkillScope{weaponType: weaponType})
+	if crafter == equipTmplCrafterBlacksmith || strings.TrimSpace(taoluKey) != "" {
+		idx := s.equipTaoluIndexOf()
+		picks, err := idx.roll(weaponType, taoluKey)
 		if err != nil {
 			skillNote = "（招式词条未生成：" + err.Error() + "）"
 		} else {
-			skills = rolled
+			skills = taoluPickPacks(picks)
+			skillNote = "，招式词条 " + taoluPicksText(idx, picks)
 		}
 	}
 	item, err := s.equipTmplSpawn(pl, base, props, skills)
@@ -581,8 +588,8 @@ func (s *Server) equipTemplateWeapon(pl *Player, weaponType int, crafter string)
 	}
 	summary := fmt.Sprintf("已生成%s模板[%s] %s → 背包槽位%d，属性词条 %v %s",
 		crafterLabel, weaponName, base, item.Slot, props, skillNote)
-	s.trace("equip template weapon type=%d crafter=%s config=%s slot=%d props=%v skills=%v",
-		weaponType, crafter, base, item.Slot, props, skills)
+	s.trace("equip template weapon type=%d crafter=%s taolu=%q config=%s slot=%d props=%v skills=%v",
+		weaponType, crafter, taoluKey, base, item.Slot, props, skills)
 	return summary, nil
 }
 
@@ -639,12 +646,16 @@ func equipTmplWeaponTypes() []int {
 
 // ---- echo 命令入口（gmcmd.go case "equiptmpl" 分流到这里） ----
 
-// gmEquipTemplate gm equiptmpl <who> weapon <type> [cook|smith] |
+// gmEquipTemplate gm equiptmpl <who> weapon <type> [cook|smith] [taolu] |
 // armor <helmet|amulet|cloth|pants|leg|shoes|ear|ring> | wrist
+//
+// weapon 的第 5 位是套路键（gm taolu <type> 列出）：给了＝实 / 虚 / 怒三条招式词条都
+// 出自它；省略＝按武器类型随机套路（后两条 40% / 20% 沿用第一条的）。
 func (s *Server) gmEquipTemplate(pl *Player, nc net.Conn, fields []string) {
-	usage := ">usage: gm equiptmpl <who> weapon <101|102|103|104|105|106|107|108|122> [cook|smith]\r" +
+	usage := ">usage: gm equiptmpl <who> weapon <101|102|103|104|105|106|107|108|122> [cook|smith] [taolu]\r" +
 		">       gm equiptmpl <who> armor <helmet|amulet|cloth|pants|leg|shoes|ear|ring>\r" +
-		">       gm equiptmpl <who> wrist\r"
+		">       gm equiptmpl <who> wrist\r" +
+		">       gm taolu <type> 列出该武器可选的套路\r"
 	if len(fields) < 3 {
 		fmt.Fprint(nc, usage)
 		return
@@ -665,7 +676,11 @@ func (s *Server) gmEquipTemplate(pl *Player, nc net.Conn, fields []string) {
 		if len(fields) >= 5 && fields[4] == equipTmplCrafterBlacksmith {
 			crafter = equipTmplCrafterBlacksmith
 		}
-		summary, err = s.equipTemplateWeapon(pl, weaponType, crafter)
+		var taolu string
+		if len(fields) >= 6 {
+			taolu = fields[5]
+		}
+		summary, err = s.equipTemplateWeapon(pl, weaponType, crafter, taolu)
 	case "armor":
 		slotKey := ""
 		if len(fields) >= 4 {

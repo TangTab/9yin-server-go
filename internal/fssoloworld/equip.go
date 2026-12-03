@@ -8,10 +8,12 @@ package fssoloworld
 //
 // 2433 参考端（cmd/protocol-probe/item_wear.go，fork 客户端实证）：
 // 穿戴帧组=0x19(doll 槽)+0x18 纸娃娃行+appearance 0x10（ShowEquipType+
-// 已穿槽位模型+武器三属性，空槽跳过、空手 ActionSet 回 1h）；脱下后同推
-// appearance 整刷。两源合流：穿发 doll 行+appearance（参考端），脱额外推
+// 已穿槽位模型+武器三属性，空槽跳过）。两源合流：穿发 doll 行+appearance（参考端），脱额外推
 // 裸身模型单值帧（官服——保证视觉回退）。PhyDef 单推（0 基线+布衣 +6/件）。
 // 占槽换装：原槽件退回源背包格。
+// 2026-12-03 订正（官服 2433 版抓包 资料\建号-05-轻功2）：外观帧之前先推 View40 /
+// View41 的 CanUse 差分；没穿武器 ActionSet 推空串（参考端的 1h 回落会让引擎挑
+// zs_normal_01、空手反而没普攻）；暗器槽 23。
 
 import (
 	"strings"
@@ -23,14 +25,16 @@ import (
 // equipViewWire 装备（纸娃娃）wire 视图号。
 const equipViewWire int32 = 1
 
-// equipSlotsByType EquipType → 穿戴槽（2433 参考端 equipSlotsByType 同表：
-// 双槽类型优先空槽）。
+// equipSlotsByType EquipType → 穿戴槽（权威 share/rule/equipbox.ini [EquipType]：
+// Weapon=22、ShotWeapon=23、Treasure=25-29、NewTreasure=30-34…；双槽类型优先空槽）。
+// 暗器此前错并进武器槽 22——引擎的暗器普攻读的是槽 23 那一行（GetNormalAnqiAttackSkillID
+// GetViewObj("1","23").ItemType），穿暗器还会把武器顶回背包。
 var equipSlotsByType = map[string][]int{
 	"hat": {1}, "cloth": {3}, "pants": {4}, "wrist": {6}, "leg": {7}, "shoes": {8},
 	"earring": {11, 12}, "necklace": {13}, "fingerring": {14, 15},
 	"suit": {16}, "newsuit": {16},
 	"fashioncoat": {17}, "newfashioncoat": {17}, "fashionhat": {18}, "fashionshoes": {19},
-	"weapon": {22}, "shotweapon": {22}, "innerweapon": {22},
+	"weapon": {22}, "shotweapon": {23}, "innerweapon": {22},
 	"treasure":    {25, 26, 27, 28, 29},
 	"newtreasure": {30, 31, 32, 33, 34},
 }
@@ -160,11 +164,29 @@ func (s *Server) bagRowCanAbsorb(row *rolestate.BagItem, add int) bool {
 	return row.MaxAmount <= 0 || row.Amount+add <= row.MaxAmount
 }
 
+// equipmentRow 这一行是不是装备 / 宝物这类逐件成行的实例：行值 EquipType、物品
+// 目录 EquipType、装备目录（equipment.ini）任一认得就算。不走 ConfigID 前缀兜底
+// ——那只给穿戴用，会把目录外的消耗品也当成装备。
+func (s *Server) equipmentRow(configID, equipType string) bool {
+	if equipType != "" {
+		return true
+	}
+	if entry, ok := s.itemCatalogOf().Lookup(configID); ok && entry.EquipType != "" {
+		return true
+	}
+	_, ok := s.equipCatalogOf().Item(configID)
+	return ok
+}
+
 // stackOrAddBagItem 入包单件：同 configID 同页有未满行 → 叠堆（上限 =
 // 行值/物品目录 MaxAmount；未标不设限），否则新行。返回行帧。
+//
+// 装备 / 宝物不叠：每件有自己的词条与 UID，并入同模板行就把实例丢了——脱下的
+// 翡翠墨玉璜曾并进包里那一行成 Amount=2（目录 MaxAmount=2 算「还能叠」；没标
+// 上限的装备按不限更甚），一律新开一行。
 func (s *Server) stackOrAddBagItem(pl *Player, item rolestate.BagItem) ([][]byte, error) {
 	st := &pl.roleState
-	if item.Amount == 1 {
+	if item.Amount == 1 && !s.equipmentRow(item.ConfigID, item.EquipType) {
 		limit := item.MaxAmount
 		if limit == 0 {
 			if entry, ok := s.itemCatalogOf().Lookup(item.ConfigID); ok {
@@ -272,6 +294,9 @@ func (s *Server) moveUnequip(pl *Player, srcSlot, dstView, dstSlot int32) {
 		return
 	}
 	s.sendToClient(pl, entergen.ViewRemoveFrame(uint16(equipViewWire), uint16(srcSlot)))
+	// 官服脱武器序（建号-05-轻功2 #7147..#7158）：装备栏删行 → 受限招式 / 普攻的
+	// CanUse 差分 → ActionSet / Weapon 外观帧（入包行在本服排在外观帧之前）。
+	s.pushEquipCanUse(pl)
 	for _, frame := range push {
 		s.sendToClient(pl, frame)
 	}
@@ -317,6 +342,9 @@ func (s *Server) moveEquip(pl *Player, srcView, srcSlot, dstSlot int32) {
 		s.trace("equip move: %s 不可穿：%s 拒收 client=%d", item.ConfigID, reason, pl.Conn1)
 		return
 	}
+	// 穿上即绑（itembind.go）：装备绑定的件穿上后 BindStatus=1，纸娃娃行帧自带；
+	// 脱下入包随件携带——客户端不再按「装备后绑定」弹确认窗。
+	s.bindOnWear(st, index, &item)
 	// 占槽换装：原槽件先摘下（稍后退回源格）。
 	var swapped *rolestate.EquipItem
 	for i := range st.Equips {
@@ -384,6 +412,9 @@ func (s *Server) moveEquip(pl *Player, srcView, srcSlot, dstSlot int32) {
 	} else {
 		s.trace("equip move: 纸娃娃行编码失败 %s: %v", worn.ConfigID, err)
 	}
+	// 官服穿武器序（建号-05-轻功2 #891..#904）：纸娃娃行 → 受限招式 / 普攻的 CanUse
+	// 差分 → ActionSet / Weapon 外观帧 → 面板。CanUse 必须先于 ActionSet。
+	s.pushEquipCanUse(pl)
 	s.pushEquipAppearance(pl)
 	s.pushEquipPanel(pl) // 面板 diff：PhyDef 等变化的位（equippanel.go）
 	s.sendRoleSave(pl)
@@ -413,8 +444,8 @@ func (s *Server) moveInsideBag(pl *Player, srcView, srcSlot, dstView, dstSlot in
 	}
 	item := st.BagItems[index]
 	// 同 configID 同页目标格 → 纯叠堆（并入后不得超堆叠上限——超限按
-	// 普通挪格走）。
-	if dstSlot != 0 {
+	// 普通挪格走）。装备 / 宝物不叠（逐件成行，见 stackOrAddBagItem）。
+	if dstSlot != 0 && !s.equipmentRow(item.ConfigID, item.EquipType) {
 		for i := range st.BagItems {
 			if i == index {
 				continue

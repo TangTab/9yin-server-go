@@ -329,8 +329,10 @@ func (s *Server) skillCatalog() *skilldata.Catalog {
 		if skillCatalogCache.catalog == nil {
 			s.trace("skill catalog unavailable: %v（go run ./tools/datagen skill 构建）", skillCatalogCache.err)
 		} else {
-			// View40 技能行的数据面（skillrows.go）：目录有了才登记。
+			// View40 技能行（skillrows.go）与 View41 普攻容器（normalattack.go）的数据面：
+			// 目录有了才登记。
 			entergen.SetSkillRowSource(s.skillRowInfo)
+			entergen.SetNormalAttackRowSource(s.normalAttackRowIDs)
 		}
 	}
 	return skillCatalogCache.catalog

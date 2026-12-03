@@ -234,6 +234,7 @@ func (s *Server) useLimitCatalog() *skilldata.UseLimitCatalog {
 // 重新装载（登记只在首次装载里做）。
 func resetSkillRowSource() {
 	entergen.SetSkillRowSource(nil)
+	entergen.SetNormalAttackRowSource(nil)
 	useLimitCached.mu.Lock()
 	useLimitCached.tried, useLimitCached.catalog = "", nil
 	useLimitCached.mu.Unlock()

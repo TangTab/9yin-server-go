@@ -79,7 +79,7 @@ func TestAppearanceLooksFallback(t *testing.T) {
 	state.Equips = []rolestate.EquipItem{
 		{Slot: EquipSlotCloth, ConfigID: "cloth_b0001"},
 		{Slot: EquipSlotHat, ConfigID: "helmet_60501"},
-		{Slot: EquipSlotWeapon, ConfigID: "blade_10101"},
+		{Slot: EquipSlotWeapon, ConfigID: "blade_10101", ItemType: 101},
 	}
 	SetEquipLooks(func(configID string, sex int) (EquipLook, bool) { return EquipLook{}, false })
 	if got := EquipSlotModel(&state, EquipSlotCloth); got != `obj\char\b_jianghu001\b_cloth001` {
@@ -92,9 +92,9 @@ func TestAppearanceLooksFallback(t *testing.T) {
 		t.Errorf("没有外观数据的武器: %+v,%t", look, ok)
 	}
 	if got, _ := propText(EquipAppearanceProps(&state), "ActionSet"); got != "1h" {
-		t.Errorf("ActionSet = %q, want 1h 基线", got)
+		t.Errorf("没有外观数据的刀按 ItemType 101 回落 ActionSet = %q, want 1h", got)
 	}
-	// 只有模型没有动作集：动作集沿用基线。
+	// 只有模型没有动作集：动作集仍按 ItemType 回落。
 	SetEquipLooks(func(configID string, sex int) (EquipLook, bool) {
 		if configID == "blade_10101" {
 			return EquipLook{Model: "blade_x"}, true

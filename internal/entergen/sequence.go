@@ -11,7 +11,7 @@ package entergen
 //	Ready（ClientReady 后）：
 //	  m229 c130 NPC 物化族 ×N（场景 NPC 目录；golden 相位段首）
 //	  → 0x10 AutoTrace=1（地图点击寻路闸门）→ m607/m52/m586 → m169 buff
-//	  → 视图簇（空容器 + View40/43/46 + 44/45）
+//	  → 视图簇（空容器 + View40/41/43/46 + 44/45）
 //	  → 战斗属性单帧族 → 键位域 0x10/快捷栏 0x11 行 → m416 九阴志域 → 0x1F 位置
 //
 // 会话身份（seq/obj/own/IP/时间戳）由 Identity/Session 注入，数据值取
@@ -225,6 +225,12 @@ func ReadyFrames(ctx Context, now time.Time) ([][]byte, error) {
 		return nil, err
 	}
 	frames = append(frames, skills...)
+	// View41 基础普攻容器（官服紧随 View40 行集：CreateView cap=512 + zs_normal 16 行）。
+	normalAttacks, err := NormalAttackViewFrames(ctx.State)
+	if err != nil {
+		return nil, err
+	}
+	frames = append(frames, normalAttacks...)
 	books, err := NeiGongViewFrames(ctx.State)
 	if err != nil {
 		return nil, err

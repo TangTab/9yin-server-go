@@ -135,7 +135,8 @@ func repeatSemicolon(n int) string {
 func TestShortcutEditLifecycle(t *testing.T) {
 	s, pl := newCustomTestServer(t)
 	fresh := pl.roleState.Shortcuts
-	if len(fresh) != 4 || fresh[0].ID != "zs_normal_00" || pl.roleState.ShortcutsSet {
+	// 栏位 0 是普攻函数条目（官服新号首格 [0,func,normal_attack]：按手持武器现挑普攻）。
+	if len(fresh) != 4 || fresh[0] != (rolestate.ShortcutRow{Index: 0, Kind: "func", ID: "normal_attack"}) || pl.roleState.ShortcutsSet {
 		t.Fatalf("fresh shortcuts: stored=%+v set=%t", pl.roleState.Shortcuts, pl.roleState.ShortcutsSet)
 	}
 	// 首次编辑落在空栏位：基线置已编辑 + 新行。

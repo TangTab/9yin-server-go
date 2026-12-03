@@ -69,6 +69,11 @@ type Item struct {
 	// TersureType 宝物类型（equipment.ini TersureType，兼容旧拼写 ReasureType；
 	// 火浣台宝物=4；非宝物 0）——宝物行视图属性 TersureType 的数据源。
 	TersureType int
+	// NeedRandom 随机属性口径：宝物 2、翡翠娃娃 3（按模板掷基础属性）、任务娃娃 4
+	//（newtreasuretask.ini 逐件写死）；0＝不掷。TemplateRandomID 随机模板号
+	//（宝物 → rule/randomequiprule/template.ini；娃娃 → newtersure/newtemplate.ini）。
+	NeedRandom       int
+	TemplateRandomID int
 }
 
 // Grade 等级（品级）：Level ≥ 11 时 (Level−1)/10；新手档（1 / 4 / 7）与缺省为 0。
@@ -343,6 +348,10 @@ func (c *Catalog) onEquipment(section, key, value string) {
 		item.EquipConditionID = value
 	case "TersureType", "ReasureType":
 		item.TersureType = atoi(value)
+	case "NeedRandom":
+		item.NeedRandom = atoi(value)
+	case "TemplateRandomID":
+		item.TemplateRandomID = atoi(value)
 	default:
 		if directNames[key] {
 			if v, err := strconv.ParseFloat(value, 64); err == nil {

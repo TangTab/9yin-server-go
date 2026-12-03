@@ -13,8 +13,10 @@ package entergen
 import (
 	"encoding/binary"
 	"fmt"
+	"sync/atomic"
 
 	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
+	"github.com/lizhanyin/9yin-server-go/internal/doll"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 	"github.com/lizhanyin/9yin-server-go/internal/treasure"
 )
@@ -65,11 +67,34 @@ func IsTreasureRow(configID, equipType string, itemType int) bool {
 	return treasure.IsTreasure(configID, equipType, itemType)
 }
 
-// itemRecordFrames 一件物品的记录行集——宝物走 RandomPropRec / RandomSkillRec /
-// TempTersureRec（权威显示轨），且**不再**发 PropModifyPackRec / SkillModifyPackRec
-// （两套同发客户端 tooltip 会把词条渲染两遍）；普通装备照旧。
+// IsDollRow 这行物品是不是翡翠娃娃（internal/doll：ConfigID 前缀 / EquipType /
+// ItemType 任一）。娃娃的权威行与宝物同一张 RandomPropRec（propstore 节号＋值），
+// 只有基础属性行、没有招式行。
+func IsDollRow(configID, equipType string, itemType int) bool {
+	return doll.IsDoll(configID, equipType, itemType)
+}
+
+// DollPropNameFunc 娃娃属性行的 propstore 节号 → 面板属性名。
+type DollPropNameFunc func(store int32) (string, bool)
+
+// dollPropName 宿主注入的娃娃属性名取面（internal/doll.Tables.PropName）；
+// nil＝没登记（娃娃实例的属性行不进面板）。
+var dollPropName atomic.Pointer[DollPropNameFunc]
+
+// SetDollPropName 登记 / 撤销娃娃属性名取面。
+func SetDollPropName(fn DollPropNameFunc) {
+	if fn == nil {
+		dollPropName.Store(nil)
+		return
+	}
+	dollPropName.Store(&fn)
+}
+
+// itemRecordFrames 一件物品的记录行集——宝物 / 翡翠娃娃走 RandomPropRec /
+// RandomSkillRec / TempTersureRec（权威显示轨），且**不再**发 PropModifyPackRec /
+// SkillModifyPackRec（两套同发客户端 tooltip 会把词条渲染两遍）；普通装备照旧。
 func itemRecordFrames(objectID uint32, slot uint16, configID, equipType string, itemType int, traits rolestate.ItemTraits) ([][]byte, error) {
-	if traits.Treasure != nil && IsTreasureRow(configID, equipType, itemType) {
+	if traits.Treasure != nil && (IsTreasureRow(configID, equipType, itemType) || IsDollRow(configID, equipType, itemType)) {
 		return TreasureRecordFrames(objectID, slot, traits.Treasure)
 	}
 	return ItemAffixRecordFrames(objectID, slot, traits.Props, traits.Skills)

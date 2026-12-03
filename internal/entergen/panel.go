@@ -299,6 +299,8 @@ func equipSource(equip rolestate.EquipItem) attrspace.Source {
 		for _, pid := range equip.Props {
 			give(pid)
 		}
+		// 翡翠娃娃实例的基础属性行（RandomPropRec：propstore 节号＋值）按直加行给。
+		dollInstanceRows(equip, out)
 		fn := equipItems.Load()
 		if fn == nil {
 			return
@@ -318,6 +320,23 @@ func equipSource(equip rolestate.EquipItem) attrspace.Source {
 			}
 		}
 	})
+}
+
+// dollInstanceRows 已穿娃娃实例的属性行交给容器：按直加行给（propstore 的值域多数
+// 没有同值 proppack——品质 6 的 13 个基础值里 6 个没有，走 Props 会丢）。
+func dollInstanceRows(equip rolestate.EquipItem, out *attrspace.Mutations) {
+	if equip.Treasure == nil || !IsDollRow(equip.ConfigID, equip.EquipType, equip.ItemType) {
+		return
+	}
+	fn := dollPropName.Load()
+	if fn == nil {
+		return
+	}
+	for _, p := range equip.Treasure.RandomProps {
+		if name, ok := (*fn)(p.ID); ok && p.Value != 0 {
+			out.Row(modifypack.Row{Prop: name, Value: p.Value, Mode: modifypack.ModeAdd})
+		}
+	}
 }
 
 // buffSource 身上一个 buff 的来源：它的两层属性包的全部修改行交给容器（行语义

@@ -259,6 +259,15 @@ if (!appDir) {
   eq(S.parseRatioLines([]), []);
   eq(S.parseRatioLines(undefined), []);
 
+  // gm taolu 清单（world equiptaolu.go 方言 `>键|名|实n 虚n 怒n`；>end / usage 行跳过）
+  const taolu = S.parseTaoluLines([">cs_wd_tjj|太极剑|实8 虚2 怒2", ">cs_by_xyjj|两仪剑法|实6 虚2 怒2", ">end"]);
+  eq(taolu, [
+    { key: "cs_wd_tjj", name: "太极剑", shi: 8, xu: 2, nu: 2 },
+    { key: "cs_by_xyjj", name: "两仪剑法", shi: 6, xu: 2, nu: 2 },
+  ]);
+  eq(S.parseTaoluLines([">usage: gm taolu <101|102>", ">end"]), []);
+  eq(S.parseTaoluLines([]), []);
+
   const info = S.parseJingmaiInfo([
     "gm jingmai 岳绮丝: cur=jm_a active=[jm_a,jm_b]/3 totalLevel=5 zhenqi=today 120/500 last 380 extra 20 bank 0 xuewei=7 tonics=2 wuji=81/95 bonus=StaAdd,MaxHPAdd",
   ]);
