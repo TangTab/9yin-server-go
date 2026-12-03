@@ -114,6 +114,16 @@ type combatState struct {
 	mpCredit float64
 	hpCredit float64
 	qinggong int
+	// qinggongGJ 高阶轻功值池（大轻功链动作 20..25 扣它；独立于普通轻功值——
+	// 扣错池会让两条同涨同跌）。回复 5 点/秒 200ms 步进（qinggong.go 泵）；
+	// qinggongGJReady 首拍按上限（150＋层×20）置满。
+	qinggongGJ      int
+	qinggongGJReady bool
+	// qgRegenNextAt / qgSitNextAt 两池 200ms 步进回复与打坐 2 秒加成的下一拍
+	//（qinggongland.go qingGongPump；零值＝未排）；qgNotified 点数帧去重水位。
+	qgRegenNextAt time.Time
+	qgSitNextAt   time.Time
+	qgNotified    map[string]int
 	// rageRegen 怒气自动回复/秒（gmdebug.go gm rage；0 = 关闭）。
 	rageRegen int
 	// selfBuff 施放期间挂在玩家身上的自身 buff（技能事件包；收招时摘）。
@@ -402,6 +412,8 @@ func (st *combatState) ensureVitals(pl *Player) {
 		mp = clampInt(pl.roleState.CurMP, 0, maxMP)
 	}
 	st.mp, st.mpReady, st.qinggong = mp, true, defaultQingGongPoint
+	// 高阶池登录置满（会话态，不存档）。
+	st.qinggongGJ = defaultQingGongPoint
 }
 
 // castLockMS 出招锁时长（CurSkillID 置位 → 收招；期间再按 → m707 9033）。
@@ -479,6 +491,12 @@ func (s *Server) handleSkillCast(pl *Player, message entergen.CustomInbound) {
 		s.closeCorpseLootBox(pl, true)
 	}
 	frames, followUp := s.planSkillCast(pl, def, cast)
+	// 大轻功施技打断（官服：途中**使用**技能直接清除滑翔状态 buff；qinggonglink.go）
+	//——只在受理之后：冷却 / 蓝耗 / 距离被拒的施放不算使用，不打断滑翔；清链
+	// 帧先于受理帧（CurSkillID="" 在前，招式的在后）。
+	if followUp != nil {
+		s.breakQingGongForSkill(pl)
+	}
 	if len(frames) > 0 {
 		s.sendFrames(pl, frames)
 	}
@@ -507,6 +525,9 @@ func (s *Server) handleItemSkillCast(pl *Player, message entergen.CustomInbound)
 	cast := skillCast{skill: def.ID, item: true, x: float32(pos[0]), y: float32(pos[1]), z: float32(pos[2]),
 		orient: float32(pos[3])}
 	frames, followUp := s.planSkillCast(pl, def, cast)
+	if followUp != nil {
+		s.breakQingGongForSkill(pl) // 大轻功施技打断：只在受理后（同 handleSkillCast）
+	}
 	if len(frames) > 0 {
 		s.sendFrames(pl, frames)
 	}

@@ -158,6 +158,11 @@ func (s *Server) enterContext(pl *Player, materializeNPC bool) entergen.Context 
 	s.registerAttire()
 	// 风物志 / 身份装的装饰层取面与 View40 卡牌技能行（card.go）同理。
 	s.registerCosmetic()
+	// 大轻功的 View46 行数据面、QingGongRec 六行开关与 ActiveQGSkillRec 行源
+	//（qinggong.go）同理——此前只在就绪簇的 pushQingGongActiveRec 里首次装载，
+	// 进程启动后第一个登录的号建帧时数据面还没登记：View46 只有 ConfigID 列、
+	// QingGongRec 没有高阶六行，客户端按初级链处理（要重登才好）。
+	s.qingGongCatalogOf()
 	// View40 技能行上有加成的参数（宝物每击 / 装备与 buff 的招式威力；skillparam.go）——就绪簇
 	// 在玩家对象属性帧之前逐参数发单属性帧（官服 A-登陆 #1835..#1843）。放发帧侧：
 	// roleContext 还被 playerPanel 重建面板时调用，那里用不着。
@@ -353,8 +358,12 @@ func (s *Server) clientReady(pl *Player) {
 		origins := s.pushOriginRecords(pl)
 		// 风物志 / 身份装四张记录表整推 + 面具 buff（card.go；空集时只有面具 diff 零帧）。
 		cardRows := s.pushCardRecords(pl)
-		s.trace("ready native %d frames client=%d letters=%d titles=%d origins=%d cardRows=%d",
-			len(frames), pl.Conn1, letters, titles, origins, cardRows)
+		// 大轻功：ActiveQGSkillRec 整块重发（每次登录都必须无条件整块重发，
+		// 否则新连接一帧都收不到）＋ 高阶池三帧（qinggong.go）。
+		qgRows := s.pushQingGongActiveRec(pl)
+		qgRows += s.pushQingGongVitals(pl)
+		s.trace("ready native %d frames client=%d letters=%d titles=%d origins=%d cardRows=%d qgRows=%d",
+			len(frames), pl.Conn1, letters, titles, origins, cardRows, qgRows)
 		// player:OnReady（就绪簇尾；切图重入的 reentryReady 不发）：登录类
 		// 触发器在这里落——邮件 / 入包 / 开脉的帧都在整表重放之后直推。
 		s.firePlayerEvent(pl, eventOnReady, nil)

@@ -425,6 +425,13 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		// gm trigger <who> list|fire <触发器号>|reset <触发器号|*>：触发器登记面
 		// 与单发台账读数、强制触发、清台账（trigger.go）。
 		s.gmTriggerCommand(nc, pl, who, fields)
+	case "qinggong":
+		// gm qinggong <who> <learn|active|forget|info>：大轻功读数与测试动作
+		//（gmqinggong.go）。
+		s.gmQingGongCommand(nc, pl, who, fields)
+	case "yufeng":
+		// gm yufeng <who> <on|off>：御风两段流起跑 / 清御风（yufeng.go）。
+		s.gmYufengCommand(nc, pl, who, fields)
 	case "save":
 		if !s.sendRoleSave(pl) {
 			fmt.Fprint(nc, ">gm save: store not connected, save not sent\r")

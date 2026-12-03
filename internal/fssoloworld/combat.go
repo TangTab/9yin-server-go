@@ -294,6 +294,8 @@ func (s *Server) CombatPump() {
 			event.run()
 		}()
 	}
+	// 大轻功两池 200ms 步进泵（qinggongland.go；与事件同在事件循环上）。
+	s.qingGongPump(combatNow())
 }
 
 func (s *Server) combatPumpLoop() {

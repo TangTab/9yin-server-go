@@ -79,6 +79,13 @@
       unequip: { label: "卸下（缺省全卸）", args: [OPT(TEXT("槽 16–19 / 40–43 或 Suit / FashionCoat…"))] },
       push: { label: "重建 FashionSuitRec", args: [] },
     })] },
+    { name: "qinggong", usage: "gm qinggong <who> learn <id>|all | active <id> | forget <id> | info", desc: "大轻功：学会 / 激活 / 遗忘 / 读数（两池与链状态）", args: [WHO, SUB({
+      learn: { label: "学会（QingGongRec 六行＋View46＋ActiveQGSkillRec 重推）", args: [ANY(TEXT("实例 configID（QG_JH_*）"), ENUM([["all", "目录全学"]]))] },
+      active: { label: "激活（同 217 子令 1）", args: [TEXT("实例 configID")] },
+      forget: { label: "遗忘（同 217 子令 7，只受理 CanDelete=1）", args: [TEXT("类别 qinggong_*")] },
+      info: { label: "读数：已学 / 层 / 激活 / 两池 / 链状态", args: [] },
+    })] },
+    { name: "yufeng", usage: "gm yufeng <who> <on|off>", desc: "御风：on 走道具两段流（读条→蓄力，完成仍要客户端 249）/ off 清御风", args: [WHO, ENUM([["on", "起跑两段流"], ["off", "清御风（3s 急降宽限）"]])] },
     { name: "mail", usage: "gm mail <who> <title> <content> [itemConfig[:amount]]", desc: "GM 系统邮件（下划线转空格；离线走 store 投递）", args: [WHO, TEXT("标题（_ 转空格）"), TEXT("正文（_ 转空格）"), OPT(TEXT("附件 configID[:数量]，- = 无"))] },
     { name: "dummy", usage: "gm dummy <who> [hp|clear] [count]", desc: "面前生成训练木桩 / 清除", args: [WHO, ANY(NUM("血量 ≥ 1", 1), ENUM([["clear", "清除全部"]])), OPT(NUM("数量", 1, 20))] },
     { name: "scene", usage: "gm scene <who> <key> [x y z [orient]]", desc: "跨场景切换（0x0C→0x0B→0x0D→0x09）；不带 key 列全部键", args: [WHO, SCENE, OPT(NUM("x")), OPT(NUM("y")), OPT(NUM("z")), OPT(NUM("orient"))] },

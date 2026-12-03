@@ -385,6 +385,10 @@ func (s *Server) reentryReady(pl *Player, pending *sceneSwitchState) {
 	// 风物志 / 身份装四张记录表整推 + 面具 buff 重挂（card.go；玩家对象随 0x0C 重建，
 	// memo 先清再推）。View40 预留段的卡牌技能行已在上面的视图族里。
 	s.pushCardRecords(pl)
+	// 大轻功：ActiveQGSkillRec 整块重发（切图重入；客户端记录表随 0x0C 重建）
+	// ＋ 高阶池三帧（qinggong.go）。
+	s.pushQingGongActiveRec(pl)
+	s.pushQingGongVitals(pl)
 	s.sendRoleSave(pl)
 	s.trace("scene switch reentry ready client=%d scene=%s (%s) %d frames",
 		pl.Conn1, pl.roleState.Resource, pending.source, sent)

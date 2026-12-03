@@ -107,6 +107,9 @@ func (s *Server) handleMovementUpload(pl *Player, message entergen.CustomInbound
 			}
 		})
 	}
+	// 大轻功钩子（收编位置之前）：入场信号、段结束提前收段、落地四判据、
+	// 自机航点（qinggongland.go）。
+	s.qingGongOnMovement(pl, message)
 	s.absorbPlayerPosition(pl, pos)
 }
 

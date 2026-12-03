@@ -114,6 +114,12 @@ type Player struct {
 	// combat 技能/冷却会话态（skill.go；连接生命周期，不落库）：冷却表
 	// 行镜像、进行中技能、MP、冲锋暂存。
 	combat combatState
+	// qinggong 大轻功链路会话态（qinggonglink.go；连接生命周期，不落库）。
+	// 只在事件循环上读写（C2S 处理、combatAfterFunc 回调、msg15 钩子都经
+	// onEventLoop），不加锁。
+	qinggong qinggongLink
+	// yufeng 御风两段流会话态（yufeng.go；连接生命周期，不落库）。
+	yufeng yufengFlow
 	// openLoot 当前正打开的怪物尸体掉落箱与开箱时刻坐标（loot.go；事件循环读写）。
 	openLoot    *npcLootBox
 	openLootPos [4]float64

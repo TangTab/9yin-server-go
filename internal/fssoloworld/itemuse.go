@@ -57,6 +57,7 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/itembox"
 	"github.com/lizhanyin/9yin-server-go/internal/itemdata"
 	"github.com/lizhanyin/9yin-server-go/internal/jingmai"
+	"github.com/lizhanyin/9yin-server-go/internal/qinggong"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 	"github.com/lizhanyin/9yin-server-go/internal/skilldata"
 )
@@ -185,6 +186,12 @@ func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
 	pl.combat.mu.Unlock()
 	if cooling {
 		s.trace("item use: %s 冷却中忽略 client=%d", item.ConfigID, pl.Conn1)
+		return
+	}
+	// 御风道具分流（yufeng.go）：六道前置检查与读条 / 蓄力 / 冷却帧都是专属
+	// 方言，不走通用效果面。
+	if yufengItemOf(def) != nil {
+		s.handleYufengItem(pl, index, view, slot, def)
 		return
 	}
 	// 效果预检：不成立不读条不扣件。
@@ -573,6 +580,34 @@ func (s *Server) applyQingGongLearn(pl *Player, id string, b *frameBuilder) {
 	b.add(entergen.RecordAddCellsFrame(b.ident.objectID, b.ident.ownerID, record,
 		[]entergen.RecordCell{entergen.RecordString(id)}))
 	st.QingGongCategories = append(st.QingGongCategories, id)
+	// 学会的是大轻功实例（QingGongName == qinggong_gaojie）且是第一个 → 补推
+	// QingGongRec 六行（qinggong_20..25，当刻一次性；缺行时二段跳被初级链抢走，
+	// 设计书 §六）。只写记录、不进 View46。
+	if s.qingGongCatalogOf() != nil {
+		if skill, ok := qingGongCatalogSet.Skill(id); ok && skill.QingGongName == qinggong.HighCategoryID {
+			if !qingGongHighLearned(*st) { // 此时 id 尚未落 QingGongSkills——目录面按已学集判
+				for _, high := range qinggong.HighRecordIDs {
+					b.add(entergen.RecordAddCellsFrame(b.ident.objectID, b.ident.ownerID, record,
+						[]entergen.RecordCell{entergen.RecordString(high)}))
+				}
+			}
+			// 实例同时落「已学实例」集（View46 行与 ActiveQGSkillRec 的被动行都从它取）。
+			known := false
+			for _, have := range st.QingGongSkills {
+				if have == id {
+					known = true
+					break
+				}
+			}
+			if !known {
+				st.QingGongSkills = append(st.QingGongSkills, id)
+				if st.QingGongLevel == nil {
+					st.QingGongLevel = map[string]int32{}
+				}
+				st.QingGongLevel[id] = skill.Level
+			}
+		}
+	}
 	b.custom(98, entergen.CustomInt(860))
 	b.custom(141, entergen.CustomString(id), entergen.CustomString("QingGong"))
 	b.custom(1, entergen.CustomInt(2), entergen.CustomString(tipsLearnedSkill), entergen.CustomString(id))

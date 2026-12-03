@@ -110,6 +110,15 @@ type RoleState struct {
 	ActCostDay    string `json:"actCostDay,omitempty"`
 	// Reputes 声望记录（Repute_Record 行：名称、数值；任务完成奖励累加）。
 	Reputes []Repute `json:"reputes,omitempty"`
+	// ---- 大轻功域（C2S 216/217 族；fssoloworld/qinggong.go）----
+	// QingGongLevel 已学实例 → 当前层（缺行＝目录初始层；升级玩法未建，
+	// 只下发不升级）。
+	QingGongLevel map[string]int32 `json:"qinggongLevel,omitempty"`
+	// QingGongActive 当前激活的大轻功实例（ActiveQGSkillRec 行 2；空＝未激活）。
+	QingGongActive string `json:"qinggongActive,omitempty"`
+	// YufengValidUntil 御风神水的按天有效期绝对到期（ms 纪元；0＝未启动）。
+	// 首次使用启动；过期后再用 → 扣件拒绝（fssoloworld/yufeng.go）。
+	YufengValidUntil int64 `json:"yufengValidUntil,omitempty"`
 
 	// ---- 自定义配置域（fork 客户端本地不落盘，登录全靠服务端回推；
 	// 参考端 cmd/protocol-probe custom_config.go/shortcut_records.go 同源

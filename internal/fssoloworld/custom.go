@@ -202,6 +202,26 @@ func (s *Server) dispatchCustom(pl *Player, message entergen.CustomInbound) {
 		}
 	case clientCustomMovementUpload:
 		s.handleMovementUpload(pl, message)
+	case clientCustomQingGongAction:
+		// msg216 大轻功链动作开始 / 结束上报（qinggonglink.go）。
+		if s.requireRoleState(pl, id) {
+			s.handleQingGongAction(pl, message)
+		}
+	case clientCustomQingGongOp:
+		// msg217 大轻功激活 / 关闭 / 遗忘 / 空中冲刺（qinggong.go / qinggonglink.go）。
+		if s.requireRoleState(pl, id) {
+			s.handleQingGongOp(pl, message)
+		}
+	case clientCustomYufengCharge:
+		// msg249 御风蓄力完成（yufeng.go）。
+		if s.requireRoleState(pl, id) {
+			s.handleYufengCharge(pl)
+		}
+	case clientCustomRemoveBuff:
+		// msg1021 移除 buff（御风结束 / 滑翔补删；yufeng.go）。
+		if s.requireRoleState(pl, id) {
+			s.handleRemoveBuffCustom(pl, message)
+		}
 	case clientCustomUseSkill:
 		// msg211 技能施放：受理/超距/冷却/MP 闸门与帧簇（skill.go）。
 		s.handleSkillCast(pl, message)

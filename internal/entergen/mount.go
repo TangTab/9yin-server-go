@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
+	"github.com/lizhanyin/9yin-server-go/internal/qinggong"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 	"github.com/lizhanyin/9yin-server-go/internal/taskdata"
 )
@@ -232,9 +233,17 @@ func (ctx Context) taskStamp() int64 {
 }
 
 // qingGongRows QingGongRec 轻功类别行（单列窄串，逐行 0x11 官方形态）。
+// 已学任一高阶轻功（QingGongName == qinggong_gaojie）时在类别行之后追加
+// qinggong_20..25 六行——客户端按记录里的动作名动态查 qgdefine.ini 取
+// Type（skill_use_limit 560/561/562 按 CurQingGongType 判段），缺行时二段
+// 跳被初级轻功链抢走。这六行只写记录、不进 View46。
 func qingGongRows(ctx Context, recordIndex uint16) ([][]byte, error) {
-	frames := make([][]byte, 0, len(ctx.State.QingGongCategories))
-	for _, cat := range ctx.State.QingGongCategories {
+	ids := ctx.State.QingGongCategories
+	if qingGongHighOf(ctx.State) {
+		ids = append(append([]string(nil), ids...), qinggong.HighRecordIDs...)
+	}
+	frames := make([][]byte, 0, len(ids))
+	for _, cat := range ids {
 		cell := cat
 		frame, err := RecordAddCellsFrame(ctx.Identity.ObjectID, ctx.Identity.OwnerID, recordIndex,
 			[]RecordCell{RecordString(cell)})

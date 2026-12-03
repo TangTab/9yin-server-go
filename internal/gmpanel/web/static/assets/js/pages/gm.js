@@ -13,6 +13,7 @@
     { id: "equip", title: "定制装备", icon: "package", desc: "60501 家族金装模板生成（gm equiptmpl：武器 / 防具 / 护腕）" },
     { id: "treasure", title: "火浣台", icon: "layers", desc: "宝物发放（gm treasure give）+ 免格位开窗（window：精炼 / 属性值重制 / 洗炼 / 兑换）" },
     { id: "card", title: "风物志 / 身份装", icon: "sword", desc: "风物志卡牌收集与穿戴（gm card）+ 身份装 / 时装激活与穿脱（gm fashion）" },
+    { id: "qinggong", title: "大轻功", icon: "zap", desc: "大轻功学会 / 激活 / 读数（gm qinggong）＋ 御风两段流（gm yufeng）" },
     { id: "jingmai", title: "经脉", icon: "activity", desc: "经脉读数（gm jingmai info / list）与重置经脉数据（reset）" },
     { id: "mail", title: "邮件", icon: "mail", desc: "GM 系统邮件（文本 + 物品附件）" },
     { id: "skill", title: "武学与修炼", icon: "grad", desc: "重发武学 View40 / 内功 View43 / 轻功 View46 + 内功点数 + 演武倍率" },
@@ -650,6 +651,34 @@
         );
       }
 
+      /* ---- 大轻功（world gmqinggong.go / yufeng.go）：学会 / 激活 / 读数 + 御风两段流 ---- */
+      function subQingGong(box) {
+        const qgID = field("实例 configID（QG_JH_gj_001…）", "", "w-lg");
+        const qgIDOk = () => {
+          if (!need()) return false;
+          const id = qgID.value.trim();
+          if (!id) { UI.toast("先填实例 configID", "warn"); return false; }
+          return id;
+        };
+        box.append(
+          title("zap", "大轻功", hint("gm qinggong：学会即补 QingGongRec 六行并重推 View46 / ActiveQGSkillRec；激活走 217 子令 1 同路")),
+          h("div", { class: "frow" }, [
+            act("学会全部", () => need() && send("gm qinggong " + who() + " learn all"), "btn-primary"),
+            act("读数", () => need() && send("gm qinggong " + who() + " info")),
+            act("重推视图", () => need() && send("gm view " + who() + " 46")),
+          ]),
+          h("div", { class: "frow" }, [h("label", {}, ["实例"]), qgID,
+            act("学会", () => { const id = qgIDOk(); if (id) send("gm qinggong " + who() + " learn " + id); }),
+            act("激活", () => { const id = qgIDOk(); if (id) send("gm qinggong " + who() + " active " + id); })]),
+          title("gauge", "御风（两段流）", hint("gm yufeng：on 走道具同款（读条 2s → 蓄力开始，完成仍要客户端 249）；off 清御风给 3s 急降宽限")),
+          h("div", { class: "frow" }, [
+            act("起跑两段流", () => need() && send("gm yufeng " + who() + " on"), "btn-primary"),
+            act("清御风", () => need() && send("gm yufeng " + who() + " off")),
+          ]),
+          hint("读数行：已学 / 层 / 激活 / 高阶轻功值（GJ 池 150＋20×gjskill 层）/ 普通池 / 链状态（curType / stage / rush）。"),
+        );
+      }
+
       /* ---- 风物志 / 身份装（world card.go / fashion.go）：卡牌收集穿戴 + 时装激活穿脱 ---- */
       function subCard(box) {
         const cardNo = h("input", { class: "inp", type: "number", min: "1", placeholder: "卡号", style: { width: "96px" }, "aria-label": "卡号" });
@@ -739,7 +768,7 @@
         readInfo();
       }
 
-      ({ role: subRole, item: subItem, equip: subEquip, treasure: subTreasure, card: subCard, jingmai: subJingmai, mail: subMail, skill: subSkill, dummy: subDummy, scene: subScene, debug: subDebug, archive: subArchive }[sub])(cBd);
+      ({ role: subRole, item: subItem, equip: subEquip, treasure: subTreasure, card: subCard, qinggong: subQingGong, jingmai: subJingmai, mail: subMail, skill: subSkill, dummy: subDummy, scene: subScene, debug: subDebug, archive: subArchive }[sub])(cBd);
       renderOut();
       // 有读数的子页在上面已按当前目标做过首读（目标来自 App.gmTarget 或上次选择）；
       // 这里记下，之后换目标才再读

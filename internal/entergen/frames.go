@@ -359,6 +359,16 @@ func GridInt(column int, value uint32) RecordGridCell {
 	return RecordGridCell{Column: column, Value: RecordInt(value)}
 }
 
+// GridString / GridByte 逐格写值的串 / 字节构造（ActiveQGSkillRec 行 2 覆写：
+// col0 窄串、col1 byte）。
+func GridString(column int, value string) RecordGridCell {
+	return RecordGridCell{Column: column, Value: RecordString(value)}
+}
+
+func GridByte(column int, value byte) RecordGridCell {
+	return RecordGridCell{Column: column, Value: RecordByte(uint32(value))}
+}
+
 func GridInt64(column int, value int64) RecordGridCell {
 	return RecordGridCell{Column: column, Value: RecordInt64(value)}
 }
