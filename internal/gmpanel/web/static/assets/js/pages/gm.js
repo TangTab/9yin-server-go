@@ -420,6 +420,11 @@
         const ngID = field("内功 configID（如 ng_em_005）", "", "w-lg");
         const ngLv = field("层", "", "w-xs");
         const ratio = field("倍率", "1", "w-xs");
+        const vipSel = h("select", { class: "sel" }, [
+          h("option", { value: "mingjun" }, ["名俊（江湖名俊）"]),
+          h("option", { value: "jingxiu" }, ["精修（少侠精修）"]),
+        ]);
+        const vipDays = field("天数", "30", "w-xs");
         box.append(
           title("grad", "重发视图", h("span", { class: "hint", style: "margin-left:8px" }, ["数据源 = roleState（nx_roles.role_state_json）"])),
           h("div", { class: "frow" }, [h("label", {}, ["视图"]), act("武学 View40", () => need() && send("gm view " + who() + " 40")), act("内功 View43", () => need() && send("gm view " + who() + " 43")), act("轻功 View46", () => need() && send("gm view " + who() + " 46"))]),
@@ -431,6 +436,15 @@
           })]),
           title("gauge", "演武收益倍率", h("span", { class: "hint", style: "margin-left:8px" }, ["全服热值，不落盘；重启回 env NINEYIN_ACT_RATIO"])),
           h("div", { class: "frow" }, [h("label", {}, ["倍率"]), ratio, act("设置", () => need() && ratio.value && send("gm actratio " + who() + " " + ratio.value), "btn-primary"), act("读取", () => need() && send("gm actratio " + who())), act("回缺省", () => need() && send("gm actratio " + who() + " reset"))]),
+          title("sun", "名俊 / 精修", h("span", { class: "hint", style: "margin-left:8px" }, ["gm vip：状态落档（vip_info_rec 行即时重推，客户端 VipModule 生效）"])),
+          h("div", { class: "frow" }, [
+            h("label", {}, ["开启"]),
+            vipSel, vipDays,
+            act("开启 / 续费", () => need() && num(vipDays.value) && send("gm vip " + who() + " " + vipSel.value + " " + Number(vipDays.value)), "btn-primary"),
+            act("关闭", () => need() && send("gm vip " + who() + " " + vipSel.value + " off")),
+            act("读数", () => need() && send("gm vip " + who())),
+          ]),
+          h("div", { class: "hint" }, ["名俊＝历练转化无损（转化速度不再 ×0.7）；精修＝主界面套装栏 + 梳妆阁套装下拉 / 保存（blend_collect_suit 落槽）。名俊卡（card_item_001 等）走 gm item 发放、右击使用加天数。"]),
         );
       }
 

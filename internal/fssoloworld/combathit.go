@@ -709,6 +709,9 @@ func (s *Server) emitLockBuff(sink *frameSink, pl *Player, def skilldata.Definit
 	if err != nil || buff.LifeTimeMS <= 0 {
 		return
 	}
+	if !rollBuffRatio(buff.EffectRatio) {
+		return
+	}
 	for _, f := range targets {
 		if f.isDead() {
 			continue

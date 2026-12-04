@@ -82,6 +82,17 @@ func (c *Catalog) VarPropByNo(no int32) (*fivedim.Level, bool) {
 	return c.Levels.RowOf(no)
 }
 
+// BufferOf 第 level 层档行的经脉 buff 位（官服 View45 行的 BufferID/
+// BufferCondition/BufferLevel 三列；档缺席或该档无 BufferID 全空）。条件 ID
+// 原样透传——是否满足（逆脉顶档的「某内功 81 层」）由 buff 层求值，不在目录。
+func (c *Catalog) BufferOf(staticData, level int32) (id string, buffLevel int32, condition string) {
+	row, ok := c.VarProp(staticData, level)
+	if !ok || row.BufferID == "" {
+		return "", 0, ""
+	}
+	return row.BufferID, row.BufferLevel, row.BufferCondition
+}
+
 // loadMeridians jingmai.ini + jingmai_static.ini + convert + exclude。
 func (c *Catalog) loadMeridians(root string) error {
 	secs, err := readSections(root, "skill", "jingmai", "jingmai.ini")

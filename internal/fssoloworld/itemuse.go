@@ -148,6 +148,12 @@ func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
 		return
 	}
 	item := st.BagItems[index]
+	// 名俊卡分流（vip.go）：充值商城物品无目录行——在模板行查询之前按
+	// configID 判定，瞬时受理（门与扣件在 handleVipCardUse）。
+	if days, isCard := vipCardDays[item.ConfigID]; isCard {
+		s.handleVipCardUse(pl, item, index, view, slot, days)
+		return
+	}
 	def, ok := s.itemCatalogOf().Definition(item.ConfigID)
 	if !ok {
 		s.trace("item use: %s 无模板行（物品目录为设计态 ini 回退或未知物品）client=%d", item.ConfigID, pl.Conn1)

@@ -99,7 +99,7 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		return
 	}
 	if len(fields) < 2 {
-		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|equiptmpl|treasure|mail|dummy|scene|guide|rage|move|livepoint|holdfaculty|livespeed|actratio|five|jingmai|title|origin|ngpoint|binglu|trigger|save> <who> [args]\r>gm ratio [key [倍率|reset]] / gm loot [normal|always|off|reset] / gm items <query> [viewID] [limit] / gm taolu <type>：无目标玩家\r>end\r")
+		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|equiptmpl|treasure|mail|dummy|scene|guide|rage|move|livepoint|holdfaculty|livespeed|vip|actratio|five|jingmai|title|origin|ngpoint|binglu|trigger|save> <who> [args]\r>gm ratio [key [倍率|reset]] / gm loot [normal|always|off|reset] / gm items <query> [viewID] [limit] / gm taolu <type>：无目标玩家\r>end\r")
 		return
 	}
 	sub, who := fields[0], fields[1]
@@ -163,6 +163,10 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 			st.Position[0], st.Position[1], st.Position[2], st.Position[3])
 		fmt.Fprintf(nc, ">skills=%d neigong=%d cur=%s facultySeed=%d\r",
 			len(st.Skills), len(st.NeiGong), st.CurNeiGong, st.FacultySeed)
+		// VIP 概览（面板「角色状态」子页可读；明细走 gm vip）。
+		fmt.Fprintf(nc, ">%s；%s\r",
+			vipStateLine(&st, rolestate.VipTypeNormal, time.Now()),
+			vipStateLine(&st, rolestate.VipTypeJingXiu, time.Now()))
 	case "set":
 		if len(fields) < 4 {
 			fmt.Fprint(nc, ">usage: gm set <who> <prop> <value>\r")
@@ -395,6 +399,10 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 	case "livespeed":
 		// gm livespeed <who> <0-1000>：历练转化速度加成 %（faculty.go）。
 		s.gmLiveSpeedCommand(nc, pl, who, fields)
+	case "vip":
+		// gm vip <who> [mingjun|jingxiu] [days|off]：名俊/精修读数/开启/关闭
+		//（vip.go；vip_info_rec 行即时重推，客户端 VipModule 生效）。
+		s.gmVipCommand(nc, pl, who, fields)
 	case "actratio":
 		// gm actratio <who> [倍率|reset]：演武收益倍率读/设（全服热值，
 		// facultyact.go）。

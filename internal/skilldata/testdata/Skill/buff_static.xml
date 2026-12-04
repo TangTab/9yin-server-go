@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Object>
+	<Property ID="6300" Category="8201" EffectType="1" LifeTimeType="0" MinVarPropNo="118801" MaxVarPropNo="118820" DeadClear="1" IsDamage="1" OffLineClear="1" Visible="1" CantCustomRemove="0" EndFightClear="0" TargetAddSelf="0" DontUpdateTime="0" DiffSenderOverlay="0" HeightDiff="0" QingGongValue="0" LeaveSceneClear="0" UseChainList="0" UnuseReleation="0" LifeTimeVolatile="0" BelongCategory="2"/>
+	<Property ID="4560" Category="5" EffectType="1" LifeTimeType="0" MinVarPropNo="82101" MaxVarPropNo="82120" DeadClear="1" IsDamage="1" OffLineClear="1" Visible="1" CantCustomRemove="0" EndFightClear="0" TargetAddSelf="0" DontUpdateTime="0" DiffSenderOverlay="0" HeightDiff="0" QingGongValue="0" LeaveSceneClear="0" UseChainList="0" UnuseReleation="0" LifeTimeVolatile="0"/>
+</Object>

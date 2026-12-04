@@ -119,6 +119,16 @@ type RoleState struct {
 	// YufengValidUntil 御风神水的按天有效期绝对到期（ms 纪元；0＝未启动）。
 	// 首次使用启动；过期后再用 → 扣件拒绝（fssoloworld/yufeng.go）。
 	YufengValidUntil int64 `json:"yufengValidUntil,omitempty"`
+	// ---- VIP 域（名俊/精修；fssoloworld/vip.go，登录推 vip_info_rec 行）----
+	// VipEnd 各型到期 epoch 秒（下标=型：1=江湖名俊 VT_NORMAL、2=少侠精修
+	// VT_JINGXIU；0=从未开启。懒判在期，过期无需 tick）。0＝无。
+	VipEnd [3]int64 `json:"vipEnd,omitempty"`
+	// VipTotal 各型累计开启秒数（vip_info_rec 第 4 列 VIR_TOTAL_TIME 显示用；
+	// int32 列，封顶防溢出；off 关闭后保留累计）。
+	VipTotal [3]int64 `json:"vipTotal,omitempty"`
+	// AttireSuits 梳妆阁套装槽（blend_collect_suit 行 0..3 内容，
+	// "图纸cfg,图纸cfg,…"；空串=空槽。精修在期才可保存——692 套装尾段）。
+	AttireSuits [4]string `json:"attireSuits,omitempty"`
 
 	// ---- 自定义配置域（fork 客户端本地不落盘，登录全靠服务端回推；
 	// 参考端 cmd/protocol-probe custom_config.go/shortcut_records.go 同源
@@ -727,6 +737,12 @@ type Meridian struct {
 	WuXing     int    `json:"wuXing,omitempty"`
 	// Fill 当前周天已积真气（View45 行 CurFillValue）。
 	Fill int `json:"fill,omitempty"`
+	// BufferID / BufferCondition / BufferLevel 该层档行的经脉 buff 位（View45
+	// 行同名列，官服登录行原样下发；随层重取，镜像内功书档的 Buff 族——
+	// 阴维/冲脉全档、阳维 138-180、逆脉 216 顶档才有）。
+	BufferID        string `json:"bufferID,omitempty"`
+	BufferCondition string `json:"bufferCondition,omitempty"`
+	BufferLevel     int32  `json:"bufferLevel,omitempty"`
 }
 
 // JingMaiState 经脉系统的玩家状态（除 View45 行集以外的全部）。

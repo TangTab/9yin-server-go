@@ -263,6 +263,37 @@ func contains(list []string, id string) bool {
 	return false
 }
 
+// ApplyLevelRow 把层数落到存档行：Level/VarPropNo/Total 与经脉 buff 位
+// （BufferID/BufferCondition/BufferLevel——该层档行带才写，否则清空）随层
+// 重取，开通、升层与 GM 直设共用（镜像内功 applyVarPropRow）。
+func (s *System) ApplyLevelRow(row *rolestate.Meridian, m *jingmaidata.Meridian, level int32) {
+	row.Level = int(level)
+	row.VarPropNo = int(jingmaidata.VarPropNoOf(m.StaticData, level))
+	row.Total = int(m.LevelOf(level).Total)
+	row.BufferID, row.BufferLevel, row.BufferCondition = s.cat().BufferOf(m.StaticData, level)
+}
+
+// RefreshBufferRows 按目录重取全部已开通经脉行的 buff 位。buff 位 2026-12-04
+// 才开始随层写，此前存的档里没有——登录装载时补齐（镜像 refreshNeiGongBooks）。
+// 只动这三个字段；Level ≤ 0 的旧行按 1 层（与 Accrue 同口径）。返回是否有改动。
+func (s *System) RefreshBufferRows(st *rolestate.RoleState) bool {
+	cat := s.cat()
+	changed := false
+	for i := range st.JingMai {
+		row := &st.JingMai[i]
+		level := int32(row.Level)
+		if level < 1 {
+			level = 1
+		}
+		id, buffLevel, condition := cat.BufferOf(int32(row.StaticData), level)
+		if row.BufferID != id || row.BufferLevel != buffLevel || row.BufferCondition != condition {
+			row.BufferID, row.BufferLevel, row.BufferCondition = id, buffLevel, condition
+			changed = true
+		}
+	}
+	return changed
+}
+
 // Open 开通经脉（1 层；已开通不动）。返回是否新开通。
 func (s *System) Open(st *rolestate.RoleState, id string) (bool, error) {
 	if s.cat() == nil {
@@ -275,11 +306,8 @@ func (s *System) Open(st *rolestate.RoleState, id string) (bool, error) {
 	if Row(st, id) != nil {
 		return false, nil
 	}
-	row := rolestate.Meridian{
-		ConfigID: id, StaticData: int(m.StaticData), Level: 1,
-		VarPropNo: int(jingmaidata.VarPropNoOf(m.StaticData, 1)),
-		Total:     int(m.LevelOf(1).Total),
-	}
+	row := rolestate.Meridian{ConfigID: id, StaticData: int(m.StaticData)}
+	s.ApplyLevelRow(&row, m, 1)
 	st.JingMai = append(st.JingMai, row)
 	return true, nil
 }

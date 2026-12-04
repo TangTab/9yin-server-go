@@ -149,6 +149,9 @@ func (c *Catalog) compileBuff(id string, level int) (def BuffDefinition, err err
 		def.OverlayCount = properties.int("OverlayCount", 0)
 		def.HitCount = properties.int("HitCount", 0)
 		def.EffectRange = properties.int("EffectRange", 0)
+		// 事件包逐级行才带（真实树 Buff_VarProp 20,186 行、buff_static 全表
+		// 0 行），静态行的值作回落。
+		def.EventProcess = properties.int("EventProcess", def.EventProcess)
 	}
 	// 对象行自带的值优先（buf_Relive_2 等把生命期直接写在对象行）。
 	if life := object.int("LifeTime", 0); life > 0 {

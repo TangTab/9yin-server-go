@@ -11,7 +11,20 @@ package fssoloworld
 //	          任何受击帧——女号包 cqgf01 22 次、普攻 65 次、飞镖 3 次命中零
 //	          受击帧（docs/official/群战包解码定版与受控机制勘误.md §三）。
 //	发什么    服务端专有的技能事件包（逐级属性 EventProcess，客户端资源里
-//	          没有这张表）：按抓包复原，见 hitSpecs。
+//	          没有这张表）：只能按抓包复原，见 hitSpecs。
+//
+//	2026-12-04 核过两条「从产物数据驱动」的路，真实树实测都不成立：
+//
+//	  · 事件包号与流程包同表（skilldata.EventPackOf 可查），但该行的
+//	    HitEffect / ActionEffect 不是 m24 40 的特效名——官服给 lyfh07 发
+//	    body_slash_1_self（群战包勘误 §三），它的行里 HitEffect 是
+//	    clone021_xgwx；
+//	  · buf_<命中动作> 不是命中硬直标记：2,852 个普技的命中动作带同名
+//	    buff，约 3/4 没有控制属性（防御 / 伤害 / 移速 / 阵法自身 buff）。
+//	    有抓包的几例语义各异——yydf03 的同名 buff 是四 Cant（官服走击飞
+//	    昏迷 State=13，击飞规格书）、lyfh07 的是 CantUseSkill / CantParry /
+//	    CantUseItem、txd08 的是五系伤害倍率 +0.1；锁定技 hyjf02 的 buf_<技能>
+//	    官服挂在玩家自己身上（jn1 97.139）。
 
 import (
 	"fmt"
@@ -73,6 +86,61 @@ func hitSpecOf(skill string) hitSpec {
 		return spec
 	}
 	return hitSpec{}
+}
+
+// npcHitSpec NPC 命中玩家时附带的 debuff（NPC 向事件包，抓包复原——官服的
+// 效果列表同样记在服务端专有表里，客户端资源树无此表）。
+type npcHitSpec struct {
+	buffs      []string      // 挂到玩家身上的 debuff（ConfigID）
+	life       time.Duration // 挂载生命期；0 取 buff 定义 LifeTimeMS
+	breakParry bool          // 同时踢出格挡态（摘 BuffInParry + 官服松开簇）
+}
+
+// npcHitSpecs 抓包复原的 NPC 命中效果（tmp/hxhx jn1.txt 3229-3247）：
+//
+//	default_break_parry_skill  破架普攻（monc050600）：被招架的一击（m24 8）
+//	                           之后 CantParry=1 → BufferInfo8 槽串 → m169 挂
+//	                           buf_CantParry（caster=NPC、Category 5）→ m169
+//	                           摘 BuffInParry 踢出格挡态 → m205。146.284 挂、
+//	                           149.295 摘（3.01s）；定义档行 82101 的
+//	                           LifeTime 是 5000——生命期取抓包值。
+//	                           同族的 boss 技 Npc_jz_xytf04（减速 + 硬直 56 +
+//	                           转身 4 + CantMove，jn4 4968-4989）未接。
+//
+//	仓内数据注意：share/task/npctemplate.tab 的 6,272 行怪里没有一行用这两个
+//	技能（抓包里的 monc050600 / quyuboss_junzi1 不在这棵树里）——默认数据下这张
+//	表不会触发，现有覆盖只有测试注入的战斗行。
+var npcHitSpecs = map[string]npcHitSpec{
+	"default_break_parry_skill": {buffs: []string{"buf_CantParry"}, life: 3 * time.Second, breakParry: true},
+}
+
+func npcHitSpecOf(skill string) npcHitSpec {
+	if spec, ok := npcHitSpecs[skill]; ok {
+		return spec
+	}
+	return npcHitSpec{}
+}
+
+// applyNpcHitSpec NPC 命中玩家的附带 debuff：判定簇之后、m205 之前，且被
+// 招架的一击同样生效（破架技语义，jn1 被招架样本）。挂载簇由 grantBuff 保证
+// （玩家本人属性位/槽串在前、m169 在后）；破架的松开簇直发玩家（不经本汇），
+// 所以玩家在格挡态时先把挂载簇发出去，保证官服帧序（挂 buf_CantParry →
+// 摘 BuffInParry）；不在格挡态就不必拆包。
+func (s *Server) applyNpcHitSpec(pl *Player, f *npcFighter, spec npcHitSpec, sink *frameSink) {
+	lua := s.combatLua()
+	for _, id := range spec.buffs {
+		s.grantBuff(sink, playerHandle(pl), id, spec.life, npcHandle(f), lua.vm)
+	}
+	if !spec.breakParry {
+		return
+	}
+	pl.parryMu.Lock()
+	parrying := pl.parrying
+	pl.parryMu.Unlock()
+	if parrying {
+		sink.flush()
+		s.setParrying(pl, false)
+	}
 }
 
 // comboWindow 连击计数窗口：两击间隔不超过它则累计。女号包全包 190 次相邻

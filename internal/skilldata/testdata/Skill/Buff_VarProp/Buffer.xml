@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Object>
+	<Property ID="118801" Level="1" LifeTime="7000" EffectRatio="100" EventProcess="804"/>
+	<Property ID="118802" Level="2" LifeTime="7000" EffectRatio="100" EventProcess="804"/>
+	<Property ID="82101" Level="1" LifeTime="5000" EffectRatio="100" EventProcess="6362"/>
+</Object>

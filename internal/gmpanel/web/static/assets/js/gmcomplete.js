@@ -104,6 +104,10 @@
     { name: "livepoint", usage: "gm livepoint <who> [points]", desc: "发历练（1–999 点）；无参读五槽 / 修为 / 潜能", args: [WHO, OPT(NUM("点数 1–999", 1, 999))] },
     { name: "holdfaculty", usage: "gm holdfaculty <who> <值>", desc: "潜能修为直设", args: [WHO, NUM("值 ≥ 0", 0)] },
     { name: "livespeed", usage: "gm livespeed <who> <0-1000>", desc: "历练转化速度加成 %（单个玩家）", args: [WHO, NUM("0–1000", 0, 1000)] },
+    { name: "vip", usage: "gm vip <who> [mingjun|jingxiu] [days|off]", desc: "名俊 / 精修：读数 / 开启续期 / 关闭（落档并即时推 vip_info_rec 行，客户端 VipModule 生效）", args: [WHO, OPT(SUB({
+      mingjun: { label: "江湖名俊（历练转化无损等）", args: [ANY(NUM("天数 1–3650", 1, 3650), ENUM([["off", "关闭"]]))] },
+      jingxiu: { label: "少侠精修（套装栏 / 梳妆阁套装路径）", args: [ANY(NUM("天数 1–3650", 1, 3650), ENUM([["off", "关闭"]]))] },
+    }))] },
     { name: "actratio", usage: "gm actratio <who> [倍率|reset]", desc: "演武收益倍率读 / 设（与 gm ratio act 同一处值）", args: [WHO, RATIO_VALUE] },
     { name: "five", usage: "gm five <who>", desc: "读五维四来源分量", args: [WHO] },
     { name: "jingmai", usage: "gm jingmai <who> info | list | reset | open <经脉ID|all> | cultivate <经脉ID|-> | activate|deactivate <经脉ID> | xuewei <穴位ID…> | level <经脉ID> <周天> | actlimit <1-9> | power [实力等级|auto] | zhenqi <点数> | tonic <珍宝ID> <suiyin|yinzi> [个数] [give] | item <穴位道具ID> [give] | wujispent <点数>", desc: "经脉系统读数与测试动作", args: [WHO, SUB({

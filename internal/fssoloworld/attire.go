@@ -19,6 +19,7 @@ package fssoloworld
 import (
 	"fmt"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -283,9 +284,31 @@ func attireParsePairs(info string) (pairs [][2]string, suitTail string) {
 	return pairs, suitTail
 }
 
+// attireSuitSlots 套装槽容量（blend_collect_suit 行 0..3；客户端下拉 5 项中
+// 第 0 项「当前」不落表——form_attire_jianghu.lua SUIT_COUNI=5）。
+const attireSuitSlots = 4
+
+// attireParseSuitTail 套装尾段 "select_index;save_suit"（form_attire_save.lua
+// save_suit_with_no_form 拼接）→ 槽号 0..3 与保存标志；两段、都整数才 true。
+func attireParseSuitTail(tail string) (index, flag int, ok bool) {
+	parts := strings.Split(tail, ";")
+	if len(parts) != 2 {
+		return 0, 0, false
+	}
+	index, err1 := strconv.Atoi(strings.TrimSpace(parts[0]))
+	flag, err2 := strconv.Atoi(strings.TrimSpace(parts[1]))
+	if err1 != nil || err2 != nil || index < 0 || index >= attireSuitSlots {
+		return 0, 0, false
+	}
+	return index, flag, true
+}
+
 // handleAttireEquipBlend C2S 692 [692, use_type, "cfg,uid,…"]（CLIENT_CUSTOMMSG_
 // ATTIRE_EQUIP_BLEND）：use_type 0 银子 / 1 火浣布 / 2 免面板直存 / 3 套装索引——
-// 免费口径下 0–2 同样处理（不扣费），3 连同 ";index;flag" 尾段只留痕。
+// 免费口径下 0–2 同样处理（不扣费）。套装尾段 ";index;flag"（客户端套装保存
+// 走 use_type 2 带尾段；use_type 3 同样受理兜底）：精修（VT_JINGXIU）在期且
+// flag=1 时把图纸 cfg 列表落 blend_collect_suit 槽（0x13 改写 col0）；非精修
+// 带尾段留痕（客户端 UI 本就进不去，畸形包兜底）。
 // 每对：空 cfg＝解绑；未知图纸 / 性别不符 / uid 找不到 / 部位不符 → 留痕跳过（不回滚
 // 其余对）。受理 ≥1 对就回 377 文案 16596；值改了的件重推并落档，没改不落档。
 func (s *Server) handleAttireEquipBlend(pl *Player, message entergen.CustomInbound) {
@@ -304,7 +327,7 @@ func (s *Server) handleAttireEquipBlend(pl *Player, message entergen.CustomInbou
 	}
 	pairs, suitTail := attireParsePairs(message.Values[2].Text)
 	if useType == 3 || suitTail != "" {
-		s.trace("attire: 692 套装路径未受理 use_type=%d tail=%q client=%d", useType, suitTail, pl.Conn1)
+		s.attireSuitTail(pl, useType, suitTail, pairs)
 	}
 	accepted, changed := 0, make([]attireItemRef, 0, len(pairs))
 	for _, pair := range pairs {
@@ -332,6 +355,37 @@ func (s *Server) handleAttireEquipBlend(pl *Player, message entergen.CustomInbou
 	s.attireSaveNotice(pl)
 	s.trace("attire: 692 use_type=%d accepted=%d changed=%d info=%q client=%d",
 		useType, accepted, len(changed), message.Values[2].Text, pl.Conn1)
+}
+
+// attireSuitTail 套装尾段受理：精修在期 + flag=1 → 图纸 cfg 逗号串落
+// AttireSuits[index] 并 0x13 改写该行（登录/重入恒推 4 行，行号恒在）。
+func (s *Server) attireSuitTail(pl *Player, useType int32, suitTail string, pairs [][2]string) {
+	if !pl.roleState.VipActive(rolestate.VipTypeJingXiu) {
+		s.trace("attire: 692 套装尾段非精修拒 use_type=%d tail=%q client=%d", useType, suitTail, pl.Conn1)
+		return
+	}
+	index, flag, ok := attireParseSuitTail(suitTail)
+	if !ok {
+		s.trace("attire: 692 套装尾段畸形 tail=%q client=%d", suitTail, pl.Conn1)
+		return
+	}
+	if flag != 1 {
+		return // 只应用不落槽（save_suit=0：切换套装预览）
+	}
+	cfgs := make([]string, 0, len(pairs))
+	for _, pair := range pairs {
+		if cfg := strings.TrimSpace(pair[0]); cfg != "" {
+			cfgs = append(cfgs, cfg)
+		}
+	}
+	pl.roleState.AttireSuits[index] = strings.Join(cfgs, ",")
+	if frame, err := entergen.BlendCollectSuitGridFrame(pl.entergenIdentity(), index, pl.roleState.AttireSuits[index]); err == nil {
+		s.sendToClient(pl, frame)
+	} else {
+		s.trace("attire: blend_collect_suit 改写帧失败 slot=%d: %v", index, err)
+	}
+	s.sendRoleSave(pl)
+	s.trace("attire: 692 套装落槽 %d ← %d 张图纸 client=%d", index, len(cfgs), pl.Conn1)
 }
 
 // customIsText 自定义消息的串值（窄串 6 / 宽串 7 都认，guide / jingmai 同口径）。
@@ -406,11 +460,15 @@ func (s *Server) attireCollectRows(sex int) int {
 	return len(catalog.ForSex(sex))
 }
 
-// attireRepushPreclear 活对象上重放就绪簇（gm flush）之前清掉 blend_collect_rec：
-// 0x11 加行是再插一遍，不先删表会翻倍。登录 / 切图重入走的是新建的玩家对象，不用清。
+// attireRepushPreclear 活对象上重放就绪簇（gm flush）之前清掉 blend_collect_rec
+// 与 blend_collect_suit：0x11 加行是再插一遍，不先删表会翻倍。登录 / 切图重入
+// 走的是新建的玩家对象，不用清。
 func (s *Server) attireRepushPreclear(pl *Player) {
 	id := pl.entergenIdentity()
 	for _, frame := range entergen.BlendCollectClearFrames(id.ObjectID, id.OwnerID, s.attireCollectRows(pl.roleState.Sex)) {
+		s.sendToClient(pl, frame)
+	}
+	for _, frame := range entergen.BlendCollectSuitClearFrames(id.ObjectID, id.OwnerID) {
 		s.sendToClient(pl, frame)
 	}
 }

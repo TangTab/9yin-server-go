@@ -327,6 +327,15 @@ func (s *Server) reentryReady(pl *Player, pending *sceneSwitchState) {
 	} else {
 		s.trace("reentry blend collect failed client=%d: %v", pl.Conn1, err)
 	}
+	// 梳妆阁套装槽（blend_collect_suit）：同位恒推 4 行（vipframes.go）。
+	if frames, err := entergen.BlendCollectSuitFrames(ctx.Identity, &pl.roleState); err == nil {
+		for _, frame := range frames {
+			s.sendToClient(pl, frame)
+			sent++
+		}
+	} else {
+		s.trace("reentry blend collect suit failed client=%d: %v", pl.Conn1, err)
+	}
 	// View40 技能行参数帧：有加成的招式参数单属性帧，就绪簇同位（视图族之后、
 	// 玩家对象属性帧之前；官服 A-登陆 #1835..#1843，skillparam.go）。
 	if frames, err := entergen.SkillParamFrames(ctx.SkillParams); err == nil {

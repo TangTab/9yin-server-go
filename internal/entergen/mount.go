@@ -46,6 +46,13 @@ var rowGenerators = map[string]mountRowGenerator{
 	"ActiveQGSkillRec": activeQGSkillRows,
 	"binglu_rank_rec":  bingluRows,
 	"NewRideRec":       newRideRows,
+	"vip_info_rec":     vipInfoRows,
+}
+
+// vipInfoRows vip_info_rec 两行（名俊/精修；恒推——引擎按型查行，缺行=非
+// VIP。设计书 §5.1）。
+func vipInfoRows(ctx Context, recordIndex uint16) ([][]byte, error) {
+	return VipInfoRowFramesAt(ctx.Identity, &ctx.State, time.Now())
 }
 
 // reputeRows Repute_Record 声望行：角色态的声望记录逐行显式行号加（行序

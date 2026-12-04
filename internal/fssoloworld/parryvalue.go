@@ -32,8 +32,15 @@ func (s *Server) parryValue(pl *Player) int32 {
 	return int32(st.live.parry)
 }
 
-// canEnterParry 格挡值 > 0 才能进入格挡。
-func (s *Server) canEnterParry(pl *Player) bool { return s.parryValue(pl) > 0 }
+// canEnterParry 格挡值 > 0 且身上没有 CantParry（破架 debuff，combatreact.go
+// npcHitSpecs）才能进入格挡。读容器快照而非 playerPanel：CantParry 在登录
+// 帧里恒补 0（appearance 格挡族登录补位），CombatPanel「两边都有以帧为准」
+// 会盖掉容器里 buff 的计数（设计书 §2.7）——与 parry.go 的格挡移速同口径。
+// 官服只在挂 debuff 的同一簇里把玩家踢出格挡态（jn1 3241）；「之后不能再
+// 举架」是本服按属性名的推断，长按重发的按压令牌靠这道闸挡回。
+func (s *Server) canEnterParry(pl *Player) bool {
+	return s.parryValue(pl) > 0 && currentPanelSnapshot(pl).Slot("CantParry") <= 0
+}
 
 // parryDrain 战斗中持架的持续消耗：每秒扣上限的 parryDrainRatioPerSecond（小数累积，
 // 整点才扣），变化即推 ParryRatio/ParryValue。非战斗、未持架、格挡值已 0 → 零帧并清小数。

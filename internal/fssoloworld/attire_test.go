@@ -322,6 +322,73 @@ func TestAttireEquipBlendValidation(t *testing.T) {
 	}
 }
 
+// TestAttireSuitTail 精修在期 → 692 套装尾段 ";index;flag" 落 blend_collect_suit
+// 槽（0x13 改写 col0）；flag=0 只应用不落槽；非精修留痕不动。
+func TestAttireSuitTail(t *testing.T) {
+	s, pl := attireFixture(t)
+	st := &pl.roleState
+	suitRec := clientdata.MustRecordIndexByName("blend_collect_suit")
+	gridOf := func(frames [][]byte) (row int, list string, found bool) {
+		for _, f := range frames {
+			// [13][00][obj][own][rec u16][格数 u16][行 u16]{[列 u8][u32 长度][串]}：
+			// 单格帧——列号 f[16]，串长 f[17:21]，内容（去 NUL）f[21:21+ln-1]。
+			if len(f) > 21 && f[0] == 0x13 && binary.LittleEndian.Uint16(f[10:12]) == suitRec {
+				r := int(binary.LittleEndian.Uint16(f[14:16]))
+				ln := int(binary.LittleEndian.Uint32(f[17:21]))
+				return r, string(f[21 : 21+ln-1]), true
+			}
+		}
+		return 0, "", false
+	}
+	// 非精修（夹具默认）：留痕，不落槽不回 0x13。
+	frames := attireFramesOf(t, pl, func() {
+		s.handleAttireEquipBlend(pl, attireMsg(692, 2, "Tab_b_cloth0001,u-cloth;1;1"))
+	})
+	if st.AttireSuits[1] != "" {
+		t.Fatalf("非精修不应落槽：%q", st.AttireSuits[1])
+	}
+	if _, _, found := gridOf(frames); found {
+		t.Fatal("非精修不应回 0x13")
+	}
+	// 精修在期 + flag=1 → 落槽 1 并 0x13 改写。
+	st.VipAddDays(rolestate.VipTypeJingXiu, 30, time.Now())
+	frames = attireFramesOf(t, pl, func() {
+		s.handleAttireEquipBlend(pl, attireMsg(692, 2, "Tab_b_cloth0001,u-cloth,Tab_b_helmet0001,u-hat;1;1"))
+	})
+	if st.AttireSuits[1] != "Tab_b_cloth0001,Tab_b_helmet0001" {
+		t.Fatalf("套装串=%q", st.AttireSuits[1])
+	}
+	row, list, found := gridOf(frames)
+	if !found || row != 1 || list != "Tab_b_cloth0001,Tab_b_helmet0001" {
+		t.Fatalf("0x13 改写帧 row=%d list=%q found=%t", row, list, found)
+	}
+	// flag=0（切换预览）：只应用配对，不落槽。
+	st.AttireSuits[1] = ""
+	frames = attireFramesOf(t, pl, func() {
+		s.handleAttireEquipBlend(pl, attireMsg(692, 2, "Tab_b_helmet0001,u-hat;1;0"))
+	})
+	if st.AttireSuits[1] != "" {
+		t.Fatalf("flag=0 不应落槽：%q", st.AttireSuits[1])
+	}
+	if _, _, found := gridOf(frames); found {
+		t.Fatal("flag=0 不应回 0x13")
+	}
+	// 尾段畸形 / 槽越界：不落槽（配对照常）。
+	for _, tail := range []string{"x;1", "1;x", "4;1", "1;1;1"} {
+		st.AttireSuits[1] = ""
+		s.handleAttireEquipBlend(pl, attireMsg(692, 2, "Tab_b_cloth0001,u-cloth;"+tail))
+		if st.AttireSuits[1] != "" {
+			t.Fatalf("尾段 %q 不应落槽", tail)
+		}
+	}
+	if _, _, ok := attireParseSuitTail("1;1"); !ok {
+		t.Fatal("合法尾段应解析")
+	}
+	if _, _, ok := attireParseSuitTail("9;1"); ok {
+		t.Fatal("槽越界应拒")
+	}
+}
+
 // 61 切档：外观整刷（ShowEquipType 位）+ 身体四槽模型单值帧（显式回推）；同值 / 越界零帧。
 func TestShowEquipType61(t *testing.T) {
 	s, pl := attireFixture(t)
@@ -480,17 +547,23 @@ func TestAttireWireTolerance(t *testing.T) {
 // gm flush 前的清表：本性别图纸数那么多行、从尾行倒序 0x12。
 func TestAttireFlushPreclear(t *testing.T) {
 	s, pl := attireFixture(t)
+	suitRec := clientdata.MustRecordIndexByName("blend_collect_suit")
 	frames := attireFramesOf(t, pl, func() { s.attireRepushPreclear(pl) })
-	if len(frames) != 3 {
-		t.Fatalf("男号 3 张图纸应 3 帧清表：%d", len(frames))
+	if len(frames) != 3+4 { // blend_collect_rec 3 帧 + blend_collect_suit 恒 4 帧
+		t.Fatalf("男号 3 张图纸应 3+4 帧清表：%d", len(frames))
 	}
-	for i, f := range frames {
+	for i, f := range frames[:3] {
 		if len(f) != 14 || f[0] != 0x12 || binary.LittleEndian.Uint16(f[10:]) != 179 || binary.LittleEndian.Uint16(f[12:]) != uint16(2-i) {
 			t.Fatalf("清表帧 %d：%x", i, f)
 		}
 	}
+	for i, f := range frames[3:] {
+		if len(f) != 14 || f[0] != 0x12 || binary.LittleEndian.Uint16(f[10:]) != suitRec || binary.LittleEndian.Uint16(f[12:]) != uint16(3-i) {
+			t.Fatalf("套装清表帧 %d：%x", i, f)
+		}
+	}
 	pl.roleState.Sex = 2
-	if frames = attireFramesOf(t, pl, func() { s.attireRepushPreclear(pl) }); len(frames) != 2 {
-		t.Fatalf("女号 2 张图纸应 2 帧清表：%d", len(frames))
+	if frames = attireFramesOf(t, pl, func() { s.attireRepushPreclear(pl) }); len(frames) != 2+4 {
+		t.Fatalf("女号 2 张图纸应 2+4 帧清表：%d", len(frames))
 	}
 }

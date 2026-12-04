@@ -197,9 +197,8 @@ func (s *System) Accrue(st *rolestate.RoleState, amount int64) Accrual {
 		out.Leveled = true
 	}
 	s.refund(st, &out, use-((fill-before)+spent))
-	row.Level, row.Fill = int(level), int(fill)
-	row.VarPropNo = int(jingmaidata.VarPropNoOf(m.StaticData, level))
-	row.Total = int(m.LevelOf(level).Total)
+	row.Fill = int(fill)
+	s.ApplyLevelRow(row, m, level)
 	out.Level, out.Fill, out.Total = level, int32(fill), int32(row.Total)
 	out.QuotaLeft = max(quota+js.ZhenQiExtra-js.ZhenQiGain, 0)
 	return out

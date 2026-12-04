@@ -187,7 +187,8 @@ func allDestRecord(f *npcFighter, at [4]float64, speed, rotate, motion2, motion3
 }
 
 // grantBuff 给目标挂 buff 并把挂载簇入汇（life ≤ 0 取定义里的生命期）：玩家本人
-// 的属性位变化与槽串帧在前（pri），m169 挂帧在后（pub）。
+// 的属性位变化与槽串帧在前（pri），m169 挂帧在后（pub）。EffectRatio 触发
+// 成功率不中则整簇不发。
 func (s *Server) grantBuff(sink *frameSink, target script.Handle, id string, life time.Duration, caster script.Handle, lua script.Caller) {
 	skills := s.combatLua().skills
 	if skills == nil {
@@ -195,6 +196,9 @@ func (s *Server) grantBuff(sink *frameSink, target script.Handle, id string, lif
 	}
 	def, err := skills.Buff(id, 1)
 	if err != nil {
+		return
+	}
+	if !rollBuffRatio(def.EffectRatio) {
 		return
 	}
 	if life <= 0 {
@@ -208,6 +212,18 @@ func (s *Server) grantBuff(sink *frameSink, target script.Handle, id string, lif
 		sink.pri(frame, nil)
 	}
 	sink.pub(m169, nil)
+}
+
+// rollBuffRatio buff 的触发成功率判定（EffectRatio 百分比，官方 BUFF 函数
+// 说明的列义；≤0 与 ≥100 按必中）。真实树 28,880 个 buff 里 17 个是部分概率
+// （buf_hiddenwp_* 50、buf_clone004_judu 30、buf_wood_stun 18…），都不在现有
+// 调用方挂的 buff 里（buf_CantParry、锁定技的 buf_<技能> 全是 100）——钩子
+// 目前不改变任何既有行为。
+func rollBuffRatio(ratio int) bool {
+	if ratio <= 0 || ratio >= 100 {
+		return true
+	}
+	return combatRoll()*100 < float64(ratio)
 }
 
 // takeBuff 从目标身上摘下指定 ConfigID 的 buff，摘除簇入汇（不发）：m169 摘帧、

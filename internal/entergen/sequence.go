@@ -274,6 +274,13 @@ func ReadyFrames(ctx Context, now time.Time) ([][]byte, error) {
 	} else {
 		frames = append(frames, blend...)
 	}
+	// 梳妆阁套装槽 blend_collect_suit（vipframes.go）：恒 4 行（含空槽，行号
+	// 恒在——保存套装只 0x13 改写 col0）。
+	if suits, err := BlendCollectSuitFrames(ctx.Identity, &ctx.State); err != nil {
+		return nil, err
+	} else {
+		frames = append(frames, suits...)
+	}
 
 	// View40 技能行参数帧：有加成的招式参数（宝物每击 / 装备招式威力）各一帧单属性
 	// 帧——官服就绪簇在视图族之后、玩家对象属性帧之前（A-登陆 19.203 #1835..#1843）。
