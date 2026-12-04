@@ -361,7 +361,7 @@
         };
         const keyword = field("关键字（名称 / ID 子串）", "", "w-lg");
         const viewSel = h("select", { class: "sel" }, [["0", "全部页"], ["1", "道具 1"], ["2", "装备 2"], ["3", "材料 3"], ["4", "任务 4"]].map(([v, l]) => h("option", { value: v }, [l])));
-        const resultSel = h("select", { class: "sel", size: "5", style: "width:100%;height:auto;padding:4px" });
+        const resultSel = h("select", { class: "sel", size: "5", style: "width:100%;height:150px;padding:4px" });
         const amount = field("数量", "1", "w-xs");
         const note = h("div", { class: "hint" }, ["先搜索，选中一行后发放（gm items 行协议 configID|name|view|equipType|maxAmount）。"]);
         box.append(

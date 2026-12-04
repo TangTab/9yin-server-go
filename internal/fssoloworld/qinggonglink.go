@@ -8,6 +8,7 @@ package fssoloworld
 // onEventLoop），qinggongLink 不加锁。
 
 import (
+	"math"
 	"time"
 
 	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
@@ -43,6 +44,10 @@ type qinggongLink struct {
 	// 自机航点的上一帧位置与时刻（估速）。
 	wpPos [3]float64
 	wpAt  time.Time
+	// 朝向追踪（qinggongland.go：相邻两帧位移推算）——段开始坐标锚的回落朝向。
+	headPos  [3]float64
+	headSeen bool
+	heading  float64
 }
 
 // qgActive 链是否活跃（腾跃起到链清空——飞行窗口判定共用）。
@@ -149,7 +154,7 @@ func (s *Server) handleQingGongAction(pl *Player, message entergen.CustomInbound
 	case qinggong.TypeRush1, qinggong.TypeRush2, qinggong.TypeRush3:
 		// 直发的段上报（非常规路径：217 子令 6 才是正路）；按服务端段位改写
 		// 段号后走同一条受理路径。
-		s.qgAcceptRush(pl, qinggong.RushSkillName(link.nextStage(), link.typOfActive()))
+		s.qgAcceptRush(pl, qinggong.RushSkillName(link.nextStage(), link.typOfActive()), 0, false)
 	case qinggong.TypeDive:
 		s.qgAcceptDive(pl)
 	}
@@ -187,10 +192,24 @@ func (s *Server) qgAcceptRise(pl *Player) {
 
 // ---- 受理：冲刺段 ----
 
+// qgRushFacing C2S 217 子令 6 的第 4 个参数：客户端当前朝向（弧度）。缺席 / 非有限
+// / 越界（存档朝向同界 |orient|≤20）＝没带，调用方走回落朝向。
+func qgRushFacing(values []entergen.CustomInboundValue) (float64, bool) {
+	if len(values) < 4 {
+		return 0, false
+	}
+	facing, ok := customFloat(values[3])
+	if !ok || math.IsNaN(facing) || math.IsInf(facing, 0) || math.Abs(facing) > 20 {
+		return 0, false
+	}
+	return facing, true
+}
+
 // qgHandleAirRush C2S 217 子令 6 [217, 6, "qgskill_gj_air_rush_1_typM", float]：
 // 客户端三段统一上报 rush_1 模板名（引擎写死），段号不可信，只取 typM；段号
-// 用服务端段位＋1（上限 3），改写后再走段开始组。
-func (s *Server) qgHandleAirRush(pl *Player, reported string) {
+// 用服务端段位＋1（上限 3），改写后再走段开始组。float 是客户端朝向，原样进
+// 段开始坐标锚。
+func (s *Server) qgHandleAirRush(pl *Player, reported string, facing float64, hasFacing bool) {
 	if s.qingGongCatalogOf() == nil {
 		return
 	}
@@ -209,13 +228,16 @@ func (s *Server) qgHandleAirRush(pl *Player, reported string) {
 	if !link.lastRushAccept.IsZero() && time.Since(link.lastRushAccept) < rushDedupeMS*time.Millisecond {
 		return
 	}
-	s.qgAcceptRush(pl, name)
+	s.qgAcceptRush(pl, name, facing, hasFacing)
 }
 
 // qgAcceptRush 冲刺段开始组（§9.4 段开始组逐帧）。官服帧序（frames.log L322–L340）：
 // CurSkillID → CurIsAirSkill → CurSkillTarget → 冷却行 → 扣点后的点数 →
-// AdvancedQGFlyRushs → m337 → m20 → m586/645/646/750 → 滑翔删 → 速度对。
-func (s *Server) qgAcceptRush(pl *Player, name string) {
+// AdvancedQGFlyRushs → 0x1F 位置 → m337 → m20 → m586/645/646/750 → 滑翔删 → 速度对。
+//
+// facing／hasFacing：客户端 217/6 带上来的朝向；没带（216 直发段上报、畸形帧）
+// 时回落到相邻位移帧推算的朝向，再回落存档朝向。
+func (s *Server) qgAcceptRush(pl *Player, name string, facing float64, hasFacing bool) {
 	seg, typ, ok := qinggong.ParseRushSkill(name)
 	if !ok {
 		return
@@ -241,10 +263,25 @@ func (s *Server) qgAcceptRush(pl *Player, name string) {
 	b.frames = append(b.frames, s.qgRushCooldownFrames(pl, name, seg)...)
 	b.prop("GJQingGongPoint", entergen.Int32Value(int32(pool)))
 	b.prop("AdvancedQGFlyRushs", entergen.Int32Value(int32(seg)))
+	// 段开始坐标锚：0x1F ServerLocation → 0x1E 337，两条同坐标同朝向（官服每段
+	// 都有——资料\战斗 抓包旁观视角 #2609/#2610 紧挨 m20；参考仓自主视角的记录
+	// 是「C2S 217 第 4 参 f → 31ms 后 S2C 337 同一个 f」）。客户端拿它当本段冲刺
+	// 起点、按其中的朝向算终点：朝向错了冲刺就朝错的方向去。2026-12-04 真机「第二
+	// 段被拉回第一段起跳处」＝这里发了存档朝向，而存档朝向被轻功布局位移帧的
+	// 速度污染成 13.0（≡0.43 rad）。坐标取最近一次位移上报（absorbPlayerPosition
+	// 每帧都收编）。
 	pos := pl.roleState.Position
+	heading := pos[3]
+	switch {
+	case hasFacing:
+		heading = facing
+	case link.headSeen:
+		heading = link.heading
+	}
+	b.location(float32(pos[0]), float32(pos[1]), float32(pos[2]), float32(heading))
 	b.custom(337, b.selfValue(), entergen.CustomFloat32(float32(pos[0])),
 		entergen.CustomFloat32(float32(pos[1])), entergen.CustomFloat32(float32(pos[2])),
-		entergen.CustomFloat32(float32(pos[3])), entergen.CustomInt(0))
+		entergen.CustomFloat32(float32(heading)), entergen.CustomInt(0))
 	b.custom(20, b.selfValue(), entergen.CustomString(name), b.selfValue(),
 		entergen.CustomInt(1), entergen.CustomFloat32(5.0))
 	b.custom(586, entergen.CustomInt(5))

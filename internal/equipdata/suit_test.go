@@ -1,11 +1,14 @@
 package equipdata
 
 // suit_test.go 整套服装（身份装 Suit / 时装 FashionCoat）的部位外观包解析：ArtPack→Cloth、
-// HatArtPack / PlantsArtPack / ShoesArtPack 各部位，-1 哨兵与 0 当没有。
+// HatArtPack / PlantsArtPack / ShoesArtPack 各部位；这三列的 -1 / 0 / 缺列 / 正数按客户端试穿
+// 逻辑分成「服装自带模型 / 保留身上的装备件 / 不渲染」三态（SuitParts 只给自带模型的部位，
+// SuitHidden 给不渲染的部位）。
 
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -15,7 +18,17 @@ func TestSuitParts(t *testing.T) {
 		"share/item/equipment.ini": "" +
 			"[shaolin01]\nEquipType=Suit\nItemType=180\nArtPack=5001\nHatArtPack=-1\nPlantsArtPack=5002\nShoesArtPack=-1\n" +
 			"[festival_cloth_b01]\nEquipType=FashionCoat\nItemType=141\nArtPack=5001\nPlantsArtPack=-1\nShoesArtPack=-1\n" +
-			"[cloth_b0001]\nEquipType=Cloth\nItemType=141\nArtPack=5001\n",
+			"[cloth_b0001]\nEquipType=Cloth\nItemType=141\nArtPack=5001\n" +
+			// 时装外套天涯那类（真实树 138 件）：帽 / 鞋写 0＝保留身上原来的装备件，裤 -1＝不渲染。
+			"[coat_keep]\nEquipType=FashionCoat\nItemType=141\nArtPack=5001\nHatArtPack=0\nPlantsArtPack=-1\nShoesArtPack=0\n" +
+			// 三列都没写（真实树 6 件）：非整套，三个部位都保留装备件。
+			"[coat_none]\nEquipType=FashionCoat\nItemType=141\nArtPack=5001\n" +
+			// 整套写 0：同缺列，不渲染。
+			"[suit_zero]\nEquipType=Suit\nItemType=180\nArtPack=5001\nHatArtPack=0\nPlantsArtPack=0\nShoesArtPack=0\n" +
+			// ItemType 181（帮会套装那 5 件）：try_put_on 里它同 141，缺列＝保留装备件。
+			"[suit_181]\nEquipType=Suit\nItemType=181\nArtPack=5001\n" +
+			// 列 >0 但外观包不在表里：试穿里也是摘掉不挂 → 不渲染。
+			"[coat_lostpack]\nEquipType=FashionCoat\nItemType=141\nArtPack=5001\nHatArtPack=7999\n",
 		"share/item/itemartstatic.ini": "" +
 			"[-1]\nMaleModel=0\nFemaleModel=1\n" +
 			"[5001]\nMaleModel=obj\\char\\b_suit\\b_cloth\nFemaleModel=obj\\char\\g_suit\\g_cloth\n" +
@@ -55,7 +68,44 @@ func TestSuitParts(t *testing.T) {
 	if _, ok := c.SuitLooks("missing", 1); ok {
 		t.Fatal("不存在的件应 ok=false")
 	}
-	if item, _ := c.Item("shaolin01"); item.HatArtPack != 0 || item.PlantsArtPack != 5002 {
-		t.Fatalf("哨兵应归零：%+v", item)
+	// -1 哨兵原样留着（SuitHidden 靠它判不渲染）。
+	if item, _ := c.Item("shaolin01"); item.HatArtPack != -1 || item.PlantsArtPack != 5002 || item.ShoesArtPack != -1 {
+		t.Fatalf("外观包列应带符号：%+v", item)
+	}
+
+	// 不渲染的部位（名字升序）。
+	hiddenOf := func(configID string, sex int) []string {
+		t.Helper()
+		hidden, ok := c.SuitHidden(configID, sex)
+		if !ok {
+			t.Fatalf("%s 应在目录里", configID)
+		}
+		var names []string
+		for name := range hidden {
+			names = append(names, name)
+		}
+		slices.Sort(names)
+		return names
+	}
+	for _, tc := range []struct {
+		configID string
+		sex      int
+		want     []string
+	}{
+		{"shaolin01", 1, []string{"Hat", "Shoes"}},            // -1 不渲染；裤自带模型
+		{"shaolin01", 2, []string{"Hat", "Shoes"}},            // 女号的裤回落男模型，算解析得出
+		{"festival_cloth_b01", 1, []string{"Pants", "Shoes"}}, // 非整套：帽缺列＝保留装备件
+		{"coat_keep", 1, []string{"Pants"}},                   // 0＝保留装备件（帽 / 鞋），-1＝不渲染（裤）
+		{"coat_none", 1, nil},                                 // 全缺列：三个部位都保留装备件
+		{"suit_zero", 1, []string{"Hat", "Pants", "Shoes"}},   // 整套的 0 同缺列：不渲染
+		{"suit_181", 1, nil},                                  // 181 同 141：缺列＝保留装备件
+		{"coat_lostpack", 1, []string{"Hat"}},                 // 外观包不在表里：不渲染
+	} {
+		if got := hiddenOf(tc.configID, tc.sex); !slices.Equal(got, tc.want) {
+			t.Fatalf("%s sex=%d 不渲染部位=%v want %v", tc.configID, tc.sex, got, tc.want)
+		}
+	}
+	if _, ok := c.SuitHidden("missing", 1); ok {
+		t.Fatal("不存在的件应 ok=false")
 	}
 }

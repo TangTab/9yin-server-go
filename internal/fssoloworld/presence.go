@@ -14,8 +14,9 @@ package fssoloworld
 //     只有 stand / 受击 / 交互，行走动画由记录本身带。腾空各态（起跳 8 / 空中 6）官服另发带
 //     跳跃 / 滑翔标志位的物理记录（要服务端自己的地面高度与跳数），本仓不转。
 //   - 外观（pushEquipAppearance / 上下马之后，presenceAppearance）：与上次广播的快照逐属性
-//     diff，变化的经 0x2D 推给看得到我的人；撤掉 / 被整体装盖住的部位显式回空（官服切全身
-//     身份装时 Hat 回空串、下马 Mount 回空串）。
+//     diff，变化的经 0x2D 推给看得到我的人；撤掉 / 服装声明不渲染的部位显式清掉（官服切全身
+//     身份装时 Hat=''、下马 Mount=''；服装声明不渲染的裤 / 鞋推不渲染的占位模型 NonePartModel——
+//     官服切整体套 Pants / Shoes='obj\char\none\none'）。
 //
 // 不含：战斗动作 / 受击 / 血量、聊天、点击与选中别人。NINEYIN_PLAYER_PRESENCE=off 整体关停。
 // 簿记一律持 presenceMu；读 roleState 建帧（enterContext）与发帧都在锁外、事件循环上做。
@@ -332,7 +333,7 @@ func (s *Server) presenceAppearance(pl *Player) {
 			changes = append(changes, current)
 		} else if _, sent := prev[name]; sent {
 			if clear, ok := entergen.BystanderClear(name); ok {
-				changes = append(changes, clear) // 撤掉 / 被整体装盖住：显式回空
+				changes = append(changes, clear) // 撤掉 / 服装盖住不渲染：显式清掉（帽空串、裤鞋占位模型）
 			}
 		}
 	}

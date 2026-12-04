@@ -97,6 +97,7 @@ type yufengFlow struct {
 
 // handleYufengItem msg 31 的御风道具分流（六道前置检查顺序本身有讲究：
 // 战斗判定必须早退——若放到冷却判定之后拦，会白白给玩家上一个 20 秒 CD）。
+// 六道全过才落定（有效期启动 / 使用绑定）；被拦下的使用不绑。
 func (s *Server) handleYufengItem(pl *Player, index int, view, slot int32, def *itemdata.Definition) {
 	spec := yufengItemOf(def)
 	st := &pl.roleState
@@ -144,6 +145,9 @@ func (s *Server) handleYufengItem(pl *Player, index int, view, slot int32, def *
 		st.YufengValidUntil = now.Add(time.Duration(spec.validDays) * 24 * time.Hour).UnixMilli()
 		s.sendRoleSave(pl)
 	}
+	// 7. 使用绑定（逻辑包 BindType=3：御风道具 ride_windrunner_001 / 御风神水（永久）；
+	// itembind.go）：效果落定即绑。这件使用不扣，行同步帧要自己发，排在读条帧之前。
+	s.sendFrames(pl, s.bindUseCommitted(pl, index, view, slot))
 	s.yufengStartRead(pl, spec)
 }
 

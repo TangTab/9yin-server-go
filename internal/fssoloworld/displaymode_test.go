@@ -3,8 +3,10 @@ package fssoloworld
 // displaymode_test.go 显示跟人物面板档位走（用户 2026-12-04 裁决）：同一身穿戴（真实装备 +
 // 身份装 + 时装分件 + 卡牌 / 武器卡 / 装饰卡 / 面具卡）在江湖装 / 身份装 / 时装三档下各显示
 // 什么；回落线只有两条（身份装 > 装备、风物志 > 装备，互不回落）——分件装与卡牌没声明的身体
-// 部位就是真实装备；整体装例外（用户同日晚裁决，官服群战包 §9.4）：身份装整套 / 时装外套
-// 有衣没裤时，它没声明的帽 / 裤 / 鞋不渲染（空槽基线，不露出真实装备）；
+// 部位就是真实装备；不渲染的部位按服装表的帽 / 裤 / 鞋外观包列逐部位判（用户 2026-12-05「按
+// 试穿逻辑改」；此前是「有衣没裤」一刀切）：-1、整套（180）的 0 / 缺列不渲染——不露出真实
+// 装备，也不带江湖装的默认装（运行期单值帧裤 / 鞋推不渲染的占位模型 entergen.NonePartModel、
+// 0x0D 不带，官服线型）；非整套的 0 / 缺列保留身上的装备件；
 // 61 切档的帧序；卡牌技能不跟档位；任何一串操作后客户端手里的外观 ≡ 重新物化 0x0D。
 // 数据树复用 card_test.go 的 writeCardTree。
 
@@ -27,7 +29,8 @@ const (
 	equipCloth = `obj\char\b_jianghu001\b_cloth001`
 	equipPants = `obj\char\b_jianghu002\b_pants002`
 	equipShoes = `obj\char\b_jianghu002\b_shoes002`
-	// 整体装盖住的部位回到的空槽基线（裸身 000 族）。
+	// 空槽基线（裸身 000 族）＝江湖装的默认装：没穿装备时显示的就是它。整体装盖住的部位不是
+	// 它——是 entergen.NonePartModel（不渲染）。
 	barePants = `obj\char\b_jianghu000\b_pants000`
 	bareShoes = `obj\char\b_jianghu000\b_shoes000`
 )
@@ -92,8 +95,8 @@ func TestDisplayModes(t *testing.T) {
 		}
 	}
 
-	// 身份装：整套声明的部位（衣 + 帽）显示整套；suit_a 是整体装（有衣没裤），没声明的裤 / 鞋
-	// 不渲染（空槽基线），不露出真实装备；时装 / 卡牌不参与。
+	// 身份装：整套声明的部位（衣 + 帽）显示整套；suit_a 是整套（ItemType 180），缺列的裤 / 鞋
+	// 不渲染（不是真实装备，也不是江湖装的默认装），时装 / 卡牌不参与。
 	st.ShowEquipType = 1
 	if layers := cosmeticLayersOf(st); layers.Cards != nil || layers.Pieces != nil || layers.Suit["Cloth"] != cardTestSuitACloth {
 		t.Fatalf("身份装档的装饰层=%+v", layers)
@@ -107,7 +110,7 @@ func TestDisplayModes(t *testing.T) {
 			t.Fatalf("身份装档 %s=%q want %q（外观=%v）", name, props[name], value, props)
 		}
 	}
-	// 被整体装盖住的槽不进外观组（四槽单值帧显式回推空槽基线，见 TestDisplayModeSwitchFrames）。
+	// 被整体装盖住的槽不进外观组（四槽单值帧显式推不渲染的占位模型，见 TestDisplayModeSwitchFrames）。
 	for _, name := range []string{"Pants", "Shoes"} {
 		if _, has := props[name]; has {
 			t.Fatalf("身份装档整体装盖住的 %s 不应进外观组：%v", name, props)
@@ -115,7 +118,7 @@ func TestDisplayModes(t *testing.T) {
 	}
 
 	// 时装：卡牌 > 时装分件（衣帽是卡的、鞋是分件的）；衣是卡的分件衣，卡牌没声明的裤仍是真实
-	// 装备的——外套 fashion_coat_a 虽是整体装，它的衣没在显示，整体装的「不渲染」不生效；武器
+	// 装备的——外套 fashion_coat_a 虽声明裤鞋不渲染，它的衣没在显示，「不渲染」不生效；武器
 	// 卡 / 披风卡照挂。
 	st.ShowEquipType = 2
 	if layers := cosmeticLayersOf(st); layers.Suit != nil || layers.Pieces["Shoes"] != fashionTestShoes ||
@@ -157,7 +160,7 @@ func TestDisplayModes(t *testing.T) {
 
 // 逐部位回落（用户 2026-12-04：身体部分也一样，回落线只有两条）：时装档下只有帽卡 / 裤鞋卡
 // 这类小件，或者卡牌有衣但没声明全——没声明的部位都是真实装备（帽位是真实装备帽，不是发型）；
-// 时装分件同理。整体装例外（用户同日晚裁决）：有衣没裤的外套 / 整套，没声明的帽裤鞋不渲染。
+// 时装分件同理。声明不渲染的部位（外套裤鞋 -1、整套缺列）不渲染。
 // 末尾钉住回落线只有两条、互不回落。
 func TestDisplayPerPartFallback(t *testing.T) {
 	_, pl := cardFixture(t)
@@ -165,7 +168,8 @@ func TestDisplayPerPartFallback(t *testing.T) {
 	dressInEquipment(st)
 	st.ShowEquipType = 2
 	st.Cards.Collected = []int32{40, 41, 42}
-	// want 四槽断言：期望给空串＝被整体装盖住——外观组不带这个槽（空槽基线由四槽单值帧回推）。
+	// want 四槽断言：期望给空串＝被整体装盖住——外观组不带这个槽（四槽单值帧另推不渲染的
+	// 占位模型 entergen.NonePartModel）。
 	want := func(props map[string]string, cloth, pants, shoes, hat string) {
 		t.Helper()
 		for name, want := range map[string]string{"Cloth": cloth, "Pants": pants, "Shoes": shoes, "Hat": hat} {
@@ -192,15 +196,15 @@ func TestDisplayPerPartFallback(t *testing.T) {
 	if _, has := props["Hair"]; has {
 		t.Fatalf("真实装备帽不动发型：%v", props)
 	}
-	// 裤鞋卡再加一张衣卡（衣裤鞋都声明了）：衣裤鞋都是卡的，帽位仍是真实装备帽——有衣也不让
-	// 没声明的部位显裸身。
+	// 裤鞋卡再加一张衣卡（衣裤鞋都声明了）：衣裤鞋都是卡的，帽位仍是真实装备帽——卡牌有衣也
+	// 只是分件，没声明的部位照常回落真实装备（只有整体装才盖）。
 	st.Cards.Equipped = []int32{42, 40}
 	props = displayProps(t, st)
 	want(props, `obj\char\b_card\cloth40`, cardTestPantsOnly, cardTestShoesOnly, attireHatModel)
 
 	// 时装分件同理：只穿一件时装帽，衣裤鞋都是装备；再穿上整体外套 fashion_coat_a（声明衣帽、
-	// 没声明裤鞋）——衣是外套的、帽是单件时装帽的，裤鞋不渲染（整体装例外，空槽基线）；换成
-	// 声明了裤的分件外套 fashion_coat_p——裤是外套的，没声明的鞋回到真实装备。
+	// 裤鞋 -1）——衣是外套的、帽是单件时装帽的，裤鞋不渲染；换成声明了裤的分件外套
+	// fashion_coat_p（141，鞋 / 帽缺列＝保留装备件）——裤是外套的，鞋回到真实装备。
 	st.Cards.Equipped = nil
 	st.Equips = append(st.Equips, fashionWorn(18, "fashion_hat_a", "FashionHat", 140))
 	props = displayProps(t, st)
@@ -226,10 +230,11 @@ func TestDisplayPerPartFallback(t *testing.T) {
 	st.ShowEquipType = 1
 	props = displayProps(t, st)
 	want(props, cardTestSuitACloth, "", "", cardTestSuitAHat)
-	// 整体装换成声明了裤的分件身份装 suit_parts：裤是整套的，没声明的鞋 / 帽回到真实装备。
+	// 整套换成声明了裤的 suit_parts：裤是整套的，缺列的鞋 / 帽仍不渲染（整套 180 的缺列不分
+	// 有没有裤）。
 	swapEquip(st, "suit_a", fashionWorn(16, "suit_parts", "Suit", 180))
 	props = displayProps(t, st)
-	want(props, cardTestSuitACloth, cardTestPantsPack, equipShoes, attireHatModel)
+	want(props, cardTestSuitACloth, cardTestPantsPack, "", "")
 	swapEquip(st, "suit_parts", fashionWorn(16, "suit_a", "Suit", 180))
 	st.Equips = slices.DeleteFunc(st.Equips, func(e rolestate.EquipItem) bool { return e.Slot == 16 })
 	if layers := cosmeticLayersOf(st); layers.Any() {
@@ -279,8 +284,9 @@ func TestDisplayModeSwitchFrames(t *testing.T) {
 	}
 
 	// 时装 → 身份装：整套声明的衣帽显示；suit_a 是整体装，裤鞋不渲染——外观组跳过这两个槽，
-	// 四槽单值帧显式回推空槽基线（裸身 000 族）；卡武器 / 披风 / 面具撤掉（WeaponMode 与
-	// Cloak 同帧回空、面具摘掉）。
+	// 四槽单值帧显式推不渲染的占位模型（官服切整体套 Pants / Shoes='obj\char\none\none'；不是
+	// 空槽的裸身 000 族＝江湖装的默认装，推它就是把默认装并进身份装档）；卡武器 / 披风 / 面具
+	// 撤掉（WeaponMode 与 Cloak 同帧回空、面具摘掉）。
 	appearance, models, masks = switchTo(1)
 	if appearance["ShowEquipType"] != "1" || appearance["Cloth"] != cardTestSuitACloth ||
 		appearance["Hat"] != cardTestSuitAHat || appearance["Weapon"] != cardTestWeapon ||
@@ -292,7 +298,7 @@ func TestDisplayModeSwitchFrames(t *testing.T) {
 			t.Fatalf("整体装盖住的 %s 不应进外观组：%v", name, appearance)
 		}
 	}
-	if want := [][2]string{{"Cloth", cardTestSuitACloth}, {"Pants", barePants}, {"Shoes", bareShoes}, {"Hat", cardTestSuitAHat}}; !slices.Equal(models, want) {
+	if want := [][2]string{{"Cloth", cardTestSuitACloth}, {"Pants", entergen.NonePartModel}, {"Shoes", entergen.NonePartModel}, {"Hat", cardTestSuitAHat}}; !slices.Equal(models, want) {
 		t.Fatalf("切到身份装的四槽模型=%v want %v", models, want)
 	}
 	if len(masks) != 1 || masks[0] != [2]string{"remove", "buf_fwz_b_face01"} {
@@ -406,8 +412,13 @@ func applyPropFrames(t *testing.T, client map[string]string, frames [][]byte) {
 }
 
 // appearanceValue client 上的外观属性值（ShowEquipType 缺省 0＝0x0D 不带，其余缺省空串）。
+// 被整体装盖住的裤 / 鞋两条通道说法不同但意思相同（这一部位不渲染）：0x0D 不带，运行期单值帧
+// 推占位模型 entergen.NonePartModel（官服线型）——比较时把占位模型归一成「不带」。
 func appearanceValue(props map[string]string, name string) string {
 	if value, has := props[name]; has {
+		if (name == "Pants" || name == "Shoes") && value == entergen.NonePartModel {
+			return ""
+		}
 		return value
 	}
 	if name == "ShowEquipType" {
@@ -494,5 +505,203 @@ func TestDisplayClientMatchesMaterialize(t *testing.T) {
 	act("身份装档分件换整体", func() { s.handleFashionSuit(pl, cardMsg(cardInt(19), cardInt(1), cardText("suit_a"))) })
 	login(2)
 	act("时装档整体外套换分件", func() { s.handleFashionSuit(pl, cardMsg(cardInt(19), cardInt(1), cardText("fashion_coat_p"))) })
-	act("时装档分件外套换整体", func() { s.handleFashionSuit(pl, cardMsg(cardInt(19), cardInt(1), cardText("fashion_coat_a"))) })
+	act("时装档分件换整体", func() { s.handleFashionSuit(pl, cardMsg(cardInt(19), cardInt(1), cardText("fashion_coat_a"))) })
+}
+
+// 江湖装的默认装（一件真装备都没穿＝裸身 000 族）不能并进身份装 / 时装档显示（用户 2026-12-05
+// 报「身份装这栏把默认装并入显示列表」；官服切整体套 Pants / Shoes='obj\char\none\none'）：
+// 整体装在显示时它盖住的裤 / 鞋——0x0D 不带，运行期四槽单值帧推不渲染的占位模型；切回
+// 江湖装档才是默认装；分件装没声明的部位照常落到默认装（回落线只有两条）。
+func TestDisplayWholeBodyNoDefaultOutfit(t *testing.T) {
+	s, pl := cardFixture(t)
+	st := &pl.roleState
+	const bareCloth = `obj\char\b_jianghu000\b_cloth000`
+	// 一件真装备都不穿，只在栏位里放身份装整套（整体）与时装外套（整体）。
+	st.Equips = append(st.Equips[:0],
+		fashionWorn(16, "suit_a", "Suit", 180),
+		fashionWorn(17, "fashion_coat_a", "FashionCoat", 141),
+	)
+	hair := entergen.HairModel(st)
+	bare := [][2]string{{"Cloth", bareCloth}, {"Pants", barePants}, {"Shoes", bareShoes}, {"Hat", hair}}
+	client := map[string]string{}
+	where := ""
+	parity := func() {
+		t.Helper()
+		want := materializeProps(t, s, pl)
+		for _, name := range appearanceParityKeys {
+			if got := appearanceValue(client, name); got != appearanceValue(want, name) {
+				t.Fatalf("%s 后客户端 %s=%q，重新物化=%q\n客户端=%v\n物化=%v",
+					where, name, got, appearanceValue(want, name), client, want)
+			}
+		}
+	}
+	expect := func(got, want [][2]string) {
+		t.Helper()
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s 后四槽模型=%v want %v", where, got, want)
+		}
+	}
+	switchTo := func(show int32) [][2]string {
+		t.Helper()
+		where = fmt.Sprintf("61 → %d", show)
+		frames := cardCapture(t, pl, func() { s.handleShowEquipType(pl, attireMsg(61, show, "")) })
+		applyPropFrames(t, client, frames)
+		_, at := cardAppearanceOf(t, frames)
+		models := cardSlotModelFrames(t, frames[at+1:])
+		parity()
+		return models
+	}
+	act := func(label string, run func()) [][2]string {
+		t.Helper()
+		where = label
+		frames := cardCapture(t, pl, run)
+		applyPropFrames(t, client, frames)
+		models := cardSlotModelFrames(t, frames)
+		parity()
+		return models
+	}
+	login := func(mode int32) map[string]string {
+		t.Helper()
+		where = fmt.Sprintf("档位 %d 登录", mode)
+		st.ShowEquipType = mode
+		client = materializeProps(t, s, pl)
+		act(fmt.Sprintf("档位 %d 登录的就绪簇", mode), func() { s.pushCardRecords(pl) })
+		return client
+	}
+
+	// 江湖装档登录：就是默认装（衣裤鞋裸身 000 族、帽位发型）。
+	if props := login(0); props["Cloth"] != bareCloth || props["Pants"] != barePants || props["Shoes"] != bareShoes || props["Hat"] != hair {
+		t.Fatalf("江湖装档空身的 0x0D=%v", props)
+	}
+	// → 身份装：整体整套在显示，裤 / 鞋是不渲染的占位模型——不是默认装。
+	expect(switchTo(1), [][2]string{{"Cloth", cardTestSuitACloth}, {"Pants", entergen.NonePartModel},
+		{"Shoes", entergen.NonePartModel}, {"Hat", cardTestSuitAHat}})
+	// → 时装：整体外套同理（衣帽是外套的）。
+	expect(switchTo(2), [][2]string{{"Cloth", fashionTestCoatCloth}, {"Pants", entergen.NonePartModel},
+		{"Shoes", entergen.NonePartModel}, {"Hat", fashionTestCoatHat}})
+	// → 江湖装：默认装回来。
+	expect(switchTo(0), bare)
+
+	// 身份装档登录：0x0D 不带被整体装盖住的裤 / 鞋（官服整体装建档裤 / 鞋 0 帧）。
+	props := login(1)
+	if props["Cloth"] != cardTestSuitACloth || props["Hat"] != cardTestSuitAHat || props["Hair"] != "" {
+		t.Fatalf("身份装档空身登录的 0x0D=%v", props)
+	}
+	for _, name := range []string{"Pants", "Shoes"} {
+		if value, has := props[name]; has {
+			t.Fatalf("身份装档登录 0x0D 不应带被整体装盖住的 %s：%q", name, value)
+		}
+	}
+	expect(switchTo(0), bare)
+
+	// 分件装逐部位回落：时装档换上声明了裤的分件外套 fashion_coat_p——裤是外套的，没声明的鞋
+	// 落到默认装（这时带默认装是对的，回落线只有两条）。换装先退旧件再穿新件，帧里有一组
+	// 中间态（外套位空着＝默认装），客户端停在最后一组上。
+	switchTo(2)
+	models := act("时装档换分件外套", func() {
+		s.handleFashionSuit(pl, cardMsg(cardInt(19), cardInt(1), cardText("fashion_coat_p")))
+	})
+	if len(models) < 4 {
+		t.Fatalf("%s 后四槽模型帧=%v", where, models)
+	}
+	expect(models[len(models)-4:], [][2]string{{"Cloth", fashionTestCoatCloth}, {"Pants", cardTestPantsPack}, {"Shoes", bareShoes}, {"Hat", hair}})
+}
+
+// 服装帽 / 裤 / 鞋外观包列的三态走完三条通道（用户 2026-12-05「按试穿逻辑改」；客户端
+// form_new_rp_arm try_put_on）：列 >0＝服装自带模型；0 / 缺列且 ItemType 不是 180（时装外套）＝
+// 保留身上的装备件；-1、或整套（180）的 0 / 缺列＝不渲染。此前按「有衣没裤」一刀切，真实树
+// 138 件写 Hat=0 Plants=-1 Shoes=0 的时装外套（天涯这类）帽 / 鞋会被盖掉——按试穿逻辑应是
+// 身上的装备件。
+//
+// 三条通道：外观组（被盖住的槽跳过）、0x0D（被盖住的裤 / 鞋不带、帽位回填发型）、运行期单值帧
+// （被盖住的裤 / 鞋推不渲染的占位模型、帽位发型）；保留装备件的部位三条通道都是装备件。
+func TestDisplayOutfitPartStates(t *testing.T) {
+	s, pl := cardFixture(t)
+	st := &pl.roleState
+	dressInEquipment(st)
+	hair := entergen.HairModel(st)
+	invisible := "（不渲染）"
+	for _, tc := range []struct {
+		mode  int32
+		wear  rolestate.EquipItem
+		cloth string
+		pants string // invisible＝不渲染
+		shoes string
+		hat   string
+		note  string
+	}{
+		{2, fashionWorn(17, "fashion_coat_keep", "FashionCoat", 141), fashionTestCoatCloth, invisible, equipShoes, attireHatModel,
+			"天涯型：帽 / 鞋写 0＝保留装备件，裤 -1"},
+		{2, fashionWorn(17, "fashion_coat_none", "FashionCoat", 141), fashionTestCoatCloth, equipPants, equipShoes, attireHatModel,
+			"三列都没写：有衣没裤也不是整体装"},
+		{2, fashionWorn(17, "fashion_coat_mix", "FashionCoat", 141), fashionTestCoatCloth, cardTestPantsPack, invisible, attireHatModel,
+			"自带裤、鞋 -1、帽缺列"},
+		{1, fashionWorn(16, "suit_zero", "Suit", 180), cardTestSuitACloth, invisible, invisible, invisible,
+			"整套写 0 同缺列：不渲染"},
+		{1, fashionWorn(16, "suit_181", "Suit", 181), cardTestSuitACloth, equipPants, equipShoes, attireHatModel,
+			"ItemType 181 同 141：缺列＝保留装备件"},
+	} {
+		st.Equips = slices.DeleteFunc(st.Equips, func(e rolestate.EquipItem) bool { return slices.Contains(fashionSlots(), e.Slot) })
+		st.Equips = append(st.Equips, tc.wear)
+		st.ShowEquipType = tc.mode
+		where := fmt.Sprintf("档位 %d 穿 %s（%s）", tc.mode, tc.wear.ConfigID, tc.note)
+		materialize := materializeProps(t, s, pl)
+		group := displayProps(t, st)
+		for slot, want := range map[int]string{
+			entergen.EquipSlotCloth: tc.cloth, entergen.EquipSlotPants: tc.pants,
+			entergen.EquipSlotShoes: tc.shoes, entergen.EquipSlotHat: tc.hat,
+		} {
+			name := entergen.EquipSlotPropName(slot)
+			push := want
+			switch {
+			case want == invisible && slot == entergen.EquipSlotHat:
+				push = hair
+			case want == invisible:
+				push = entergen.NonePartModel
+			}
+			if got := entergen.EquipSlotModel(st, slot); got != push {
+				t.Fatalf("%s：单值帧通道 %s=%q want %q", where, name, got, push)
+			}
+			_, inGroup := group[name]
+			if (want == invisible) == inGroup || (want != invisible && group[name] != want) {
+				t.Fatalf("%s：外观组 %s=%q（有=%v）want %q", where, name, group[name], inGroup, want)
+			}
+			// 0x0D：帽位恒带（被盖住时是发型）；被盖住的裤 / 鞋不带。
+			if slot == entergen.EquipSlotHat {
+				if materialize[name] != push {
+					t.Fatalf("%s：0x0D 帽位=%q want %q", where, materialize[name], push)
+				}
+			} else if (want == invisible) == (materialize[name] != "") || (want != invisible && materialize[name] != want) {
+				t.Fatalf("%s：0x0D %s=%q want %q", where, name, materialize[name], want)
+			}
+		}
+	}
+
+	// 运行期（时装档）：整体外套 fashion_coat_a（裤鞋 -1）换成天涯型 fashion_coat_keep——帽从
+	// 外套自带的换回装备帽、鞋从不渲染回到装备鞋，四槽单值帧显式回推；裤始终不渲染。客户端手里的
+	// 外观 ≡ 重新物化。
+	st.Equips = slices.DeleteFunc(st.Equips, func(e rolestate.EquipItem) bool { return slices.Contains(fashionSlots(), e.Slot) })
+	st.Equips = append(st.Equips, fashionWorn(17, "fashion_coat_a", "FashionCoat", 141))
+	st.ShowEquipType = 2
+	client := materializeProps(t, s, pl)
+	applyPropFrames(t, client, cardCapture(t, pl, func() { s.pushCardRecords(pl) })) // 登录态：头模备忘按 0x0D 记下
+	if client["Pants"] != "" || client["Shoes"] != "" || client["Hat"] != fashionTestCoatHat || client["Cloth"] != fashionTestCoatCloth {
+		t.Fatalf("整体外套登录的 0x0D=%v", client)
+	}
+	frames := cardCapture(t, pl, func() { s.handleFashionSuit(pl, cardMsg(cardInt(19), cardInt(1), cardText("fashion_coat_keep"))) })
+	applyPropFrames(t, client, frames)
+	models := cardSlotModelFrames(t, frames)
+	// 19 穿戴先退旧件再穿新件，帧里有一组中间态（外套位空着＝装备外观）；客户端停在最后一组上。
+	if want := [][2]string{{"Cloth", fashionTestCoatCloth}, {"Pants", entergen.NonePartModel}, {"Shoes", equipShoes}, {"Hat", attireHatModel}}; !slices.Equal(models[len(models)-4:], want) {
+		t.Fatalf("换成天涯型外套后的四槽模型=%v want %v", models, want)
+	}
+	want := materializeProps(t, s, pl)
+	for _, name := range appearanceParityKeys {
+		if got := appearanceValue(client, name); got != appearanceValue(want, name) {
+			t.Fatalf("换成天涯型外套后客户端 %s=%q，重新物化=%q\n客户端=%v\n物化=%v", name, got, appearanceValue(want, name), client, want)
+		}
+	}
+	if _, has := want["Pants"]; has {
+		t.Fatalf("天涯型外套的裤仍不渲染，0x0D 不该带：%v", want)
+	}
 }

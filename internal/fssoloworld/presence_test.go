@@ -296,7 +296,8 @@ func TestPresenceEnterLeave(t *testing.T) {
 	}
 }
 
-// 外观增量：只带变化项、不带 ShowEquipType；整体装盖住的部位与撤掉的装饰显式回空串；
+// 外观增量：只带变化项、不带 ShowEquipType；整体装盖住的部位与撤掉的装饰显式清掉（帽回空串、
+// 被整体装盖住的裤 / 鞋回不渲染的占位模型——官服切整体套 Pants / Shoes='obj\char\none\none'）；
 // 没变不重发。
 func TestPresenceAppearanceDelta(t *testing.T) {
 	s, a, b := presencePair(t)
@@ -313,9 +314,11 @@ func TestPresenceAppearanceDelta(t *testing.T) {
 		}
 		return presenceDelta(t, frames[0], presenceIDA)
 	}
-	// 江湖装 → 身份装：衣帽换成整套的；suit_a 是整体装，裤 / 鞋显式回空串；武器没变不带。
+	// 江湖装 → 身份装：衣帽换成整套的；suit_a 是整体装，裤 / 鞋显式推不渲染的占位模型（不是
+	// 空槽的裸身 000 族＝江湖装的默认装）；武器没变不带。
 	got := switchTo(1)
-	if want := map[string]string{"Cloth": cardTestSuitACloth, "Hat": cardTestSuitAHat, "Pants": "", "Shoes": ""}; !presenceHas(got, want) {
+	if want := map[string]string{"Cloth": cardTestSuitACloth, "Hat": cardTestSuitAHat,
+		"Pants": entergen.NonePartModel, "Shoes": entergen.NonePartModel}; !presenceHas(got, want) {
 		t.Fatalf("切身份装旁观者收=%v want %v", got, want)
 	}
 	// 身份装 → 时装：卡衣帽、分件鞋；裤回真实装备；武器卡顶上；披风卡 / 面具卡出来。
@@ -362,9 +365,14 @@ func TestPresenceAppearanceDelta(t *testing.T) {
 	}
 }
 
-// presenceLookValue 外观属性的比较值：建档 / 物化里缺省的串按空串、CurMaskCard 按 0。
+// presenceLookValue 外观属性的比较值：建档 / 物化里缺省的串按空串、CurMaskCard 按 0。被整体
+// 装盖住的裤 / 鞋两条通道说法不同但意思相同（这一部位不渲染）：建档不带，0x2D 推占位模型
+// entergen.NonePartModel——比较时归一成「不带」。
 func presenceLookValue(props map[string]string, name string) string {
 	if value, has := props[name]; has {
+		if (name == "Pants" || name == "Shoes") && value == entergen.NonePartModel {
+			return ""
+		}
 		return value
 	}
 	if name == "CurMaskCard" {

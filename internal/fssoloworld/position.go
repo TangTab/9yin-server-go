@@ -16,7 +16,37 @@ import (
 // clientCustomMovementUpload C2S 15 移动上传（CLIENT_CUSTOMMSG_MOVE_SCENE，
 // 2433 线 rush_cast.go:37）：[15, intent, state, x, y, z, destX, destZ,
 // speed, orient, clock]；state 7=行走（长式 idx9=绝对朝向）/4=停/5=跳。
+// state 7 另有轻功布局，见 movementUploadQingGongLayout。
 const clientCustomMovementUpload int32 = 15
+
+// movementUploadCoordMin 水平坐标与速度的分界：速度个位到十几，坐标几百上千。
+const movementUploadCoordMin = 100
+
+// movementUploadQingGongLayout C2S 15 目标点段是不是轻功布局。
+//
+// state=7 的长式有两套布局（2026-12-04 真机抓包 127-0-0-1-58848 全量分类）：
+//
+//	地面 [6]=tx  [7]=tz  [8]=速度  [9]=朝向
+//	轻功 [6]=tx  [7]=ty  [8]=tz    [9]=速度
+//
+// 冲刺 / 滑翔里的位移帧都是轻功布局（目标点是三维的）。此前按「state=7 的 [9]
+// 是绝对朝向」一刀切，轻功帧的速度（13.0 / 15.0）被当成朝向写进存档——段开始
+// 坐标锚 m337 带着它下发，客户端就朝 13.0 rad（≡0.43）的方向冲刺（真机「第二段
+// 被拉回第一段起跳处」）。第 8 位是速度还是水平坐标一分即知。
+//
+// 只对 state=7 判：静止心跳（state 5）是 [6]=0.0 [7]=校验串 [8]=时间戳，第 8 位
+// 同样是个大数，但既无目的地也无朝向。两份真机抓包（会话 58848 / 65392，2658 条
+// 15 上报）按此判零误判：其余各态（停 4 / 跳 8 / 空中 6）第 8 位都是速度。
+func movementUploadQingGongLayout(values []entergen.CustomInboundValue) bool {
+	if len(values) <= 8 {
+		return false
+	}
+	if state, ok := values[2].ExactInt32(); !ok || state != 7 {
+		return false
+	}
+	v, ok := customFloat(values[8])
+	return ok && math.Abs(v) > movementUploadCoordMin
+}
 
 // clientCustomTaskMsg C2S 327 任务消息（CLIENT_CUSTOMMSG_TASK_MSG，
 // 2433 线 official_login_align.go:54）：sub 6=已接任务列表同步。
@@ -70,8 +100,8 @@ func (s *Server) absorbPlayerPosition(pl *Player, pos [4]float64) {
 }
 
 // handleMovementUpload C2S 15 TVarList 移动上传：idx3..5 恒为 x/y/z（走/
-// 停双态实证，2433 线 movement_echo_test.go 定版）；state=7 长式 idx9 为
-// 绝对朝向，其余态沿用存档朝向（停帧 idx6 是朝向增量不可用）。
+// 停双态实证，2433 线 movement_echo_test.go 定版）；state=7 地面布局长式 idx9
+// 为绝对朝向，其余态与轻功布局沿用存档朝向（停帧 idx6 是朝向增量不可用）。
 func (s *Server) handleMovementUpload(pl *Player, message entergen.CustomInbound) {
 	values := message.Values
 	if len(values) < 6 {
@@ -90,7 +120,9 @@ func (s *Server) handleMovementUpload(pl *Player, message entergen.CustomInbound
 		pos[i] = coordinate
 	}
 	pos[3] = pl.roleState.Position[3]
-	if state == 7 && len(values) >= 10 {
+	// 轻功布局的 idx9 是速度：朝向沿用存档。
+	airLayout := movementUploadQingGongLayout(values)
+	if state == 7 && len(values) >= 10 && !airLayout {
 		if orient, ok := customFloat(values[9]); ok {
 			pos[3] = orient
 		}
@@ -117,7 +149,8 @@ func (s *Server) handleMovementUpload(pl *Player, message entergen.CustomInbound
 	// 玩家互见（presence.go）：只转两种上报——行走（state 7 长式：idx6/7 目的地、idx8 速度）转一条
 	// 行走记录，停步 / 原地转向（state 4）转一条停止记录。腾空各态（起跳 8 / 空中 6）官服另发带
 	// 跳跃 / 滑翔标志位的物理记录（群战包 §9.7），本仓不转；起跳上报带的（跳跃速度, 重力）只记
-	// 下来（idx9 / idx10，之后位移记录的 Motion2 / 3 带着）。
+	// 下来（idx9 / idx10，之后位移记录的 Motion2 / 3 带着）。state 7 的轻功布局（冲刺 / 滑翔）同属
+	// 腾空：按地面布局读它会把目标高度当目的地 z、水平坐标 tz 当速度转出去。
 	if state == 8 && len(values) >= 11 {
 		if jump, okJump := customFloat(values[9]); okJump {
 			if gravity, okGravity := customFloat(values[10]); okGravity {
@@ -125,7 +158,7 @@ func (s *Server) handleMovementUpload(pl *Player, message entergen.CustomInbound
 			}
 		}
 	}
-	if state == 7 && len(values) >= 9 {
+	if state == 7 && len(values) >= 9 && !airLayout {
 		speed, okSpeed := customFloat(values[8])
 		destX, okX := customFloat(values[6])
 		destZ, okZ := customFloat(values[7])

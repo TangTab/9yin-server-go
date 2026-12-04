@@ -7,10 +7,17 @@ package fssoloworld
 // 钩子挂在 handleMovementUpload 收编位置之前（position.go）；全部在事件循环
 // 上跑，qinggongLink 不加锁。
 //
-// ⚠ 下标口径（§9.7）：本仓 msg15 布局是 [15, intent(=moveID), state, x, y, z,
+// ⚠ 下标口径（§9.7）：本仓 msg15 地面布局是 [15, intent(=moveID), state, x, y, z,
 // destX, destZ, speed, orient, clock]（idx8＝速度）；参考仓是 [15, moveID,
-// state, x, y, z, tx, ty, tz, speed]。判据用到的列全部走下面的取值函数集中，
-// 先只依赖 y（idx4，两方一致）的判据 4 保底，真机抓包再校准其余三条。
+// state, x, y, z, tx, ty, tz, speed]。state=7 另有轻功布局 [6]=tx [7]=ty
+// [8]=tz [9]=速度（movementUploadQingGongLayout，冲刺 / 滑翔的位移帧都是它）。
+// 判据用到的列全部走下面的取值函数集中，先只依赖 y（idx4，三方一致）的判据 4
+// 保底，真机抓包再校准其余三条。
+//
+// ⚠ 2026-12-04 真机（抓包 127-0-0-1-58848）：段开始坐标锚 m337 的朝向必须是
+// 客户端 217/6 带上来的朝向——客户端拿它算本段冲刺方向。此前取存档朝向，而
+// 存档朝向被轻功布局的速度污染成 13.0，第二段朝着 13.0 rad（≡0.43）冲、折回
+// 第一段起跳处。见 qinggonglink.go qgAcceptRush。
 
 import (
 	"math"
@@ -25,13 +32,18 @@ type qgMoveFrame struct {
 	hasMove bool
 	state   int32
 	x, y, z float64
-	destX   float64 // idx6：轻功布局＝tx；地面布局＝tx；|v|≤10＝原地转向朝向
-	destZ   float64 // idx7：地面布局＝tz；轻功布局＝y 重复
-	tz      float64 // idx8：轻功布局＝tz（地面布局＝speed）
-	hasTz   bool
-	speed   float64 // idx8（本仓布局）
-	orient  float64 // idx9
-	values  []entergen.CustomInboundValue
+	// destX / destZ / tz：地面布局 [6]=tx [7]=tz、[8]＝速度（tz 不适用）；轻功布局
+	// （airLayout）[6]=tx [7]=ty [8]=tz [9]＝速度——此时 destZ 是目标高度、
+	// tz 才是目标 z。
+	destX     float64
+	destZ     float64
+	tz        float64
+	hasTz     bool
+	airLayout bool
+	speed     float64 // 地面布局 idx8；轻功布局 idx9
+	orient    float64 // idx9：只在 hasOrient 时是朝向
+	hasOrient bool
+	values    []entergen.CustomInboundValue
 }
 
 // parseQGMoveFrame 集中取值：列型不符的位按缺席处理（坐标域无整型方言）。
@@ -60,8 +72,17 @@ func parseQGMoveFrame(values []entergen.CustomInboundValue) (qgMoveFrame, bool) 
 		f.tz, f.hasTz = customFloat(values[8])
 		f.speed, _ = customFloat(values[8])
 	}
-	if len(values) > 9 {
-		f.orient, _ = customFloat(values[9])
+	f.airLayout = movementUploadQingGongLayout(values)
+	if f.airLayout {
+		f.speed = 0
+		if len(values) > 9 {
+			f.speed, _ = customFloat(values[9])
+		}
+	}
+	// idx9 只在 state=7 地面布局长式里是朝向（position.go 同口径）：轻功布局是
+	// 速度、起跳帧是跳跃速度、心跳帧是时间戳。
+	if f.state == 7 && !f.airLayout && len(values) > 9 {
+		f.orient, f.hasOrient = customFloat(values[9])
 	}
 	return f, true
 }
@@ -89,6 +110,15 @@ func (s *Server) qingGongOnMovement(pl *Player, message entergen.CustomInbound) 
 	}
 	link := qgLinkOf(pl)
 	now := time.Now()
+
+	// 朝向追踪：相邻两帧的水平位移推算（位移 < 1cm 视为原地、沿用旧朝向）——
+	// 段开始坐标锚在客户端没带朝向时的回落值（qinggonglink.go qgAcceptRush）。
+	if link.headSeen {
+		if dx, dz := frame.x-link.headPos[0], frame.z-link.headPos[2]; dx*dx+dz*dz > 0.0001 {
+			link.heading = math.Atan2(dx, dz)
+		}
+	}
+	link.headPos, link.headSeen = [3]float64{frame.x, frame.y, frame.z}, true
 
 	// 入场信号：链首（段位 0 且刚腾跃）时参数表带 int 20 → 发一次（2 秒去重）。
 	if frame.hasInt20() {
@@ -132,8 +162,9 @@ func (s *Server) qgLandingCheck(pl *Player, link *qinggongLink, frame qgMoveFram
 	}
 	landed := false
 	switch {
-	case frame.state == 7:
-		// 判据 1：行走帧快路径（速度 < 8、目标 z 与当前 z 贴平）。
+	case frame.state == 7 && !frame.airLayout:
+		// 判据 1：行走帧快路径（速度 < 8、目标 z 与当前 z 贴平）。轻功布局的
+		// state 7 是冲刺 / 滑翔位移，不是行走。
 		landed = frame.speed < 8 && math.Abs(frame.destZ-frame.z) <= 0.05
 	case frame.state == 5:
 		// 判据 2：静止心跳＋y 稳定（|y−上一对 y|<0.25 或 |y−地面基准|<0.25；
@@ -203,21 +234,30 @@ const qgWaypointFallbackMoveID = 13316
 // 分支按服务器 0x21 喂位移；不回推则按空格后角色笔直下坠、零水平位移）。
 func (s *Server) qgSelfWaypoint(pl *Player, link *qinggongLink, frame qgMoveFrame, now time.Time) {
 	ident := pl.wireIdent().orFixed()
-	pos := struct{ x, y, z, orient float64 }{frame.x, frame.y, frame.z, frame.orient}
-	// 目标点两种布局（15:55 抓包实证）：地面 [6]=tx [7]=tz；轻功 [6]=tx
-	// [7]=y(重复) [8]=tz（[7] 接近当前 y 判轻功布局）；|v[6]|≤10 是原地转向的
-	// 朝向弧度。
+	// 朝向基值：带绝对朝向的帧（地面行走长式）取帧值；既无目的地也无朝向的帧
+	//（静止心跳 state 5：[6]=0.0 [7]=校验串 [8]=时间戳）取相邻位移帧推算的朝向，
+	// 推算不出再沿用存档朝向——此前心跳帧的 [6]=0.0 被当成「原地转向到 0」。
+	orient := pl.roleState.Position[3]
+	if link.headSeen {
+		orient = link.heading
+	}
+	if frame.hasOrient {
+		orient = frame.orient
+	}
+	pos := struct{ x, y, z, orient float64 }{frame.x, frame.y, frame.z, orient}
 	tx, tz := pos.x, pos.z
 	hasTarget := false
-	if math.Abs(frame.destX) > 10 {
-		tx = frame.destX
-		tz = frame.destZ
-		hasTarget = true
-		if frame.hasTz && math.Abs(frame.destZ-frame.y) < 0.5 {
-			tz = frame.tz // 轻功布局
-		}
-	} else if frame.hasMove && frame.moveID != 0 {
-		pos.orient = frame.destX // 原地转向
+	switch {
+	case frame.airLayout:
+		// 轻功布局：目标点 (tx, ty, tz)。ty 是目标高度，不进航点的水平面——此前
+		// 按「[7] 接近当前 y」认轻功布局，冲刺起始帧的 ty＝y±5 认不出来，目标
+		// 高度被当成目的地 z 回推。
+		tx, tz, hasTarget = frame.destX, frame.tz, true
+	case math.Abs(frame.destX) > 10:
+		// 地面布局：[6]=tx [7]=tz。
+		tx, tz, hasTarget = frame.destX, frame.destZ, true
+	case frame.state == 4 && frame.hasMove && frame.moveID != 0:
+		pos.orient = frame.destX // 停步 / 原地转向长式：[6] 是朝向弧度
 	}
 	heading := float32(pos.orient)
 	if hasTarget {

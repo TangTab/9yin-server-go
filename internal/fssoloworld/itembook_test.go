@@ -254,43 +254,62 @@ func TestUseItemNeiGongBookInstant(t *testing.T) {
 	}
 }
 
-// 数据根没有条件表 / 条件不是上限类：门槛放行，表只读一次。
+// 条件表里没有这一节（这里没写 7004）／本链判不了的类型：门槛放行，表只读一次。
+// 夹具根自带条件表，数据根之外的候选（仓内 testdata 的资源层）不会漏进来。
 func TestBookGateTableMissingPasses(t *testing.T) {
 	f := withNeiGongPointHost(t)
+	root := jingMaiRoots()[0]
+	if err := os.MkdirAll(filepath.Join(root, "share", "rule"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "share", "rule", "condition.ini"), []byte("[7003]\nType=1\nName=School\nmin=school_wd\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	resetBookGates()
 	t.Cleanup(resetBookGates)
 	bookItemProduct(t, false)
 	st := &f.pl.roleState
-	st.BagItems = []rolestate.BagItem{bookRow(5, "book_c", 1)} // UseCondition=7004，表缺席
+	st.BagItems = []rolestate.BagItem{bookRow(5, "book_c", 1)} // UseCondition=7004，表里没有这一节
 	f.s.dispatchCustom(f.pl, useMsg(2, 5, 1))
 	if extra := f.take(); len(extra) == 0 || len(st.NeiGong) != 1 || st.NeiGong[0].MaxLevel != 3 {
-		t.Fatalf("条件表缺席应放行（夹到目录满层）: frames=%d books=%+v", len(extra), st.NeiGong)
+		t.Fatalf("条件表缺节应放行（夹到目录满层）: frames=%d books=%+v", len(extra), st.NeiGong)
 	}
 	if _, ok := bookGateOf(7004); ok {
-		t.Error("表缺席不应查到门槛行")
+		t.Error("表里没有的节不应查到门槛行")
 	}
 }
 
-// parseBookGates：只收 Type 3 NeiGongContainer + Para2=MaxLevel 的节；
-// min 缺省 0、max 缺省不设上界、Not 取反；其他键（Desc）与 GBK 值不碍事。
+// parseBookGates：上限类只收 Type 3 Container（NeiGongContainer / SkillContainer）
+// + Para2=MaxLevel 的节——min 缺省 0、max 缺省不设上界、Not 取反；轻功记录单收；
+// 表里其余节（Para2=Level、门派类）记 gateOther＝放行但算有官方门槛行。其他键
+// （Desc）与 GBK 值不碍事。
 func TestParseBookGates(t *testing.T) {
 	raw := []byte("; comment\r\n[1]\r\nType=3\r\nName=NeiGongContainer\r\nPara1=ng_a\r\nPara2=MaxLevel\r\nmin=64\r\nDesc=\xd6\xd0\xce\xc4\r\n" +
 		"[2]\r\nmin=9\r\nmax=18\r\nPara2=maxlevel\r\nName=NeiGongContainer\r\nType=3\r\nPara1=ng_b\r\n" +
 		"[3]\r\nType=3\r\nName=NeiGongContainer\r\nPara1=ng_c\r\nPara2=Level\r\nmin=5\r\n" +
 		"[4]\r\nType=1\r\nName=School\r\nPara1==\r\nmin=school_wd\r\n" +
-		"[5]\r\nType=3\r\nName=NeiGongContainer\r\nPara1=ng_d\r\nPara2=MaxLevel\r\nmax=0\r\nNot=1\r\n")
+		"[5]\r\nType=3\r\nName=NeiGongContainer\r\nPara1=ng_d\r\nPara2=MaxLevel\r\nmax=0\r\nNot=1\r\n" +
+		"[6]\r\nType=3\r\nName=SkillContainer\r\nPara1=CS_a\r\nPara2=MaxLevel\r\nmin=1\r\nmax=1\r\n")
 	gates := parseBookGates(raw)
-	if len(gates) != 3 {
-		t.Fatalf("应只收 3 条上限类门槛: %+v", gates)
+	if len(gates) != 6 {
+		t.Fatalf("表里 6 节都应登记: %+v", gates)
 	}
-	if g := gates["1"]; g.target != "ng_a" || g.min != 64 || g.hasMax || g.not {
+	if g := gates["1"]; g.kind != gateCap || g.target != "ng_a" || g.min != 64 || g.hasMax || g.not {
 		t.Errorf("门槛 1 异常: %+v", g)
 	}
-	if g := gates["2"]; g.target != "ng_b" || g.min != 9 || !g.hasMax || g.max != 18 {
+	if g := gates["2"]; g.kind != gateCap || g.target != "ng_b" || g.min != 9 || !g.hasMax || g.max != 18 {
 		t.Errorf("门槛 2 异常（键序无关、Para2 大小写无关）: %+v", g)
 	}
-	if g := gates["5"]; g.target != "ng_d" || g.min != 0 || !g.hasMax || g.max != 0 || !g.not {
+	if g := gates["5"]; g.kind != gateCap || g.target != "ng_d" || g.min != 0 || !g.hasMax || g.max != 0 || !g.not {
 		t.Errorf("门槛 5 异常: %+v", g)
+	}
+	// 武学的 SkillContainer 与内功同收（上限区间取技能行 MaxLevel）。
+	if g := gates["6"]; g.kind != gateCap || g.target != "CS_a" || g.min != 1 || !g.hasMax || g.max != 1 || g.not {
+		t.Errorf("门槛 6 异常: %+v", g)
+	}
+	// Para2 不是 MaxLevel 的容器 / 门派类：记 gateOther（放行）。
+	if gates["3"].kind != gateOther || gates["4"].kind != gateOther {
+		t.Errorf("不判的节应记 gateOther: 3=%+v 4=%+v", gates["3"], gates["4"])
 	}
 	// 区间两端含、缺上界不设限、Not 取反。
 	for _, c := range []struct {
@@ -301,6 +320,7 @@ func TestParseBookGates(t *testing.T) {
 		{"1", 64, true}, {"1", 999, true}, {"1", 63, false},
 		{"2", 9, true}, {"2", 18, true}, {"2", 19, false}, {"2", 8, false},
 		{"5", 1, true}, {"5", 0, false},
+		{"6", 1, true}, {"6", 0, false}, {"6", 2, false},
 	} {
 		if got := gates[c.id].allows(c.cap); got != c.want {
 			t.Errorf("门槛 %s.allows(%d) = %t want %t", c.id, c.cap, got, c.want)

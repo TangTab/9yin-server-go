@@ -11,7 +11,9 @@ package entergen
 //
 // 定版要点（2026-11-23 官服穿/脱真机勘误后）：
 //   - Cloth/Pants/Shoes 装备驱动（equipmodel.go）：槽空=jianghu000 裸身族
-//     （官服实证「无装备≠空模型」），穿 {part}_{b|g}NNNN=jianghu 系号族；
+//     （官服实证「无装备≠空模型」），穿 {part}_{b|g}NNNN=jianghu 系号族；服装（身份装整套 /
+//     时装外套）声明不渲染的部位不带（cosmetic.go，按外观包列逐部位判——
+//     不渲染，不是空槽；运行期才显式推占位模型 NonePartModel）；
 //   - Hat = Hair 同值（无帽回填发型）；
 //   - Photo/Face/Hair 属建角自定义（存档 appearance 槽 [1]/[2]/[4]，
 //     捏脸二进制原样透传），档内缺席回退 captures/local 分支默认。
@@ -173,6 +175,19 @@ func appearanceProps(ctx Context) []IndexedProperty {
 	if hasLayers && CosmeticHead(layers) != "" {
 		hair = ""
 	}
+	// 服装声明不渲染的裤 / 鞋不带（cosmetic.go）：它们不渲染，不是空槽——带了空槽基线（裸身 000 族）
+	// 就是把江湖装的默认装并进身份装 / 时装档里显示。官服整体装建档裤 / 鞋 0 帧（群战包
+	// §9.4）；运行期切档才显式推占位模型 NonePartModel（宿主单值帧）。
+	hidePants := hasLayers && CosmeticHidden(layers, EquipSlotPants)
+	hideShoes := hasLayers && CosmeticHidden(layers, EquipSlotShoes)
+	// 身体三槽（衣恒带；被服装盖住不渲染的裤 / 鞋不带）。
+	body := []IndexedProperty{ap("Cloth", StringValue(cloth))}
+	if !hidePants {
+		body = append(body, ap("Pants", StringValue(pants)))
+	}
+	if !hideShoes {
+		body = append(body, ap("Shoes", StringValue(shoes)))
+	}
 	shortcut := ctx.Keybind
 	if shortcut == "" {
 		shortcut = appearanceShortcutKey
@@ -222,7 +237,7 @@ func appearanceProps(ctx Context) []IndexedProperty {
 		sexWire = 1
 	}
 
-	props := []IndexedProperty{
+	props := append([]IndexedProperty{
 		ap("Type", ByteValue(2)),
 		ap("Sex", ByteValue(sexWire)),
 		ap("Photo", StringValue(photo)),
@@ -237,9 +252,8 @@ func appearanceProps(ctx Context) []IndexedProperty {
 		ap("Orient", Float32Value(float32(state.Position[3]))),
 		ap("Hair", StringValue(hair)),
 		ap("Face", StringValue(face)),
-		ap("Cloth", StringValue(cloth)),
-		ap("Pants", StringValue(pants)),
-		ap("Shoes", StringValue(shoes)),
+	}, body...)
+	props = append(props,
 		ap("ActionSet", StringValue("0h")),
 		ap("State", StringValue("stand")),
 		ap("FloatingState", Int32Value(0)),
@@ -318,7 +332,7 @@ func appearanceProps(ctx Context) []IndexedProperty {
 		// 装备内功 buff 槽（fssoloworld 按 CurNeiGong 书合成；空＝无 buff）。其余
 		// 槽是身上 buff 的槽串（ctx.BuffSlots，槽管理器分配；没有的槽发空串）。
 		ap("BufferInfo4", StringValue(ctx.BuffInfo4)),
-	}
+	)
 	// BufferInfo5..24：身上 buff 的槽串（ctx.BuffSlots，槽管理器分配；没有的槽发
 	// 空串）。
 	props = append(props, buffSlotProps(ctx, 5)...)

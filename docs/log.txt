@@ -2,6 +2,9 @@
 2、简单的已确认的需求就不用再研究和发散以高效完成任务为主
 
 
+慕白剑鞘 · card_item_10186
+沉浮之主 · card_item_10216
+
 完全按照帧数据来进行处理，不要发散，缺少不走或者参数
 
 
@@ -334,3 +337,31 @@ S2C 命中 3 个目标：CurTargetCount=3 → 每目标 [FP/SP → m24 17 伤害
 没官服样本、按最保守做的（真机核对）：217 激活 / 关闭的应答帧形（官服抓包只有登录态）；学会被动当刻的行插在激活行之前；学会本体不自动激活。
 验证：并行会话在编 fashion / card / displaymode，共享树整包编不过——用 go test -overlay 把非己方文件换回 HEAD 做干净基线：qinggong / entergen / fssoloworld 整包 / rolestate / gmpanel 全绿；真数据根逐字节对官服两条用例（NINEYIN_QINGGONG_ROOT）全绿。
 没做的：未提交、未部署（bin 里的 exe 是 01:06 的旧版，要重新 deploy 才生效）、未真机。
+（12-04 深夜补记：上面这条已随 791bc6a 入库、用户已部署真机，数据下发过了；真机暴露的下一条见下。）
+
+大轻功「第二段被拉回第一段起跳处」——段开始坐标锚朝向＋C2S 15 两套布局（2026-12-04 晚，用户「高阶轻功三段，第二段时角色被拉回到触发第一段的位置」；设计书 §十九、进度 §90）
+根因（会话抓包 127-0-0-1-58848）：段开始坐标锚 m337 的朝向取了存档朝向；handleMovementUpload 把 state 7 的 [9] 一律当朝向，而冲刺 / 滑翔的位移帧是另一套布局（[6]=tx [7]=ty [8]=tz [9]=速度），速度 13.0 进了存档朝向。第二段锚 (740.5446, 30.5107, 994.0475, 13.0) → 客户端下一帧目标 atan2(15.53, 33.55)=0.434=13.0−4π：客户端按锚里的朝向算冲刺终点，折回第一段起跳处。
+布局定版（两份真机抓包 2658 条 15 上报全量分类）：state 7 地面 [tx tz 速度 朝向 clock] / 轻功 [tx ty tz 速度 clock] 两套并存，按「state 7 且 |[8]|>100」区分零误判；空中 6、起跳 8 同地面形；心跳 5＝[0.0 校验串 时间戳]（无目的地无朝向）；停步 4 是 67B 包，走 parseMotionPosition。参考仓与本仓对下标的说法各对一半。
+官服形：0x1F（同坐标同朝向）→ m337 → m20 紧挨（资料\战斗\153d9b66 旁观视角 #2609/#2610）；朝向＝回显客户端 217/6 第 4 参（参考仓自主视角记录）。
+订正 6 处：m337 朝向回显 217/6 第 4 参（没带 → 相邻位移帧推算 → 存档）＋补发前置 0x1F；movementUploadQingGongLayout 布局判定，轻功帧只收坐标不写朝向；自机航点按布局取 (tx, tz)；心跳帧 [6]=0.0 不再当成「原地转向到 0」；落地判据 1 只对地面布局；旁观转发不把轻功帧转成行走记录（presence.go 是并行会话的文件，只改了 position.go 的调用条件）。
+验证：新增 fssoloworld/qinggonganchor_test.go 7 条（真机原帧做样本）；变异 10 处（mutate_anchor.py，overlay 叠加）全部钉住；干净基线 fssoloworld 整包全绿（238s）、共享树整包全绿（209s）、go build ./internal/... ./cmd/... 与 go vet 干净。
+边界：布局判定靠目标 z 的量级（距原点 ≤100 的轻功帧会误落地面布局，抓包里无此坐标）；0x1F 对自身对象的作用只有官服旁观样本；心跳航点、旁观不转两处只有单测。
+没做的：未提交、未部署、订正后未真机。真机清单：三段连续冲刺每段朝镜头方向不折返；段开始瞬间无瞬移 / 转向抖动；用过大轻功后落地、重登面向正常。
+
+整体装的「不渲染」不是空槽基线——身份装 / 时装档不再带江湖装的默认装（2026-12-05 凌晨，用户「设计书 §7.11 的外观还有点没有考虑到：目前身份装和江湖装（装备外观）的默认装（没有穿任何装备时）有冲突，现在在身份装这栏把默认装并入显示列表了」；设计书 §7.11 末、群战包 §9.4.1、进度 §92）
+根因：空槽基线（裤 / 鞋＝裸身 000 族、帽位＝发型）是江湖装的默认装。§87 把整体装盖住的部位回推到它，等于在身份装 / 时装档里把默认装并进来显示；而且实现上 0x0D 没有真的跳过（appearanceProps 恒带 Pants / Shoes，取的就是 EquipSlotModel 的空槽基线），登录与运行期切档都带着默认装的裤鞋。
+官服形（群战包重导）：obj\char\none\none 是「这一部位不渲染」的占位模型，全包只出现在 Pants / Shoes 上。它首先是数据声明的值——整体套装卡在 card.ini 里直接写 Pants,obj\char\none\none;Shoes,obj\char\none\none（[317] 熊猫衣（小）等），建档 40 帧（小体型 BodyType=4）与运行期切换（t=2473.070）都原样带着；群战包 §9.3 原记的「换装备整套 / 档位 0 的 festival_1_33 套」实为这一类，已订正。整体身份装 / 时装外套没声明的部位建档不带（档位 1 整体 212 帧裤鞋 0 帧）；运行期样本只有 Cloth＋Hat=''，且该对象建档 1.7 秒后才到。客户端试穿逻辑（try_put_on）对整套装先 unlink 帽鞋衣裤、只有外观包列 >0 才重新 link——引擎不会自动藏裤鞋。
+订正 3 处：equipmodel.go NonePartModel＋hiddenSlotModel（被盖住的槽：帽位＝发型、裤 / 鞋＝占位模型，四槽单值帧用）；appearance.go 0x0D 不带被盖住的裤 / 鞋（属性序不变）；bystander.go 旁观者 0x2D 清裤鞋推占位模型（原回空串）、清帽仍回空串。
+回归：entergen TestCosmeticWholeBodyAndPerPart 三条通道逐槽对拍＋空身穿整体装 / 空身卸整套；fssoloworld 新增 TestDisplayWholeBodyNoDefaultOutfit（一件真装备都不穿的四步）；既有五处期望改成占位模型、两处对拍把「不带」与「占位模型」归一。变异 5 组（tmp/wholebody/mut_none.py）全转红。
+验证：干净基线（HEAD 导出到仓库外＋本次 12 个文件）entergen / fssoloworld 整包全绿（211s）、build / vet 干净；共享树 fssoloworld 那一轮 2 红是并行会话在编的 §91 文件。
+顺带发现、没动、待裁决：FashionCoat 帽 / 鞋外观包列的 0（保留身上的装备件）与 -1（不渲染）本仓没区分（SuitParts 只收 >0），138 件 Hat=0 / Shoes=0 的外套帽鞋现在被整体装盖掉；官服抓包里没有这类外套的样本。
+没做的：未提交、未部署、未真机。真机清单：① 空身＋整体身份装切门派装不露默认装裤鞋；② 停在门派装档重登同样；③ 时装档整体外套同理；④ 旁观者同样；⑤ 江湖装档空身仍是默认装。
+
+服装帽 / 裤 / 鞋外观包列三态（客户端试穿逻辑）＋大号登陆抓包的外观下发面（2026-12-05，用户「按试穿逻辑改，还需要分析下 大号登陆.pcapng…身份装 + 面具 + 武器风物志」）；明细：进度 §93、设计书 §7.11 末
+规则：服装的 HatArtPack / PlantsArtPack / ShoesArtPack 三列逐部位三态（form_new_rp_arm.lua try_put_on）——>0 自带模型；0 / 缺列且 ItemType≠180（时装外套）保留身上原来的装备件；-1、或整套 180 的 0 / 缺列不渲染。原判据「有衣没裤就整体装」会把 138 件 Hat=0 Plants=-1 Shoes=0 的外套（天涯）的帽 / 鞋盖掉。真实树：-1 675 处、整套 180 的 0 / 缺列 1765 处不渲染；141 的 0 / 缺列 340 处、Suit 181 的 15 处保留装备件。
+改动 6 处：equipdata 三列带符号保存（positiveAtoi 已删）＋ Catalog.SuitHidden；entergen/cosmetic.go CosmeticLayers.SuitHidden / PiecesHidden、CosmeticHidden 改显式判（wholeBody 删）；fssoloworld/fashion.go fashionLayers{suit, suitHidden, pieces, piecesHidden}＋outfitLook；card.go cosmeticLayersOf 接线；非测试注释措辞「整体装盖住」→「服装声明不渲染的部位」。三条通道（0x0D / 外观组不带、单值帧帽位发型＋裤鞋占位模型）不变。
+回归：equipdata/suit_test.go 七种形态；共享夹具 fashion_coat_a 补显式 -1、新增 fashion_coat_keep / _none / _mix / suit_zero / suit_181（TestGmFashion 计数 10 → 15）；fssoloworld 新增 TestFashionLayersPartStates、TestDisplayOutfitPartStates（五形态走三条通道＋运行期换外套后客户端 ≡ 重新物化），suit_parts（180 只写裤）的帽 / 鞋期望改成不渲染；entergen TestCosmeticWholeBodyAndPerPart 加五步。变异 tmp/wholebody/mut_parts.py 15 组全转红（第一次是假红：包路径拼成 ./equipdata，setup failed 也返回非零）。
+验证：干净基线（HEAD 导出到仓库外＋16 个文件）equipdata / entergen / fssoloworld 整包全绿（152s）；共享树 fssoloworld 整包全绿、build / vet 干净。
+大号登陆抓包（7071 明文线；tmp/wholebody/dahao_full.py 全量转储 → cardsrc.py / maskchk.py 按档位交叉 40 人）：武器卡与面具三个档位都显示（0 档 22/25、8/8；1 档 10/10、4/5；2 档 2/2、2/2）；身体卡与装饰卡只在 0 档显示（0 档 25/25、21/21；1 档 0/9、0/9；2 档 0/1、0/1）；1 档身体＝身份装、2 档身体＝时装分件。大号本人 ShowEquipType 缺席（＝0）、衣裤鞋是卡 [435] 墨染玉尘衫、帽是装备帽图纸、武器是卡 [13]、没戴面具、身份装不在显示。
+待裁决（没改）：与本服现行规则相悖——① 官服 0 档＝装备＋风物志卡牌叠着显示，本服 0 档只有装备；② 官服 1 档保留武器卡与面具，本服不带；③ 官服 2 档身体是时装分件、身体卡与装饰卡不显示（样本 2 人），本服是卡牌 > 分件、装饰卡照挂；④ 官服面具走 CurMaskCard 属性，本服自己客户端走 m169 buff；⑤ 官服登录不推 CardSkillRec。另报用户：Suit ItemType 181（帮会套装 5 件，整身模型）按 try_put_on 缺列＝保留装备件，另一处预览 form_model_preview 对 181 是裤鞋不挂，两处不一致、无官服样本。
+没做的：未提交、未部署、未真机。真机清单（三态）：① 时装档穿天涯型外套裤不渲染、帽 / 鞋是装备件；② 三列都没写的时装外套帽裤鞋都是装备件；③ 整套 180 帽裤鞋不渲染不变；④ 旁观者同样。

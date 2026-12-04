@@ -113,6 +113,12 @@ func TestUseItemSkillBookOfficialDialect(t *testing.T) {
 	}
 	f := newItemUseFixture(t)
 	st := &f.pl.roleState
+	// book_CS_base_pgd01 没有 SkillMaxLevel：上限取 share/skill/skill_maxlevel.ini 的概率表
+	// （官服引导发 tbook_CS_jh_cqgf03、表值 1=3，学会帧正是 MaxLevel=3）。这本书是多行表
+	// （0.6=3 … 0.005=7,8）——摇值缝钉在首行首等级 → 3。
+	roll, rollInt := bookRoll, bookRollInt
+	bookRoll, bookRollInt = func() float64 { return 0 }, func(n int) int { return 0 }
+	t.Cleanup(func() { bookRoll, bookRollInt = roll, rollInt })
 	// CS_base_pgd01「瞬劈直砍(单刀)」UseLimit=1「必须使用刀」：学会簇的 CanUse 只在可用时发
 	// （官服新号抓包：没暗器时学会的五个暗器招式只有 MaxLevel 帧，#5407..#5429），夹具手持单刀。
 	st.Equips = []rolestate.EquipItem{{Slot: 22, ConfigID: "blade_x", EquipType: "Weapon", ItemType: 101}}
@@ -172,8 +178,16 @@ func TestUseItemSkillBookOfficialDialect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// MaxLevel＝书的生效上限（概率表摇值 3）；概率表缺席的环境回落目录满层。
+	wantMax := 3
+	if len(f.s.bookOrderOf().maxLevels["book_CS_base_pgd01"]) == 0 {
+		wantMax = max(learned.Levels, 1)
+	}
+	if st.Skills[0].MaxLevel != wantMax {
+		t.Errorf("武学书生效上限 = %d, want %d", st.Skills[0].MaxLevel, wantMax)
+	}
 	for i, want := range []entergen.PropertyValue{
-		entergen.Int32Value(int32(max(learned.Levels, 1))), entergen.ByteValue(1),
+		entergen.Int32Value(int32(wantMax)), entergen.ByteValue(1),
 	} {
 		frame, err := entergen.ObjectPropertyFrame(uint32(entergen.ViewportSkill), 1, 1,
 			[]entergen.IndexedProperty{entergen.NamedProperty([]string{"MaxLevel", "CanUse"}[i], want)})
@@ -203,7 +217,7 @@ func TestUseItemSkillBookOfficialDialect(t *testing.T) {
 		t.Fatalf("已结束的流不应再发帧: % x", extra)
 	}
 
-	// 已学的书再用：无可生效目标 → 零应答、不扣件。
+	// 已学的书再用：整本摇值书只管新学（bookorder.go）→ 零应答、不扣件。
 	st.BagItems = []rolestate.BagItem{{Slot: 5, ConfigID: "book_CS_base_pgd01", ItemType: 23, ViewID: 1, Amount: 1, Seq: 2}}
 	f.s.dispatchCustom(f.pl, useMsg(2, 5, 1))
 	if extra := f.take(); len(extra) != 0 || len(st.BagItems) != 1 || len(st.Skills) != 1 || f.busy() {

@@ -62,6 +62,24 @@ func (c *Catalog) Lookup(configID string) (Entry, bool) {
 	return entry, ok
 }
 
+// Has 报告物品 ID 是否登记在目录里：只查索引，不回读文件、不解析行、不占
+// 行缓存。按 ID 批量过滤（如装备兜底池过全装备目录）必须用它——逐个 Lookup
+// 的工作集一旦超过行缓存上限（defCacheCap），每次未命中都是一次整档重读
+// （部署树 Equipment.xml 9MB × 2.9 万件 ≈ 18s，事件循环整段卡死）。
+// 与 Lookup 的差别只在索引在册但回读失败的行（产物在进程运行期被重写、
+// 读盘出错）：Has 仍算在册。
+func (c *Catalog) Has(configID string) bool {
+	if c == nil {
+		return false
+	}
+	if c.xml != nil {
+		_, ok := c.xml.index[configID]
+		return ok
+	}
+	_, ok := c.entries[configID]
+	return ok
+}
+
 // Definition 模板行（仅构建产物来源；ini 来源恒 false）。
 func (c *Catalog) Definition(configID string) (*Definition, bool) {
 	if c == nil || c.xml == nil {

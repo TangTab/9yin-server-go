@@ -30,8 +30,8 @@ func TestParseBookGatesType4QingGongRec(t *testing.T) {
 		"[6423]\r\nType=4\r\nName=QingGongRec\r\nPara2=qinggong_5\r\nDesc=desc_condition_6423\r\n" +
 		"[7]\r\nType=4\r\nName=SomethingElse\r\nPara2=x\r\n")
 	gates := parseBookGates(raw)
-	if len(gates) != 2 {
-		t.Fatalf("应只收 2 条 Type 4 QingGongRec: %+v", gates)
+	if len(gates) != 3 || gates["7"].kind != gateOther {
+		t.Fatalf("应收 2 条 Type 4 QingGongRec，其余节记 gateOther（放行）: %+v", gates)
 	}
 	g := gates["6422"]
 	if g.kind != gateLearnedQingGong || g.require != "qinggong_4" || g.desc != "desc_condition_6422" {

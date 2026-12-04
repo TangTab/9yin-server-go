@@ -455,11 +455,13 @@ func (s *Server) handleQingGongOp(pl *Player, message entergen.CustomInbound) {
 		s.qgHandleActiveOp(pl, sub, strings.TrimSpace(id))
 	case qgOpRush:
 		// 空中冲刺：段号不可信（客户端三段统一上报 rush_1 模板名），只取 typM。
+		// 第 4 个参数是客户端当前朝向——段开始坐标锚原样回显它（qgAcceptRush）。
 		id, ok := qgCustomText(message.Values[2])
 		if !ok {
 			return
 		}
-		s.qgHandleAirRush(pl, strings.TrimSpace(id))
+		facing, hasFacing := qgRushFacing(message.Values)
+		s.qgHandleAirRush(pl, strings.TrimSpace(id), facing, hasFacing)
 	default:
 		s.trace("qinggong op sub=%d unhandled client=%d", sub, pl.Conn1)
 	}

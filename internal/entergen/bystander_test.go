@@ -197,9 +197,10 @@ func TestBystanderFrameShape(t *testing.T) {
 		}
 	}
 
-	// 整体装（有衣没裤）＋档位 1：ShowEquipType=1、衣＝整套，裤 / 鞋 / 帽不发。
+	// 整套声明帽裤鞋都不渲染＋档位 1：ShowEquipType=1、衣＝整套，裤 / 鞋 / 帽不发。
 	cardLayers(t, func(*rolestate.RoleState) CosmeticLayers {
-		return CosmeticLayers{Suit: map[string]string{"Cloth": `obj\char\b_tiejiang01\b_tiejiang01`}}
+		return CosmeticLayers{Suit: map[string]string{"Cloth": `obj\char\b_tiejiang01\b_tiejiang01`},
+			SuitHidden: map[string]bool{"Hat": true, "Pants": true, "Shoes": true}}
 	})
 	ctx.State.ShowEquipType = 1
 	props = mustBystanderProps(t, ctx)
@@ -211,6 +212,18 @@ func TestBystanderFrameShape(t *testing.T) {
 	}
 	if !slices.Contains(names, "ShowEquipType") {
 		t.Fatalf("档位 1 应带 ShowEquipType：%v", names)
+	}
+	// 自己的 0x0D 同样不带被盖住的裤 / 鞋：不渲染 ≠ 空槽基线（空槽基线是江湖装的默认装，
+	// 带上就是把默认装并进身份装档），运行期才显式推占位模型 NonePartModel。
+	for _, p := range appearanceProps(ctx) {
+		if p.Name == "Pants" || p.Name == "Shoes" {
+			t.Fatalf("整体装盖住的 %s 不该进 0x0D：%q", p.Name, p.Value.Text)
+		}
+	}
+	for slot, name := range map[int]string{EquipSlotPants: "Pants", EquipSlotShoes: "Shoes"} {
+		if got := EquipSlotModel(&ctx.State, slot); got != NonePartModel {
+			t.Fatalf("整体装盖住的 %s 单值帧=%q want 占位模型 %q", name, got, NonePartModel)
+		}
 	}
 
 	// 时装档：帽卡 / 披风卡 / 腰饰卡 / 背饰卡 / 面具卡都进建档（OldCardDecorates 同值）。
@@ -244,12 +257,16 @@ func TestBystanderFrameShape(t *testing.T) {
 		}
 	}
 
-	// BystanderLook 只取会变的外观项（序同建档）；BystanderClear 给清空值，Cloth 恒发没有。
+	// BystanderLook 只取会变的外观项（序同建档）；BystanderClear 给清空值——帽回空串（官服切
+	// 全身身份装 Hat=''）、被整体装盖住的裤 / 鞋回不渲染的占位模型（官服切整体套 Pants /
+	// Shoes='obj\char\none\none'，不是空槽的裸身 000 族）、面具回 0，Cloth 恒发没有。
 	look := propNames(BystanderLook(ctx))
 	if !slices.Equal(look, []string{"Hat", "Cloth", "Pants", "Shoes", "Cloak", "Waist", "CardDecorates", "OldCardDecorates", "CurMaskCard"}) {
 		t.Fatalf("BystanderLook=%v", look)
 	}
-	for name, clear := range map[string]PropertyValue{"Hat": StringValue(""), "Pants": StringValue(""), "CurMaskCard": Int64Value(0)} {
+	for name, clear := range map[string]PropertyValue{
+		"Hat": StringValue(""), "Pants": StringValue(NonePartModel), "Shoes": StringValue(NonePartModel), "CurMaskCard": Int64Value(0),
+	} {
 		p, ok := BystanderClear(name)
 		if !ok || PropWire(p) != PropWire(IndexedProperty{Index: playerIdx(name), Name: name, Value: clear}) {
 			t.Fatalf("BystanderClear(%s)=%+v ok=%v", name, p, ok)

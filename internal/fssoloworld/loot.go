@@ -617,7 +617,9 @@ func (s *Server) equipLootPoolOf() *equipLootPool {
 		if grade < 0 || grade > 11 {
 			return true
 		}
-		if _, ok := itemCat.Lookup(item.ConfigID); !ok {
+		// 只问「在不在物品目录」：走索引（Has），不逐行回读——装备目录两三万件
+		// 远超行缓存上限，逐个 Lookup 每件都是一次整档重读。
+		if !itemCat.Has(item.ConfigID) {
 			return true
 		}
 		if item.EquipDrop || item.IsMarketItem {

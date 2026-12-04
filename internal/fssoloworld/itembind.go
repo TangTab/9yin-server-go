@@ -18,13 +18,22 @@ package fssoloworld
 //     包里的 blade_jy_10101＝逻辑包 2 行带 BindStatus=1）；
 //   - 装备绑定（2）：穿上即绑（moveEquip；纸娃娃行帧自带 BindStatus=1，脱下入包仍是 1）。
 //     拾取绑定的存量未绑件穿上也一并绑（官方 ItemBindModule 的 OnAfterAdd 口径）；
-//   - 使用绑定（3）：受理即绑（handleUseItem；余量行的扣件帧自带 BindStatus=1）。
+//   - 使用绑定（3）：效果落定即绑（弹窗文案「使用后将与您的角色绑定」）。各使用族在
+//     自己的效果落定点调 bindUseCommitted：通用效果面 handleUseItem（受理）、御风道具
+//     handleYufengItem 六道检查全过后（起读条处）、新坐骑激活 266[1] 与宝箱 266[3]
+//     （扣件前）。被冷却 / 战斗 / 过期 / 门槛拦下的使用不绑。
 // 绑定位在 ItemTraits.Bind，穿脱随件携带、落档。
+//
+// 2026-12-04 用户：御风神水这类使用绑定的道具要通用处理。此前两个漏洞：专属分流
+// （御风 / 新坐骑）在通用效果面的挂钩之前就 return，使用绑定件永远不绑；绑定态只靠
+// 「扣件后余量行的 0x18 重推」带给客户端，不扣件的使用（御风神水是按天道具）即使
+// 置了位客户端也还是 0，下次右键照弹。
 //
 // 没做：已绑定件的交易 / 邮寄 / 摆摊 / 仓库限制（服务端各链未建闸门；客户端
 // goods_grid.lua 已按 BindStatus 拦拖拽）。
 
 import (
+	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 )
 
@@ -84,13 +93,34 @@ func (s *Server) bindOnWear(st *rolestate.RoleState, index int, item *rolestate.
 	return bound
 }
 
-// bindOnUse 受理使用即绑（使用绑定）：行还在就改行；随后的扣件帧自带 BindStatus=1。
-// 行删净（最后一件用掉）无所谓绑不绑。
-func (s *Server) bindOnUse(st *rolestate.RoleState, index int) bool {
+// bindUseCommitted 使用绑定（BindType=3）效果落定即绑：行还在且这次置了位，返回一张
+// 行同步帧（useItemBindFrame），调用方并进自己的帧序、排在同批删行帧之前。
+//   - 不扣件的使用（御风神水是按天道具）：同步帧必须发——客户端行还是 0 的话，下次
+//     右键仍弹确认窗（form_itembind_manager use_itemobj_need_bind 只看行的 BindStatus）；
+//   - 扣件的使用：余量行的 0x18 自带 BindStatus=1，同步帧是同值补发；但脚本自扣过件的
+//     余量行是在置位之前编码并已发出的（BindStatus 还是 0），没有这张帧客户端就停在 0。
+//
+// 行已不在 / 已绑 / 不是使用绑定 → 不动、返回空。
+func (s *Server) bindUseCommitted(pl *Player, index int, view, slot int32) [][]byte {
+	st := &pl.roleState
 	if index < 0 || index >= len(st.BagItems) {
-		return false
+		return nil
 	}
-	return bindIf(&st.BagItems[index].ItemTraits, s.bindTypeOf(st.BagItems[index].ConfigID), bindTypeUse)
+	if !bindIf(&st.BagItems[index].ItemTraits, s.bindTypeOf(st.BagItems[index].ConfigID), bindTypeUse) {
+		return nil
+	}
+	frame, err := useItemBindFrame(view, slot)
+	if err != nil {
+		return nil
+	}
+	return [][]byte{frame}
+}
+
+// useItemBindFrame 行同步帧：0x10 视图对象帧（isViewObject=1，obj=线缆视图号，
+// own=行号）BindStatus=1——使用中的行上锁帧（useItemLockFrame）同形，不重建行对象。
+func useItemBindFrame(view, slot int32) ([]byte, error) {
+	return entergen.ObjectPropertyFrame(uint32(view), uint32(slot), 1,
+		[]entergen.IndexedProperty{entergen.NamedProperty("BindStatus", entergen.Int32Value(1))})
 }
 
 // bindLoginPrepare 登录自愈（存量档，静默）：已穿的件按穿戴口径补绑（装备绑定 /

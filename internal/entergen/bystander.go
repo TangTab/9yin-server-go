@@ -10,7 +10,7 @@ package entergen
 //	离开视口 0x0E（SceneRemoveObjectFrame）
 //
 // 建档带的是已解析的逐部位外观（与自己的 0x0D 同源，appearanceProps）：Hair / Cloth 恒发，
-// 其余部位在显示才发——空槽、被整体装盖住的部位（cosmetic.go）不发；ShowEquipType 只在
+// 其余部位在显示才发——空槽、服装声明不渲染的部位（cosmetic.go）不发；ShowEquipType 只在
 // 1 / 2 时发；WeaponMode / WeaponName 不进建档。属性序是官服序的子集（bystanderOrder）：与
 // 群战包全部 1,592 帧玩家建档相容（任何一帧里都没有「本仓排在后的属性排在前面」）。
 // 头部标志官服是位域（站立多为 0 / 0xa0000000，行进中末位为 1），本仓建档一律按站立 0，
@@ -48,8 +48,8 @@ func BystanderProps(ctx Context) []IndexedProperty {
 	}
 	layers, hasLayers := CosmeticOf(&state)
 	hair := HairModel(&state)
-	// 没帽（帽位回落发型）或被整体装盖住的帽位都不发：Hair 已带发型。裤 / 鞋只在被
-	// 整体装盖住时不发（空槽仍是 0x0D 那套裸身 000 族）。
+	// 没帽（帽位回落发型）或服装声明不渲染的帽位都不发：Hair 已带发型。裤 / 鞋只在服装
+	// 盖住不渲染时不发（0x0D 也不带；空槽仍是裸身 000 族）。
 	hidden := map[string]bool{}
 	for _, slot := range []int{EquipSlotHat, EquipSlotPants, EquipSlotShoes} {
 		hidden[EquipSlotPropName(slot)] = CosmeticHidden(layers, slot)
@@ -175,8 +175,10 @@ func BystanderLook(ctx Context) []IndexedProperty {
 	return out
 }
 
-// BystanderClear 外观部位撤掉 / 被整体装盖住后推给旁观者的清空值：串回空串（官服切全身
-// 身份装时显式把 Hat 回空串、下马 Mount 回空串）、CurMaskCard 回 0。以下给 false：
+// BystanderClear 外观部位撤掉 / 被服装盖住不渲染后推给旁观者的清空值：帽回空串（官服切全身
+// 身份装时显式清帽）、服装声明不渲染的裤 / 鞋回不渲染的占位模型 NonePartModel（官服切
+// 整体套 b_s_festival_1_33：Pants / Shoes='obj\char\none\none'，群战包 t=2473.070——不是
+// 空槽的裸身 000 族）、其余串回空串（下马清 Mount 等）、CurMaskCard 回 0。以下给 false：
 // Cloth 恒发；CurRiderType 官服下马不清（宿主只从快照里摘掉）；不是外观部位的属性。
 func BystanderClear(name string) (IndexedProperty, bool) {
 	if name == "Cloth" || name == "CurRiderType" {
@@ -184,8 +186,11 @@ func BystanderClear(name string) (IndexedProperty, bool) {
 	}
 	for _, n := range bystanderLookNames {
 		if n == name {
-			if name == "CurMaskCard" {
+			switch name {
+			case "CurMaskCard":
 				return IndexedProperty{Index: playerIdx(name), Name: name, Value: Int64Value(0)}, true
+			case "Pants", "Shoes":
+				return IndexedProperty{Index: playerIdx(name), Name: name, Value: StringValue(NonePartModel)}, true
 			}
 			return IndexedProperty{Index: playerIdx(name), Name: name, Value: StringValue("")}, true
 		}

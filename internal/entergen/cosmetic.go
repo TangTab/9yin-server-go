@@ -14,10 +14,18 @@ package entergen
 // 时装档不退到身份装）。身体四槽逐部位取：选中那一层声明了就是它的模型，没声明就是真实
 // 装备（用户 2026-12-04：帽 / 裤鞋这类小件和分件装一样逐部位回落）。时装档内逐部位
 // 卡牌 > 时装分件。
-// 整体装例外（用户 2026-12-04 晚裁决；官服群战包 §9.4）：身份装整套 / 时装外套有衣没裤
-// （只有一个整身模型）时，它没声明的帽 / 裤 / 鞋不渲染——回到空槽基线（帽位＝发型、
-// 裤鞋＝裸身 000 族），不回落真实装备；卡牌 / 整套 / 分件自己声明了的部位照常显示。
-// 声明了裤的分件装仍逐部位回落。
+// 整体装例外（用户 2026-12-04 晚裁决，官服群战包 §9.4）：身份装整套 / 时装外套声明「不渲染」
+// 的帽 / 裤 / 鞋不渲染，不回落真实装备；卡牌 / 整套 / 分件自己声明了模型的部位照常显示。
+// 哪些部位不渲染按服装表的帽 / 裤 / 鞋外观包列逐部位判（用户 2026-12-05「按试穿逻辑改」，
+// 客户端 form_new_rp_arm try_put_on 同判，equipdata.SuitHidden）：列 >0＝服装自带模型；0（含
+// 没写这一列）且 ItemType 不是 180（时装外套这类）＝保留身上原来的装备件；-1、或整套
+// （ItemType 180）的 0＝不渲染。所以「有衣没裤」不等于整体装——外套没写裤这列时裤仍是
+// 真实装备（真实树 138 件天涯这类写的是 Hat=0 Plants=-1 Shoes=0：裤不渲染、帽 / 鞋是装备件）。
+// 「不渲染」≠ 空槽基线（2026-12-05 订正，用户报「身份装档把江湖装的默认装并进来显示」）：
+// 空槽基线是江湖装的默认装（裤 / 鞋＝裸身 000 族），服装在显示时不能带它。按官服线型：
+// 帽位＝没戴帽（自己的客户端回填发型；旁观者建档不带、运行期回空串）；裤 / 鞋 0x0D /
+// 旁观者建档都不带，运行期显式推不渲染的占位模型 NonePartModel（群战包 t=2473.070：切
+// 整体套 b_s_festival_1_33 → Pants / Shoes = obj\char\none\none）。
 // 武器：只有手持同类型武器时武器卡的模型才顶上（卸下武器即回落真实武器）；ActionSet 仍跟
 // 手持武器，卡模型的动作集写 WeaponMode（如 blade_card_001 → blade1_1）。
 // 装饰卡：披风 / 腰饰写 Cloak / Waist，背饰 / 臂饰 / 擂台旗写 CardDecorates
@@ -42,6 +50,11 @@ type CosmeticLayers struct {
 	Suit map[string]string
 	// Pieces 时装分件声明的部位模型。
 	Pieces map[string]string
+	// SuitHidden / PiecesHidden 整套 / 时装外套声明「不渲染」的部位（帽 / 裤 / 鞋的子集；宿主
+	// 按 equipdata.SuitHidden 给）。只在那一层的衣在显示、且别的层也没给这个部位模型时生效
+	// （CosmeticHidden）。
+	SuitHidden   map[string]bool
+	PiecesHidden map[string]bool
 	// Weapon 武器卡模型（手持同类型武器时才有）；WeaponMode 它的动作集。
 	Weapon     string
 	WeaponMode string
@@ -98,22 +111,17 @@ func cosmeticModel(l CosmeticLayers, slot int) string {
 	return l.Pieces[name]
 }
 
-// wholeBody 整体装：这一层有衣、没有裤（身份装整套 / 时装外套只有一个整身模型）。
-func wholeBody(part map[string]string) bool {
-	return part["Cloth"] != "" && part["Pants"] == ""
-}
-
-// CosmeticHidden 槽位被整体装盖住：装饰层没给这个部位模型，而此刻显示的衣来自整体装的整套 /
-// 时装外套（cosmetic.go 头注释）——该部位不渲染，不回落真实装备（宿主给旁观者建档时同样
-// 跳过）。衣被别的层顶上时（时装档衣是卡牌的分件衣）整体装不在显示，不盖。
+// CosmeticHidden 槽位被服装盖住不渲染：装饰层没给这个部位模型，而此刻显示的衣来自声明了
+// 这个部位不渲染的整套 / 时装外套（cosmetic.go 头注释）——不回落真实装备（宿主给旁观者
+// 建档时同样跳过）。衣被别的层顶上时（时装档衣是卡牌的分件衣）那件服装不在显示，不盖。
 func CosmeticHidden(l CosmeticLayers, slot int) bool {
 	name := EquipSlotPropName(slot)
 	if name == "" || name == "Cloth" || cosmeticModel(l, slot) != "" {
 		return false
 	}
 	cloth := cosmeticModel(l, EquipSlotCloth)
-	return cloth != "" && ((wholeBody(l.Suit) && l.Suit["Cloth"] == cloth) ||
-		(wholeBody(l.Pieces) && l.Pieces["Cloth"] == cloth))
+	return cloth != "" && ((l.Suit["Cloth"] == cloth && l.SuitHidden[name]) ||
+		(l.Pieces["Cloth"] == cloth && l.PiecesHidden[name]))
 }
 
 // CosmeticHead 装饰层头模（卡牌 > 整套 > 分件；没有给空串）。在位时 Hair 清空。

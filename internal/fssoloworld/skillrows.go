@@ -139,14 +139,21 @@ func canUseFrame(row int, usable bool) ([]byte, error) {
 		[]entergen.IndexedProperty{entergen.NamedProperty("CanUse", entergen.ByteValue(byte(boolToInt(usable))))})
 }
 
+// skillMaxLevelFrame View40 某一行的 MaxLevel 单属性帧：学会簇跟在行帧之后，页 / 篇
+// 抬已学招式的修炼上限也走它（行级增量——已存在行号裸 0x18 不触发客户端
+// updateitem，entergen.BookUpdateFrame 注；抬上限的应答没有官服样本，待真机）。
+func skillMaxLevelFrame(row, maxLevel int) ([]byte, error) {
+	return entergen.ObjectPropertyFrame(uint32(entergen.ViewportSkill), uint32(row), 1,
+		[]entergen.IndexedProperty{entergen.NamedProperty("MaxLevel", entergen.Int32Value(int32(max(maxLevel, 1))))})
+}
+
 // learnedSkillRowFrames 学会簇里新追加的那一行（index＝在 roleState.Skills 里的 0 基下标，
 // 行已追加）跟在行帧之后：MaxLevel（总发）→ CanUse（可用才发）。这一行的 CanUse 同时记进
-// 客户端认定集（换装后 skillCanUseDeltaFrames 从它比起）。MaxLevel 按存档行（官服新学
-// 技能给 3、本服发表等级——招式升级玩法未建，留档）。
+// 客户端认定集（换装后 skillCanUseDeltaFrames 从它比起）。MaxLevel 按存档行（学会时按书的
+// 生效上限落——页 SkillMaxLevel / 概率表，官服新学给 3＝tbook 表值 1=3；itemuse.go）。
 func (s *Server) learnedSkillRowFrames(pl *Player, index int, skill rolestate.StarterSkill, maxLevel int) [][]byte {
 	var out [][]byte
-	maxFrame, err := entergen.ObjectPropertyFrame(uint32(entergen.ViewportSkill), uint32(index+1), 1,
-		[]entergen.IndexedProperty{entergen.NamedProperty("MaxLevel", entergen.Int32Value(int32(max(maxLevel, 1))))})
+	maxFrame, err := skillMaxLevelFrame(index+1, maxLevel)
 	if err != nil {
 		s.trace("skill row: MaxLevel 帧编码失败 %s: %v", skill.ConfigID, err)
 	} else {

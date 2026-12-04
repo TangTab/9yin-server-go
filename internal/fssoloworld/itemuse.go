@@ -29,9 +29,12 @@ package fssoloworld
 // 效果面（internal/itemdata 取值面）：
 //
 //	武学书   LearnSkillPack → item_learn_skill_static.TragetID → 招式
-//	         （SkillNormal/SkillLock）逐个学会：View40 追加行 + MaxLevel +
-//	         CanUse + m141[技能,"Skill"] + m1[2,"9491",技能]（官服 #1~#4/#7
-//	         同形；note_wuxue_rec 来历行 / m98 / m371 帮助窗未接）。
+//	         （SkillNormal/SkillLock）：未学 → View40 追加行 + MaxLevel（书的生效
+//	         上限：页 SkillMaxLevel / 概率表，夹到目录满层；声明不了才发满层）
+//	         + CanUse + m141[技能,"Skill"] + m1[2,"9491",技能]（官服 #1~#4/#7
+//	         同形；note_wuxue_rec 来历行 / m98 / m371 帮助窗未接）；已学 → 页 /
+//	         篇抬修炼上限（行级增量 MaxLevel；官服新学给 3＝tbook 表值 1=3）。
+//	         顺序＝SkillContainer 门槛 / 页序 / 篇序（itembook.go、bookorder.go）。
 //	内功书   同一学习包的目标落在内功目录（neigong.ini QName）：未学 → 建书
 //	         （View43 追加行 → m141[内功,"NeiGong"] → m1）；已学 → 抬修炼
 //	         上限（行级增量）。门槛与帧序见 itembook.go。
@@ -80,6 +83,13 @@ const (
 	scriptXueWeiItem = "XueWeiItem"
 )
 
+// skillRaise 已学招式的一次抬修炼上限（msg31 学书预检产物）。
+type skillRaise struct {
+	index    int // 在 roleState.Skills 里的 0 基下标
+	configID string
+	cap      int // 本次落定的修炼上限
+}
+
 // itemUseFlow 进行中的一次使用读条（连接生命周期，不落库）。
 type itemUseFlow struct {
 	configID string
@@ -96,15 +106,16 @@ type itemUseFlow struct {
 
 // itemUsePlan 一次使用的效果预检产物。
 type itemUsePlan struct {
-	learn     []rolestate.StarterSkill // 学会的招式（View40 追加行）
-	books     []bookLearn              // 生效的内功书目标（View43 追加行 / 抬上限）
-	qinggong  []string                 // 习得的轻功类别（QingGongRec 行）
-	bagExpand int                      // 扩容包落的背包页（锚点行；0=无）
-	capital   int64                    // 入账碎银（钱袋）
-	grants    []itembox.Grant          // 开包发放（Box 族礼盒 / 补偿包；itembox.go）
-	deny      string                   // 门槛不过时的文案键（官服 m1[1, Desc]；空＝零应答）
-	denyArgs  []entergen.CustomValue   // deny 文案键后面的参数（带穴位名 / 重数的提示）
-	skipUse   bool                     // 落锚失败：效果没落定，整次使用作废（不读条、不扣件）
+	learn      []rolestate.StarterSkill // 学会的招式（View40 追加行）
+	skillTicks []skillRaise             // 已学招式抬修炼上限（页 / 篇；View40 行级增量）
+	books      []bookLearn              // 生效的内功书目标（View43 追加行 / 抬上限）
+	qinggong   []string                 // 习得的轻功类别（QingGongRec 行）
+	bagExpand  int                      // 扩容包落的背包页（锚点行；0=无）
+	capital    int64                    // 入账碎银（钱袋）
+	grants     []itembox.Grant          // 开包发放（Box 族礼盒 / 补偿包；itembox.go）
+	deny       string                   // 门槛不过时的文案键（官服 m1[1, Desc]；空＝零应答）
+	denyArgs   []entergen.CustomValue   // deny 文案键后面的参数（带穴位名 / 重数的提示）
+	skipUse    bool                     // 落锚失败：效果没落定，整次使用作废（不读条、不扣件）
 	// lua 物品脚本路径（itemuselua.go）：Go 没有效果面的物品按功能包 LuaScript 跑
 	// on_use；luaConsumed＝脚本自己扣了件，宿主不再扣。
 	lua         string
@@ -234,9 +245,10 @@ func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
 	if plan.skipUse {
 		return // 落锚失败已回滚：什么都不发、不扣件
 	}
-	// 使用绑定（逻辑包 BindType=3，itembind.go）：受理即绑，余量行的扣件帧自带
-	// BindStatus=1（客户端 form_itembind_use 点「确定」后不再问）。
-	s.bindOnUse(&pl.roleState, index)
+	// 使用绑定（逻辑包 BindType=3，itembind.go）：效果落定即绑。余量行的扣件帧自带
+	// BindStatus=1；行同步帧补在扣件帧之前（脚本自扣过件的余量行是在置位前发出的，
+	// 靠这张帧把客户端行刷到 1）——客户端 form_itembind_use 点「确定」后不再问。
+	tail.frames = append(tail.frames, s.bindUseCommitted(pl, index, view, slot)...)
 	if deferred == nil {
 		if category > 0 && coolDownMS > 0 {
 			tail.frames = append(tail.frames, s.startItemCooldown(pl, category, coolDownMS, nowMS)...)
@@ -258,8 +270,8 @@ func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
 	if hasPack {
 		prepareMS = funcPack.PrepareTimeMS
 	}
-	s.trace("item use: %s（%s）读条 %dms 学会 %d 件/内功 %d 本/轻功 %d 项/入账 %d/开包 %d 件/穴位 %v client=%d", item.ConfigID, def.Str("Name"),
-		prepareMS, len(plan.learn), len(plan.books), len(plan.qinggong), plan.capital, len(plan.grants), xueWeiSummary(plan.xueWei), pl.Conn1)
+	s.trace("item use: %s（%s）读条 %dms 学会 %d 件/招式抬上限 %d 行/内功 %d 本/轻功 %d 项/入账 %d/开包 %d 件/穴位 %v client=%d", item.ConfigID, def.Str("Name"),
+		prepareMS, len(plan.learn), len(plan.skillTicks), len(plan.books), len(plan.qinggong), plan.capital, len(plan.grants), xueWeiSummary(plan.xueWei), pl.Conn1)
 
 	// 帮助窗正指向这件物品（玩家照着「右键点击…」的提示用了它）：推进一格
 	// 关窗。现行客户端技能书右键走预览窗分支，开完窗不推进，书用掉后箭头
@@ -392,12 +404,13 @@ func (s *Server) planItemUse(pl *Player, item rolestate.BagItem, def *itemdata.D
 	return plan, ok
 }
 
-// planLearnSkill 武学书预检：学习包目标里挑出「招式且未学」者、「内功且
-// 未学/可抬上限」者（内功门槛与生效条件见 itembook.go）与「轻功类别且
-// 未习得」者。招式目标没有技能目录时无从解析，按不可生效跳过（内功/
-// 轻功目标不依赖它）。轻功目标是类目号 qinggong_*（技能目录无此对象，
-// 客户端按自身 QGDefine/QGSkill 解析：习得＝QingGongRec 记录行（官服
-// 建号-05-轻功.pcapng：学时不发 View46 行），不进 View40）。
+// planLearnSkill 武学书预检：学习包目标里挑出「招式且未学／已学可抬上限」者、
+// 「内功且未学/可抬上限」者（内功门槛与生效条件见 itembook.go）与「轻功类别且
+// 未习得」者。招式的上限与顺序（SkillContainer 门槛 → 页序 / 篇序）走
+// bookTargetCap；没有技能目录时无从解析，按不可生效跳过（内功/轻功目标不依赖
+// 它）。轻功目标是类目号 qinggong_*（技能目录无此对象，客户端按自身
+// QGDefine/QGSkill 解析：习得＝QingGongRec 记录行（官服建号-05-轻功.pcapng：学时
+// 不发 View46 行），不进 View40）。
 func (s *Server) planLearnSkill(pl *Player, def *itemdata.Definition, targets []string) (itemUsePlan, bool) {
 	catalog := s.skillCatalog()
 	neiGong := s.neiGongCatalogOf()
@@ -430,30 +443,44 @@ func (s *Server) planLearnSkill(pl *Player, def *itemdata.Definition, targets []
 		if catalog == nil {
 			continue
 		}
-		known := false
-		for _, have := range pl.roleState.Skills {
-			if have.ConfigID == id {
-				known = true
-				break
-			}
-		}
-		if known {
-			continue
-		}
 		skill, err := catalog.Definition(id, 1)
 		if err != nil || skill.Script != skilldata.ScriptNormal && skill.Script != skilldata.ScriptLock {
 			continue // 阵法等其余非招式目标：对应容器未接
+		}
+		known, current := -1, 0
+		for i := range pl.roleState.Skills {
+			if pl.roleState.Skills[i].ConfigID == id {
+				known, current = i, pl.roleState.Skills[i].MaxLevel
+				break
+			}
+		}
+		cap, deny, ok := s.bookTargetCap(pl, def, id, skill.Levels, current)
+		if !ok {
+			if plan.deny == "" {
+				plan.deny = deny
+			}
+			continue
+		}
+		if known >= 0 {
+			// 已学：页 / 篇抬修炼上限（声明不了上限的书无生效目标）。
+			if cap > 0 {
+				plan.skillTicks = append(plan.skillTicks, skillRaise{index: known, configID: id, cap: cap})
+			}
+			continue
+		}
+		if cap <= 0 {
+			cap = max(skill.Levels, 1) // 声明不了上限（无字段、概率表也没有）：目录满层
 		}
 		plan.learn = append(plan.learn, rolestate.StarterSkill{
 			ConfigID:   skill.ID,
 			StaticData: skill.StaticData,
 			ItemType:   skill.ItemType,
 			Level:      1,
-			MaxLevel:   max(skill.Levels, 1),
+			MaxLevel:   cap,
 			PauseTime:  float64(skill.PauseTimeMS),
 		})
 	}
-	return plan, len(plan.learn) > 0 || len(plan.books) > 0 || len(plan.qinggong) > 0
+	return plan, len(plan.learn) > 0 || len(plan.skillTicks) > 0 || len(plan.books) > 0 || len(plan.qinggong) > 0
 }
 
 // qingGongIDPrefix 轻功类目号前缀（qinggong_1..17/26..29/qinggong_gaojie；
@@ -524,6 +551,20 @@ func (s *Server) applyItemUse(pl *Player, item rolestate.BagItem, def *itemdata.
 			b.add(hint.frame())
 			s.trace("npc task hint: 学会 %s 提示 %s（%s）client=%d", skill.ConfigID, hint.helper, hint.param, pl.Conn1)
 		}
+	}
+	for _, raise := range plan.skillTicks {
+		// 已学招式抬修炼上限（页 / 篇）：只推 MaxLevel 行级增量，层数不动，无学会通知。
+		if raise.index >= len(st.Skills) || st.Skills[raise.index].ConfigID != raise.configID {
+			continue
+		}
+		st.Skills[raise.index].MaxLevel = raise.cap
+		if frame, err := skillMaxLevelFrame(raise.index+1, raise.cap); err != nil {
+			s.trace("item use: 武学 %s 上限帧编码失败: %v", raise.configID, err)
+			continue
+		} else {
+			b.frames = append(b.frames, frame)
+		}
+		s.trace("item use: 武学 %s 修炼上限 → %d client=%d", raise.configID, raise.cap, pl.Conn1)
 	}
 	if plan.capital > 0 {
 		st.Money += plan.capital

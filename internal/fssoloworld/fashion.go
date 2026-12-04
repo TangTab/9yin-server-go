@@ -10,7 +10,9 @@ package fssoloworld
 //   - 外观层（fashionLayersOf，经 card.go 的装饰层钩子进帧层）：整套（槽 16 / 40）→ Suit
 //     层，只在身份装档（ShowEquipType 1）显示；分件（帽 18 / 42、外套 17 / 41、鞋 19 / 43）
 //     → Pieces 层，只在时装档（2）与卡牌一起显示。整套 / 外套的主 Cloth 模型解析不出来
-//     视为不可用（回落装备外观）。档位规则见 entergen/cosmetic.go。
+//     视为不可用（回落装备外观）；帽 / 裤 / 鞋外观包列的 -1 / 0 / 缺列按客户端试穿逻辑分成
+//     不渲染 / 保留装备件（equipdata.SuitHidden → SuitHidden / PiecesHidden）。档位规则见
+//     entergen/cosmetic.go。
 //   - 记录表 FashionSuitRec（官方 315 [7 3 3 4 3 3]）：Fashion.Suits 一套一行
 //     (ConfigID,0,0,0,0,1)＝已激活（客户端 IsFashionSuitActived 读 col5）。
 //   - C2S 19 [19, sub, …]（form_new_rp_arm → custom_fashion_suit）：1 穿戴 [19,1,ConfigID]
@@ -90,29 +92,44 @@ func fashionSlotOfType(equipType string) int {
 	return fashionSlotOfProp(equipType)
 }
 
-// fashionLayersOf 身份装 / 时装的外观层（帧层钩子用，包级；没有装备目录两层都 nil）：
-//
-//	整套（槽 16，新体型 40）→ Suit：ArtPack→Cloth，带声明的 HatArtPack / PlantsArtPack /
-//	  ShoesArtPack 一并给；主 Cloth 模型解析不出来视为整套不可用（nil，回落装备外观）——
-//	  整套的主体就是这件 Cloth，主体都解析不出来就不算整套（不留头模兜底）。
-//	分件 → Pieces：外套（17 / 41）同整套的列（Cloth 及其声明的帽 / 裤 / 鞋，主 Cloth 解析
-//	  不出来同样跳过），帽（18 / 42）与鞋（19 / 43）取自身 ArtPack 的模型给 Hat / Shoes——
-//	  单件的帽 / 鞋压过外套捎带的（玩家专门穿的那件说了算）。旧体型槽优先。
-func fashionLayersOf(st *rolestate.RoleState, sex int) (suit, pieces map[string]string) {
-	equips := equipCatalogSnapshot()
-	if equips == nil {
+// fashionLayers 身份装 / 时装两层的外观（帧层钩子用）。
+type fashionLayers struct {
+	suit, pieces             map[string]string // 各层给的部位模型
+	suitHidden, piecesHidden map[string]bool   // 各层声明不渲染的部位（equipdata.SuitHidden）
+}
+
+// outfitLook 一件整套 / 时装外套的外观：ArtPack→Cloth，带声明的 HatArtPack / PlantsArtPack /
+// ShoesArtPack 的模型；主 Cloth 模型解析不出来视为这件不可用（都 nil，回落装备外观）——
+// 主体都解析不出来就不算整套（不留头模兜底）。hidden＝它声明不渲染的部位。
+func outfitLook(equips *equipdata.Catalog, configID string, sex int) (looks map[string]string, hidden map[string]bool) {
+	looks, ok := equips.SuitLooks(configID, sex)
+	if !ok || looks["Cloth"] == "" {
 		return nil, nil
 	}
+	hidden, _ = equips.SuitHidden(configID, sex)
+	return looks, hidden
+}
+
+// fashionLayersOf 身份装 / 时装的外观层（帧层钩子用，包级；没有装备目录两层都空）：
+//
+//	整套（槽 16，新体型 40）→ suit：outfitLook；
+//	分件 → pieces：外套（17 / 41）同整套（Cloth 及其声明的帽 / 裤 / 鞋；声明不渲染的部位进
+//	  piecesHidden），帽（18 / 42）与鞋（19 / 43）取自身 ArtPack 的模型给 Hat / Shoes——
+//	  单件的帽 / 鞋压过外套捎带的（玩家专门穿的那件说了算）。旧体型槽优先。
+func fashionLayersOf(st *rolestate.RoleState, sex int) fashionLayers {
+	var layers fashionLayers
+	equips := equipCatalogSnapshot()
+	if equips == nil {
+		return layers
+	}
 	if e, ok := equipInSlots(st, fashionSlotSuit, fashionSlotNewBase); ok {
-		if looks, ok := equips.SuitLooks(e.ConfigID, sex); ok && looks["Cloth"] != "" {
-			suit = looks
-		}
+		layers.suit, layers.suitHidden = outfitLook(equips, e.ConfigID, sex)
 	}
 	set := func(part, model string) {
-		if pieces == nil {
-			pieces = map[string]string{}
+		if layers.pieces == nil {
+			layers.pieces = map[string]string{}
 		}
-		pieces[part] = model
+		layers.pieces[part] = model
 	}
 	for _, piece := range []struct {
 		slots [2]int
@@ -127,11 +144,11 @@ func fashionLayersOf(st *rolestate.RoleState, sex int) (suit, pieces map[string]
 			continue
 		}
 		if piece.part == "Coat" {
-			if looks, ok := equips.SuitLooks(e.ConfigID, sex); ok && looks["Cloth"] != "" {
-				for part, model := range looks {
-					set(part, model)
-				}
+			looks, hidden := outfitLook(equips, e.ConfigID, sex)
+			for part, model := range looks {
+				set(part, model)
 			}
+			layers.piecesHidden = hidden
 			continue
 		}
 		item, known := equips.Item(e.ConfigID)
@@ -142,7 +159,7 @@ func fashionLayersOf(st *rolestate.RoleState, sex int) (suit, pieces map[string]
 			set(piece.part, look.Model(sex))
 		}
 	}
-	return suit, pieces
+	return layers
 }
 
 // ---- 记录表 ----

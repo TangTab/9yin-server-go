@@ -55,9 +55,10 @@ type Item struct {
 	// ArtPack 外观包（item/itemartstatic.ini 的节）——模型 / 动作集 / 图标；0＝缺省。
 	ArtPack int
 	// HatArtPack / PlantsArtPack / ShoesArtPack 整套服装（EquipType=Suit / FashionCoat）
-	// 各部位的外观包节：ArtPack 是 Cloth 主模型，这三列只在条目声明时覆盖对应部位；
-	// 表里的 -1 哨兵（itemartstatic 恰有 [-1] 节 MaleModel=0）与 0 都当没有。键名是
-	// Plants 不是 Pants（照表）。
+	// 各部位的外观包节：ArtPack 是 Cloth 主模型，这三列说明这件服装怎么处理对应部位（客户端
+	// 试穿 form_new_rp_arm try_put_on 同判，SuitHidden）：>0＝服装自带的外观包；0（含没写
+	// 这一列）且 ItemType 不是 180＝保留身上原来的装备件；-1、或整套（ItemType 180）的 0＝
+	// 不渲染。键名是 Plants 不是 Pants（照表）。
 	HatArtPack    int
 	PlantsArtPack int
 	ShoesArtPack  int
@@ -316,15 +317,6 @@ func atoi(s string) int {
 	return v
 }
 
-// positiveAtoi 正整数才认（-1 哨兵 / 0 / 非数字给 0）。
-func positiveAtoi(s string) int {
-	v := atoi(s)
-	if v < 0 {
-		return 0
-	}
-	return v
-}
-
 // onEquipment equipment.ini 的条目：重名节按官方口径只认首见。
 func (c *Catalog) onEquipment(section, key, value string) {
 	if c.current != section {
@@ -359,11 +351,11 @@ func (c *Catalog) onEquipment(section, key, value string) {
 	case "ArtPack":
 		item.ArtPack = atoi(value)
 	case "HatArtPack":
-		item.HatArtPack = positiveAtoi(value)
+		item.HatArtPack = atoi(value)
 	case "PlantsArtPack":
-		item.PlantsArtPack = positiveAtoi(value)
+		item.PlantsArtPack = atoi(value)
 	case "ShoesArtPack":
-		item.ShoesArtPack = positiveAtoi(value)
+		item.ShoesArtPack = atoi(value)
 	case "@PropModifyPackRec":
 		item.Packs = append(item.Packs, splitIDs(value)...)
 	case "@SkillModifyPackRec":
@@ -520,6 +512,46 @@ func (c *Catalog) SuitLooks(configID string, sex int) (map[string]string, bool) 
 		}
 	}
 	return out, true
+}
+
+// SuitHidden 某件服装声明「不渲染」的部位（Hat / Pants / Shoes 里被它盖掉的子集；没有给
+// nil），判据同客户端试穿（form_new_rp_arm try_put_on——试穿先摘掉帽 / 裤 / 鞋，再按列挂回）：
+//
+//	外观包列 -1：不挂回；
+//	整套（ItemType 180）的 0 / 缺列：不挂回；
+//	列 >0 但外观包解析不出模型：也不挂回。
+//
+// 非整套（ItemType 141 / 181）的 0 / 缺列是「保留身上原来的那一件」，不在这里。ok=false＝
+// 目录里没有这件。
+func (c *Catalog) SuitHidden(configID string, sex int) (map[string]bool, bool) {
+	item, ok := c.Item(configID)
+	if !ok {
+		return nil, false
+	}
+	whole := item.ItemType == 180
+	var hidden map[string]bool
+	for _, part := range []struct {
+		name string
+		art  int
+	}{
+		{"Hat", item.HatArtPack},
+		{"Pants", item.PlantsArtPack},
+		{"Shoes", item.ShoesArtPack},
+	} {
+		switch {
+		case part.art > 0:
+			if look, known := c.Look(part.art); known && look.Model(sex) != "" {
+				continue
+			}
+		case part.art == 0 && !whole:
+			continue
+		}
+		if hidden == nil {
+			hidden = map[string]bool{}
+		}
+		hidden[part.name] = true
+	}
+	return hidden, true
 }
 
 // splitIDs 逗号 / 分号分隔的 ID 列表（空白去掉）。

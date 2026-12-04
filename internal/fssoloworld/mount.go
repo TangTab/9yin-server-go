@@ -270,6 +270,9 @@ func (s *Server) mountConfirmActivation(pl *Player) {
 		uint16(row), entergen.NewRideRowCells(st.Mounts[row])))
 	b.custom(1, entergen.CustomInt(2), entergen.CustomString(rideTipGained),
 		entergen.CustomString(mount.Name), entergen.CustomInt(spec.validDays))
+	// 使用绑定（逻辑包 BindType=3：雪鹿 / 高跷 / 青牛…；itembind.go）激活即绑：
+	// 扣件前落定，余量行的 0x18 自带 BindStatus=1。右键只弹 m240 确认窗、取消不绑。
+	b.frames = append(b.frames, s.bindUseCommitted(pl, index, pending.view, pending.slot)...)
 	b.frames = append(b.frames, s.consumeItemFrame(pl, index, pending.view, pending.slot)...)
 	if b.err != nil {
 		s.trace("mount: 激活帧编码失败 client=%d: %v", pl.Conn1, b.err)
@@ -356,6 +359,7 @@ func (s *Server) mountChestActivate(pl *Player, art int32) {
 	}
 	days := spec.validDays
 	rowItem := st.BagItems[index]
+	chestWireView, chestWireSlot := int32(entergen.BagViewOf(rowItem.ViewID)), int32(rowItem.Slot)
 	rolestate.MountInsertOwned(st, rolestate.OwnedMount{ArtPack: art, DaysLeft: days})
 	row := rolestate.MountIndexOf(st, art)
 	b := newFrameBuilder(pl)
@@ -364,8 +368,9 @@ func (s *Server) mountChestActivate(pl *Player, art int32) {
 		uint16(row), entergen.NewRideRowCells(st.Mounts[row])))
 	b.custom(1, entergen.CustomInt(2), entergen.CustomString(rideTipGained),
 		entergen.CustomString(mount.Name), entergen.CustomInt(days))
-	b.frames = append(b.frames, s.consumeItemFrame(pl, index,
-		int32(entergen.BagViewOf(rowItem.ViewID)), int32(rowItem.Slot))...)
+	// 使用绑定的钥匙（逻辑包 BindType=3；itembind.go）开箱即绑：扣件前落定。
+	b.frames = append(b.frames, s.bindUseCommitted(pl, index, chestWireView, chestWireSlot)...)
+	b.frames = append(b.frames, s.consumeItemFrame(pl, index, chestWireView, chestWireSlot)...)
 	if b.err != nil {
 		s.trace("mount: 宝箱激活帧编码失败 client=%d: %v", pl.Conn1, b.err)
 	}

@@ -224,7 +224,8 @@ func (s *Server) stackOrAddBagItemRaw(pl *Player, item rolestate.BagItem) ([][]b
 }
 
 // pushEquipSlotModel op10 模型单值帧（官服方言：空槽显式回推裸身 000 族
-// ——保证视觉回退；穿=件模型）。
+// ——保证视觉回退；穿=件模型；服装声明不渲染的裤 / 鞋推不渲染的占位模型
+// entergen.NonePartModel，不是裸身）。
 func (s *Server) pushEquipSlotModel(pl *Player, slot int) {
 	name := entergen.EquipSlotPropName(slot)
 	if name == "" {

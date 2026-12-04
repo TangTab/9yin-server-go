@@ -225,10 +225,12 @@ func cosmeticLayersOf(st *rolestate.RoleState) entergen.CosmeticLayers {
 	sex := carddata.Sex(st.Sex)
 	switch st.ShowEquipType {
 	case 1:
-		layers.Suit, _ = fashionLayersOf(st, sex)
+		fashion := fashionLayersOf(st, sex)
+		layers.Suit, layers.SuitHidden = fashion.suit, fashion.suitHidden
 	case 2:
 		layers = cardLayersOf(st, sex)
-		_, layers.Pieces = fashionLayersOf(st, sex)
+		fashion := fashionLayersOf(st, sex)
+		layers.Pieces, layers.PiecesHidden = fashion.pieces, fashion.piecesHidden
 	}
 	return layers
 }
@@ -766,7 +768,9 @@ func (s *Server) cardCommit(pl *Player) {
 	s.sendRoleSave(pl)
 }
 
-// pushBodySlotModels 身体四槽的模型单值帧（官服脱装方言：空槽显式回推裸身 000 族）——
+// pushBodySlotModels 身体四槽的模型单值帧（官服脱装方言：空槽显式回推裸身 000 族；被
+// 服装盖住不渲染的裤 / 鞋推不渲染的占位模型 entergen.NonePartModel——官服切整体套
+// Pants / Shoes='obj\char\none\none'，裸身是江湖装的默认装，不能并进身份装 / 时装档）——
 // 装饰层（卡牌 / 身份装 / 时装）变化后调，保证每个部位都回到此刻该显示的模型。
 func (s *Server) pushBodySlotModels(pl *Player) {
 	for _, slot := range []int{entergen.EquipSlotCloth, entergen.EquipSlotPants, entergen.EquipSlotShoes, entergen.EquipSlotHat} {

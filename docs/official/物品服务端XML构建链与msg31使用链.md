@@ -218,6 +218,13 @@ S2C 0x11 note_wuxue_rec 来历行 → 0x10 玩家 PowerLevel → 0x10 玩家 Yin
 PowerLevel）。行前那 16 条 `(43,0)` 逐属性帧与引导期的 m371/经脉行，本仓
 再战江湖跳线簇都不发（真机验证过书行照常显示）。
 
+**2026-12-05 补**：两条样本里的上限都是书的生效上限——武学 `MaxLevel=3`＝
+`tbook_CS_jh_cqgf03` 在 `share/skill/skill_maxlevel.ini` 的表值（`1=3`）；内功
+`0x10 视图对象(43,1) MaxLevel=20`（#6257）＝`ng_tbook_jh_001` 的表值（`1=20`），
+`Level=1`。无上限字段的书上限取概率表；页 / 篇的顺序（每页 +1 须按序、篇按档位、
+官方 Container 门槛行优先；档位兜底只给写了条件号而 `condition.ini` 缺节的书，没写
+条件的书官方不限顺序——同日审查订正）见 `docs/任务与进度.md` §91。
+
 ## 四、装载层（internal/itemdata）
 
 `ini/Item` 36MB/12.5 万行不整表解 map：装载期逐文件扫描建「ConfigID →

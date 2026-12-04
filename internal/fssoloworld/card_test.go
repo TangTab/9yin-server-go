@@ -106,10 +106,26 @@ func writeCardTree(t *testing.T) string {
 			section("[suit_new]", "EquipType=NewSuit", "ItemType=180", "ArtPack=2040"),
 			// 主 Cloth 外观包（2999）不在 itemartstatic 里：整套不可用。
 			section("[suit_hat_only]", "EquipType=Suit", "ItemType=180", "ArtPack=2999", "HatArtPack=2002"),
-			section("[fashion_coat_a]", "EquipType=FashionCoat", "ItemType=141", "ArtPack=2010", "HatArtPack=2011"),
-			// 分件装（声明了裤，PlantsArtPack）：不是整体装，没声明的部位仍回落真实装备。
-			section("[suit_parts]", "EquipType=Suit", "ItemType=180", "ArtPack=2001", "PlantsArtPack=2012"),
+			// 整体外套：声明衣帽，裤 / 鞋显式 -1＝不渲染（客户端试穿逻辑：非整套的 0 / 缺列是
+			// 保留身上的装备件，所以要写成 -1 才是整体装）。
+			section("[fashion_coat_a]", "EquipType=FashionCoat", "ItemType=141", "ArtPack=2010", "HatArtPack=2011",
+				"PlantsArtPack=-1", "ShoesArtPack=-1"),
+			// 分件外套（声明了裤；帽 / 鞋缺列）：没声明的帽 / 鞋保留身上的装备件。
 			section("[fashion_coat_p]", "EquipType=FashionCoat", "ItemType=141", "ArtPack=2010", "PlantsArtPack=2012"),
+			// 帽 / 鞋外观包列的三态（客户端试穿 try_put_on；displaymode_test TestDisplayOutfitPartStates）：
+			// 0＝保留装备件（真实树 138 件天涯这类：Hat=0 Plants=-1 Shoes=0）。
+			section("[fashion_coat_keep]", "EquipType=FashionCoat", "ItemType=141", "ArtPack=2010",
+				"HatArtPack=0", "PlantsArtPack=-1", "ShoesArtPack=0"),
+			// 三列都没写（真实树 6 件）：非整套，三个部位都保留装备件。
+			section("[fashion_coat_none]", "EquipType=FashionCoat", "ItemType=141", "ArtPack=2010"),
+			// 自带裤、鞋 -1、帽缺列：裤是外套的，鞋不渲染，帽保留装备件。
+			section("[fashion_coat_mix]", "EquipType=FashionCoat", "ItemType=141", "ArtPack=2010", "PlantsArtPack=2012", "ShoesArtPack=-1"),
+			// 整套声明了裤、帽 / 鞋缺列：整套（180）缺列仍是不渲染（真实树里声明了裤的整套三列都写全）。
+			section("[suit_parts]", "EquipType=Suit", "ItemType=180", "ArtPack=2001", "PlantsArtPack=2012"),
+			// 整套写 0：同缺列，不渲染。
+			section("[suit_zero]", "EquipType=Suit", "ItemType=180", "ArtPack=2001", "HatArtPack=0", "PlantsArtPack=0", "ShoesArtPack=0"),
+			// ItemType 181（真实树 5 件帮会套装）：try_put_on 里它同 141，缺列＝保留装备件。
+			section("[suit_181]", "EquipType=Suit", "ItemType=181", "ArtPack=2001"),
 			section("[fashion_hat_a]", "EquipType=FashionHat", "ItemType=140", "ArtPack=2020"),
 			section("[fashion_shoes_a]", "EquipType=FashionShoes", "ItemType=143", "ArtPack=2030"),
 		}, "\n"),
