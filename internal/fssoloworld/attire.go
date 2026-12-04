@@ -353,8 +353,11 @@ func (s *Server) attireSaveNotice(pl *Player) {
 // ---- C2S 61 显示档位 ----
 
 // handleShowEquipType C2S 61 [61, type]（form_rp_arm 门派装 / 时装 / 江湖装单选 →
-// custom_showequip_type）：0 江湖装 / 1 门派（身份）装 / 2 时装，落档并刷外观 0x10
-// （ShowEquipType 位；客户端单选状态读玩家对象的这个属性）。越界 / 畸形忽略。
+// custom_showequip_type）：0 江湖装 / 1 门派（身份）装 / 2 时装，落档并刷外观：外观整刷
+// （ShowEquipType 位；客户端单选状态读玩家对象的这个属性）+ 身体四槽模型单值帧（切档常让
+// 某一槽从「有装饰层」变成「没有」——外观组按旧口径跳过空帽，不推客户端就停在上一档的
+// 头模上）+ 面具 buff 对齐（面具跟档位）。显示怎么跟档位走见 card.go cosmeticLayersOf。
+// 越界 / 畸形忽略。
 func (s *Server) handleShowEquipType(pl *Player, message entergen.CustomInbound) {
 	if len(message.Values) < 2 {
 		s.trace("attire: 61 畸形 values=%d client=%d", len(message.Values), pl.Conn1)
@@ -374,8 +377,21 @@ func (s *Server) handleShowEquipType(pl *Player, message entergen.CustomInbound)
 	}
 	pl.roleState.ShowEquipType = show
 	s.pushEquipAppearance(pl)
+	s.pushBodySlotModels(pl)
+	s.syncMaskBuff(pl)
 	s.sendRoleSave(pl)
-	s.trace("attire: 61 显示档位 → %d client=%d", show, pl.Conn1)
+	s.trace("attire: 61 显示档位 → %d（%s）client=%d", show, showEquipTypeName(show), pl.Conn1)
+}
+
+// showEquipTypeName 显示档位的名字（0 江湖装 / 1 身份装 / 2 时装；越界按江湖装）。
+func showEquipTypeName(show int32) string {
+	switch show {
+	case 1:
+		return "身份装"
+	case 2:
+		return "时装"
+	}
+	return "江湖装"
 }
 
 // attireCollectRows 本号登录 / 切图时推了多少行 blend_collect_rec（本性别图纸数）。

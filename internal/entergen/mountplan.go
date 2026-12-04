@@ -4,6 +4,15 @@ package entergen
 // tools/gen_mount_plan.py 生成——顺序/sub/记录名与官方抓包一致；
 // idx 运行时按当前方言表名解析）。sub：0=玩家域（obj/own=玩家），
 // 2=全局域（obj/own=0）。
+//
+// ActiveQGSkillRec 是后补的一项：golden 那份抓包还没有大轻功表，位取自
+// 2026-12 官服大号登录（资料\大号登陆.pcapng #427 0x14 rec116 → #428
+// QingGongRec 行 → #429 0x14 rec117 → #430 ActiveQGSkillRec 行）——紧跟
+// QingGongRec、在 data_record 之前。
+//
+// NewRideRec 同为后补：官服场景重入（资料\初始账号登陆-任务-入门 489.247）
+// 在 0x0D 后单独发整行，登录记录海里的位置无样本——按尾项追加（0x14 挂载
+// 帧已不发，行推次序对客户端无语义）。
 
 var MountPlan = []MountSpec{
 	{Name: "WeatherRec", Sub: 2},
@@ -32,6 +41,7 @@ var MountPlan = []MountSpec{
 	{Name: "consum_capital_limit", Sub: 0},
 	{Name: "cooldown_rec", Sub: 0},
 	{Name: "QingGongRec", Sub: 0},
+	{Name: "ActiveQGSkillRec", Sub: 0},
 	{Name: "data_record", Sub: 0},
 	{Name: "force_activity_record", Sub: 0},
 	{Name: "ActionShowRec", Sub: 0},
@@ -54,4 +64,5 @@ var MountPlan = []MountSpec{
 	{Name: "ForceRec", Sub: 0},
 	{Name: "OffLineJob", Sub: 0},
 	{Name: "OffLineJob_Log", Sub: 0},
+	{Name: "NewRideRec", Sub: 0},
 }

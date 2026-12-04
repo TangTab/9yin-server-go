@@ -252,6 +252,9 @@ type RoleState struct {
 	// 一套；客户端 IsFashionSuitActived 的数据源）。穿戴是真实栏位件（装备槽 16–19 /
 	// 40–43），不在这里另记。
 	Fashion Fashion `json:"fashion,omitempty"`
+	// Mounts 已激活的新坐骑（NewRideRec 行；按坐骑号升序＝行序。时效结算与
+	// 骑乘会话态在 fssoloworld/mount.go；设计书 §五）。
+	Mounts []OwnedMount `json:"mounts,omitempty"`
 }
 
 // Cards 风物志收集与穿戴。

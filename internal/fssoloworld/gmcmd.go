@@ -432,6 +432,10 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 	case "yufeng":
 		// gm yufeng <who> <on|off>：御风两段流起跑 / 清御风（yufeng.go）。
 		s.gmYufengCommand(nc, pl, who, fields)
+	case "mount":
+		// gm mount <who> <list|give|select|ride|dismount|forget>：新坐骑读数与
+		// 测试动作（gmmount.go）。
+		s.gmMountCommand(nc, pl, who, fields)
 	case "save":
 		if !s.sendRoleSave(pl) {
 			fmt.Fprint(nc, ">gm save: store not connected, save not sent\r")

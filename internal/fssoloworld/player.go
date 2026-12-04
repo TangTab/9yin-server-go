@@ -120,6 +120,9 @@ type Player struct {
 	qinggong qinggongLink
 	// yufeng 御风两段流会话态（yufeng.go；连接生命周期，不落库）。
 	yufeng yufengFlow
+	// ride 新坐骑会话态（mount.go；连接生命周期，不落库——登录不上马）。
+	// 只在事件循环上读写，不加锁。
+	ride rideSession
 	// openLoot 当前正打开的怪物尸体掉落箱与开箱时刻坐标（loot.go；事件循环读写）。
 	openLoot    *npcLootBox
 	openLootPos [4]float64

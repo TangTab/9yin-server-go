@@ -16,10 +16,17 @@ package fssoloworld
 //   - 按持有解锁（用户裁决）：卡牌道具入包（stackOrAddBagItem / grantBagItemTraits 漏斗）
 //     与登录扫描背包即收进收集集，穿戴要求已收集；
 //   - 面具卡：m169 挂 / 摘 buf_fwz_{b,g}_faceNN（增量 diff；名义时长 3650 天）；
+//   - 外观收口：外观组组尾带非空的 WeaponMode / Cloak / Waist / CardDecorates，装饰头模在位
+//     带 Hair＝空；这些撤掉后显式回空 / 回推（cosmeticRestoreProps 按备忘发）；登录 / 重入
+//     时物化帧 0x0D 已按装饰层下发过，pushCardRecords 先按它记备忘；
 //   - GM card <who> list | grantall | equip <卡号> | unequip [卡号] | give <卡号> | push。
 //
-// 外观装饰层（逐部位 卡牌 > 身份装整套 > 时装分件 > 梳妆阁图纸 > 真实装备 > 裸身）在
-// entergen/cosmetic.go 合成；这里只按存档与目录给快照。
+// 显示跟人物面板的档位走（ShowEquipType，C2S 61；用户 2026-12-04 裁决）：0 江湖装只显示
+// 真实装备、1 身份装显示栏位里的整套声明的部位、2 时装显示卡牌 + 时装分件声明的部位。
+// 回落线只有两条——身份装 > 装备、风物志 > 装备，互不回落：选中的那一层没声明的身体部位
+// 就是真实装备（帽 / 裤鞋这类小件和有衣的整套 / 时装一样，没有「在显示就显裸身」的特例）。
+// 穿卡 / 穿身份装不自动切档位；卡牌技能跟穿戴不跟档位；面具 buff 跟档位（只在时装档挂）。
+// 快照在 cosmeticLayersOf 按存档与目录算，槽位合成在 entergen/cosmetic.go。
 
 import (
 	"fmt"
@@ -58,9 +65,42 @@ type cosmeticSession struct {
 	skills []string
 	// maskBuff 客户端当前挂着的面具 buff 名（空＝没挂）。
 	maskBuff string
-	// hairCleared / weaponModeSet 客户端当前的 Hair / WeaponMode 是否被装饰层顶过
-	//（装饰层撤掉后要显式回推：官服形态里这两项平时不随外观组下发）。
+	// hairCleared / weaponModeSet 客户端当前的 Hair / WeaponMode 是否被装饰层顶过；deco
+	// 客户端当前挂着的装饰属性值（Cloak / Waist / CardDecorates 的上次非空值）。外观组只带
+	// 非空值，装饰层撤掉后这些都要显式回推 / 回空。
 	hairCleared, weaponModeSet bool
+	deco                       map[string]string
+}
+
+// cosmeticDecoNames 外观组组尾的三个装饰属性（0x0D 与 0x10 同一份，cosmetic.go CosmeticProps）。
+var cosmeticDecoNames = []string{"Cloak", "Waist", "CardDecorates"}
+
+// decoValues 此刻装饰层给出的装饰属性非空值（Cloak / Waist / CardDecorates）；没有就是 nil。
+func decoValues(layers entergen.CosmeticLayers, has bool) map[string]string {
+	if !has {
+		return nil
+	}
+	var out map[string]string
+	for _, item := range []struct{ name, value string }{{"Cloak", layers.Cloak}, {"Waist", layers.Waist}, {"CardDecorates", layers.Decorates}} {
+		if item.value != "" {
+			if out == nil {
+				out = map[string]string{}
+			}
+			out[item.name] = item.value
+		}
+	}
+	return out
+}
+
+// cosmeticMemoFromMaterialize 登录 / 切图重入：物化帧 0x0D 先于记录整推下发，已按装饰层带了
+// Hair / WeaponMode / 装饰属性（装饰头模在位 Hair＝空、卡武器在位带 WeaponMode）——把客户端
+// 这一刻的状态记进 memo，之后头模 / 卡武器 / 装饰属性撤掉（脱卡、切档）才会回推。只靠武器卡
+// 的那次外观组补推来记，没带武器卡的号登录后第一次撤头模就回不了发型（2026-12-04 审查）。
+func cosmeticMemoFromMaterialize(pl *Player) {
+	layers, has := entergen.CosmeticOf(&pl.roleState)
+	pl.cosmetic.hairCleared = has && entergen.CosmeticHead(layers) != ""
+	pl.cosmetic.weaponModeSet = has && layers.WeaponMode != ""
+	pl.cosmetic.deco = decoValues(layers, has)
 }
 
 // resetCosmeticSession 新一次进场（登录 / 切图重入）之前：玩家对象是新建的，客户端上
@@ -164,22 +204,42 @@ func heldWeaponType(st *rolestate.RoleState) int32 {
 	return 0
 }
 
-// cosmeticLayersOf 装饰层快照（帧层钩子）：
+// cosmeticLayersOf 装饰层快照（帧层钩子）。按存档的显示档位三选一，不是把穿在身上的全
+// 叠上去：
 //
-//	卡牌：身体四槽按穿戴序合并（同部位后穿者胜）；武器卡只在与手持武器种类（card.ini
-//	ItemType）相同时顶上，取第一张匹配的，模型前缀推 WeaponMode；披风 → Cloak、腰饰 →
-//	Waist、背饰 / 臂饰 / 擂台旗 → CardDecorates（"back:m;Arm:m;Flag:m"）；坐骑卡不进
-//	外观层（骑乘未接）。有卡牌穿戴 ShowEquipType＝2。
-//	身份装整套 / 时装分件：fashion.go（fashionLayersOf）。
+//	0 江湖装：只显示真实装备，卡牌 / 身份装 / 时装都不进快照。
+//	1 身份装：栏位里的整套声明的部位 → Suit；没穿（或整套不可用）回落装备外观。
+//	2 时装：卡牌 + 时装分件（fashion.go）声明的部位 → Cards / Pieces；两样都没声明身体
+//	  部位时身体回落装备外观（只有装饰卡 / 武器卡在身也算这种）。
+//
+// 回落线只有两条——身份装 > 装备、风物志 > 装备，互不回落（风物志档不退到身份装，身份装
+// 档不退到卡牌 / 分件）：选中那一层没声明的身体部位就是真实装备，帽 / 裤鞋这类小件和有衣
+// 的整套 / 时装一样（用户 2026-12-04，没有「在显示就显裸身」的特例）。
+//
+// 卡牌：身体四槽按穿戴序合并（同部位后穿者胜）；武器卡只在与手持武器种类（card.ini
+// ItemType）相同时顶上，取第一张匹配的，模型前缀推 WeaponMode；披风 → Cloak、腰饰 →
+// Waist、背饰 / 臂饰 / 擂台旗 → CardDecorates（"back:m;Arm:m;Flag:m"）；坐骑卡不进
+// 外观层（骑乘未接）。
 func cosmeticLayersOf(st *rolestate.RoleState) entergen.CosmeticLayers {
 	layers := entergen.CosmeticLayers{}
 	sex := carddata.Sex(st.Sex)
+	switch st.ShowEquipType {
+	case 1:
+		layers.Suit, _ = fashionLayersOf(st, sex)
+	case 2:
+		layers = cardLayersOf(st, sex)
+		_, layers.Pieces = fashionLayersOf(st, sex)
+	}
+	return layers
+}
+
+// cardLayersOf 穿戴中卡牌的装饰层（身体四槽 / 武器卡 / 装饰卡）。
+func cardLayersOf(st *rolestate.RoleState, sex int) entergen.CosmeticLayers {
+	layers := entergen.CosmeticLayers{}
 	catalog := cardCatalogSnapshot()
 	if catalog == nil || len(st.Cards.Equipped) == 0 {
-		layers.Suit, layers.Pieces = fashionLayersOf(st, sex)
 		return layers
 	}
-	layers.Show = 2
 	layers.Cards = map[string]string{}
 	decorates := map[string]string{}
 	held := heldWeaponType(st)
@@ -214,14 +274,14 @@ func cosmeticLayersOf(st *rolestate.RoleState) entergen.CosmeticLayers {
 		}
 	}
 	layers.Decorates = strings.Join(segs, ";")
-	layers.Suit, layers.Pieces = fashionLayersOf(st, sex)
 	return layers
 }
 
 // ---- 生效卡牌技能 ----
 
-// cardActiveSkillCards 此刻带技能生效的两张卡（与官方一致：只有「正在显示」的风物志
-// 才贡献技能）：武器卡＝第一张与手持武器种类匹配的，衣服卡＝最后一张声明 Cloth 的。
+// cardActiveSkillCards 此刻带技能生效的两张卡：武器卡＝第一张与手持武器种类匹配的，衣服卡
+// ＝最后一张声明 Cloth 的。技能跟穿戴不跟显示档位——卡牌被档位藏起来（江湖装 / 身份装档）
+// 时技能照常（用户 2026-12-04 裁决）。
 func cardActiveSkillCards(st *rolestate.RoleState) (weaponCard, clothCard int32) {
 	catalog := cardCatalogSnapshot()
 	if catalog == nil || len(st.Cards.Equipped) == 0 {
@@ -458,6 +518,7 @@ func (s *Server) pushCardSkills(pl *Player) {
 // 钩子），这里只落 memo。返回行数。
 func (s *Server) pushCardRecords(pl *Player) int {
 	resetCosmeticSession(pl)
+	cosmeticMemoFromMaterialize(pl)
 	s.pushCardRec(pl)
 	s.pushUseCardRec(pl)
 	pl.cosmetic.skills = append(pl.cosmetic.skills[:0], activeCardSkills(&pl.roleState)...)
@@ -490,10 +551,11 @@ func (s *Server) maskBuffFrame(pl *Player, name string, add bool) ([]byte, error
 		entergen.CustomInt64(filetimeMS(combatNow().Add(cardMaskBuffDuration))), entergen.CustomInt(0))
 }
 
-// maskBuffOf 此刻该挂的面具 buff：穿戴中的面具卡里最后一张（与 CurMaskCard 单值语义一致）。
+// maskBuffOf 此刻该挂的面具 buff：穿戴中的面具卡里最后一张（与 CurMaskCard 单值语义
+// 一致）；面具是风物志的外观，跟显示档位——不在时装档不挂。
 func (s *Server) maskBuffOf(pl *Player) string {
 	catalog := s.cardCatalogOf()
-	if catalog == nil {
+	if catalog == nil || pl.roleState.ShowEquipType != 2 {
 		return ""
 	}
 	want := ""
@@ -529,9 +591,11 @@ func (s *Server) syncMaskBuff(pl *Player) {
 
 // ---- 外观收口 ----
 
-// cosmeticRestoreProps 装饰层顶过客户端的 Hair / WeaponMode 撤掉之后要显式回推（官服形态里
-// 这两项平时不随外观组下发，不推客户端就一直停在空串 / 卡动作集上）：装饰头模在位时
-// 外观组带 Hair=""，撤掉回建号发型；卡武器在位带 WeaponMode=卡动作集，撤掉回空串。
+// cosmeticRestoreProps 装饰层顶过客户端的 Hair / WeaponMode / 装饰属性撤掉之后要显式回推
+// （官服形态里这几项平时不随外观组下发，不推客户端就一直停在空串 / 卡动作集 / 旧披风上）：
+// 装饰头模在位时外观组带 Hair=""，撤掉回建号发型；卡武器在位带 WeaponMode=卡动作集，撤掉
+// 回空串；披风 / 腰饰 / 背饰臂饰旗在位时外观组带非空值，撤掉回空串（2026-12-04 审查：此前
+// 这三项只在 0x0D 里带，运行期穿脱装饰卡、切显示档位客户端看不到）。
 func (s *Server) cosmeticRestoreProps(pl *Player) []entergen.IndexedProperty {
 	layers, has := entergen.CosmeticOf(&pl.roleState)
 	var props []entergen.IndexedProperty
@@ -545,6 +609,13 @@ func (s *Server) cosmeticRestoreProps(pl *Player) []entergen.IndexedProperty {
 		props = append(props, entergen.NamedProperty("WeaponMode", entergen.StringValue("")))
 	}
 	pl.cosmetic.weaponModeSet = mode
+	now := decoValues(layers, has)
+	for _, name := range cosmeticDecoNames {
+		if now[name] == "" && pl.cosmetic.deco[name] != "" {
+			props = append(props, entergen.NamedProperty(name, entergen.StringValue("")))
+		}
+	}
+	pl.cosmetic.deco = now
 	return props
 }
 
@@ -767,7 +838,8 @@ func (s *Server) gmCard(pl *Player, nc net.Conn, fields []string) {
 	switch fields[2] {
 	case "list":
 		catalog := s.cardCatalogOf()
-		fmt.Fprintf(nc, ">gm card: %s 收集 %d 张 / 穿戴 %v", pl.Name, len(st.Cards.Collected), st.Cards.Equipped)
+		fmt.Fprintf(nc, ">gm card: %s 显示档位 %d（%s） 收集 %d 张 / 穿戴 %v",
+			pl.Name, st.ShowEquipType, showEquipTypeName(st.ShowEquipType), len(st.Cards.Collected), st.Cards.Equipped)
 		if catalog != nil {
 			fmt.Fprintf(nc, "（目录 %d 张，最大卡号 %d）%s", catalog.Len(), catalog.MaxID(), catalog.Source())
 		}

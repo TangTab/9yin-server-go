@@ -385,10 +385,14 @@ func (s *Server) reentryReady(pl *Player, pending *sceneSwitchState) {
 	// 风物志 / 身份装四张记录表整推 + 面具 buff 重挂（card.go；玩家对象随 0x0C 重建，
 	// memo 先清再推）。View40 预留段的卡牌技能行已在上面的视图族里。
 	s.pushCardRecords(pl)
-	// 大轻功：ActiveQGSkillRec 整块重发（切图重入；客户端记录表随 0x0C 重建）
-	// ＋ 高阶池三帧（qinggong.go）。
-	s.pushQingGongActiveRec(pl)
+	// 大轻功高阶池三帧（qinggong.go）。ActiveQGSkillRec 整块不在这里——它登记在
+	// 挂载计划里（紧跟 QingGongRec，官服位），已随上面的记录行族 MountSequenceFrames
+	// 重推过，再发一遍客户端记录会翻倍。
 	s.pushQingGongVitals(pl)
+	// 骑乘中切图重入（mount.go）：就绪后 m239 ×2 → 挂 3 秒禁骑 buff → 到期下马
+	//（官服 496.691 → 499.733；A3 建议面——禁骑区数据缺，一律按样本走）。
+	// NewRideRec 行已随上面的 MountSequenceFrames 重推。
+	s.rideReentryForbid(pl)
 	s.sendRoleSave(pl)
 	s.trace("scene switch reentry ready client=%d scene=%s (%s) %d frames",
 		pl.Conn1, pl.roleState.Resource, pending.source, sent)

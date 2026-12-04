@@ -8,8 +8,9 @@ package fssoloworld
 //     显示 suit_grid / new_equip_grid。参考仓把 40–43 当 16–19 的「显示镜像」（同一件推
 //     两份），与官方表不符，不照搬：本仓两套是各自的真槽。
 //   - 外观层（fashionLayersOf，经 card.go 的装饰层钩子进帧层）：整套（槽 16 / 40）→ Suit
-//     层；分件（帽 18 / 42、外套 17 / 41、鞋 19 / 43）→ Pieces 层。逐部位优先级见
-//     entergen/cosmetic.go（卡牌 > 整套 > 分件 > 图纸 > 真实装备 > 裸身）。
+//     层，只在身份装档（ShowEquipType 1）显示；分件（帽 18 / 42、外套 17 / 41、鞋 19 / 43）
+//     → Pieces 层，只在时装档（2）与卡牌一起显示。整套 / 外套的主 Cloth 模型解析不出来
+//     视为不可用（回落装备外观）。档位规则见 entergen/cosmetic.go。
 //   - 记录表 FashionSuitRec（官方 315 [7 3 3 4 3 3]）：Fashion.Suits 一套一行
 //     (ConfigID,0,0,0,0,1)＝已激活（客户端 IsFashionSuitActived 读 col5）。
 //   - C2S 19 [19, sub, …]（form_new_rp_arm → custom_fashion_suit）：1 穿戴 [19,1,ConfigID]
@@ -92,23 +93,18 @@ func fashionSlotOfType(equipType string) int {
 // fashionLayersOf 身份装 / 时装的外观层（帧层钩子用，包级；没有装备目录两层都 nil）：
 //
 //	整套（槽 16，新体型 40）→ Suit：ArtPack→Cloth，带声明的 HatArtPack / PlantsArtPack /
-//	  ShoesArtPack 一并给；主 Cloth 模型解析不出来视为整套不可用，只留头模兜底（避免半套）。
-//	分件 → Pieces：外套（17 / 41）同整套的列（Cloth 及其声明的帽 / 裤 / 鞋），帽（18 / 42）
-//	  与鞋（19 / 43）取自身 ArtPack 的模型给 Hat / Shoes——单件的帽 / 鞋压过外套捎带的
-//	  （玩家专门穿的那件说了算）。旧体型槽优先。
+//	  ShoesArtPack 一并给；主 Cloth 模型解析不出来视为整套不可用（nil，回落装备外观）——
+//	  整套的主体就是这件 Cloth，主体都解析不出来就不算整套（不留头模兜底）。
+//	分件 → Pieces：外套（17 / 41）同整套的列（Cloth 及其声明的帽 / 裤 / 鞋，主 Cloth 解析
+//	  不出来同样跳过），帽（18 / 42）与鞋（19 / 43）取自身 ArtPack 的模型给 Hat / Shoes——
+//	  单件的帽 / 鞋压过外套捎带的（玩家专门穿的那件说了算）。旧体型槽优先。
 func fashionLayersOf(st *rolestate.RoleState, sex int) (suit, pieces map[string]string) {
 	equips := equipCatalogSnapshot()
 	if equips == nil {
 		return nil, nil
 	}
 	if e, ok := equipInSlots(st, fashionSlotSuit, fashionSlotNewBase); ok {
-		if looks, ok := equips.SuitLooks(e.ConfigID, sex); ok {
-			if looks["Cloth"] == "" {
-				looks = map[string]string{"Hat": looks["Hat"]}
-				if looks["Hat"] == "" {
-					looks = nil
-				}
-			}
+		if looks, ok := equips.SuitLooks(e.ConfigID, sex); ok && looks["Cloth"] != "" {
 			suit = looks
 		}
 	}
@@ -131,7 +127,7 @@ func fashionLayersOf(st *rolestate.RoleState, sex int) (suit, pieces map[string]
 			continue
 		}
 		if piece.part == "Coat" {
-			if looks, ok := equips.SuitLooks(e.ConfigID, sex); ok {
+			if looks, ok := equips.SuitLooks(e.ConfigID, sex); ok && looks["Cloth"] != "" {
 				for part, model := range looks {
 					set(part, model)
 				}
@@ -373,7 +369,8 @@ func (s *Server) gmFashion(pl *Player, nc net.Conn, fields []string) {
 			}
 			return true
 		})
-		fmt.Fprintf(nc, ">gm fashion: %s 已激活 %d 套（目录 %v）\r", pl.Name, len(st.Fashion.Suits), total)
+		fmt.Fprintf(nc, ">gm fashion: %s 显示档位 %d（%s） 已激活 %d 套（目录 %v）\r",
+			pl.Name, st.ShowEquipType, showEquipTypeName(st.ShowEquipType), len(st.Fashion.Suits), total)
 		for _, slot := range fashionSlots() {
 			if e, ok := equipAt(st, slot); ok {
 				looks, _ := s.equipCatalogOf().SuitLooks(e.ConfigID, st.Sex)

@@ -38,12 +38,14 @@ type mountRowGenerator func(ctx Context, recordIndex uint16) ([][]byte, error)
 
 // rowGenerators 记录名 → 行推生成器（RoleState 可计算子集）。
 var rowGenerators = map[string]mountRowGenerator{
-	"Task_Completed":  taskCompletedRows,
-	"Task_Accepted":   taskAcceptedRows,
-	"Task_Record":     taskRecordRows,
-	"Repute_Record":   reputeRows,
-	"QingGongRec":     qingGongRows,
-	"binglu_rank_rec": bingluRows,
+	"Task_Completed":   taskCompletedRows,
+	"Task_Accepted":    taskAcceptedRows,
+	"Task_Record":      taskRecordRows,
+	"Repute_Record":    reputeRows,
+	"QingGongRec":      qingGongRows,
+	"ActiveQGSkillRec": activeQGSkillRows,
+	"binglu_rank_rec":  bingluRows,
+	"NewRideRec":       newRideRows,
 }
 
 // reputeRows Repute_Record 声望行：角色态的声望记录逐行显式行号加（行序
@@ -232,25 +234,54 @@ func (ctx Context) taskStamp() int64 {
 	return time.Now().UnixNano()
 }
 
-// qingGongRows QingGongRec 轻功类别行（单列窄串，逐行 0x11 官方形态）。
-// 已学任一高阶轻功（QingGongName == qinggong_gaojie）时在类别行之后追加
-// qinggong_20..25 六行——客户端按记录里的动作名动态查 qgdefine.ini 取
-// Type（skill_use_limit 560/561/562 按 CurQingGongType 判段），缺行时二段
-// 跳被初级轻功链抢走。这六行只写记录、不进 View46。
+// qingGongRows QingGongRec 轻功类别行：一张 0x11 多行帧从行 0 起整块建（官服形态——
+// 2026-12-01 l.pcapng #283 十二行一张、初始账号 #183 两行一张、大号 #428 是同一张的
+// 0x29 压缩批）。行集见 QingGongCategoryIDs；没有行零帧。
 func qingGongRows(ctx Context, recordIndex uint16) ([][]byte, error) {
-	ids := ctx.State.QingGongCategories
-	if qingGongHighOf(ctx.State) {
-		ids = append(append([]string(nil), ids...), qinggong.HighRecordIDs...)
+	ids := QingGongCategoryIDs(ctx.State)
+	if len(ids) == 0 {
+		return nil, nil
 	}
-	frames := make([][]byte, 0, len(ids))
-	for _, cat := range ids {
-		cell := cat
-		frame, err := RecordAddCellsFrame(ctx.Identity.ObjectID, ctx.Identity.OwnerID, recordIndex,
-			[]RecordCell{RecordString(cell)})
-		if err != nil {
-			return nil, err
+	cells := make([][]RecordCell, len(ids))
+	for i, cat := range ids {
+		cells[i] = []RecordCell{RecordString(cat)}
+	}
+	frame, err := RecordAddCellsRowsFrame(ctx.Identity.ObjectID, ctx.Identity.OwnerID, recordIndex, 0, cells)
+	if err != nil {
+		return nil, err
+	}
+	return [][]byte{frame}, nil
+}
+
+// activeQGSkillRows ActiveQGSkillRec 整块（压实行集，紧跟 QingGongRec——官服
+// 大号 #428 → #430）。行集与线型见 QingGongActiveRecFrames；行源没登记或空集
+// 零帧（官服新号没有这张表的帧）。
+func activeQGSkillRows(ctx Context, _ uint16) ([][]byte, error) {
+	return QingGongActiveRecFrames(ctx.Identity.ObjectID, ctx.Identity.OwnerID, ctx.State)
+}
+
+// QingGongCategoryIDs QingGongRec 的行集（行序＝客户端行序，遗忘按这个序号删行）：
+// 存档类别按序（去重），已学任一大轻功时在末尾追加 qinggong_20..25（已在类别里的
+// 不重复）。客户端按记录里的动作名动态查 qgdefine.ini 取 Type（skill_use_limit
+// 560/561/562 按 CurQingGongType 判段），缺行时二段跳被初级轻功链抢走；官服大号
+// 的行集就是十二个类别行之后跟这六行。这六行只写记录、不进 View46。
+func QingGongCategoryIDs(state rolestate.RoleState) []string {
+	ids := make([]string, 0, len(state.QingGongCategories)+len(qinggong.HighRecordIDs))
+	seen := map[string]bool{}
+	for _, cat := range state.QingGongCategories {
+		if cat == "" || seen[cat] {
+			continue
 		}
-		frames = append(frames, frame)
+		seen[cat] = true
+		ids = append(ids, cat)
 	}
-	return frames, nil
+	if qingGongHighOf(state) {
+		for _, high := range qinggong.HighRecordIDs {
+			if !seen[high] {
+				seen[high] = true
+				ids = append(ids, high)
+			}
+		}
+	}
+	return ids
 }

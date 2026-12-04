@@ -149,7 +149,8 @@ func bodySeriesOfConfig(configID string) int {
 
 // EquipSlotModel 槽位当前应下发的身体模型路径（装备驱动）：
 //
-//	装饰层（风物志卡牌 > 身份装整套 > 时装分件，宿主登记取面才有；空槽也顶上）；
+//	装饰层（卡牌 > 身份装整套 > 时装分件，宿主登记取面才有；空槽也顶上；它没声明的
+//	部位落到下面的真实装备，cosmetic.go）；
 //	槽上的件绑了梳妆阁图纸（且有模型）→ 图纸模型（先于幻化 / 自身外观：图标与
 //	模型同源于图纸，ItemTraits.Blend）；
 //	有外观数据（宿主登记的 ArtPack → itemartstatic：模型按性别）→ 用它；
@@ -354,8 +355,8 @@ func EquipShotWeaponLook(state *rolestate.RoleState) (EquipLook, bool) {
 }
 
 // EquipAppearanceProps 穿/脱后的外观 0x10 属性组（2433 线 appearanceFrame
-// 方言）：ShowEquipType（存档的显示档位：0 江湖装 / 1 身份装 / 2 时装；宿主登记了
-// 装饰层取面时以取面为准——有卡牌穿戴＝2）+ 已穿槽位模型（空槽跳过；帽只在有模型时
+// 方言）：ShowEquipType（存档的显示档位：0 江湖装 / 1 身份装 / 2 时装；越界回 0。装饰层
+// 显示什么由宿主按这个档位取，这里只回显）+ 已穿槽位模型（空槽跳过；帽只在有模型时
 // 才推——装饰层头模 / 槽上的件绑了图纸 / 外观数据给出模型，否则保持客户端的发型）
 // + 暗器模型 + 武器两属性（有武器且有外观数据：Weapon=模型；否则空串＝显式收武器；
 // ActionSet 见 weaponActionSet——没穿武器给空串）。
@@ -365,18 +366,18 @@ func EquipShotWeaponLook(state *rolestate.RoleState) (EquipLook, bool) {
 // 装饰层（宿主登记取面后才有，没有装饰层的号这一组与旧口径逐字节一致）：
 //   - 武器卡生效时 Weapon 换成卡模型，并追加 WeaponMode（卡模型的动作集，
 //     如 blade_card_001 → blade1_1）；
-//   - 装饰层头模在位时追加 Hair＝空串（头模自带发型，叠 Hair 皮肤会破相）。头模撤掉
-//     / 卡武器撤掉后的 Hair、WeaponMode 回推由宿主发（官服戴帽只推 Hat、Hair 不动：
-//     没有装饰层时本组不带这两项）。
+//   - 装饰层头模在位时追加 Hair＝空串（头模自带发型，叠 Hair 皮肤会破相）；
+//   - 组尾带装饰属性 WeaponMode / Cloak / Waist / CardDecorates 的非空值（与 0x0D 的
+//     CosmeticProps 同一份）——只在 0x0D 里带的话，运行期穿脱装饰卡、切显示档位客户端
+//     看不到披风腰饰（2026-12-04 审查）。
+//   - 头模 / 卡武器 / 装饰属性撤掉后的 Hair、WeaponMode、Cloak、Waist、CardDecorates
+//     回空由宿主发（官服戴帽只推 Hat、Hair 不动：没有装饰层时本组不带这几项）。
 func EquipAppearanceProps(state *rolestate.RoleState) []IndexedProperty {
 	show := state.ShowEquipType
 	if show < 0 || show > 2 {
 		show = 0
 	}
 	layers, hasLayers := CosmeticOf(state)
-	if hasLayers && layers.Show >= 1 && layers.Show <= 2 {
-		show = layers.Show // 取面给了档位才顶上；0＝没意见，仍发存档值
-	}
 	props := []IndexedProperty{
 		{Index: playerIdx("ShowEquipType"), Name: "ShowEquipType", Value: ByteValue(byte(show))},
 	}
@@ -405,8 +406,5 @@ func EquipAppearanceProps(state *rolestate.RoleState) []IndexedProperty {
 		IndexedProperty{Index: playerIdx("Weapon"), Name: "Weapon", Value: StringValue(weapon)},
 		IndexedProperty{Index: playerIdx("ActionSet"), Name: "ActionSet", Value: StringValue(weaponActionSet(state))},
 	)
-	if hasLayers && layers.WeaponMode != "" {
-		props = append(props, IndexedProperty{Index: playerIdx("WeaponMode"), Name: "WeaponMode", Value: StringValue(layers.WeaponMode)})
-	}
-	return props
+	return append(props, CosmeticProps(layers, hasLayers)...)
 }

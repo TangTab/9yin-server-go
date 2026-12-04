@@ -322,11 +322,20 @@ func TestAttireEquipBlendValidation(t *testing.T) {
 	}
 }
 
+// 61 切档：外观整刷（ShowEquipType 位）+ 身体四槽模型单值帧（显式回推）；同值 / 越界零帧。
 func TestShowEquipType61(t *testing.T) {
 	s, pl := attireFixture(t)
 	frames := attireFramesOf(t, pl, func() { s.handleShowEquipType(pl, attireMsg(61, 2, "")) })
-	if pl.roleState.ShowEquipType != 2 || len(frames) != 1 || frames[0][0] != 0x10 {
+	if pl.roleState.ShowEquipType != 2 || len(frames) != 5 || frames[0][0] != 0x10 {
 		t.Fatalf("61 后档位=%d 帧=%x", pl.roleState.ShowEquipType, frames)
+	}
+	if show := cardFrameProps(t, frames[0])["ShowEquipType"]; show != "2" {
+		t.Fatalf("外观整刷的 ShowEquipType=%q", show)
+	}
+	for i, name := range []string{"Cloth", "Pants", "Shoes", "Hat"} {
+		if props := cardFrameProps(t, frames[i+1]); len(props) != 1 || props[name] == "" {
+			t.Fatalf("第 %d 帧应是 %s 模型单值帧：%v", i+1, name, props)
+		}
 	}
 	if frames = attireFramesOf(t, pl, func() { s.handleShowEquipType(pl, attireMsg(61, 2, "")) }); len(frames) != 0 {
 		t.Fatal("同值不应再发帧")
@@ -334,8 +343,8 @@ func TestShowEquipType61(t *testing.T) {
 	if frames = attireFramesOf(t, pl, func() { s.handleShowEquipType(pl, attireMsg(61, 7, "")) }); len(frames) != 0 || pl.roleState.ShowEquipType != 2 {
 		t.Fatal("越界应忽略")
 	}
-	if frames = attireFramesOf(t, pl, func() { s.handleShowEquipType(pl, attireMsg(61, 0, "")) }); len(frames) != 1 || pl.roleState.ShowEquipType != 0 {
-		t.Fatal("回 0 应发一帧")
+	if frames = attireFramesOf(t, pl, func() { s.handleShowEquipType(pl, attireMsg(61, 0, "")) }); len(frames) != 5 || pl.roleState.ShowEquipType != 0 {
+		t.Fatal("回 0 应发外观整刷 + 四槽模型")
 	}
 }
 
@@ -463,7 +472,7 @@ func TestAttireWireTolerance(t *testing.T) {
 	}
 	asDouble := entergen.CustomInbound{Values: []entergen.CustomInboundValue{{Type: 2, Int32: 61}, {Type: 5, Float64: 2}}}
 	frames = attireFramesOf(t, pl, func() { s.handleShowEquipType(pl, asDouble) })
-	if pl.roleState.ShowEquipType != 2 || len(frames) != 1 {
+	if pl.roleState.ShowEquipType != 2 || len(frames) != 5 || frames[0][0] != 0x10 {
 		t.Fatalf("double 档位应受理：%d %x", pl.roleState.ShowEquipType, frames)
 	}
 }

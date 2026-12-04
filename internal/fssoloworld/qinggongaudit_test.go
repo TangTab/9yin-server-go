@@ -60,8 +60,8 @@ func qgaGridRows(frames [][]byte) []int {
 // ---- 目录登记时机 ----
 
 // 建帧入口自身完成登记：进程刚起、就绪簇之前建的登录帧就该带 View46 数据列、
-// QingGongRec 高阶六行与 ActiveQGSkillRec 整块（此前只在就绪簇的
-// pushQingGongActiveRec 里首次装载，首个登录的号这三处都是空的）。
+// QingGongRec 高阶六行与 ActiveQGSkillRec 整块（此前只在就绪簇的整块重发里首次
+// 装载，首个登录的号这三处都是空的）。
 func TestQingGongCatalogReadyAtEntry(t *testing.T) {
 	s, pl := qgFixture(t)
 	// 模拟进程刚起：目录与 entergen 三处数据面都没登记。
@@ -92,26 +92,71 @@ func TestQingGongCatalogReadyAtEntry(t *testing.T) {
 			t.Fatalf("View46 行 %d 应带目录数据列（bare=%d fed=%d 字节）", i, len(bare[i]), len(fed[i]))
 		}
 	}
-	// ② QingGongRec：类别 1 行 ＋ 高阶六行。
+	// ② QingGongRec：一张 0x11 多行帧，类别 1 行 ＋ 高阶六行。
 	mount, err := entergen.MountSequenceFrames(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	rec := clientdata.MustRecordIndexByName("QingGongRec")
-	recRows := 0
+	recRows, recFrames := 0, 0
 	for _, frame := range mount {
-		if len(frame) >= 12 && frame[0] == 0x11 && binary.LittleEndian.Uint16(frame[10:12]) == rec {
-			recRows++
+		if len(frame) >= 16 && frame[0] == 0x11 && binary.LittleEndian.Uint16(frame[10:12]) == rec {
+			recFrames++
+			recRows += int(binary.LittleEndian.Uint16(frame[14:16]))
 		}
 	}
-	if want := 1 + len(qinggong.HighRecordIDs); recRows != want {
-		t.Fatalf("QingGongRec 登录整推 = %d 行, want %d（类别 1 ＋ 高阶六行）", recRows, want)
+	if recFrames != 1 || recRows != 1+len(qinggong.HighRecordIDs) {
+		t.Fatalf("QingGongRec 登录整推 = %d 张 / %d 行, want 1 张 / %d 行（类别 1 ＋ 高阶六行）",
+			recFrames, recRows, 1+len(qinggong.HighRecordIDs))
 	}
-	// ③ ActiveQGSkillRec 行源在位：整块 7 行一张帧。
+	// ③ ActiveQGSkillRec 行源在位：压实行集（夹具只学了秘策这一被动 → 1 行一张帧）。
 	ident := pl.wireIdent()
 	active, err := entergen.QingGongActiveRecFrames(ident.objectID, ident.ownerID, pl.roleState)
 	if err != nil || len(active) != 1 {
 		t.Fatalf("ActiveQGSkillRec 整块 = %d 帧 err=%v, want 1", len(active), err)
+	}
+	if got := binary.LittleEndian.Uint16(active[0][14:16]); got != 1 {
+		t.Fatalf("ActiveQGSkillRec 行数 = %d, want 1", got)
+	}
+	// ④ 进场帧里 ActiveQGSkillRec 整块紧跟 QingGongRec（官服登录位 #428 → #430；由
+	// 挂载计划发，兵录等别的记录块不夹在中间）。
+	pre, err := entergen.PreReadyFrames(ctx, time.Unix(0, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	atRec, atActive := -1, -1
+	for i, frame := range pre {
+		if len(frame) < 16 || frame[0] != 0x11 {
+			continue
+		}
+		switch binary.LittleEndian.Uint16(frame[10:12]) {
+		case rec:
+			if atRec < 0 {
+				atRec = i
+			}
+		case clientdata.MustRecordIndexByName("ActiveQGSkillRec"):
+			atActive = i
+		}
+	}
+	if atRec < 0 || atActive != atRec+1 {
+		t.Fatalf("ActiveQGSkillRec 整块应在 QingGongRec 之后紧跟（rec=%d active=%d）", atRec, atActive)
+	}
+	// ⑤ 就绪簇里不再重复发整块（登录位只在进场帧；高阶池那一张 0x10 还在）。
+	ready := qgCapture(t, pl, func() { s.clientReady(pl) })
+	activeRec := clientdata.MustRecordIndexByName("ActiveQGSkillRec")
+	blocks, pools := 0, false
+	for _, frame := range ready {
+		if len(frame) >= 16 && frame[0] == 0x11 && binary.LittleEndian.Uint16(frame[10:12]) == activeRec {
+			blocks++
+		}
+		if len(frame) >= 12 && frame[0] == 0x10 {
+			if _, ok := cardFrameProps(t, frame)["GJQingGongPoint"]; ok {
+				pools = true
+			}
+		}
+	}
+	if blocks != 0 || !pools {
+		t.Fatalf("就绪簇：ActiveQGSkillRec 整块 %d 张（want 0）、高阶池帧 %t（want true）", blocks, pools)
 	}
 }
 
@@ -533,7 +578,9 @@ func TestQingGongWideStringParams(t *testing.T) {
 	link := qgLinkOf(pl)
 
 	frames := qgCapture(t, pl, func() { s.handleQingGongOp(pl, wide(qgOp(qgOpActivate, "QG_JH_gj_001").Values, 2)) })
-	if pl.roleState.QingGongActive != "QG_JH_gj_001" || len(frames) != 1 || frames[0][0] != 0x13 {
+	// 首次激活＝ActiveQGSkillRec 追加行（夹具一行被动 → 行 1），不是覆写。
+	if pl.roleState.QingGongActive != "QG_JH_gj_001" || len(frames) != 1 || frames[0][0] != 0x11 ||
+		qgRecordRowOf(frames[0]) != 1 {
 		t.Fatalf("217 激活应收宽串: active=%q frames=%s", pl.roleState.QingGongActive, qgFrameOps(frames))
 	}
 	link.curType, link.stage = 20, 0

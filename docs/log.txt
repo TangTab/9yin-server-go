@@ -325,3 +325,12 @@ S2C 命中 3 个目标：CurTargetCount=3 → 每目标 [FP/SP → m24 17 伤害
   [9] R[P1,P2]  Src=[5, 5]  实参=[]
   [11] (P1+P2+P3+R[P4,P5])  Src=[5, 6, 0, 0, 0]  实参=[]
   [12] P1*(P2+P3)  Src=[5, 0, 0]  实参=[]
+
+大轻功数据下发——官服大号抓包对拍订正（2026-12-04 晚，用户「大轻功的数据没有下发」＋官服抓包 资料\大号登陆.pcapng；设计书 §十八、进度 §85）
+官服形：QingGongRec 一张多行帧（大号 18 行＝12 类别＋qinggong_20..25）→ 紧跟 ActiveQGSkillRec 压实行集（已学被动在前＋激活的大轻功本体末行，新号零帧）→ View46 被动九列 / 本体六列（零值省列）；大号登录没有 MaxGJQingGongPointAdd 帧。
+本服当时的形：View46 行照参考仓 10 列、ActiveQGSkillRec 七行空占位＋行 2 激活槽；用高阶书学会只往 QingGongRec 塞了六行＋实例名（还重复一行），一帧 View46 / ActiveQGSkillRec 行都没推——所以轻功页没卡。
+订正 9 处＋复查补 1 处：View46 官服行形与数据面（Consumedec 取 qgskillprop 层行、Quality / WuXing 取 wuxuebaseinfo）；ActiveQGSkillRec 压实行集并登记进 MountPlan 紧跟 QingGongRec（登录 / 切图同一个 MountSequenceFrames 发）；学会路径 qgLearnSkill（道具书 / GM 同路：View46 追加行 → 被动追加 ActiveQGSkillRec 行 → 首个高阶补六行）；六行只补缺的、页书后学也不重复；QingGongRec 登录一张多行帧；秘策没学不发 MaxGJQingGongPointAdd；217 激活改追加 / 就地改 / 删行，只有本体（Type 21）占激活位；登录自愈把旧档记成类别行的实例挪回。
+对旧口径的订正：实例书不再往 QingGongRec 记（12-01「实例书照类别书接入」的试法作废）；被动不能被「激活」。
+没官服样本、按最保守做的（真机核对）：217 激活 / 关闭的应答帧形（官服抓包只有登录态）；学会被动当刻的行插在激活行之前；学会本体不自动激活。
+验证：并行会话在编 fashion / card / displaymode，共享树整包编不过——用 go test -overlay 把非己方文件换回 HEAD 做干净基线：qinggong / entergen / fssoloworld 整包 / rolestate / gmpanel 全绿；真数据根逐字节对官服两条用例（NINEYIN_QINGGONG_ROOT）全绿。
+没做的：未提交、未部署（bin 里的 exe 是 01:06 的旧版，要重新 deploy 才生效）、未真机。

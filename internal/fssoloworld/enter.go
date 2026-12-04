@@ -138,7 +138,28 @@ func (s *Server) roleContext(pl *Player) entergen.Context {
 		// 身上 buff 的 BufferInfo 槽串（0x0D / 人物数据批的 BufferInfo3/5..24；
 		// buffpanel.go）。
 		BuffSlots: buffSlotArchive(pl),
+		// 骑乘中的坐骑覆盖（0x0D 属性区；mount.go——切图重入带着坐骑时官服
+		// 形态 489.247）。
+		Ride: s.rideContextOf(pl),
 	}
+}
+
+// rideContextOf 骑乘中的 0x0D 覆盖；不骑乘 nil。
+func (s *Server) rideContextOf(pl *Player) *entergen.RideInfo {
+	if !pl.ride.mounted {
+		return nil
+	}
+	mount, ok := s.mountCatalogOf().Lookup(pl.ride.artPack)
+	if !ok {
+		return nil
+	}
+	model := ""
+	if look, ok := s.equipCatalogOf().Look(int(pl.ride.artPack)); ok {
+		model = look.Model(pl.roleState.Sex)
+	}
+	return &entergen.RideInfo{Mount: model, NewRideID: mount.ArtPack,
+		CurRiderType: mount.MountType, Speed: mount.Speed, Jump: mount.Jump,
+		Swim: mount.Swim, Fall: mount.Fall}
 }
 
 // enterContext 发帧用的进场生成上下文 = 存档侧输入 + 会话怒气/血蓝（SP：
@@ -264,6 +285,12 @@ func (s *Server) storeLoadEnter(id1 uint32, p []byte) bool {
 	// 风物志登录自愈：背包里的卡牌道具收进收集集、穿戴表剔目录外卡号（card.go；记录表在
 	// ClientReady 尾整推）。
 	s.cardLoginPrepare(pl)
+	// 大轻功登录自愈：旧档把技能实例记成了类别行的挪回已学实例、去重、清非法激活态
+	//（qinggong.go——进场帧的 QingGongRec / ActiveQGSkillRec / View46 都按 healed 后的档建）。
+	s.qingGongLoginPrepare(pl)
+	// 新坐骑时效结算（mount.go A1）：按日切收 DaysLeft、过期行在记录海下发
+	// 前删掉（登录不上马，无需下马帧）。
+	rolestate.SettleMountDays(&pl.roleState, rolestate.OLEDayOf(time.Now()))
 	// player:OnEntry（官方 player 类生命周期；档装载完、进场帧未发）——静默
 	// 发射：行为的帧丢弃，效果随进场 / 就绪簇整推（events.go firePlayerEntry）。
 	s.firePlayerEntry(pl)
@@ -358,10 +385,9 @@ func (s *Server) clientReady(pl *Player) {
 		origins := s.pushOriginRecords(pl)
 		// 风物志 / 身份装四张记录表整推 + 面具 buff（card.go；空集时只有面具 diff 零帧）。
 		cardRows := s.pushCardRecords(pl)
-		// 大轻功：ActiveQGSkillRec 整块重发（每次登录都必须无条件整块重发，
-		// 否则新连接一帧都收不到）＋ 高阶池三帧（qinggong.go）。
-		qgRows := s.pushQingGongActiveRec(pl)
-		qgRows += s.pushQingGongVitals(pl)
+		// 大轻功高阶池三帧（qinggong.go；ActiveQGSkillRec 整块在进场帧里紧跟 QingGongRec，
+		// 官服登录位，不在这里）。
+		qgRows := s.pushQingGongVitals(pl)
 		s.trace("ready native %d frames client=%d letters=%d titles=%d origins=%d cardRows=%d qgRows=%d",
 			len(frames), pl.Conn1, letters, titles, origins, cardRows, qgRows)
 		// player:OnReady（就绪簇尾；切图重入的 reentryReady 不发）：登录类

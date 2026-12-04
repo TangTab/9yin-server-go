@@ -3,10 +3,17 @@ package entergen
 // cosmetic.go 风物志卡牌 / 身份装 / 时装给外观的覆盖层：帧层只管合成与线型，数据由宿主
 // 按存档与目录算好登记（fssoloworld/card.go）。
 //
-// 逐部位优先级（参考服 2026-09-27 定稿；每层只覆盖自己声明的部位，未声明的部位逐层下落）：
+// 显示跟人物面板的显示档位走（ShowEquipType，C2S 61 单选；用户 2026-12-04 裁决）——三选一，
+// 不是把穿在身上的逐部位叠上去：
 //
-//	风物志卡牌 > 身份装整套 > 时装分件 > 梳妆阁图纸融合 > 真实装备 > 裸身
+//	0 江湖装（装备外观）：只显示真实装备（含幻化 / 梳妆阁图纸）；卡牌 / 身份装 / 时装都不显示。
+//	1 身份装（门派装）：栏位里整套声明的部位；没穿整套回落装备外观。
+//	2 时装：风物志卡牌 + 时装分件声明的部位；两样都没声明身体部位时回落装备外观。
 //
+// 回落线只有两条——身份装 > 装备、风物志 > 装备，互不回落（身份装档不退到卡牌 / 分件，
+// 时装档不退到身份装）。身体四槽逐部位取：选中那一层声明了就是它的模型，没声明就是真实
+// 装备（用户 2026-12-04：帽 / 裤鞋这类小件和有衣的整套 / 时装一样，没有「整套在显示就
+// 显裸身」的特例）。时装档内逐部位卡牌 > 时装分件。
 // 武器：只有手持同类型武器时武器卡的模型才顶上（卸下武器即回落真实武器）；ActionSet 仍跟
 // 手持武器，卡模型的动作集写 WeaponMode（如 blade_card_001 → blade1_1）。
 // 装饰卡：披风 / 腰饰写 Cloak / Waist，背饰 / 臂饰 / 擂台旗写 CardDecorates
@@ -25,8 +32,6 @@ import (
 
 // CosmeticLayers 装饰层快照（宿主给）。Cloth / Hat / Pants / Shoes 以外的键不参与槽位合成。
 type CosmeticLayers struct {
-	// Show 外观组 / 物化帧里的 ShowEquipType（有卡牌穿戴＝2，否则存档值——宿主定）。
-	Show int32
 	// Cards 穿戴中卡牌声明的部位模型（同部位后穿者胜）。
 	Cards map[string]string
 	// Suit 身份装整套声明的部位模型。
@@ -91,8 +96,8 @@ func CosmeticHead(l CosmeticLayers) string {
 	return cosmeticModel(l, EquipSlotHat)
 }
 
-// CosmeticProps 物化帧 0x0D 尾部的装饰层属性：WeaponMode / Cloak / Waist / CardDecorates，
-// 只带非空值（没有登记取面或全空零项）。
+// CosmeticProps 物化帧 0x0D 与外观 0x10 组尾部的装饰层属性：WeaponMode / Cloak / Waist /
+// CardDecorates，只带非空值（没有登记取面或全空零项）。
 func CosmeticProps(l CosmeticLayers, hasLayers bool) []IndexedProperty {
 	if !hasLayers {
 		return nil

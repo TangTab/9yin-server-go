@@ -140,8 +140,9 @@ func (s *Server) qingGongCatalogOf() *qinggong.Set {
 	return qingGongCatalogSet
 }
 
-// qingGongRowInfoOf View46 行数据面（entergen 登记面）。
-func qingGongRowInfoOf(id string) (entergen.QingGongSkillRowInfo, bool) {
+// qingGongRowInfoOf View46 行数据面（entergen 登记面）：savedLevel＝存档层（0＝没记过，
+// 取目录初始层）。VarPropNo / Consumedec 跟着层走，Quality / WuXing 取 wuxuebaseinfo。
+func qingGongRowInfoOf(id string, savedLevel int32) (entergen.QingGongSkillRowInfo, bool) {
 	set := qingGongCatalogSet
 	if set == nil {
 		return entergen.QingGongSkillRowInfo{}, false
@@ -150,14 +151,16 @@ func qingGongRowInfoOf(id string) (entergen.QingGongSkillRowInfo, bool) {
 	if !ok {
 		return entergen.QingGongSkillRowInfo{}, false
 	}
+	level := skill.LevelOf(savedLevel)
 	return entergen.QingGongSkillRowInfo{
-		Name:           skill.Name,
-		Level:          skill.Level,
-		MaxLevel:       skill.MaxLevel,
-		VarPropNo:      skill.VarPropNoAt(skill.Level),
-		StaticData:     skill.StaticData,
-		ItemType:       skill.ItemType,
-		TotalFillValue: skill.UpgradeExpAt(skill.Level),
+		Level:      level,
+		MaxLevel:   skill.MaxLevel,
+		VarPropNo:  skill.VarPropNoAt(level),
+		StaticData: skill.StaticData,
+		ItemType:   skill.ItemType,
+		ConsumeDec: skill.ModifyPacksAt(level).ConsumeDec,
+		Quality:    skill.Quality,
+		WuXing:     skill.WuXing,
 	}, true
 }
 
@@ -185,89 +188,209 @@ func qgSkillLevelOf(state *rolestate.RoleState, id string) int32 {
 	return 0
 }
 
-// qgActivePassiveRows ActiveQGSkillRec 的被动行（行号 → 技能；行 2 是激活槽）。
-// col1 的类型值取目录 QingGongType（qingGongActiveRowsOf），这里只给行位与
-// 缺目录回落值。
-var qgActivePassiveRows = []struct {
-	Row  int
-	ID   string
-	Type int32
-}{
-	{0, "QG_JH_02_001", 2},
-	{1, "QG_JH_03_001", 3},
-	{3, "QG_JH_04_001", 4},
-	{4, "QG_JH_05_001", 5},
-	{5, "QG_JH_06_001", 6},
-	{6, "QG_JH_gjskill_001", 20},
+// qgLearned 实例是否已学（ QingGongSkills 里有没有）。
+func qgLearned(st *rolestate.RoleState, id string) bool {
+	for _, have := range st.QingGongSkills {
+		if have == id {
+			return true
+		}
+	}
+	return false
 }
 
-// qingGongActiveRowsOf ActiveQGSkillRec 整块行源（entergen 登记面）：恒 7 行，
-// 被动行只在该技能已学时填名（未学留空行占位，行号不能动），行 2＝当前激活槽。
-func qingGongActiveRowsOf(state rolestate.RoleState) []entergen.QingGongActiveRow {
-	if qingGongCatalogSet == nil {
+// qgActiveRows ActiveQGSkillRec 的行集（压实，官服大号 #430 / l.pcapng #285 形）：
+// 已学的被动技能按学会序在前——学会即生效，大轻功本体（QingGongType 21）不占这里；
+// 当前激活的大轻功本体在末行（col1＝21，客户端引擎按它取当前大轻功）。目录里没有
+// 的实例不列。空集 nil。
+func qgActiveRows(st *rolestate.RoleState) []entergen.QingGongActiveRow {
+	set := qingGongCatalogSet
+	if set == nil {
 		return nil
 	}
-	rows := make([]entergen.QingGongActiveRow, 7)
-	learned := map[string]bool{}
-	for _, id := range state.QingGongSkills {
-		learned[id] = true
-	}
-	for _, passive := range qgActivePassiveRows {
-		typ := passive.Type
-		if skill, ok := qingGongCatalogSet.Skill(passive.ID); ok && skill.QingGongType > 0 {
-			typ = skill.QingGongType
+	var rows []entergen.QingGongActiveRow
+	for _, id := range st.QingGongSkills {
+		skill, ok := set.Skill(id)
+		if !ok || skill.IsHighFlight() {
+			continue
 		}
-		row := entergen.QingGongActiveRow{Type: byte(typ)}
-		if learned[passive.ID] {
-			row.ConfigID = passive.ID
-		}
-		rows[passive.Row] = row
+		rows = append(rows, entergen.QingGongActiveRow{ConfigID: id, Type: byte(skill.QingGongType)})
 	}
-	// 行 2：当前激活的大轻功（col1＝目录 QingGongType；没有则 0）。
-	if state.QingGongActive != "" && learned[state.QingGongActive] {
-		if skill, ok := qingGongCatalogSet.Skill(state.QingGongActive); ok {
-			rows[2] = entergen.QingGongActiveRow{ConfigID: state.QingGongActive, Type: byte(skill.QingGongType)}
+	if active := st.QingGongActive; active != "" && qgLearned(st, active) {
+		if skill, ok := set.Skill(active); ok && skill.IsHighFlight() {
+			rows = append(rows, entergen.QingGongActiveRow{ConfigID: active, Type: byte(skill.QingGongType)})
 		}
 	}
 	return rows
 }
 
-// pushQingGongActiveRec ActiveQGSkillRec 整块重发（登录就绪簇 / 切图重入；
-// 客户端记录表随 0x0C 重建，漏发则新连接激活态全丢）。返回帧数。
-func (s *Server) pushQingGongActiveRec(pl *Player) int {
-	if s.qingGongCatalogOf() == nil {
+// qingGongActiveRowsOf ActiveQGSkillRec 行源（entergen 登记面）。
+func qingGongActiveRowsOf(state rolestate.RoleState) []entergen.QingGongActiveRow {
+	return qgActiveRows(&state)
+}
+
+// qgPassiveCount 被动行数＝激活行的行号（被动在前、激活的大轻功末行）。学被动时新行
+// 也插在这个位（把已有的激活行往下顶）；首次激活 / 切换 / 关闭都按它定位。要在改
+// 已学实例之前取（新学的被动自己也算一行）。
+func qgPassiveCount(st *rolestate.RoleState) int {
+	set := qingGongCatalogSet
+	if set == nil {
 		return 0
 	}
-	id := pl.wireIdent()
-	frames, err := entergen.QingGongActiveRecFrames(id.objectID, id.ownerID, pl.roleState)
-	if err != nil {
-		s.trace("qinggong: ActiveQGSkillRec 编码失败 client=%d: %v", pl.Conn1, err)
-		return 0
+	n := 0
+	for _, id := range st.QingGongSkills {
+		if skill, ok := set.Skill(id); ok && !skill.IsHighFlight() {
+			n++
+		}
 	}
-	for _, frame := range frames {
-		s.sendToClient(pl, frame)
+	return n
+}
+
+// ActiveQGSkillRec 整块（登录 / 切图重入）由挂载计划发：MountPlan 里紧跟
+// QingGongRec（entergen/mount.go activeQGSkillRows → QingGongActiveRecFrames）。
+// 客户端记录表随 0x0C 重建，漏发则新连接激活态全丢；别在别处再手写一遍——
+// 会翻倍。
+
+// qgHighRecordFrames 学会第一个高阶轻功当刻，QingGongRec 缺的 qinggong_20..25 补行
+// （官服登录态：十二个类别行之后跟这六行；运行期只在客户端还没有时追加到表尾——
+// 同一批书里先学类别再学实例的场合，类别行已经落过就不重发）。只写记录、不进
+// View46。返回帧（nil＝不缺）。
+func (s *Server) qgHighRecordFrames(pl *Player) [][]byte {
+	st := &pl.roleState
+	ids := entergen.QingGongCategoryIDs(*st)
+	have := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		have[id] = true
 	}
+	ident := pl.wireIdent()
+	record := clientdata.MustRecordIndexByName("QingGongRec")
+	var frames [][]byte
+	for _, high := range qinggong.HighRecordIDs {
+		if have[high] {
+			continue
+		}
+		frame, err := entergen.RecordAddRowFrame(ident.objectID, ident.ownerID, record,
+			uint16(len(ids)), []entergen.RecordCell{entergen.RecordString(high)})
+		if err != nil {
+			s.trace("qinggong: QingGongRec 补行编码失败 client=%d: %v", pl.Conn1, err)
+			break
+		}
+		frames = append(frames, frame)
+		ids = append(ids, high)
+	}
+	return frames
+}
+
+// pushQingGongHighRecords qgHighRecordFrames 的直发形（GM 面）。
+func (s *Server) pushQingGongHighRecords(pl *Player) int {
+	frames := s.qgHighRecordFrames(pl)
+	s.sendFrames(pl, frames)
 	return len(frames)
 }
 
-// pushQingGongHighRecords 学会第一个大轻功时补推 QingGongRec 六行（一次性；
-// 类别行登录整推由 mount.go qingGongRows 追加，这里只管运行期习得当刻）。
-func (s *Server) pushQingGongHighRecords(pl *Player) {
-	id := pl.wireIdent()
-	record := clientdata.MustRecordIndexByName("QingGongRec")
-	for _, name := range qinggong.HighRecordIDs {
-		frame, err := entergen.RecordAddCellsFrame(id.objectID, id.ownerID, record,
-			[]entergen.RecordCell{entergen.RecordString(name)})
+// qgLearnSkill 学会一个轻功技能实例（道具书 / GM）：落「已学实例」（层取目录初始层，
+// 以前记过层的保留），帧把登录态补齐到客户端——
+//
+//	目录里有且是第一个高阶（QingGongName == qinggong_gaojie）→ QingGongRec 补
+//	    qinggong_20..25（缺的才补）
+//	View46 追加行（行号＝在已学实例里的序，登录行族同形）
+//	被动技能（不是大轻功本体）→ ActiveQGSkillRec 插一行（激活行之前）
+//
+// 大轻功本体（QingGongType 21）不自动进 ActiveQGSkillRec——那是激活位（C2S 217
+// 子令 1，客户端「激活」按钮）。目录里没有的实例（页索引没收 / 目录缺席）只落
+// 已学实例＋View46 行（ConfigID 单列的旧行形）。本函数只改内存态与产帧，不发帧
+// 不落档；调用方排进自己的帧序。
+func (s *Server) qgLearnSkill(pl *Player, id string, skill qinggong.Skill, known bool) [][]byte {
+	st := &pl.roleState
+	if qgLearned(st, id) {
+		return nil
+	}
+	slot := qgPassiveCount(st) // 改已学实例之前取：被动新行插在激活行之前
+	var frames [][]byte
+	if known && skill.QingGongName == qinggong.HighCategoryID && !qingGongHighLearned(*st) {
+		frames = append(frames, s.qgHighRecordFrames(pl)...)
+	}
+	st.QingGongSkills = append(st.QingGongSkills, id)
+	if st.QingGongLevel == nil {
+		st.QingGongLevel = map[string]int32{}
+	}
+	if _, recorded := st.QingGongLevel[id]; !recorded {
+		st.QingGongLevel[id] = skill.LevelOf(0)
+	}
+	row, err := entergen.QingGongRowFrame(len(st.QingGongSkills), id, st.QingGongLevel[id])
+	if err != nil {
+		s.trace("qinggong: View46 行编码失败 %s client=%d: %v", id, pl.Conn1, err)
+	} else {
+		frames = append(frames, row)
+	}
+	if known && !skill.IsHighFlight() {
+		ident := pl.wireIdent()
+		add, err := entergen.QingGongActiveAddFrame(ident.objectID, ident.ownerID, slot, id, byte(skill.QingGongType))
 		if err != nil {
-			s.trace("qinggong: QingGongRec 补推编码失败 client=%d: %v", pl.Conn1, err)
-			return
+			s.trace("qinggong: ActiveQGSkillRec 行编码失败 %s client=%d: %v", id, pl.Conn1, err)
+		} else {
+			frames = append(frames, add)
 		}
-		s.sendToClient(pl, frame)
+	}
+	return frames
+}
+
+// qingGongLoginPrepare 大轻功登录自愈（档装载后、进场帧之前）：
+//   - 旧口径把技能实例（QG_*）也当类别记进了 QingGongCategories（12-01「照 qinggong
+//     接入」的试法——官服 QingGongRec 只有类别行，实例在 View46）：挪回已学实例；
+//   - 类别 / 实例去重；
+//   - 激活态指向没学或不是大轻功本体的实例时清空（压实行集里只有本体占激活位）。
+func (s *Server) qingGongLoginPrepare(pl *Player) {
+	if s.qingGongCatalogOf() == nil {
+		return
+	}
+	st := &pl.roleState
+	categories := make([]string, 0, len(st.QingGongCategories))
+	seenCategory := map[string]bool{}
+	for _, id := range st.QingGongCategories {
+		if id == "" || seenCategory[id] {
+			continue
+		}
+		seenCategory[id] = true
+		if _, isSkill := qingGongCatalogSet.Skill(id); !isSkill {
+			categories = append(categories, id)
+			continue
+		}
+		// 实例行：挪成已学实例。
+		if !qgLearned(st, id) {
+			st.QingGongSkills = append(st.QingGongSkills, id)
+			if st.QingGongLevel == nil {
+				st.QingGongLevel = map[string]int32{}
+			}
+			if _, recorded := st.QingGongLevel[id]; !recorded {
+				st.QingGongLevel[id] = qingGongCatalogSet.SkillLevelOf(id, 0)
+			}
+		}
+		s.trace("qinggong: 登录自愈 %s 从类别行挪回已学实例 client=%d", id, pl.Conn1)
+	}
+	st.QingGongCategories = categories
+	skills := make([]string, 0, len(st.QingGongSkills))
+	seenSkill := map[string]bool{}
+	for _, id := range st.QingGongSkills {
+		if id == "" || seenSkill[id] {
+			continue
+		}
+		seenSkill[id] = true
+		skills = append(skills, id)
+	}
+	st.QingGongSkills = skills
+	if st.QingGongActive != "" {
+		skill, ok := qingGongCatalogSet.Skill(st.QingGongActive)
+		if !ok || !skill.IsHighFlight() || !qgLearned(st, st.QingGongActive) {
+			s.trace("qinggong: 登录自愈 清激活态 %q client=%d", st.QingGongActive, pl.Conn1)
+			st.QingGongActive = ""
+		}
 	}
 }
 
 // pushQingGongVitals 高阶池登录 / 重入推送（§八：只发点数单属性帧，绝不发
 // 全量 vital——全量包会重启客户端动作状态）。首拍按上限置满（150＋层×20）。
+// 上限加成 0 不发这一位（官服大号登录没有 MaxGJQingGongPointAdd 帧——它没学
+// 秘策）。
 func (s *Server) pushQingGongVitals(pl *Player) int {
 	s.qingGongCatalogOf()
 	st := &pl.combat
@@ -280,10 +403,14 @@ func (s *Server) pushQingGongVitals(pl *Player) int {
 	pool := st.qinggongGJ
 	maxAdd := s.qgGJMaxAdd(&pl.roleState)
 	st.mu.Unlock()
-	frame, err := playerPropertyFrame(pl,
+	props := []entergen.IndexedProperty{
 		entergen.NamedProperty("GJQingGongPoint", entergen.Int32Value(int32(pool))),
 		entergen.NamedProperty("MaxGJQingGongPoint", entergen.Int32Value(qgPoolBaseMax)),
-		entergen.NamedProperty("MaxGJQingGongPointAdd", entergen.Int32Value(maxAdd)))
+	}
+	if maxAdd > 0 {
+		props = append(props, entergen.NamedProperty("MaxGJQingGongPointAdd", entergen.Int32Value(maxAdd)))
+	}
+	frame, err := playerPropertyFrame(pl, props...)
 	if err != nil {
 		s.trace("qinggong: vitals 编码失败 client=%d: %v", pl.Conn1, err)
 		return 0
@@ -292,9 +419,14 @@ func (s *Server) pushQingGongVitals(pl *Player) int {
 	return 1
 }
 
-// qgGJMaxAdd 高阶池上限加成＝gjskill_001 层 × 20（未学 0）。
+// qgGJMaxAdd 高阶池上限加成＝秘策（gjskill_001）层 × 20；没学 0（目录里查得到的
+// 实例没学时层是目录初始层，不能直接乘）。
 func (s *Server) qgGJMaxAdd(state *rolestate.RoleState) int32 {
-	return qgSkillLevelOf(state, "QG_JH_gjskill_001") * qgGJMaxAddPerLevel
+	const secretSkill = "QG_JH_gjskill_001"
+	if !qgLearned(state, secretSkill) {
+		return 0
+	}
+	return qgSkillLevelOf(state, secretSkill) * qgGJMaxAddPerLevel
 }
 
 // qgGJMax 高阶池上限（150 ＋ 加成）。
@@ -342,9 +474,13 @@ func qgCustomText(v entergen.CustomInboundValue) (string, bool) {
 	return v.Text, true
 }
 
-// qgHandleActiveOp 子令 1 激活 / 2 关闭 / 7 遗忘（§七：行 2 每会话只随整块
-// 建一次，之后切换一律 0x13 覆写；单槽互斥由服务端保证——每激活一次就
-// 0x11 追加一行会让历史激活全被判成激活态）。
+// qgHandleActiveOp 子令 1 激活 / 2 关闭 / 7 遗忘。激活位是 ActiveQGSkillRec 的末行
+// （被动行在前）：已有激活行时切换就 0x13 就地改这一行（被动行的行号不动）；第一次
+// 激活 0x11 追加到被动行之后；关闭 0x12 删掉这一行——客户端记录回到「只剩被动行」，
+// 与重登后的整块同形。单槽互斥由服务端保证——客户端 on_btn_active_click 只是 toggle，
+// check_qgskill_is_avtive 按「ActiveQGSkillRec 任意行 col0 匹配」判，每激活一次就
+// 追加一行会让历史激活全被判成激活态。只有大轻功本体（QingGongType 21）占激活位；
+// 被动技能学会即生效，对它的激活 / 关闭不改任何东西。
 func (s *Server) qgHandleActiveOp(pl *Player, sub int32, id string) {
 	if s.qingGongCatalogOf() == nil {
 		return
@@ -352,33 +488,38 @@ func (s *Server) qgHandleActiveOp(pl *Player, sub int32, id string) {
 	st := &pl.roleState
 	switch sub {
 	case qgOpActivate:
-		learned := false
-		for _, have := range st.QingGongSkills {
-			if have == id {
-				learned = true
-				break
-			}
-		}
 		skill, inCatalog := qingGongCatalogSet.Skill(id)
-		if !learned || !inCatalog {
+		if !qgLearned(st, id) || !inCatalog {
 			s.trace("qinggong activate %s 未学/不在目录 client=%d", id, pl.Conn1)
+			return
+		}
+		if !skill.IsHighFlight() {
+			s.trace("qinggong activate %s 不是大轻功本体（type %d，被动技能学会即生效）忽略 client=%d",
+				id, skill.QingGongType, pl.Conn1)
 			return
 		}
 		if st.QingGongActive == id {
 			return // 重复激活同一 id 不发帧
 		}
+		slot := qgPassiveCount(st)
+		if st.QingGongActive != "" {
+			s.qgActiveGridFrame(pl, slot, id, byte(skill.QingGongType))
+		} else {
+			s.qgActiveAddFrame(pl, slot, id, byte(skill.QingGongType))
+		}
 		st.QingGongActive = id
-		s.qgActiveSlotFrame(pl, id, byte(skill.QingGongType))
 		s.sendRoleSave(pl)
-		s.trace("qinggong activate %s (type %d) client=%d", id, skill.QingGongType, pl.Conn1)
+		s.trace("qinggong activate %s (type %d, row %d) client=%d", id, skill.QingGongType, slot, pl.Conn1)
 	case qgOpClose:
 		if st.QingGongActive == "" {
 			return
 		}
+		was := st.QingGongActive
 		st.QingGongActive = ""
-		s.qgActiveSlotFrame(pl, "", 0)
+		ident := pl.wireIdent()
+		s.sendToClient(pl, entergen.QingGongActiveDelFrame(ident.objectID, ident.ownerID, qgPassiveCount(st)))
 		s.sendRoleSave(pl)
-		s.trace("qinggong close (was %s) client=%d", id, pl.Conn1)
+		s.trace("qinggong close (was %s) client=%d", was, pl.Conn1)
 	case qgOpForget:
 		// 只对 qgdefine.ini 里 CanDelete=1 的条目受理（实际只有 qinggong_9）；
 		// QG_JH_* 在 qgdefine 无节 → 拒绝。
@@ -397,12 +538,23 @@ func (s *Server) qgHandleActiveOp(pl *Player, sub int32, id string) {
 	}
 }
 
-// qgActiveSlotFrame 行 2 两格 0x13 覆写（激活 / 关闭切换的唯一应答形）。
-func (s *Server) qgActiveSlotFrame(pl *Player, configID string, typ byte) {
+// qgActiveAddFrame ActiveQGSkillRec 在 row 插一行 [id, type]（首次激活 / 学被动）。
+func (s *Server) qgActiveAddFrame(pl *Player, row int, configID string, typ byte) {
 	id := pl.wireIdent()
-	frame, err := entergen.QingGongActiveGridFrame(id.objectID, id.ownerID, configID, typ)
+	frame, err := entergen.QingGongActiveAddFrame(id.objectID, id.ownerID, row, configID, typ)
 	if err != nil {
-		s.trace("qinggong: 行 2 覆写编码失败 client=%d: %v", pl.Conn1, err)
+		s.trace("qinggong: 行 %d 追加编码失败 client=%d: %v", row, pl.Conn1, err)
+		return
+	}
+	s.sendToClient(pl, frame)
+}
+
+// qgActiveGridFrame ActiveQGSkillRec 行 row 两格 0x13 覆写（切换激活的大轻功）。
+func (s *Server) qgActiveGridFrame(pl *Player, row int, configID string, typ byte) {
+	id := pl.wireIdent()
+	frame, err := entergen.QingGongActiveGridFrame(id.objectID, id.ownerID, row, configID, typ)
+	if err != nil {
+		s.trace("qinggong: 行 %d 覆写编码失败 client=%d: %v", row, pl.Conn1, err)
 		return
 	}
 	s.sendToClient(pl, frame)

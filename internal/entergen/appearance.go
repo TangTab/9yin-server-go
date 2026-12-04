@@ -88,6 +88,23 @@ func buffSlotProps(ctx Context, from int) []IndexedProperty {
 	return props
 }
 
+// rideProp 骑乘覆盖的一个速度位（不骑乘＝base 基值；mount.go 的覆盖层在
+// 0x0D 里同源）。
+func rideProp(ctx Context, name string, base PropertyValue) PropertyValue {
+	if ctx.Ride == nil {
+		return base
+	}
+	switch name {
+	case "MoveSpeed":
+		return Float32Value(ctx.Ride.Speed)
+	case "JumpSpeed":
+		return Float32Value(ctx.Ride.Jump)
+	case "DropHeightPub":
+		return Float32Value(ctx.Ride.Fall)
+	}
+	return base
+}
+
 // keybindArchiveProps 0x0D 档内紧跟 ShortcutKey 的键位域其余属性：
 // 223 OperateMode（显式设置过才有）/ 201 NeiGongBind（非空才有）；无档
 // 零项。档内串无尾空格（0x10 单帧形态带 " "，勿混用）。
@@ -227,9 +244,11 @@ func appearanceProps(ctx Context) []IndexedProperty {
 		ap("State", StringValue("stand")),
 		ap("FloatingState", Int32Value(0)),
 		ap("LogicState", ByteValue(0)),
-		ap("JumpSpeed", Float32Value(8.0)),
+		// 骑乘中三速与缓落用坐骑值（官服切图重入 0x0D：10.5 / 7 / 18——
+		// 资料\初始账号登陆-任务-入门 489.247；不骑乘按本仓基值）。
+		ap("JumpSpeed", rideProp(ctx, "JumpSpeed", Float32Value(8.0))),
 		// 合速度＝RunSpeed＋RunSpeedAdd（官服格挡帧：RunSpeedAdd=-2.73 时推 MoveSpeed=1.17）。
-		ap("MoveSpeed", Float32Value(float32(panel.Snapshot().X("RunSpeed")+panel.Snapshot().Slot("RunSpeedAdd")))),
+		ap("MoveSpeed", rideProp(ctx, "MoveSpeed", Float32Value(float32(panel.Snapshot().X("RunSpeed")+panel.Snapshot().Slot("RunSpeedAdd"))))),
 		ap("WalkSpeed", Float32Value(1.28)),
 		ap("RunSpeed", Float32Value(3.9)),
 		ap("SpeedRatio", Int32Value(100)),
@@ -265,7 +284,7 @@ func appearanceProps(ctx Context) []IndexedProperty {
 		ap("BufferListStr", StringValue(bufferListString(ctx))),
 		ap("Gravity", Float32Value(9.8)),
 		ap("GravityAdd", panelSlot("GravityAdd")),
-		ap("DropHeightPub", Float32Value(100000)),
+		ap("DropHeightPub", rideProp(ctx, "DropHeightPub", Float32Value(100000))),
 		ap("RunSpeedAdd", panelSlot("RunSpeedAdd")),
 		ap("JumpSpeedAdd", panelSlot("JumpSpeedAdd")),
 		ap("DriftSpeed", Float32Value(7.5)),
@@ -303,6 +322,18 @@ func appearanceProps(ctx Context) []IndexedProperty {
 	// BufferInfo5..24：身上 buff 的槽串（ctx.BuffSlots，槽管理器分配；没有的槽发
 	// 空串）。
 	props = append(props, buffSlotProps(ctx, 5)...)
+	// 骑乘覆盖（mount.go）：坐骑族专属位＋三速覆写（官服切图重入 0x0D 形态）。
+	if ctx.Ride != nil {
+		props = append(props,
+			ap("Mount", StringValue(ctx.Ride.Mount)),
+			ap("NewRideID", Int32Value(ctx.Ride.NewRideID)),
+			ap("CurRiderType", Int32Value(ctx.Ride.CurRiderType)),
+			ap("MountRunSpeed", Float32Value(ctx.Ride.Speed)),
+			ap("MountJumpSpeed", Float32Value(ctx.Ride.Jump)),
+			ap("MountSwimSpeed", Float32Value(ctx.Ride.Swim)),
+			ap("MountFallAttribute", Float32Value(ctx.Ride.Fall)),
+		)
+	}
 	props = append(props,
 		ap("CurNeiGong", StringValue(curNeiGong)),
 		ap("Faculty", Int32Value(int32(state.Faculty))),
@@ -406,12 +437,9 @@ func appearanceProps(ctx Context) []IndexedProperty {
 	// 即丢（server2 线「过图称号消失」同款修复：出生归档显式携带）。
 	props = append(props, ap("TitleID", Int32Value(state.TitleID)))
 	// 显示档位（人物面板 江湖装 / 身份装 / 时装；C2S 61 选择、落档）：非 0 才带——
-	// 0 是客户端缺省，官服初始号 0x0D 没有这一项。宿主登记了装饰层取面时以取面为准
-	// （有卡牌穿戴＝2）。
+	// 0 是客户端缺省，官服初始号 0x0D 没有这一项。装饰层显示什么由宿主按这个档位取
+	// （cosmetic.go），这里只回显存档值（越界回 0）。
 	show := state.ShowEquipType
-	if hasLayers && layers.Show >= 1 && layers.Show <= 2 {
-		show = layers.Show // 取面给了档位才顶上；0＝没意见，仍按存档
-	}
 	if show != 0 {
 		if show < 0 || show > 2 {
 			show = 0

@@ -4,8 +4,9 @@ package qinggong
 //
 //	qgskill.ini       [技能 ConfigID] script=QGSkill StaticData ItemType Name QName QTypeID
 //	qgskillstatic.ini [StaticData]   MinVarPropNo / MaxVarPropNo / QingGongName / QingGongType
-//	qgskillprop.ini   [VarPropNo]    Level / UpgradeExp / @PropModifyPackRec…
+//	qgskillprop.ini   [VarPropNo]    Level / Consumedec / UpgradeExp / @PropModifyPackRec…
 //	wuxuelevelinfo.ini [技能 ConfigID] r=层,修为（可选：逐层升级修为的权威来源）
+//	wuxuebaseinfo.ini  [技能 ConfigID] nQuality / nWuXing（可选：官服 View46 行的 Quality / WuXing 列）
 //
 // VarPropNo = MinVarPropNo + Level - 1（客户端 tips 表按它定位 qgskillprop.ini
 // 的段，缺它轻功卡两组效果行全空）。
@@ -21,10 +22,19 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/sharedata"
 )
 
+// HighFlightType 大轻功本体的轻功系统类型（qgskillstatic QingGongType＝21：
+// 百鸟凌云 / 蝶恋花 / 捉云履月…）。只有这一类有「激活」——官服
+// ActiveQGSkillRec 末行 col1＝21，客户端引擎按 [col1=21] 取当前生效的大轻功。
+// 同属 qinggong_gaojie 类别的 20（秘策·云行九霄）是被动：学会即生效，不占激活位。
+const HighFlightType = 21
+
 // SkillLevel 一层。
 type SkillLevel struct {
 	Level          int32
 	NextUpgradeExp int32 // 升到下一层的修为（0＝没给 / 满层）
+	// 该层的 Consumedec（qgskillprop 行；官服 View46 被动行的 Consumedec 列，
+	// 层 5 的四个江湖被动是 2 / 7 / 9 / 5。大轻功各层没有这一行 → 0）。
+	ConsumeDec int32
 	// 该层 qgskillprop.ini 段里的三个修改包引用（重复行都保留——客户端每个
 	// 包渲染一行效果说明）。
 	Prop  []string
@@ -46,7 +56,12 @@ type Skill struct {
 	Levels       []SkillLevel
 	QingGongName string // 所属类别（qinggong_N / qinggong_gaojie）
 	QingGongType int32  // 轻功系统类型（大轻功 21、秘策 20；官服 ActiveQGSkillRec col1）
+	Quality      int32  // wuxuebaseinfo nQuality（官服 View46 行 Quality 列，byte；缺 0）
+	WuXing       int32  // wuxuebaseinfo nWuXing（官服 View46 行 WuXing 列；缺 0）
 }
+
+// IsHighFlight 是大轻功本体（QingGongType 21——可激活、占 ActiveQGSkillRec 激活位的那一类）。
+func (s Skill) IsHighFlight() bool { return s.QingGongType == HighFlightType }
 
 // LevelOf 存档层的权威化：没记过层（0）或越界时取目录初始层。
 func (s Skill) LevelOf(saved int32) int32 {
@@ -175,6 +190,10 @@ func LoadSkills(root string) (*SkillCatalog, error) {
 		}
 	}
 
+	// wuxuebaseinfo 的品阶 / 五行（可缺席）：节名＝技能 ConfigID（官服 View46 被动行
+	// 的 Quality / WuXing 列；大轻功本体在该表没有节 → 两列零省）。
+	quality, wuXing := loadBaseInfo(root)
+
 	c := &SkillCatalog{byID: map[string]Skill{}}
 	for _, id := range skillOrder {
 		fields := skills[id]
@@ -212,6 +231,9 @@ func LoadSkills(root string) (*SkillCatalog, error) {
 			entry := SkillLevel{Level: level}
 			if exp, errExp := strconv.Atoi(lastValue(propRows, "UpgradeExp")); errExp == nil && exp >= 0 {
 				entry.NextUpgradeExp = int32(exp)
+			}
+			if dec, errDec := strconv.Atoi(lastValue(propRows, "Consumedec")); errDec == nil && dec >= 0 {
+				entry.ConsumeDec = int32(dec)
 			}
 			for _, row := range propRows {
 				pack := normalizePackID(row.value) // 不叫 id：外层的 id 是技能名（下面 levelExp 还要用）
@@ -255,12 +277,39 @@ func LoadSkills(root string) (*SkillCatalog, error) {
 			Levels:       levels,
 			QingGongName: lastValue(staticFields, "QingGongName"),
 			QingGongType: int32(qType),
+			Quality:      quality[id],
+			WuXing:       wuXing[id],
 		}
 	}
 	if len(c.byID) == 0 {
 		return nil, fmt.Errorf("qinggong: %s 的 share/skill/qinggong/qgskill.ini 没有 QGSkill 节", root)
 	}
 	return c, nil
+}
+
+// loadBaseInfo share/faculty/wuxuebaseinfo.ini 的 nQuality / nWuXing（节名＝技能
+// ConfigID）。文件缺席 / 解析失败给空表——View46 行的 Quality / WuXing 两列零省。
+func loadBaseInfo(root string) (quality, wuXing map[string]int32) {
+	quality, wuXing = map[string]int32{}, map[string]int32{}
+	data, err := sharedata.ReadTextFile(filepath.Join(root, "share", "faculty", "wuxuebaseinfo.ini"))
+	if err != nil {
+		return quality, wuXing
+	}
+	_ = fskit.ParseItems(data, func(section, key, value string) error {
+		value = strings.TrimSpace(value)
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 0 {
+			return nil
+		}
+		switch strings.TrimSpace(key) {
+		case "nQuality":
+			quality[section] = int32(n)
+		case "nWuXing":
+			wuXing[section] = int32(n)
+		}
+		return nil
+	})
+	return quality, wuXing
 }
 
 func readSections(path string) ([]string, map[string][]kv, error) {

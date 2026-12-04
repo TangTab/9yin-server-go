@@ -14,6 +14,7 @@
     { id: "treasure", title: "火浣台", icon: "layers", desc: "宝物发放（gm treasure give）+ 免格位开窗（window：精炼 / 属性值重制 / 洗炼 / 兑换）" },
     { id: "card", title: "风物志 / 身份装", icon: "sword", desc: "风物志卡牌收集与穿戴（gm card）+ 身份装 / 时装激活与穿脱（gm fashion）" },
     { id: "qinggong", title: "大轻功", icon: "zap", desc: "大轻功学会 / 激活 / 读数（gm qinggong）＋ 御风两段流（gm yufeng）" },
+    { id: "mount", title: "坐骑", icon: "flag", desc: "新坐骑拥有行 / 勾选 / 上下马 / 删行（gm mount；上马走坐骑键同一条链）" },
     { id: "jingmai", title: "经脉", icon: "activity", desc: "经脉读数（gm jingmai info / list）与重置经脉数据（reset）" },
     { id: "mail", title: "邮件", icon: "mail", desc: "GM 系统邮件（文本 + 物品附件）" },
     { id: "skill", title: "武学与修炼", icon: "grad", desc: "重发武学 View40 / 内功 View43 / 轻功 View46 + 内功点数 + 演武倍率" },
@@ -661,7 +662,7 @@
           return id;
         };
         box.append(
-          title("zap", "大轻功", hint("gm qinggong：学会即补 QingGongRec 六行并重推 View46 / ActiveQGSkillRec；激活走 217 子令 1 同路")),
+          title("zap", "大轻功", hint("gm qinggong：学会即追加 View46 行（被动再进 ActiveQGSkillRec，首个高阶补 QingGongRec 六行）；激活走 217 子令 1 同路（大轻功本体才占激活位）")),
           h("div", { class: "frow" }, [
             act("学会全部", () => need() && send("gm qinggong " + who() + " learn all"), "btn-primary"),
             act("读数", () => need() && send("gm qinggong " + who() + " info")),
@@ -676,6 +677,33 @@
             act("清御风", () => need() && send("gm yufeng " + who() + " off")),
           ]),
           hint("读数行：已学 / 层 / 激活 / 高阶轻功值（GJ 池 150＋20×gjskill 层）/ 普通池 / 链状态（curType / stage / rush）。"),
+        );
+      }
+
+      /* ---- 坐骑（world gmmount.go）：拥有行 / 勾选 / 上下马 / 删行 ---- */
+      function subMount(box) {
+        const artNo = h("input", { class: "inp", type: "number", min: "1", placeholder: "坐骑号", style: { width: "96px" }, "aria-label": "坐骑号" });
+        const artOk = () => {
+          if (!need()) return false;
+          if (!num(artNo.value) || Number(artNo.value) < 1) {
+            UI.toast("先填坐骑号", "warn"); return false;
+          }
+          return Number(artNo.value);
+        };
+        const days = h("input", { class: "inp", type: "number", placeholder: "天数（缺省永久）", style: { width: "130px" }, "aria-label": "天数" });
+        box.append(
+          title("flag", "坐骑（NewRide）", hint("gm mount：give 直接落拥有行（绕过道具）；ride 走坐骑键（266[4]）同一条链——闸门（已学骑术 / 勾选且有时效 / 冷却）都在；上马动作约 1.75s 后帧组")),
+          h("div", { class: "frow" }, [
+            act("读数", () => need() && send("gm mount " + who() + " list")),
+            act("上马", () => need() && send("gm mount " + who() + " ride"), "btn-primary"),
+            act("下马", () => need() && send("gm mount " + who() + " dismount")),
+          ]),
+          h("div", { class: "frow" }, [h("label", {}, ["坐骑"]), artNo, days,
+            act("给予", () => { const art = artOk(); if (art) send("gm mount " + who() + " give " + art + (num(days.value) ? " " + Number(days.value) : "")); }),
+            act("勾选", () => { const art = artOk(); if (art) send("gm mount " + who() + " select " + art); }),
+            act("取消勾选", () => { const art = artOk(); if (art) send("gm mount " + who() + " unselect " + art); }),
+            act("删行", () => { const art = artOk(); if (art) send("gm mount " + who() + " forget " + art); })]),
+          hint("读数行：坐骑目录节数 / 拥有行（天数·激活日·勾选）/ 骑乘态。9513＝绝地（新手任务 1648 的 7 天坐骑）。"),
         );
       }
 
@@ -768,7 +796,7 @@
         readInfo();
       }
 
-      ({ role: subRole, item: subItem, equip: subEquip, treasure: subTreasure, card: subCard, qinggong: subQingGong, jingmai: subJingmai, mail: subMail, skill: subSkill, dummy: subDummy, scene: subScene, debug: subDebug, archive: subArchive }[sub])(cBd);
+      ({ role: subRole, item: subItem, equip: subEquip, treasure: subTreasure, card: subCard, qinggong: subQingGong, mount: subMount, jingmai: subJingmai, mail: subMail, skill: subSkill, dummy: subDummy, scene: subScene, debug: subDebug, archive: subArchive }[sub])(cBd);
       renderOut();
       // 有读数的子页在上面已按当前目标做过首读（目标来自 App.gmTarget 或上次选择）；
       // 这里记下，之后换目标才再读

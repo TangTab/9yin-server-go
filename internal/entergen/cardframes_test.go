@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"math"
+	"slices"
 	"testing"
 
 	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
@@ -413,8 +414,9 @@ func TestCosmeticSlotPriority(t *testing.T) {
 	}
 }
 
-// 外观 0x10 组：登记取面但没有任何装饰层 → 与没登记逐字节一致；有装饰层 → Show 取面、
-// 空槽出装饰模型、装饰头模带 Hair=""、卡武器换 Weapon 并追加 WeaponMode；装饰属性不进本组。
+// 外观 0x10 组：登记取面但没有任何装饰层 → 与没登记逐字节一致；有装饰层 → ShowEquipType
+// 回显存档档位、空槽出装饰模型、装饰头模带 Hair=""、卡武器换 Weapon，组尾带非空装饰属性
+// WeaponMode / Cloak / Waist / CardDecorates（与 0x0D 的 CosmeticProps 同一份）。
 func TestEquipAppearancePropsCosmetic(t *testing.T) {
 	t.Cleanup(func() { SetEquipLooks(nil) })
 	state := &rolestate.RoleState{Sex: 1, Appearance: []string{"", "", "", "", `obj\char\b_hair001`}, ShowEquipType: 1, Equips: []rolestate.EquipItem{
@@ -433,9 +435,8 @@ func TestEquipAppearancePropsCosmetic(t *testing.T) {
 			t.Fatalf("空装饰层第 %d 项变了：%+v vs %+v", i, same[i], plain[i])
 		}
 	}
-	cardLayers(t, func(*rolestate.RoleState) CosmeticLayers {
+	dressed := func() CosmeticLayers {
 		return CosmeticLayers{
-			Show:       2,
 			Cards:      map[string]string{"Hat": `obj\char\b_card\b_card_hat01`, "Cloth": `obj\char\b_card\b_card_cloth01`},
 			Weapon:     "blade_card_001",
 			WeaponMode: "blade1_1",
@@ -443,7 +444,8 @@ func TestEquipAppearancePropsCosmetic(t *testing.T) {
 			Waist:      "waist_1",
 			Decorates:  "back:back_1",
 		}
-	})
+	}
+	cardLayers(t, func(*rolestate.RoleState) CosmeticLayers { return dressed() })
 	props := EquipAppearanceProps(state)
 	var names []string
 	values := map[string]PropertyValue{}
@@ -451,7 +453,7 @@ func TestEquipAppearancePropsCosmetic(t *testing.T) {
 		names = append(names, p.Name)
 		values[p.Name] = p.Value
 	}
-	want := []string{"ShowEquipType", "Cloth", "Pants", "Hat", "Hair", "ShotWeapon", "Weapon", "ActionSet", "WeaponMode"}
+	want := []string{"ShowEquipType", "Cloth", "Pants", "Hat", "Hair", "ShotWeapon", "Weapon", "ActionSet", "WeaponMode", "Cloak", "Waist", "CardDecorates"}
 	if len(names) != len(want) {
 		t.Fatalf("属性序=%v want %v", names, want)
 	}
@@ -460,14 +462,14 @@ func TestEquipAppearancePropsCosmetic(t *testing.T) {
 			t.Fatalf("属性序=%v want %v", names, want)
 		}
 	}
-	if values["ShowEquipType"].Byte != 2 {
-		t.Fatalf("ShowEquipType=%d want 2（取面优先于存档 1）", values["ShowEquipType"].Byte)
+	if values["ShowEquipType"].Byte != 1 {
+		t.Fatalf("ShowEquipType=%d want 1（回显存档档位，取面不顶）", values["ShowEquipType"].Byte)
 	}
 	if values["Cloth"].Text != `obj\char\b_card\b_card_cloth01` {
 		t.Fatalf("空槽应出卡模型：Cloth=%q", values["Cloth"].Text)
 	}
 	if values["Pants"].Text != clothSeriesModel("b", "pants", 2) {
-		t.Fatalf("未声明部位仍是真实装备：%q", values["Pants"].Text)
+		t.Fatalf("装饰层没声明的部位应落到真实装备：%q", values["Pants"].Text)
 	}
 	if values["Hat"].Text != `obj\char\b_card\b_card_hat01` || values["Hair"].Text != "" {
 		t.Fatalf("Hat=%q Hair=%q", values["Hat"].Text, values["Hair"].Text)
@@ -478,30 +480,92 @@ func TestEquipAppearancePropsCosmetic(t *testing.T) {
 	if values["ActionSet"].Text != "" {
 		t.Fatalf("没穿武器 ActionSet=%q", values["ActionSet"].Text)
 	}
-	for _, name := range []string{"Cloak", "Waist", "CardDecorates"} {
-		if _, has := values[name]; has {
-			t.Fatalf("%s 不在外观组", name)
+	// 装饰属性跟 0x0D 的 CosmeticProps 同一份：非空才带（披风 / 腰饰 / 背饰臂饰旗）。
+	if values["Cloak"].Text != "back_1" || values["Waist"].Text != "waist_1" || values["CardDecorates"].Text != "back:back_1" {
+		t.Fatalf("装饰属性 Cloak=%q Waist=%q CardDecorates=%q", values["Cloak"].Text, values["Waist"].Text, values["CardDecorates"].Text)
+	}
+	// 越界存档档位回 0。
+	state.ShowEquipType = 7
+	cardLayers(t, func(*rolestate.RoleState) CosmeticLayers { return CosmeticLayers{} })
+	for _, p := range EquipAppearanceProps(state) {
+		if p.Name == "ShowEquipType" && p.Value.Byte != 0 {
+			t.Fatalf("越界档位应回 0：%d", p.Value.Byte)
 		}
 	}
-	// 越界 Show 回存档值。
+	// 没有装饰头模 / 卡武器 → 不带 Hair / WeaponMode；只有披风 → 组尾只带 Cloak。
 	state.ShowEquipType = 1
-	cardLayers(t, func(*rolestate.RoleState) CosmeticLayers { return CosmeticLayers{Show: 7} })
-	for _, p := range EquipAppearanceProps(state) {
-		if p.Name == "ShowEquipType" && p.Value.Byte != 1 {
-			t.Fatalf("越界 Show 应回存档：%d", p.Value.Byte)
-		}
-	}
-	// 没有装饰头模 / 卡武器 → 不带 Hair / WeaponMode。
 	cardLayers(t, func(*rolestate.RoleState) CosmeticLayers { return CosmeticLayers{Cloak: "back_1"} })
-	for _, p := range EquipAppearanceProps(state) {
-		if p.Name == "Hair" || p.Name == "WeaponMode" || p.Name == "Cloak" {
+	props = EquipAppearanceProps(state)
+	if len(props) == 0 || props[len(props)-1].Name != "Cloak" || props[len(props)-1].Value.Text != "back_1" {
+		t.Fatalf("只有披风时组尾应带 Cloak：%+v", props)
+	}
+	for _, p := range props {
+		if p.Name == "Hair" || p.Name == "WeaponMode" || p.Name == "Waist" || p.Name == "CardDecorates" {
 			t.Fatalf("不应带 %s", p.Name)
 		}
 	}
 }
 
-// 0x0D：装饰头模在位 Hair 清空（帽＝装饰头模）；撤掉 Hair 回建号发型；ShowEquipType 取面；
-// WeaponMode / Cloak / Waist / CardDecorates 非空才带。
+// 回落线只有两条、逐部位回落（用户 2026-12-04）：装饰层没声明的部位就是真实装备——整套只
+// 声明衣时衣＝整套，裤 / 鞋 / 帽照旧是真实装备（没有「整套在显示就显裸身」的特例）；两条
+// 通道（0x0D 的 EquipSlotModel / 0x10 的 wornSlotModel）同值。
+func TestCosmeticUndeclaredFallsToEquipment(t *testing.T) {
+	t.Cleanup(func() { SetEquipLooks(nil) })
+	const (
+		suitModel = `obj\char\b_suit\b_suit_cloth01`
+		lookHat   = `obj\char\b_look\b_look_hat01`
+	)
+	SetEquipLooks(func(configID string, sex int) (EquipLook, bool) {
+		if configID == "helmet_b0002" {
+			return EquipLook{Model: lookHat}, true
+		}
+		return EquipLook{}, false
+	})
+	state := &rolestate.RoleState{Sex: 1, Appearance: []string{"", "", "", "", `obj\char\b_hair001`}, Equips: []rolestate.EquipItem{
+		{Slot: EquipSlotPants, ConfigID: "pants_b0002", EquipType: "Pants"},
+		{Slot: EquipSlotShoes, ConfigID: "shoes_b0002", EquipType: "Shoes"},
+		{Slot: EquipSlotHat, ConfigID: "helmet_b0002", EquipType: "Hat"},
+	}}
+	equip := map[int]string{
+		EquipSlotPants: clothSeriesModel("b", "pants", 2),
+		EquipSlotShoes: clothSeriesModel("b", "shoes", 2),
+		EquipSlotHat:   lookHat,
+	}
+	for slot, want := range equip {
+		if got := EquipSlotModel(state, slot); got != want {
+			t.Fatalf("没有装饰层 槽 %d=%q want %q", slot, got, want)
+		}
+	}
+	// 整套只声明衣：衣＝整套；裤 / 鞋 / 帽照旧落到真实装备。
+	cardLayers(t, func(*rolestate.RoleState) CosmeticLayers {
+		return CosmeticLayers{Suit: map[string]string{"Cloth": suitModel}}
+	})
+	want := map[int]string{
+		EquipSlotCloth: suitModel,
+		EquipSlotPants: equip[EquipSlotPants],
+		EquipSlotShoes: equip[EquipSlotShoes],
+		EquipSlotHat:   equip[EquipSlotHat],
+	}
+	for slot, model := range want {
+		if got := EquipSlotModel(state, slot); got != model {
+			t.Fatalf("槽 %d=%q want %q", slot, got, model)
+		}
+		if got := wornSlotModel(state, slot); got != model {
+			t.Fatalf("wornSlotModel 槽 %d=%q want %q", slot, got, model)
+		}
+	}
+	props := EquipAppearanceProps(state)
+	var names []string
+	for _, p := range props {
+		names = append(names, p.Name)
+	}
+	if want := []string{"ShowEquipType", "Cloth", "Pants", "Shoes", "Hat", "ShotWeapon", "Weapon", "ActionSet"}; !slices.Equal(names, want) {
+		t.Fatalf("外观组=%v want %v", names, want)
+	}
+}
+
+// 0x0D：装饰头模在位 Hair 清空（帽＝装饰头模）；撤掉 Hair 回建号发型；ShowEquipType 回显
+// 存档档位（非 0 才带）；WeaponMode / Cloak / Waist / CardDecorates 非空才带。
 func TestAppearanceFrameCosmetic(t *testing.T) {
 	cardLayers(t, nil)
 	ctx := testContext(t)
@@ -515,8 +579,9 @@ func TestAppearanceFrameCosmetic(t *testing.T) {
 			t.Fatalf("没有装饰层不应带 %s", name)
 		}
 	}
+	ctx.State.ShowEquipType = 2
 	cardLayers(t, func(*rolestate.RoleState) CosmeticLayers {
-		return CosmeticLayers{Show: 2, Cards: map[string]string{"Hat": `obj\char\b_card\b_card_hat01`}, WeaponMode: "bow1_1", Cloak: "back_1", Decorates: "back:back_1;Arm:arm_5"}
+		return CosmeticLayers{Cards: map[string]string{"Hat": `obj\char\b_card\b_card_hat01`}, WeaponMode: "bow1_1", Cloak: "back_1", Decorates: "back:back_1;Arm:arm_5"}
 	})
 	frame, err = AppearanceFrame(ctx)
 	if err != nil {
@@ -532,7 +597,8 @@ func TestAppearanceFrameCosmetic(t *testing.T) {
 	if _, has := dressed["Waist"]; has {
 		t.Fatal("空 Waist 不应带")
 	}
-	// 装饰头模撤掉：Hair 回建号发型、Hat 回填发型；显示档位回落存档 0（不带）。
+	// 装饰头模撤掉：Hair 回建号发型、Hat 回填发型；存档档位 0（不带）。
+	ctx.State.ShowEquipType = 0
 	cardLayers(t, func(*rolestate.RoleState) CosmeticLayers { return CosmeticLayers{Cloak: "back_1"} })
 	frame, err = AppearanceFrame(ctx)
 	if err != nil {

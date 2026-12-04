@@ -48,6 +48,17 @@ type Session struct {
 	AccountID  int64  // 平台账号 ID（m655）
 }
 
+// RideInfo 骑乘态的 0x0D 覆盖（fssoloworld/mount.go 从坐骑目录与会话态合成）。
+type RideInfo struct {
+	Mount        string // 模型路径（itemartstatic MaleModel/FemaleModel）
+	NewRideID    int32  // 当前坐骑号
+	CurRiderType int32  // new_ride.ini MountType
+	Speed        float32
+	Jump         float32
+	Swim         float32
+	Fall         float32
+}
+
 // Context 一次进场生成的全部输入。
 type Context struct {
 	Identity   Identity
@@ -84,6 +95,11 @@ type Context struct {
 	// 取当时的第一个空槽）。0x0D 与人物数据批的 BufferInfo3/5..24 从这里取，
 	// 没有的槽发空串。
 	BuffSlots map[int]string
+	// Ride 骑乘中的坐骑覆盖（0x0D 属性区带 Mount / NewRideID / CurRiderType /
+	// 四个 Mount*Speed，且 MoveSpeed / JumpSpeed / DropHeightPub 用坐骑值——
+	// 官服切图重入 0x0D 形态，资料\初始账号登陆-任务-入门 489.247）。nil＝不在
+	// 骑乘（登录恒不上马）。骑乘 buff 的槽串走 BuffSlots。
+	Ride *RideInfo
 	// NeiGongWuXing 运行内功五行（wuxuebaseinfo nWuXing：内功 5=太极/
 	// 6=阴柔/7=阳刚；0＝缺目录/未收录——客户端 ≤0 退回缺省文案）。按
 	// CurNeiGong 动态取（旧版写死 5=ng_wd_001 土，换书重登被两仪护心功

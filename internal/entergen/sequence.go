@@ -108,10 +108,10 @@ func PreReadyFrames(ctx Context, now time.Time) ([][]byte, error) {
 	}
 	frames = append(frames, info...)
 
-	// 记录挂载计划（MountPlan 48 项，官方顺序）：0x14 + 行推交织
+	// 记录挂载计划（MountPlan 49 项，官方顺序）：0x14 + 行推交织
 	//（Task_Completed 位图 0x11 / Task_Accepted 0x29 批量 / QingGongRec
-	// 逐行 0x11；其余记录 mount-only，数据源接入后在 mount.go
-	// rowGenerators 注册）。
+	// 整块 0x11 ＋ 紧跟的 ActiveQGSkillRec 整块；其余记录 mount-only，
+	// 数据源接入后在 mount.go rowGenerators 注册）。
 	mounts, err := MountSequenceFrames(ctx)
 	if err != nil {
 		return nil, err

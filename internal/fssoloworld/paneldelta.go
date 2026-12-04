@@ -48,7 +48,14 @@ func (s *Server) panelDeltaFrames(pl *Player, derivedFirst bool) [][]byte {
 			if spec.Name == "RunSpeedAdd" {
 				// 官服格挡帧：RunSpeedAdd 变化的同一簇里推合速度 MoveSpeed＝RunSpeed＋
 				// RunSpeedAdd，且在 RunSpeedAdd 之前（按下 3.9 → 1.17、松开回 3.9）。
+				// 骑乘中 MoveSpeed 是坐骑速度（mount.go 覆盖层）——按坐骑值推，
+				// 不让格挡 / buff 的面板位把骑乘移速打回步行值。
 				move := cur.X("RunSpeed") + spec.Value
+				if s.playerRiding(pl) {
+					if mount, ok := s.mountCatalogOf().Lookup(pl.ride.artPack); ok {
+						move = float64(mount.Speed)
+					}
+				}
 				if frame, err := playerPropertyFrame(pl,
 					entergen.NamedProperty("MoveSpeed", entergen.Float32Value(float32(move)))); err == nil {
 					frames = append(frames, frame)

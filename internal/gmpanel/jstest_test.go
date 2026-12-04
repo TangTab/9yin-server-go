@@ -49,6 +49,7 @@ func TestShellJS(t *testing.T)          { runSubpageJS(t, "shell_test.mjs") }
 func TestTreasureSubpageJS(t *testing.T) { runSubpageJS(t, "treasure_subpage.mjs") }
 func TestCardSubpageJS(t *testing.T)     { runSubpageJS(t, "card_subpage.mjs") }
 func TestQingGongSubpageJS(t *testing.T) { runSubpageJS(t, "qinggong_subpage.mjs") }
+func TestMountSubpageJS(t *testing.T)    { runSubpageJS(t, "mount_subpage.mjs") }
 
 // jstestScripts 回归涉及的前端脚本（相对 web/static/assets/js；pages/ 整目录另行
 // 处理，index.html 的 script 清单由 TestIndexScriptTags 守）。app.js 启动壳只在

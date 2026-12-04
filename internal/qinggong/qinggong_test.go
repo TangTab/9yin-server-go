@@ -118,6 +118,7 @@ UpgradeExp=400
 [700105]
 Level=5
 UpgradeExp=0
+Consumedec=7
 `
 
 const sampleRush = `
@@ -157,6 +158,7 @@ func writeTree(t *testing.T, withIndex bool) string {
 		filepath.Join("share", "skill", "qinggong", "gj_qg_skill.ini"):   sampleRush,
 		filepath.Join("share", "skill", "qinggong", "qgactiverule.ini"):  sampleActiveRule,
 		filepath.Join("share", "faculty", "wuxuelevelinfo.ini"):          "[QG_JH_gjskill_001]\nr=1,79600,172\nr=2,90000,172\n",
+		filepath.Join("share", "faculty", "wuxuebaseinfo.ini"):           "[QG_JH_04_001]\nAveragequality=2\nnFacultyType=3\nnQuality=2\nnWuXing=5\n",
 	}
 	if withIndex {
 		files[filepath.Join("ini", "ui", "wuxue", "qinggong_type.ini")] = samplePageIndex
@@ -288,8 +290,52 @@ func TestSkillLevels(t *testing.T) {
 	}
 }
 
+// TestViewColumns View46 行的三列来源：Consumedec 取该层 qgskillprop 行、Quality /
+// WuXing 取 wuxuebaseinfo 的节；大轻功本体判定。
+func TestViewColumns(t *testing.T) {
+	set, err := LoadAll(writeTree(t, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gjskill := mustSkill(t, set, "QG_JH_gjskill_001")
+	if got := gjskill.ModifyPacksAt(5).ConsumeDec; got != 7 {
+		t.Fatalf("gjskill_001 五层 Consumedec = %d, want 7", got)
+	}
+	if got := gjskill.ModifyPacksAt(1).ConsumeDec; got != 0 {
+		t.Fatalf("gjskill_001 一层 Consumedec = %d, want 0（该层行没有）", got)
+	}
+	if gjskill.Quality != 0 || gjskill.WuXing != 0 {
+		t.Fatalf("wuxuebaseinfo 没有节的实例两列应 0: %d/%d", gjskill.Quality, gjskill.WuXing)
+	}
+	passive := mustSkill(t, set, "QG_JH_04_001")
+	if passive.Quality != 2 || passive.WuXing != 5 {
+		t.Fatalf("QG_JH_04_001 Quality/WuXing = %d/%d, want 2/5", passive.Quality, passive.WuXing)
+	}
+	flight := mustSkill(t, set, "QG_JH_gj_001")
+	if !flight.IsHighFlight() || flight.QingGongType != HighFlightType {
+		t.Fatalf("gj_001 应是大轻功本体: %+v", flight)
+	}
+	if gjskill.IsHighFlight() || passive.IsHighFlight() {
+		t.Fatal("秘策 / 被动不是大轻功本体")
+	}
+	if flight.ModifyPacksAt(1).ConsumeDec != 0 {
+		t.Fatal("大轻功本体层行没有 Consumedec")
+	}
+}
+
+// mustSkill 目录里没有该技能时测试失败。
+func mustSkill(t *testing.T, set *Set, id string) Skill {
+	t.Helper()
+	skill, ok := set.Skill(id)
+	if !ok {
+		t.Fatalf("%s 不在目录", id)
+	}
+	return skill
+}
+
 // TestLoadRealRoot 部署根核对（NINEYIN_QINGGONG_ROOT 缺根 skip）：
-// gj_001 单层 Type 21、gjskill_001 五层 Type 20、高阶动作消耗值。
+// gj_001 单层 Type 21、gjskill_001 五层 Type 20、高阶动作消耗值；View46 行三列
+// 对官服大号登录帧上的值（#2067..#2071）。
 func TestLoadRealRoot(t *testing.T) {
 	root := os.Getenv("NINEYIN_QINGGONG_ROOT")
 	if root == "" {
@@ -321,5 +367,19 @@ func TestLoadRealRoot(t *testing.T) {
 	}
 	if typ, ok := set.TypOf("QG_JH_gj_001"); !ok || typ != 1 {
 		t.Fatalf("TypOf(QG_JH_gj_001) = %d,%v", typ, ok)
+	}
+	// View46 行三列对官服大号登录帧（大号登陆.pcapng #2067..#2071）：四个江湖被动
+	// 五层的 Consumedec、品阶 / 五行；蝶恋花一行没有这三列。
+	for id, want := range map[string]int32{"QG_JH_03_001": 2, "QG_JH_04_001": 7, "QG_JH_05_001": 9, "QG_JH_06_001": 5} {
+		skill := mustSkill(t, set, id)
+		if skill.MaxLevel != 5 || skill.ModifyPacksAt(5).ConsumeDec != want || skill.Quality != 2 || skill.WuXing != 5 {
+			t.Fatalf("%s = 五层 Consumedec %d Quality %d WuXing %d MaxLevel %d, want %d/2/5/5",
+				id, skill.ModifyPacksAt(5).ConsumeDec, skill.Quality, skill.WuXing, skill.MaxLevel, want)
+		}
+	}
+	gj002 := mustSkill(t, set, "QG_JH_gj_002")
+	if gj002.MaxLevel != 1 || gj002.VarPropNoAt(1) != 107401 || gj002.StaticData != 1074 || gj002.ItemType != 1005 ||
+		gj002.ModifyPacksAt(1).ConsumeDec != 0 || gj002.Quality != 0 || gj002.WuXing != 0 || !gj002.IsHighFlight() {
+		t.Fatalf("QG_JH_gj_002 = %+v", gj002)
 	}
 }

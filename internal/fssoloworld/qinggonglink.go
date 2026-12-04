@@ -68,6 +68,12 @@ func (s *Server) handleQingGongAction(pl *Player, message entergen.CustomInbound
 	if !s.requireRoleState(pl, clientCustomQingGongAction) {
 		return
 	}
+	// 骑乘中链动作不受理（设计书 §十一 A10：官服无样本；骑乘移速覆盖与链路
+	// 的速度对会互相打架）。
+	if s.playerRiding(pl) {
+		s.trace("qinggong: 骑乘中忽略 216 链动作 client=%d", pl.Conn1)
+		return
+	}
 	if len(message.Values) < 3 {
 		return
 	}

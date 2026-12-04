@@ -483,6 +483,12 @@ func (s *Server) handleSkillCast(pl *Player, message entergen.CustomInbound) {
 		s.trace("skill cast malformed client=%d", pl.Conn1)
 		return
 	}
+	if cast.skill == rideStartSkill {
+		// 骑术精通上马：与坐骑键（266[4]）同一条链（官服两通道受理簇逐帧
+		// 相同；mount.go）。
+		s.rideStartRequest(pl)
+		return
+	}
 	def, ok := s.skillDefinition(pl, cast.skill)
 	if !ok {
 		return

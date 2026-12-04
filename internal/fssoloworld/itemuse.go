@@ -170,6 +170,13 @@ func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
 		return
 	}
 	funcPack, hasPack := def.FuncPack()
+	// 新式坐骑道具（mount.go）无功能包也受理：右击只回 m240 弹确认窗，不读条
+	// 不扣件——官服 438.060 / 444.929 两次右击都只此一帧，且不受 20 秒冷却闸
+	//（冷却在确认激活那步才起）。
+	if mountItemOf(def) != nil {
+		s.handleMountItemUse(pl, index, view, slot, def)
+		return
+	}
 	// 扩容包（script=Bag）无功能包也受理：右击使用是 desc 官方口径
 	//（「右击或者拖入空闲扩展格中使用」），瞬时生效不读条。
 	expand := s.bagPackBoostOf(def) > 0
@@ -187,6 +194,11 @@ func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
 	if cooling {
 		s.trace("item use: %s 冷却中忽略 client=%d", item.ConfigID, pl.Conn1)
 		return
+	}
+	// 骑乘中使用道具：先发下马帧组再走受理（官服 716.764 m31 → 716.802 下马
+	// 组 → m25 读条，同拍产出；mount.go）。
+	if s.playerRiding(pl) {
+		s.rideForceDismount(pl, "使用道具")
 	}
 	// 御风道具分流（yufeng.go）：六道前置检查与读条 / 蓄力 / 冷却帧都是专属
 	// 方言，不走通用效果面。
@@ -398,12 +410,11 @@ func (s *Server) planLearnSkill(pl *Player, def *itemdata.Definition, targets []
 			continue
 		}
 		if strings.HasPrefix(id, qingGongIDPrefix) || strings.HasPrefix(id, qingGongInstancePrefix) {
-			// 轻功书目标：类别 qinggong_N（book_qinggong_*）或实例 QG_*（book_QG_*），
-			// 两种同一套落账：QingGongRec 记录行 + m98/m141["QingGong"]/m1，不动 View46。
-			// 类别有官服帧样本（建号-05-轻功）；实例目标没有样本，是用户 12-01 裁决
-			// 「照 qinggong 接入」后真机试。已习得跳过；否则先过门槛（Type 4
-			// QingGongRec：须已学会某类别——条件号在学习包行上），不过记下文案键由
-			// 受理处回 m1[1, Desc]。
+			// 轻功书目标：类别 qinggong_N（book_qinggong_*）落 QingGongRec 行；实例 QG_*
+			// （book_QG_*，目录里的技能）落 View46 行 / ActiveQGSkillRec 行——两种都带
+			// m98/m141["QingGong"]/m1（applyQingGongLearn）。已习得跳过；否则先过门槛
+			// （Type 4 QingGongRec：须已学会某类别——条件号在学习包行上），不过记下
+			// 文案键由受理处回 m1[1, Desc]。
 			if qingGongKnown(&pl.roleState, id) {
 				continue
 			}
@@ -558,10 +569,14 @@ func (s *Server) applyItemUse(pl *Player, item rolestate.BagItem, def *itemdata.
 	}
 }
 
-// applyQingGongLearn 轻功类别习得落账 + 帧（官服 2026-12-01 建号-05-轻功.pcapng
-// +114.663：book_qinggong_7_fc → qinggong_7，读条结束后的效果段）：
+// applyQingGongLearn 轻功书习得落账 + 帧。两种目标：
 //
-//	0x11 QingGongRec 行 [c0]="qinggong_7"    ← 只记类别号
+// 类别（book_qinggong_* → qinggong_N；官服 2026-12-01 建号-05-轻功.pcapng +114.663：
+// book_qinggong_7_fc → qinggong_7，读条结束后的效果段）：
+//
+//	0x11 QingGongRec 行 [c0]="qinggong_7"    ← 只记类别号；插在类别行末尾（行号＝
+//	                                        已有类别数——官服 建号-05-轻功2 依次插在
+//	                                        行 1 / 2 / 3，0x11 的行号是插入位）
 //	（note_wuxue_rec 行——九阴志笔记，未接）
 //	m98 [860]
 //	（new_note_rec 行——未接）
@@ -569,52 +584,74 @@ func (s *Server) applyItemUse(pl *Player, item rolestate.BagItem, def *itemdata.
 //	m1   [2, "9491", id]                     ← 「你学会了」
 //	随后扣件 0x19。
 //
-// **不发 View46 行**：View46 是修炼过层的实例技能行（ItemType=1005、
-// StaticData/VarPropNo/Level…），只在登录整推里出现（大号抓包五行）；学类别书
-// 只落 QingGongRec。此前按 2433 appendQingGongViewRows 追加 View46 行是多发的。
-// 实例目标的书（book_QG_* → QG_xxx）走同一套（记 QingGongRec 行 [c0]=QG_xxx）：
-// 没有官服样本，用户 12-01 裁决「照 qinggong 接入」后真机试。
+// **不发 View46 行**：View46 是技能实例行（ItemType=1005、StaticData/VarPropNo/Level…），
+// 学类别书只落 QingGongRec。
+//
+// 实例（book_QG_* → QG_xxx）：走 qgLearnSkill（qinggong.go）——View46 追加行、
+// 被动技能追加 ActiveQGSkillRec 行、第一个高阶补 QingGongRec 六行；
+// **QingGongRec 不记实例**（官服大号登录态 #428 / #430 / #2067..#2071：QingGongRec
+// 只有类别行，实例只在 View46；此前「照 qinggong 接入」把实例记成类别行，客户端
+// 轻功页找不到 View46 行＝学会了也不显示）。通知帧与类别同形。
 func (s *Server) applyQingGongLearn(pl *Player, id string, b *frameBuilder) {
 	st := &pl.roleState
 	record := clientdata.MustRecordIndexByName("QingGongRec")
-	b.add(entergen.RecordAddCellsFrame(b.ident.objectID, b.ident.ownerID, record,
-		[]entergen.RecordCell{entergen.RecordString(id)}))
-	st.QingGongCategories = append(st.QingGongCategories, id)
-	// 学会的是大轻功实例（QingGongName == qinggong_gaojie）且是第一个 → 补推
-	// QingGongRec 六行（qinggong_20..25，当刻一次性；缺行时二段跳被初级链抢走，
-	// 设计书 §六）。只写记录、不进 View46。
-	if s.qingGongCatalogOf() != nil {
-		if skill, ok := qingGongCatalogSet.Skill(id); ok && skill.QingGongName == qinggong.HighCategoryID {
-			if !qingGongHighLearned(*st) { // 此时 id 尚未落 QingGongSkills——目录面按已学集判
-				for _, high := range qinggong.HighRecordIDs {
-					b.add(entergen.RecordAddCellsFrame(b.ident.objectID, b.ident.ownerID, record,
-						[]entergen.RecordCell{entergen.RecordString(high)}))
-				}
-			}
-			// 实例同时落「已学实例」集（View46 行与 ActiveQGSkillRec 的被动行都从它取）。
-			known := false
-			for _, have := range st.QingGongSkills {
-				if have == id {
-					known = true
-					break
-				}
-			}
-			if !known {
-				st.QingGongSkills = append(st.QingGongSkills, id)
-				if st.QingGongLevel == nil {
-					st.QingGongLevel = map[string]int32{}
-				}
-				st.QingGongLevel[id] = skill.Level
-			}
+	if strings.HasPrefix(id, qingGongInstancePrefix) {
+		// 技能实例：目录里有 → 完整行形 / 被动行 / 六行补推；没有 → 已学实例＋ConfigID 单列行。
+		var skill qinggong.Skill
+		known := false
+		if s.qingGongCatalogOf() != nil {
+			skill, known = qingGongCatalogSet.Skill(id)
+		}
+		b.frames = append(b.frames, s.qgLearnSkill(pl, id, skill, known)...)
+		s.trace("item use: 轻功实例习得 %s（已学 %d 项，目录=%t）client=%d", id, len(st.QingGongSkills), known, pl.Conn1)
+		s.qingGongLearnNotify(id, b)
+		return
+	}
+	// 类别：qinggong_gaojie 是页名不是动作（qgdefine 里是空节），学会它＝补 qinggong_20..25。
+	targets := []string{id}
+	if id == qinggong.HighCategoryID {
+		targets = qinggong.HighRecordIDs
+	}
+	for _, category := range targets {
+		if qingGongCategoryKnown(st, category) {
+			continue
+		}
+		// 高阶六行已经以「本体带来的记录行」在客户端表里（先学了实例、再学页书）：
+		// 只落状态不发帧，否则六行在客户端翻倍。序与登录整块 QingGongCategoryIDs
+		// 一致（类别在前、六行在后）。
+		if qingGongHighLearned(*st) && qingGongIsHighRecordID(category) {
+			st.QingGongCategories = append(st.QingGongCategories, category)
+			continue
+		}
+		// 行号＝已有类别数：类别行在前、高阶六行在后（登录整推 QingGongCategoryIDs
+		// 同序），新类别插在高阶六行之前——遗忘按状态序号删行才对得上。
+		b.add(entergen.RecordAddRowFrame(b.ident.objectID, b.ident.ownerID, record,
+			uint16(len(st.QingGongCategories)), []entergen.RecordCell{entergen.RecordString(category)}))
+		st.QingGongCategories = append(st.QingGongCategories, category)
+	}
+	s.trace("item use: 轻功习得 %s（类别 %d 项）client=%d", id, len(st.QingGongCategories), pl.Conn1)
+	s.qingGongLearnNotify(id, b)
+}
+
+// qingGongIsHighRecordID 是不是高阶六行 qinggong_20..25 之一。
+func qingGongIsHighRecordID(id string) bool {
+	for _, high := range qinggong.HighRecordIDs {
+		if high == id {
+			return true
 		}
 	}
+	return false
+}
+
+// qingGongLearnNotify 学会轻功的通知帧（m98 → m141["QingGong"] → m1，类别书官服帧序；
+// qinggong_4 另有帮助窗 m371——官服在 m1 之后、扣件之前）。
+func (s *Server) qingGongLearnNotify(id string, b *frameBuilder) {
 	b.custom(98, entergen.CustomInt(860))
 	b.custom(141, entergen.CustomString(id), entergen.CustomString("QingGong"))
 	b.custom(1, entergen.CustomInt(2), entergen.CustomString(tipsLearnedSkill), entergen.CustomString(id))
 	if helper := qingGongHelper[id]; helper != "" {
-		b.add(entergen.TaskHintFrame(helper, "")) // 官服在 m1 之后、扣件之前
+		b.add(entergen.TaskHintFrame(helper, ""))
 	}
-	s.trace("item use: 轻功习得 %s（类别 %d 项）client=%d", id, len(st.QingGongCategories), pl.Conn1)
 }
 
 // collectFrames 在下行暂存下跑 fn：fn 期间本玩家的下行帧收进返回值而不落

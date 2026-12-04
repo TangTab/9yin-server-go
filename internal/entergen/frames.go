@@ -377,6 +377,11 @@ func GridWord(column int, value uint16) RecordGridCell {
 	return RecordGridCell{Column: column, Value: RecordInt(uint32(value))}
 }
 
+// GridDouble f64 列的一格（NewRideRec 激活日）。
+func GridDouble(column int, value float64) RecordGridCell {
+	return RecordGridCell{Column: column, Value: RecordDouble(value)}
+}
+
 // RecordGridFrame 0x13 ServerRecordGrid 逐格写（官服冷却表方言，女号抓包
 // 逐帧定版——官服每帧只写任意一列的一格）：
 //

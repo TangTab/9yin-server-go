@@ -8,11 +8,12 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
 )
 
-// TestMountPlanShape 钉死挂载计划（golden 0x14 帧提取）：48 项、4 全局 +
-// 44 玩家域、顺序首尾锚、全部记录名在当前方言表可解析。
+// TestMountPlanShape 钉死挂载计划（golden 0x14 帧提取＋后补的 ActiveQGSkillRec
+// 与 NewRideRec）：50 项、4 全局 + 46 玩家域、顺序首尾锚、全部记录名在当前
+// 方言表可解析。
 func TestMountPlanShape(t *testing.T) {
-	if len(MountPlan) != 48 {
-		t.Fatalf("挂载计划 48 项（golden 实证），得 %d", len(MountPlan))
+	if len(MountPlan) != 50 {
+		t.Fatalf("挂载计划 50 项（golden 48 ＋ ActiveQGSkillRec ＋ NewRideRec），得 %d", len(MountPlan))
 	}
 	global, player := 0, 0
 	for _, spec := range MountPlan {
@@ -26,8 +27,8 @@ func TestMountPlanShape(t *testing.T) {
 		}
 		clientdata.MustRecordIndexByName(spec.Name) // 缺名 panic
 	}
-	if global != 4 || player != 44 {
-		t.Fatalf("sub 分布 4 全局 + 44 玩家，得 %d/%d", global, player)
+	if global != 4 || player != 46 {
+		t.Fatalf("sub 分布 4 全局 + 46 玩家，得 %d/%d", global, player)
 	}
 	anchors := []struct {
 		idx  int
@@ -35,7 +36,9 @@ func TestMountPlanShape(t *testing.T) {
 	}{
 		{0, "WeatherRec"}, {1, "Time_Limit_Form_Rec"}, {2, "scene_stall_rec"}, {3, "prep_show_npc_rec"},
 		{4, "TiGuanRec"}, {5, "Task_Accepted"}, {7, "Task_Completed"},
-		{47, "OffLineJob_Log"},
+		// ActiveQGSkillRec 紧跟 QingGongRec、在 data_record 之前（官服大号 #427..#431）。
+		{25, "QingGongRec"}, {26, "ActiveQGSkillRec"}, {27, "data_record"},
+		{48, "OffLineJob_Log"},
 	}
 	for _, a := range anchors {
 		if MountPlan[a.idx].Name != a.name {
@@ -92,7 +95,8 @@ func TestMountSequenceFrames(t *testing.T) {
 }
 
 // countMountShapes 行推族形状计数：0x14 挂载帧、Task_Completed 位图 0x11
-// 行、QingGongRec 0x11 行、Task_Accepted 0x29 批量。
+// 行、QingGongRec 0x11 行数（整块是一张多行帧，按头里的行数计）、Task_Accepted
+// 0x29 批量。
 func countMountShapes(t *testing.T, frames [][]byte) (mounts, bitmapRows, qgRows int, accepted29 bool) {
 	t.Helper()
 	for _, f := range frames {
@@ -107,7 +111,7 @@ func countMountShapes(t *testing.T, frames [][]byte) (mounts, bitmapRows, qgRows
 			case clientdata.MustRecordIndexByName("Task_Completed"):
 				bitmapRows++
 			case clientdata.MustRecordIndexByName("QingGongRec"):
-				qgRows++
+				qgRows += int(binary.LittleEndian.Uint16(f[14:16]))
 			}
 		case 0x29:
 			accepted29 = true

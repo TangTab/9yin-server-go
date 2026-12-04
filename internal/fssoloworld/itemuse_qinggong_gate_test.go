@@ -9,13 +9,12 @@ package fssoloworld
 //   - +223.704 再用 book_qinggong_5 → 受理。
 // 条件表：6422＝Type 4 QingGongRec Para2=qinggong_4；条件号在学习包行（pack 5）上。
 // 实例目标的书（book_QG_WD_005 → QG_WD_005，条件 6423 要 qinggong_5）：门槛同样判；
-// 过了照类别书同一套受理——没有官服样本，用户 12-01 裁决「照 qinggong 接入」后真机试。
+// 过了落已学实例（View46 行），不进 QingGongRec——官服大号登录态 2026-12-01。
 
 import (
 	"bytes"
 	"testing"
 
-	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 )
@@ -82,9 +81,11 @@ func TestUseItemQingGongBookGate(t *testing.T) {
 	if len(st2.BagItems) != 1 || f2.busy() {
 		t.Fatalf("门槛不过不扣件: bag=%+v busy=%t", st2.BagItems, f2.busy())
 	}
-	// 过了门槛：实例目标照类别书同一套受理（用户 12-01 裁决，无官服样本）——
-	// 读条流四帧受理；尾段 QingGongRec 行 [c0]=QG_WD_005 → m98 → m141[QG_WD_005,
-	// "QingGong"] → m1 → 扣件；不碰 View46。再学同一种是零应答。
+	// 过了门槛：实例目标落「已学实例」——尾段 View46 追加行 → m98 → m141[QG_WD_005,
+	// "QingGong"] → m1 → 扣件；**QingGongRec 不记实例**（官服大号登录态 #428 / #2067..#2071：
+	// 类别表只有类别行，实例只在 View46——此前「照类别书接入」把实例记成类别行，客户端
+	// 轻功页找不到 View46 行）。这个夹具没有大轻功目录，行只有 ConfigID 列。再学同一种是
+	// 零应答。
 	st2.QingGongCategories = []string{"qinggong_5"}
 	f2.s.dispatchCustom(f2.pl, useMsg(2, 6, 1))
 	if accept := f2.take(); len(accept) != 4 || !f2.busy() {
@@ -92,26 +93,29 @@ func TestUseItemQingGongBookGate(t *testing.T) {
 	}
 	f2.finish(t)
 	tail := f2.take()
-	ident := f2.pl.wireIdent()
-	recRow, err := entergen.RecordAddCellsFrame(ident.objectID, ident.ownerID,
-		clientdata.MustRecordIndexByName("QingGongRec"),
-		[]entergen.RecordCell{entergen.RecordString("QG_WD_005")})
+	viewRow, err := entergen.QingGongRowFrame(1, "QG_WD_005", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	m141, _ := entergen.CustomMessageFrame(141, entergen.CustomString("QG_WD_005"), entergen.CustomString("QingGong"))
 	m1, _ := entergen.CustomMessageFrame(1, entergen.CustomInt(2), entergen.CustomString(tipsLearnedSkill), entergen.CustomString("QG_WD_005"))
-	if len(tail) < 7 || !bytes.Equal(tail[3], recRow) || !bytes.Equal(tail[4], enterCustom98()) ||
+	if len(tail) < 7 || !bytes.Equal(tail[3], viewRow) || !bytes.Equal(tail[4], enterCustom98()) ||
 		!bytes.Equal(tail[5], m141) || !bytes.Equal(tail[6], m1) {
-		t.Fatalf("实例书尾段效果帧应与类别书同形（记录行→m98→m141→m1）: % x", tail)
+		t.Fatalf("实例书尾段效果帧应为 View46 行→m98→m141→m1: % x", tail)
 	}
 	for _, frame := range tail[7:] {
 		if frame[0] != 0x19 {
 			t.Fatalf("学会提示之后应只剩扣件删行: % x", tail[7:])
 		}
 	}
-	if !qingGongKnown(st2, "QG_WD_005") || len(st2.BagItems) != 0 || len(st2.QingGongSkills) != 0 {
-		t.Fatalf("应记入轻功记录集、扣件、不动 View46: cats=%v skills=%v bag=%+v", st2.QingGongCategories, st2.QingGongSkills, st2.BagItems)
+	if !qingGongKnown(st2, "QG_WD_005") || len(st2.QingGongSkills) != 1 || st2.QingGongSkills[0] != "QG_WD_005" {
+		t.Fatalf("实例应落已学实例集: skills=%v", st2.QingGongSkills)
+	}
+	if len(st2.QingGongCategories) != 1 || st2.QingGongCategories[0] != "qinggong_5" {
+		t.Fatalf("实例不应记进类别表: cats=%v", st2.QingGongCategories)
+	}
+	if len(st2.BagItems) != 0 {
+		t.Fatalf("应扣件: bag=%+v", st2.BagItems)
 	}
 	putBook(f2, 7, "book_QG_WD_005")
 	f2.s.dispatchCustom(f2.pl, useMsg(2, 7, 1))

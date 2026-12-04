@@ -2,9 +2,9 @@ package fssoloworld
 
 // gmqinggong.go 大轻功 GM 面（设计书 §十一）：
 //
-//	gm qinggong <who> learn <id>|all   学会（落 QingGongSkills / QingGongLevel，
-//	                                  补 QingGongRec 六行，重推 View46 与
-//	                                  ActiveQGSkillRec 整块）
+//	gm qinggong <who> learn <id>|all   学会（落 QingGongSkills / QingGongLevel；帧与道具
+//	                                  书同学会路径——View46 追加行、被动追加
+//	                                  ActiveQGSkillRec 行、第一个高阶补 QingGongRec 六行）
 //	gm qinggong <who> active <id>      激活（同 217 子令 1）
 //	gm qinggong <who> forget <id>      遗忘（同 217 子令 7）
 //	gm qinggong <who> info             读数：已学 / 层 / 激活 / 两池 / 链状态
@@ -14,11 +14,6 @@ import (
 	"fmt"
 	"net"
 	"strings"
-
-	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
-	"github.com/lizhanyin/9yin-server-go/internal/entergen"
-	"github.com/lizhanyin/9yin-server-go/internal/qinggong"
-	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 )
 
 // gmQingGongCommand gm qinggong <who> <learn|active|forget|info> …。
@@ -50,53 +45,33 @@ func (s *Server) gmQingGongCommand(nc net.Conn, pl *Player, who string, fields [
 			}
 			ids = []string{fields[3]}
 		}
-		added, firstHigh := 0, false
+		added, sent := 0, 0
 		for _, id := range ids {
-			known := false
-			for _, have := range st.QingGongSkills {
-				if have == id {
-					known = true
-					break
-				}
-			}
-			if known {
+			skill, ok := qingGongCatalogSet.Skill(id)
+			if !ok {
 				continue
 			}
-			st.QingGongSkills = append(st.QingGongSkills, id)
-			if skill, ok := qingGongCatalogSet.Skill(id); ok {
-				if st.QingGongLevel == nil {
-					st.QingGongLevel = map[string]int32{}
-				}
-				st.QingGongLevel[id] = skill.Level
-				if skill.QingGongName == qinggong.HighCategoryID && !qingGongHighLearnedBefore(st, id) {
-					// 学会第一个大轻功：QingGongRec 补六行（当刻一次性）。
-					s.pushQingGongHighRecords(pl)
-					firstHigh = true
-				}
+			frames := s.qgLearnSkill(pl, id, skill, true)
+			if len(frames) == 0 {
+				continue // 已学（qgLearnSkill 对已学实例零帧）
 			}
 			added++
+			sent += len(frames)
+			s.sendFrames(pl, frames)
 		}
 		if added == 0 {
 			fmt.Fprintf(nc, ">gm qinggong %s: 已全部在学\r", who)
 			return
 		}
-		s.repushQingGongViews(pl)
 		s.sendRoleSave(pl)
-		fmt.Fprintf(nc, ">gm qinggong %s: 学会 %d 项（高阶六行=%t；View46+ActiveQGSkillRec 已重推）\r",
-			who, added, firstHigh)
+		fmt.Fprintf(nc, ">gm qinggong %s: 学会 %d 项（下发 %d 帧：View46 行 / ActiveQGSkillRec 行 / QingGongRec 补行）\r",
+			who, added, sent)
 	case "active":
 		if len(fields) < 4 {
 			fmt.Fprint(nc, ">usage: gm qinggong <who> active <id>\r")
 			return
 		}
-		learned := false
-		for _, have := range st.QingGongSkills {
-			if have == fields[3] {
-				learned = true
-				break
-			}
-		}
-		if !learned {
+		if !qgLearned(st, fields[3]) {
 			fmt.Fprintf(nc, ">gm qinggong: %s 未学（先 learn）\r", fields[3])
 			return
 		}
@@ -132,34 +107,6 @@ func (s *Server) gmQingGongCommand(nc net.Conn, pl *Player, who string, fields [
 	default:
 		fmt.Fprintf(nc, ">gm qinggong: unknown sub %q\r", fields[2])
 	}
-}
-
-// qingGongHighLearnedBefore 除 exclude 外是否已学任一高阶（学会当刻判定用）。
-func qingGongHighLearnedBefore(st *rolestate.RoleState, exclude string) bool {
-	for _, id := range st.QingGongSkills {
-		if id == exclude {
-			continue
-		}
-		if skill, ok := qingGongCatalogSet.Skill(id); ok && skill.QingGongName == qinggong.HighCategoryID {
-			return true
-		}
-	}
-	return false
-}
-
-// repushQingGongViews 活对象上重建 View46（CreateView 自带重建）与
-// ActiveQGSkillRec 整块（先倒序清 7 行再建——0x11 的行号是插入位，不清会翻倍）。
-func (s *Server) repushQingGongViews(pl *Player) {
-	frames, err := entergen.QingGongViewFrames(pl.roleState)
-	if err == nil {
-		s.sendFrames(pl, frames)
-	}
-	ident := pl.wireIdent()
-	record := clientdata.MustRecordIndexByName("ActiveQGSkillRec")
-	for _, frame := range entergen.RecordClearFrames(ident.objectID, ident.ownerID, record, 7) {
-		s.sendToClient(pl, frame)
-	}
-	s.pushQingGongActiveRec(pl)
 }
 
 // gmYufengCommand gm yufeng <who> <on|off>。

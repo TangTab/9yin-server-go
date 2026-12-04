@@ -112,7 +112,7 @@ func (v skillUseLimitView) SelfProp(name string) (string, bool) {
 	case "CurZhenFaID", "BelongZhenFa", "UseZhenFaSkill":
 		return "", true // 本服没有阵法
 	case "Mount":
-		return "", true // 本服没有坐骑
+		return "", true // 骑乘中回模型路径留给运行期（View40 建帧不在上下马点，不跟骑乘态刷新）
 	case "FreshManProtect":
 		return "0", true // 本服没有新手保护状态
 	}

@@ -500,8 +500,8 @@ func (s *Server) yufengStateFrame(pl *Player, state int32) []byte {
 	return frame
 }
 
-// playerRiding 骑乘中判定（坐骑系统未建，暂 false——接口留在这里，建了接上）。
-func (s *Server) playerRiding(pl *Player) bool { return false }
+// playerRiding 骑乘中判定（mount.go 的会话态）。
+func (s *Server) playerRiding(pl *Player) bool { return pl.ride.mounted }
 
 // playerFighting 战斗状态判定（脱战时刻未过＝战斗中）。
 func (s *Server) playerFighting(pl *Player) bool {

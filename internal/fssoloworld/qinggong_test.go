@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 )
@@ -41,13 +42,15 @@ var qgShareTables = map[string]string{
 	"share/skill/qinggong/qgskill.ini": "" +
 		"[QG_JH_gj_001]\nscript=QGSkill\nStaticData=1073\nItemType=1005\nQTypeID=5\nName=百鸟凌云\n" +
 		"[QG_JH_gjskill_001]\nscript=QGSkill\nStaticData=7001\nItemType=1005\nQTypeID=5\nName=秘策\n" +
-		"[QG_JH_04_001]\nscript=QGSkill\nStaticData=4001\nItemType=1005\nQTypeID=5\nName=云龙折\n",
+			"[QG_JH_gj_002]\nscript=QGSkill\nStaticData=1074\nItemType=1005\nQTypeID=5\nName=蝶恋花\n" +
+			"[QG_JH_04_001]\nscript=QGSkill\nStaticData=4001\nItemType=1005\nQTypeID=5\nName=云龙折\n",
 	"share/skill/qinggong/qgskillstatic.ini": "" +
-		"[1073]\nMinVarPropNo=107301\nMaxVarPropNo=107301\nQingGongName=qinggong_gaojie\nQingGongType=21\n" +
-		"[7001]\nMinVarPropNo=700101\nMaxVarPropNo=700105\nQingGongName=qinggong_gaojie\nQingGongType=20\n" +
-		"[4001]\nMinVarPropNo=400101\nMaxVarPropNo=400105\nQingGongName=qinggong_4\nQingGongType=4\n",
+			"[1073]\nMinVarPropNo=107301\nMaxVarPropNo=107301\nQingGongName=qinggong_gaojie\nQingGongType=21\n" +
+			"[1074]\nMinVarPropNo=107401\nMaxVarPropNo=107401\nQingGongName=qinggong_gaojie\nQingGongType=21\n" +
+			"[7001]\nMinVarPropNo=700101\nMaxVarPropNo=700105\nQingGongName=qinggong_gaojie\nQingGongType=20\n" +
+			"[4001]\nMinVarPropNo=400101\nMaxVarPropNo=400105\nQingGongName=qinggong_4\nQingGongType=4\n",
 	"share/skill/qinggong/qgskillprop.ini": "" +
-		"[107301]\nLevel=1\n[700101]\nLevel=1\nUpgradeExp=100\n[700102]\nLevel=2\n[700103]\nLevel=3\n[700104]\nLevel=4\n[700105]\nLevel=5\n[400101]\nLevel=1\n",
+			"[107301]\nLevel=1\n[107401]\nLevel=1\n[700101]\nLevel=1\nUpgradeExp=100\n[700102]\nLevel=2\n[700103]\nLevel=3\n[700104]\nLevel=4\n[700105]\nLevel=5\n[400101]\nLevel=1\n",
 	"share/skill/qinggong/gj_qg_skill.ini": "" +
 		"[QG]\nQG_JH_gj_001=qgskill_gj_air_rush_1_typ1\n[QG_TYPE]\nQG_JH_gj_001=1\n[QG_SKILL]\nr=qgskill_gj_air_rush_1_typ1\n",
 	"share/skill/qinggong/qgactiverule.ini": "[ng_test]\nr=QG_JH_04_001\n",
@@ -298,14 +301,24 @@ func qgSetPool(pl *Player, v int) {
 
 // ---- 3b：217 三子令 ----
 
+// qgRecordRowOf 0x11 / 0x12 / 0x13 记录帧的行号（三种帧都在偏移 12：0x11 是起始行、
+// 0x12 是删的行、0x13 的 12 是格数——0x13 用 qgaGridRows）。
+func qgRecordRowOf(frame []byte) int {
+	return int(binary.LittleEndian.Uint16(frame[12:]))
+}
+
 func TestQingGongActiveOps(t *testing.T) {
 	s, pl := qgFixture(t)
 	st := &pl.roleState
 
-	// 激活：行 2 两格 0x13 覆写（不是追加行）。
+	// 夹具已学 gj_001（本体 21）与 gjskill_001（秘策 20，被动）——客户端记录里 1 行被动。
+	// 首次激活：0x11 追加到被动行之后（行 1），行体 [gj_001, 21]。
 	frames := qgCapture(t, pl, func() { s.handleQingGongOp(pl, qgOp(1, "QG_JH_gj_001")) })
-	if len(frames) != 1 || frames[0][0] != 0x13 || binary.LittleEndian.Uint16(frames[0][14:]) != 2 {
-		t.Fatalf("激活应单帧 0x13 行 2: %s", qgFrameOps(frames))
+	if len(frames) != 1 || frames[0][0] != 0x11 || qgRecordRowOf(frames[0]) != 1 {
+		t.Fatalf("首次激活应单帧 0x11 行 1: %s", qgFrameOps(frames))
+	}
+	if !strings.Contains(string(frames[0]), "QG_JH_gj_001") || frames[0][len(frames[0])-1] != 21 {
+		t.Fatalf("激活行体 = %x", frames[0][16:])
 	}
 	if st.QingGongActive != "QG_JH_gj_001" {
 		t.Fatalf("激活态 = %q", st.QingGongActive)
@@ -315,23 +328,28 @@ func TestQingGongActiveOps(t *testing.T) {
 	if len(frames) != 0 {
 		t.Fatalf("重复激活应零帧: %s", qgFrameOps(frames))
 	}
-	// 切换到 gjskill_001（col1=20）：再一帧 0x13。
+	// 被动（秘策）不占激活位：激活它零帧、不改激活态。
 	frames = qgCapture(t, pl, func() { s.handleQingGongOp(pl, qgOp(1, "QG_JH_gjskill_001")) })
-	if len(frames) != 1 || !strings.Contains(fmt.Sprintf("%x", frames[0]), "01") {
-		t.Fatalf("切换应单帧 0x13: %s", qgFrameOps(frames))
+	if len(frames) != 0 || st.QingGongActive != "QG_JH_gj_001" {
+		t.Fatalf("被动不应可激活: %s active=%s", qgFrameOps(frames), st.QingGongActive)
 	}
 	// 未学的拒绝。
 	frames = qgCapture(t, pl, func() { s.handleQingGongOp(pl, qgOp(1, "QG_JH_gj_006")) })
-	if len(frames) != 0 || st.QingGongActive != "QG_JH_gjskill_001" {
+	if len(frames) != 0 || st.QingGongActive != "QG_JH_gj_001" {
 		t.Fatalf("未学技能应拒绝且不改激活态: %s active=%s", qgFrameOps(frames), st.QingGongActive)
 	}
-	// 关闭：行 2 覆写为空 / 0。
-	frames = qgCapture(t, pl, func() { s.handleQingGongOp(pl, qgOp(2, "QG_JH_gjskill_001")) })
-	if len(frames) != 1 || frames[0][0] != 0x13 {
-		t.Fatalf("关闭应单帧 0x13: %s", qgFrameOps(frames))
+	// 关闭：0x12 删掉激活行（行 1），记录回到只剩被动行。
+	frames = qgCapture(t, pl, func() { s.handleQingGongOp(pl, qgOp(2, "QG_JH_gj_001")) })
+	if len(frames) != 1 || frames[0][0] != 0x12 || qgRecordRowOf(frames[0]) != 1 {
+		t.Fatalf("关闭应单帧 0x12 行 1: %s", qgFrameOps(frames))
 	}
 	if st.QingGongActive != "" {
 		t.Fatal("关闭后激活态应清空")
+	}
+	// 没有激活行时关闭：零帧。
+	frames = qgCapture(t, pl, func() { s.handleQingGongOp(pl, qgOp(2, "QG_JH_gj_001")) })
+	if len(frames) != 0 {
+		t.Fatalf("未激活时关闭应零帧: %s", qgFrameOps(frames))
 	}
 	// 遗忘：QG_JH_* 在 qgdefine 无节 → 拒绝。
 	frames = qgCapture(t, pl, func() { s.handleQingGongOp(pl, qgOp(7, "QG_JH_gj_001")) })
@@ -348,24 +366,124 @@ func TestQingGongActiveOps(t *testing.T) {
 	}
 }
 
-// ---- 3a-2：登录整块与重入重发 ----
+// TestQingGongActiveSwitchInPlace 压实行集上的激活位操作：首次激活追加末行；切换
+// 0x13 就地改这一行（被动行号不动）；激活期间学被动，新行插在激活行之前（激活行
+// 往后顶一格）；关闭删掉这一行——每一步之后客户端记录都等于「按当前档重登的整块」。
+func TestQingGongActiveSwitchInPlace(t *testing.T) {
+	s, pl := qgFixture(t)
+	st := &pl.roleState
+	st.QingGongSkills = []string{"QG_JH_gj_001", "QG_JH_gj_002"} // 两个本体、没有被动
+	activate := func(id string) [][]byte {
+		return qgCapture(t, pl, func() { s.handleQingGongOp(pl, qgOp(1, id)) })
+	}
+	// 首次激活：追加行 0。
+	frames := activate("QG_JH_gj_001")
+	if len(frames) != 1 || frames[0][0] != 0x11 || qgRecordRowOf(frames[0]) != 0 {
+		t.Fatalf("首次激活应追加行 0: %s", qgFrameOps(frames))
+	}
+	// 切换到另一个本体：0x13 就地改行 0。
+	frames = activate("QG_JH_gj_002")
+	if len(frames) != 1 || frames[0][0] != 0x13 || qgaGridRows(frames)[0] != 0 {
+		t.Fatalf("切换应单帧 0x13 行 0: %s", qgFrameOps(frames))
+	}
+	if !strings.Contains(string(frames[0]), "QG_JH_gj_002") || frames[0][len(frames[0])-1] != 21 {
+		t.Fatalf("覆写行体 = %x", frames[0][16:])
+	}
+	if st.QingGongActive != "QG_JH_gj_002" {
+		t.Fatalf("激活态 = %q", st.QingGongActive)
+	}
+	// 激活期间学被动 QG_JH_04_001：记录行插在行 0（激活行之前）。
+	skill, ok := qingGongCatalogSet.Skill("QG_JH_04_001")
+	if !ok {
+		t.Fatal("夹具应有 QG_JH_04_001")
+	}
+	frames = qgCapture(t, pl, func() { s.sendFrames(pl, s.qgLearnSkill(pl, skill.ID, skill, true)) })
+	var add []byte
+	for _, frame := range frames {
+		if frame[0] == 0x11 {
+			add = frame
+		}
+	}
+	if add == nil || qgRecordRowOf(add) != 0 {
+		t.Fatalf("学被动应在行 0 插记录行: %s", qgFrameOps(frames))
+	}
+	if rows := qgActiveRows(st); len(rows) != 2 || rows[0].ConfigID != "QG_JH_04_001" || rows[1].ConfigID != "QG_JH_gj_002" {
+		t.Fatalf("行集 = %+v（被动在前、激活行末行）", rows)
+	}
+	// 再切换回 gj_001：0x13 改行 1（激活行已被被动顶到行 1）。
+	frames = activate("QG_JH_gj_001")
+	if len(frames) != 1 || frames[0][0] != 0x13 || qgaGridRows(frames)[0] != 1 {
+		t.Fatalf("切换应改行 1: %s", qgFrameOps(frames))
+	}
+	// 关闭：删行 1，记录回到 [04_001|4]。
+	frames = qgCapture(t, pl, func() { s.handleQingGongOp(pl, qgOp(2, "QG_JH_gj_001")) })
+	if len(frames) != 1 || frames[0][0] != 0x12 || qgRecordRowOf(frames[0]) != 1 {
+		t.Fatalf("关闭应删行 1: %s", qgFrameOps(frames))
+	}
+	if rows := qgActiveRows(st); len(rows) != 1 || rows[0].ConfigID != "QG_JH_04_001" {
+		t.Fatalf("关闭后行集 = %+v", rows)
+	}
+}
+
+// ---- 3a-2：登录整块（压实行集）与高阶池 ----
 
 func TestQingGongActiveRecPush(t *testing.T) {
 	s, pl := qgFixture(t)
+	ident := pl.wireIdent()
+	block := func() []byte {
+		t.Helper()
+		frames, err := entergen.QingGongActiveRecFrames(ident.objectID, ident.ownerID, pl.roleState)
+		if err != nil || len(frames) > 1 {
+			t.Fatalf("整块应 0 或 1 张 0x11 多行帧: %d err=%v", len(frames), err)
+		}
+		if len(frames) == 0 {
+			return nil
+		}
+		return frames[0]
+	}
+	// 夹具：gjskill_001（秘策 20）被动一行；未激活 → 只有这一行。
+	frame := block()
+	if frame == nil || frame[0] != 0x11 || binary.LittleEndian.Uint16(frame[14:16]) != 1 {
+		t.Fatalf("未激活应一张 0x11 一行: %x", frame)
+	}
+	if !strings.Contains(string(frame), "QG_JH_gjskill_001") || frame[len(frame)-1] != 20 {
+		t.Fatalf("被动行 [gjskill_001, 20] = %x", frame[16:])
+	}
+	// 激活 gj_001（21）：末行。
 	pl.roleState.QingGongActive = "QG_JH_gj_001"
-	frames := qgCapture(t, pl, func() { s.pushQingGongActiveRec(pl) })
-	if len(frames) != 1 || frames[0][0] != 0x11 {
-		t.Fatalf("整块应一张 0x11 多行帧: %s", qgFrameOps(frames))
+	frame = block()
+	if binary.LittleEndian.Uint16(frame[14:16]) != 2 {
+		t.Fatalf("行数 = %d, want 2（压实：1 被动 + 1 激活）", binary.LittleEndian.Uint16(frame[14:16]))
 	}
-	frame := frames[0]
-	if got := binary.LittleEndian.Uint16(frame[14:]); got != 7 {
-		t.Fatalf("行数 = %d, want 7", got)
+	if !strings.Contains(string(frame), "QG_JH_gjskill_001") || !strings.Contains(string(frame), "QG_JH_gj_001") ||
+		frame[len(frame)-1] != 21 {
+		t.Fatal("被动行与激活行都应在，激活的大轻功末行 col1=21")
 	}
-	if !strings.Contains(string(frame), "QG_JH_gj_001") {
-		t.Fatal("行 2 激活槽缺席")
+	// 什么都没学：零帧（官服新号没有这张表的帧）。
+	pl.roleState.QingGongSkills, pl.roleState.QingGongActive = nil, ""
+	if frame = block(); frame != nil {
+		t.Fatalf("空行集应零帧: %x", frame)
 	}
-	// 高阶池三帧：GJQingGongPoint / Max / MaxAdd 同帧（多属性）。
-	frames = qgCapture(t, pl, func() { s.pushQingGongVitals(pl) })
+	// 整块在进场帧里由挂载计划发、紧跟 QingGongRec（位与去重见 qinggongaudit_test
+	// TestQingGongCatalogReadyAtEntry ④ 与 entergen TestMountSequenceActiveAfterRec）。
+	pl.roleState.QingGongSkills = []string{"QG_JH_gj_001", "QG_JH_gjskill_001"}
+	pl.roleState.QingGongActive = "QG_JH_gj_001"
+	pre, err := entergen.PreReadyFrames(s.enterContext(pl, false), time.Unix(0, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	activeRec := clientdata.MustRecordIndexByName("ActiveQGSkillRec")
+	blocks := 0
+	for _, frame := range pre {
+		if frame[0] == 0x11 && binary.LittleEndian.Uint16(frame[10:12]) == activeRec {
+			blocks++
+		}
+	}
+	if blocks != 1 {
+		t.Fatalf("进场帧里 ActiveQGSkillRec 整块应恰好一张，得 %d", blocks)
+	}
+	// 高阶池三帧：GJQingGongPoint / Max 同帧；秘策学了才有 MaxAdd。
+	frames := qgCapture(t, pl, func() { s.pushQingGongVitals(pl) })
 	if len(frames) != 1 || frames[0][0] != 0x10 {
 		t.Fatalf("高阶池应一张 0x10: %s", qgFrameOps(frames))
 	}
@@ -375,6 +493,17 @@ func TestQingGongActiveRecPush(t *testing.T) {
 	}
 	if props["MaxGJQingGongPointAdd"] != "20" {
 		t.Fatalf("MaxGJQingGongPointAdd = %s, want 20", props["MaxGJQingGongPointAdd"])
+	}
+	// 没学秘策：上限加成 0，这一位不发（官服大号登录没有 MaxGJQingGongPointAdd）。
+	pl.roleState.QingGongSkills = []string{"QG_JH_gj_001"}
+	qgSetPool(pl, 150)
+	frames = qgCapture(t, pl, func() { s.pushQingGongVitals(pl) })
+	props = cardFrameProps(t, frames[0])
+	if _, ok := props["MaxGJQingGongPointAdd"]; ok || props["GJQingGongPoint"] != "150" {
+		t.Fatalf("没学秘策不应发 MaxGJQingGongPointAdd: %v", props)
+	}
+	if got := s.qgGJMax(&pl.roleState); got != 150 {
+		t.Fatalf("没学秘策高阶池上限 = %d, want 150", got)
 	}
 }
 

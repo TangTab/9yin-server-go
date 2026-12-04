@@ -53,6 +53,8 @@ const (
 	clientCustomUseNeiGong      int32 = 215
 	clientCustomTersure         int32 = 688
 	clientCustomItemExchange    int32 = 111
+	clientCustomNewRide         int32 = 266 // 新坐骑（激活/勾选/宝箱/上马，mount.go）
+	clientCustomRideSkill       int32 = 961 // 骑术技能（坐骑快捷栏，mount.go）
 )
 
 // 梳妆阁（attire.go）：保存形象 / 显示档位。
@@ -221,6 +223,16 @@ func (s *Server) dispatchCustom(pl *Player, message entergen.CustomInbound) {
 		// msg1021 移除 buff（御风结束 / 滑翔补删；yufeng.go）。
 		if s.requireRoleState(pl, id) {
 			s.handleRemoveBuffCustom(pl, message)
+		}
+	case clientCustomNewRide:
+		// msg266 新坐骑：1 确认激活 / 2 勾选 / 3 宝箱 / 4 上马（mount.go）。
+		if s.requireRoleState(pl, id) {
+			s.handleNewRide(pl, message)
+		}
+	case clientCustomRideSkill:
+		// msg961 骑术技能 [961, 技能名]（mount.go）。
+		if s.requireRoleState(pl, id) {
+			s.handleRideSkillUse(pl, message)
 		}
 	case clientCustomUseSkill:
 		// msg211 技能施放：受理/超距/冷却/MP 闸门与帧簇（skill.go）。

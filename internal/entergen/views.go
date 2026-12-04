@@ -561,13 +561,13 @@ func JingMaiViewFrames(state rolestate.RoleState) ([][]byte, error) {
 	return frames, nil
 }
 
-// QingGongViewFrames View46 轻功容器（b-line grantStarterQingGong：
-// 建视图 + 每实例一行；行形见 qinggongframes.go qingGongViewProps——
-// 目录数据面登记后是官服 10 列，未登记保持旧 ConfigID 单列形）。
+// QingGongViewFrames View46 轻功容器：建视图（官服 #2066 cap=512）+ 每个已学实例一行
+// （行号 1 起、序＝QingGongSkills；行形见 qinggongframes.go qingGongViewProps——目录
+// 数据面登记后是官服列序，未登记保持旧 ConfigID 单列形）。
 func QingGongViewFrames(state rolestate.RoleState) ([][]byte, error) {
 	frames := [][]byte{mustCreateView(ViewportQingGong, qingGongViewCapacity)}
 	for index, id := range state.QingGongSkills {
-		frame, err := QingGongRowFrame(index+1, id)
+		frame, err := QingGongRowFrame(index+1, id, state.QingGongLevel[id])
 		if err != nil {
 			return nil, err
 		}

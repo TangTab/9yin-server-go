@@ -28,6 +28,9 @@ const (
 	cardTestCloth      = `obj\char\b_card\cloth09`
 	cardTestGCloth     = `obj\char\g_card\cloth09`
 	cardTestHat        = `obj\char\b_card\hat09`
+	cardTestHatOnly    = `obj\char\b_card\hat41`
+	cardTestPantsOnly  = `obj\char\b_card\pants42`
+	cardTestShoesOnly  = `obj\char\b_card\shoes42`
 	cardTestCloak      = "cloak_1"
 	cardTestWaist      = "waist_1"
 	cardTestDecorates  = "back:back_1;Arm:arm_5;Flag:npc\\npcitem1406"
@@ -40,9 +43,9 @@ const (
 const cardTestSkills = "\t<Property ID=\"fwz_test_01\" script=\"SkillNormal\" StaticData=\"9001\" ItemType=\"1000\" QTypeID=\"2\"/>\n" +
 	"\t<Property ID=\"fwz_test_02\" script=\"SkillNormal\" StaticData=\"9001\" ItemType=\"1000\" QTypeID=\"2\"/>\n"
 
-// writeCardTree 在宝物合成树上补风物志的表：12 张卡（剑卡 / 刀卡 / 带帽衣卡 / 大卡号衣卡 /
-// 披风 / 腰饰 / 臂饰 / 背饰 / 擂台旗 / 两张面具 / 一张大卡号披风）、卡牌道具两件（另有一节
-// 带 CardID 但 ItemType 不是 88 的）、外观包与身份装 / 时装件、技能产物。
+// writeCardTree 在宝物合成树上补风物志的表：14 张卡（剑卡 / 刀卡 / 带帽衣卡 / 大卡号衣卡 /
+// 帽卡 / 裤鞋卡 / 披风 / 腰饰 / 臂饰 / 背饰 / 擂台旗 / 两张面具 / 一张大卡号披风）、卡牌道具两件
+// （另有一节带 CardID 但 ItemType 不是 88 的）、外观包与身份装 / 时装件、技能产物。
 func writeCardTree(t *testing.T) string {
 	t.Helper()
 	root := writeTreasureHostTree(t)
@@ -58,6 +61,10 @@ func writeCardTree(t *testing.T) string {
 				"MainSkillID=fwz_test_02", "FemaleSkillID=fwz_test_02"),
 			section("[40]", "ItemType=180", "MainType=2", "SubType=1", "MaleModelData=Cloth,obj\\char\\b_card\\cloth40",
 				"MainSkillID=fwz_test_04", "FemaleSkillID=fwz_test_04"),
+			// 只有帽 / 只有裤鞋的小件卡。
+			section("[41]", "ItemType=180", "MainType=2", "SubType=3", "MaleModelData=Hat,"+cardTestHatOnly, "FemaleModelData=Hat,"+cardTestHatOnly),
+			section("[42]", "ItemType=180", "MainType=2", "SubType=2", "MaleModelData=Pants,"+cardTestPantsOnly+";Shoes,"+cardTestShoesOnly,
+				"FemaleModelData=Pants,"+cardTestPantsOnly+";Shoes,"+cardTestShoesOnly),
 			section("[300]", "MainType=5", "SubType=4", "MaleModelData=Cloak,"+cardTestCloak, "FemaleModelData=Cloak,"+cardTestCloak),
 			section("[301]", "MainType=5", "SubType=2", "MaleModelData=Waist,"+cardTestWaist),
 			section("[302]", "MainType=5", "SubType=1", "MaleModelData=Arm,arm_5"),
@@ -94,6 +101,8 @@ func writeCardTree(t *testing.T) string {
 			section("[suit_b]", "EquipType=Suit", "ItemType=180", "ArtPack=2003"),
 			section("[suit_f]", "EquipType=Suit", "ItemType=180", "ArtPack=2003", "NeedSex=1"),
 			section("[suit_new]", "EquipType=NewSuit", "ItemType=180", "ArtPack=2040"),
+			// 主 Cloth 外观包（2999）不在 itemartstatic 里：整套不可用。
+			section("[suit_hat_only]", "EquipType=Suit", "ItemType=180", "ArtPack=2999", "HatArtPack=2002"),
 			section("[fashion_coat_a]", "EquipType=FashionCoat", "ItemType=141", "ArtPack=2010", "HatArtPack=2011"),
 			section("[fashion_hat_a]", "EquipType=FashionHat", "ItemType=140", "ArtPack=2020"),
 			section("[fashion_shoes_a]", "EquipType=FashionShoes", "ItemType=143", "ArtPack=2030"),
@@ -312,7 +321,7 @@ func cardMaskFrames(frames [][]byte) [][2]string {
 func TestCardCatalogAndLayers(t *testing.T) {
 	s, pl := cardFixture(t)
 	catalog := s.cardCatalogOf()
-	if catalog == nil || catalog.Len() != 12 || catalog.MaxID() != 1200 {
+	if catalog == nil || catalog.Len() != 14 || catalog.MaxID() != 1200 {
 		t.Fatalf("目录=%v len=%d", catalog, catalog.Len())
 	}
 	if id, ok := catalog.CardOfItem("card_item_10005"); !ok || id != 5 {
@@ -327,8 +336,17 @@ func TestCardCatalogAndLayers(t *testing.T) {
 	st := &pl.roleState
 	st.Cards.Collected = []int32{5, 6, 9, 40, 300, 301, 302, 303, 304, 1200}
 	st.Cards.Equipped = []int32{9, 5, 6, 300, 301, 302, 303, 304}
+	// 江湖装档（缺省）：穿了卡也不进装饰层，外观是真实装备。
+	if layers := cosmeticLayersOf(st); layers.Any() {
+		t.Fatalf("江湖装档不应有装饰层：%+v", layers)
+	}
+	if got := entergen.EquipSlotModel(st, entergen.EquipSlotCloth); got != `obj\char\b_jianghu001\b_cloth001` {
+		t.Fatalf("江湖装档的衣=%q", got)
+	}
+	// 时装档：卡牌身体层 / 武器卡 / 装饰卡都在。
+	st.ShowEquipType = 2
 	layers := cosmeticLayersOf(st)
-	if layers.Show != 2 || layers.Cards["Cloth"] != cardTestCloth || layers.Cards["Hat"] != cardTestHat {
+	if layers.Cards["Cloth"] != cardTestCloth || layers.Cards["Hat"] != cardTestHat {
 		t.Fatalf("卡牌身体层=%+v", layers)
 	}
 	if layers.Weapon != cardTestSword || layers.WeaponMode != "sword1_1" {
@@ -337,21 +355,12 @@ func TestCardCatalogAndLayers(t *testing.T) {
 	if layers.Cloak != cardTestCloak || layers.Waist != cardTestWaist || layers.Decorates != cardTestDecorates {
 		t.Fatalf("装饰卡=%q %q %q", layers.Cloak, layers.Waist, layers.Decorates)
 	}
-	// 帧层：外观组带卡模型、Hair 清空、ShowEquipType=2、WeaponMode=卡动作集；没声明的部位仍走真实装备。
+	// 帧层：外观组带卡模型、Hair 清空、ShowEquipType=2（回显档位）、WeaponMode=卡动作集；卡没声明的
+	// 部位落到真实装备（夹具没穿裤＝裸身）。
 	if got := entergen.EquipSlotModel(st, entergen.EquipSlotPants); got != `obj\char\b_jianghu000\b_pants000` {
 		t.Fatalf("卡没声明裤=%q", got)
 	}
-	props := map[string]string{}
-	for _, p := range entergen.EquipAppearanceProps(st) {
-		if p.Value.Text != "" {
-			props[p.Name] = p.Value.Text
-		} else {
-			props[p.Name] = ""
-		}
-		if p.Name == "ShowEquipType" {
-			props["ShowEquipType"] = strconv.Itoa(int(p.Value.Byte))
-		}
-	}
+	props := displayProps(t, st)
 	if props["Cloth"] != cardTestCloth || props["Hat"] != cardTestHat || props["Hair"] != "" ||
 		props["ShowEquipType"] != "2" || props["Weapon"] != cardTestSword || props["WeaponMode"] != "sword1_1" {
 		t.Fatalf("外观组=%v", props)
@@ -369,16 +378,30 @@ func TestCardCatalogAndLayers(t *testing.T) {
 	if layers := cosmeticLayersOf(st); layers.Cards["Cloth"] != cardTestGCloth || layers.Cards["Hat"] != "" {
 		t.Fatalf("女号卡牌层=%+v", layers)
 	}
-	// 没有卡牌：装饰层只有身份装 / 时装；Show 0＝没意见。
+	// 没有卡牌：时装档的装饰层是空的（回落装备外观）。
 	st.Cards.Equipped = nil
-	if layers := cosmeticLayersOf(st); layers.Show != 0 || layers.Any() {
+	if layers := cosmeticLayersOf(st); layers.Any() {
 		t.Fatalf("没有卡牌的装饰层=%+v", layers)
 	}
+}
+
+// displayProps 此刻外观 0x10 组的属性名 → 值串（字节型给十进制；空串属性也在表里）。
+func displayProps(t *testing.T, st *rolestate.RoleState) map[string]string {
+	t.Helper()
+	props := map[string]string{}
+	for _, p := range entergen.EquipAppearanceProps(st) {
+		props[p.Name] = p.Value.Text
+		if p.Name == "ShowEquipType" {
+			props[p.Name] = strconv.Itoa(int(p.Value.Byte))
+		}
+	}
+	return props
 }
 
 func TestCardEquip180(t *testing.T) {
 	s, pl := cardFixture(t)
 	st := &pl.roleState
+	st.ShowEquipType = 2 // 时装档才显示卡牌
 	st.Cards.Collected = []int32{5, 9}
 	// 未收集拒穿（按持有解锁）。
 	frames := cardCapture(t, pl, func() { s.handleCard(pl, cardMsg(cardInt(180), cardInt(0), cardText("6"))) })
@@ -598,14 +621,21 @@ func TestCardOwnershipUnlock(t *testing.T) {
 	}
 }
 
-// 面具卡：m169 挂 / 摘（增量 diff：先摘旧名再挂新名），按性别取 buff 名。
+// 面具卡：m169 挂 / 摘（增量 diff：先摘旧名再挂新名），按性别取 buff 名。面具是风物志的
+// 外观，跟显示档位——不在时装档不挂，切档时对齐。
 func TestCardMaskBuff(t *testing.T) {
 	s, pl := cardFixture(t)
 	st := &pl.roleState
 	st.Cards.Collected = []int32{310, 311}
+	// 江湖装档（缺省）：穿面具卡不挂 buff。
 	frames := cardCapture(t, pl, func() { s.handleCard(pl, cardMsg(cardInt(180), cardInt(0), cardText("310"))) })
+	if got := cardMaskFrames(frames); len(got) != 0 || len(st.Cards.Equipped) != 1 {
+		t.Fatalf("江湖装档不应挂面具：%v", got)
+	}
+	// 切到时装档：外观整刷、四槽模型之后挂上面具。
+	frames = cardCapture(t, pl, func() { s.handleShowEquipType(pl, attireMsg(61, 2, "")) })
 	if got := cardMaskFrames(frames); len(got) != 1 || got[0] != [2]string{"add", "buf_fwz_b_face01"} {
-		t.Fatalf("挂面具=%v", got)
+		t.Fatalf("时装档挂面具=%v", got)
 	}
 	if idx := frameIndexOfCustom(frames, 169); idx < 0 || !bytes.Contains(frames[idx], []byte(pl.Name)) {
 		t.Fatalf("m169 应带玩家名：%x", frames)
@@ -621,6 +651,20 @@ func TestCardMaskBuff(t *testing.T) {
 	if frames = cardCapture(t, pl, func() { s.syncMaskBuff(pl) }); len(frames) != 0 {
 		t.Fatalf("没面具时同步应零帧：%x", frames)
 	}
+	// 穿回面具后切回江湖装档：面具摘掉；卡还在穿戴表里，切回时装档再挂上。
+	s.handleCard(pl, cardMsg(cardInt(180), cardInt(0), cardText("310")))
+	frames = cardCapture(t, pl, func() { s.handleShowEquipType(pl, attireMsg(61, 0, "")) })
+	if got := cardMaskFrames(frames); len(got) != 1 || got[0] != [2]string{"remove", "buf_fwz_b_face01"} {
+		t.Fatalf("切回江湖装档应摘面具：%v", got)
+	}
+	frames = cardCapture(t, pl, func() { s.handleShowEquipType(pl, attireMsg(61, 1, "")) })
+	if got := cardMaskFrames(frames); len(got) != 0 {
+		t.Fatalf("身份装档也不挂面具：%v", got)
+	}
+	frames = cardCapture(t, pl, func() { s.handleShowEquipType(pl, attireMsg(61, 2, "")) })
+	if got := cardMaskFrames(frames); len(got) != 1 || got[0] != [2]string{"add", "buf_fwz_b_face01"} {
+		t.Fatalf("切回时装档应重挂：%v", got)
+	}
 	// 女号取女 buff；登录 / 重入整推时重挂（之后同步零帧）。
 	st.Sex = 2
 	st.Cards.Equipped = []int32{310}
@@ -630,6 +674,12 @@ func TestCardMaskBuff(t *testing.T) {
 	}
 	if frames = cardCapture(t, pl, func() { s.syncMaskBuff(pl) }); len(frames) != 0 {
 		t.Fatalf("重挂后同步应零帧：%x", frames)
+	}
+	// 不在时装档登录：新建的玩家对象上什么都不挂。
+	st.ShowEquipType = 1
+	frames = cardCapture(t, pl, func() { s.pushCardRecords(pl) })
+	if got := cardMaskFrames(frames); len(got) != 0 {
+		t.Fatalf("身份装档登录不应挂面具：%v", got)
 	}
 }
 
@@ -750,11 +800,11 @@ func TestGmCard(t *testing.T) {
 	s, pl := cardFixture(t)
 	nc := &attireGMConn{}
 	s.gmCard(pl, nc, []string{"card", "lizy86", "list"})
-	if out := nc.String(); !strings.Contains(out, "收集 0 张") || !strings.Contains(out, "目录 12 张") {
+	if out := nc.String(); !strings.Contains(out, "收集 0 张") || !strings.Contains(out, "目录 14 张") || !strings.Contains(out, "显示档位 0（江湖装）") {
 		t.Fatalf("list=%s", out)
 	}
 	s.gmCard(pl, nc, []string{"card", "who", "grantall"})
-	if len(pl.roleState.Cards.Collected) != 12 || !strings.Contains(nc.String(), "新收集 12 张") {
+	if len(pl.roleState.Cards.Collected) != 14 || !strings.Contains(nc.String(), "新收集 14 张") {
 		t.Fatalf("grantall=%v %s", pl.roleState.Cards.Collected, nc.String())
 	}
 	s.gmCard(pl, nc, []string{"card", "who", "equip", "9"})
@@ -831,6 +881,7 @@ func cardReservedViewOps(frames [][]byte) [][2]uint16 {
 func TestCardSkillsFollowWeapon(t *testing.T) {
 	s, pl := cardFixture(t)
 	st := &pl.roleState
+	st.ShowEquipType = 2 // 时装档才显示卡牌
 	st.Cards.Collected = []int32{5, 9}
 	s.handleCard(pl, cardMsg(cardInt(180), cardInt(0), cardInt(5)))
 	s.handleCard(pl, cardMsg(cardInt(180), cardInt(0), cardInt(9)))
