@@ -253,6 +253,7 @@ func (s *Server) pushEquipAppearance(pl *Player) {
 		return
 	}
 	s.sendToClient(pl, frame)
+	s.presenceAppearance(pl) // 同场景看得到他的人收外观增量（0x2D；presence.go）
 }
 
 // itemTypeWithCatalog 行 ItemType（缺席时查目录兜底）。

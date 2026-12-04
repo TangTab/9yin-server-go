@@ -161,22 +161,34 @@ func (s *Server) npcMaterializeArm(pl *Player) {
 	npcPendingMu.Lock()
 	npcPendingSet[pl.Conn1] = pl
 	npcPendingMu.Unlock()
-	time.AfterFunc(30*time.Second, func() {
-		npcPendingMu.Lock()
-		_, pending := npcPendingSet[pl.Conn1]
-		delete(npcPendingSet, pl.Conn1)
-		npcPendingMu.Unlock()
-		if !pending {
+	time.AfterFunc(30*time.Second, func() { s.npcMaterializeFallback(pl) })
+}
+
+// npcMaterializeFallback 30s 兜底：挂账还是这个玩家的、玩家还在线且仍在册才物化
+// （下线即撤账见 npcMaterializeDisarm；同 conn 重登后旧定时器不动新账）。
+func (s *Server) npcMaterializeFallback(pl *Player) {
+	npcPendingMu.Lock()
+	pending := npcPendingSet[pl.Conn1] == pl
+	delete(npcPendingSet, pl.Conn1)
+	npcPendingMu.Unlock()
+	if !pending {
+		return
+	}
+	// 读玩家状态、下发物化帧在事件循环上做（serialize.go）。
+	s.onEventLoop(func() {
+		if pl.State != PlOnline || s.players.FindByConnect(pl.Conn1, pl.Conn2) != pl {
 			return
 		}
-		// 读玩家状态、下发物化帧在事件循环上做（serialize.go）。
-		s.onEventLoop(func() {
-			if pl.State != PlOnline {
-				return
-			}
-			s.npcMaterializeSend(pl, "fallback-30s")
-		})
+		s.npcMaterializeSend(pl, "fallback-30s")
 	})
+}
+
+// npcMaterializeDisarm 下线撤账：兜底定时器到点查不到账即空转——已移除的玩家不能再物化
+// （物化会走玩家互见，同场景的人会被登记成看得到他，屏幕上留下拆不掉的对象）。
+func (s *Server) npcMaterializeDisarm(pl *Player) {
+	npcPendingMu.Lock()
+	delete(npcPendingSet, pl.Conn1)
+	npcPendingMu.Unlock()
 }
 
 // npcMaterializeOnActivity 首条上行活动消息触发（幂等；已物化直通）。
@@ -201,6 +213,7 @@ func (s *Server) npcMaterializeSend(pl *Player, trigger string) {
 	}
 	s.trace("npc materialize (%s): %d frames client=%d", trigger, len(npcFrames), pl.Conn1)
 	s.npcTaskEnterScene(pl)
+	s.presenceEnter(pl) // 玩家互见：同场景的别人建档到我这儿、我建档到他们那儿（presence.go）
 }
 
 // ---- 主入口 ----

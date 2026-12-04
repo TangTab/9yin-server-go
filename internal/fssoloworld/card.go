@@ -248,6 +248,9 @@ func cardLayersOf(st *rolestate.RoleState, sex int) entergen.CosmeticLayers {
 		if !ok {
 			continue
 		}
+		if catalog.FaceBuff(id, carddata.Sex(st.Sex)) != "" {
+			layers.MaskCard = int64(id) // 面具卡：后穿者胜（与 maskBuffOf 同判据；旁观者建档的 CurMaskCard）
+		}
 		for part, model := range catalog.Slots(id, sex) {
 			switch part {
 			case "Weapon":

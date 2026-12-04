@@ -100,6 +100,10 @@ type Context struct {
 	// 官服切图重入 0x0D 形态，资料\初始账号登陆-任务-入门 489.247）。nil＝不在
 	// 骑乘（登录恒不上马）。骑乘 buff 的槽串走 BuffSlots。
 	Ride *RideInfo
+	// RiderType CurRiderType 的持久值（上次下发的骑乘类型，下马不清零；没骑乘时也带）。
+	// 只有旁观者建档用（bystander.go）：官服玩家建档 1,592 帧里 747 帧没有 Mount 却带
+	// CurRiderType（群战包 §9.2）。0＝没有。自己的 0x0D 不从这里取。
+	RiderType int32
 	// NeiGongWuXing 运行内功五行（wuxuebaseinfo nWuXing：内功 5=太极/
 	// 6=阴柔/7=阳刚；0＝缺目录/未收录——客户端 ≤0 退回缺省文案）。按
 	// CurNeiGong 动态取（旧版写死 5=ng_wd_001 土，换书重登被两仪护心功

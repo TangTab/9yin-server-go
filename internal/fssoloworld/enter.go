@@ -141,6 +141,8 @@ func (s *Server) roleContext(pl *Player) entergen.Context {
 		// 骑乘中的坐骑覆盖（0x0D 属性区；mount.go——切图重入带着坐骑时官服
 		// 形态 489.247）。
 		Ride: s.rideContextOf(pl),
+		// CurRiderType 的持久值：只有旁观者建档用（entergen/bystander.go），自己的帧不从这取。
+		RiderType: pl.ride.lastRiderType,
 	}
 }
 

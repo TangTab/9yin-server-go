@@ -106,7 +106,13 @@ func (s *Server) clientActivity(pl *Player, frame []byte) bool {
 	// =stage_main lua 已在跑，触发挂账的物化（幂等）。
 	s.npcMaterializeOnActivity(pl)
 	if x, y, z, orient, ok := parseMotionPosition(frame); ok {
-		s.absorbPlayerPosition(pl, [4]float64{float64(x), float64(y), float64(z), float64(orient)})
+		pos := [4]float64{float64(x), float64(y), float64(z), float64(orient)}
+		s.absorbPlayerPosition(pl, pos)
+		// 67B 位移包＝停步 / 原地转向上报（state 4）：看得到我的人收一条停止记录（presence.go）；
+		// 别的态不转（腾空各态官服另有记录方言）。
+		if motionPacketState(frame) == 4 {
+			s.relayPlayerStop(pl, pos)
+		}
 		return true
 	}
 	message, ok, err := entergen.ParseActivityCustomMessage(frame)
@@ -399,7 +405,7 @@ func (s *Server) pushOperateMode(pl *Player, mode int32) error {
 // 会触发 on_parser_customizing 控制对象重置链 → 震荡卡顿）。
 //
 // 落库闸按进场划分：客户端每次完整进场都在 0x09 之前转储 2–3 份 107
-//（本地态 / 应用 705 过程中的中间态，含被 0x0D 键位方案顶掉
+// （本地态 / 应用 705 过程中的中间态，含被 0x0D 键位方案顶掉
 // operate_control_mode 之后的值——61 会话抓包实证，见
 // docs/official/非战斗格挡开关与705个性配置字段表.md），不是玩家编辑。
 // 有档时 ClientReady 之前的转储一律不落库（旧实现只挡首份，第 2/3 份

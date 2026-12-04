@@ -228,6 +228,7 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		s.closeCorpseLootBox(pl, true)
 		pl.roleState.Position = v
 		s.sendToClient(pl, entergen.LocationFrame(1, 1, float32(v[0]), float32(v[1]), float32(v[2]), float32(v[3])))
+		s.presenceStop(pl, v) // 看得到他的人收落位处的停止记录（presence.go）
 		fmt.Fprintf(nc, ">gm tp %s → %.3f,%.3f,%.3f,%.3f sent (0x1F)\r", who, v[0], v[1], v[2], v[3])
 	case "msg":
 		if len(fields) < 4 {

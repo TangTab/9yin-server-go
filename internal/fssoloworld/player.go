@@ -101,6 +101,9 @@ type Player struct {
 	sceneSwitch   *sceneSwitchState
 	// portalCoolAt 传送门触发冷却水位（portals.go；场景级 2s）。
 	portalCoolAt time.Time
+	// presence 玩家互见簿记（presence.go；presenceMu 保护）：对他人可见的场景、我客户端
+	// 上已建档的别的玩家、客户端上有我的对象的别的玩家、上次广播给旁观者的外观快照。
+	presence presenceState
 	// 手动格挡会话态（parry.go；连接生命周期，不落库）：parryBaseline=
 	// 官服族 m54 状态上报的基调值（0=未采集；首条上报即基调=未格挡）；
 	// parrying=当前格挡权威位。双方言：0/1 直判（0=按下）与令牌上报

@@ -80,6 +80,7 @@ func (s *Server) transferPlayer(pl *Player, dest sceneDestination, source string
 		s.sendToClient(pl, entergen.LocationFrame(ident.objectID, ident.ownerID,
 			float32(dest.Position[0]), float32(dest.Position[1]),
 			float32(dest.Position[2]), float32(dest.Position[3])))
+		s.presenceStop(pl, dest.Position) // 看得到我的人收落位处的停止记录（presence.go）
 		s.sendRoleSave(pl)
 		s.trace("teleport %s client=%d → %.2f,%.2f,%.2f (0x1F)", source, pl.Conn1,
 			dest.Position[0], dest.Position[1], dest.Position[2])
@@ -108,6 +109,7 @@ func (s *Server) transferPlayer(pl *Player, dest sceneDestination, source string
 	pl.sceneSwitchMu.Unlock()
 
 	s.sendToClient(pl, entergen.ExitSceneFrame()) // 0x0C
+	s.presenceLeave(pl)                           // 看得到我的客户端拆除我的对象（旧 ident 即将作废）
 	s.sendRoleSave(pl)                            // 2433 切图即存档口径
 	pl.entryReady = false                         // 新一次进场：0x09 之前的 107 转储不落库
 	s.trace("scene switch start client=%d %s → %s (%s) 0x0C sent", pl.Conn1,
@@ -372,6 +374,7 @@ func (s *Server) reentryReady(pl *Player, pending *sceneSwitchState) {
 		s.sendToClient(pl, frame)
 		sent++
 	}
+	s.presenceEnter(pl)     // 玩家互见：新场景里的别人建档到我这儿、我（新 ident）建档到他们那儿
 	s.npcTaskEnterScene(pl) // NPC 任务标记 + 本场景引导链根的延时自动接取
 	// 表帧（0x09 属性/记录全表）与 0x28 化身不重发（连接级存活，61036#8499
 	// 实证无表重发）；物理流挂玩家对象，已在上方重推。705 每次进场重发（已在

@@ -37,6 +37,8 @@ const (
 	cardTestWeapon     = "sword_b_001"
 	cardTestSuitACloth = `obj\char\b_suit_a\b_cloth_a`
 	cardTestSuitAHat   = `obj\char\b_suit_a\b_helmet_a`
+	// 分件装（声明了裤）的裤模型：suit_parts / fashion_coat_p 的 PlantsArtPack。
+	cardTestPantsPack = `obj\char\b_fcoat_a\b_pants_a`
 )
 
 // cardTestSkills 加进技能产物的两条卡牌技能（都挂 StaticData 9001＝自身范围技）。
@@ -87,6 +89,7 @@ func writeCardTree(t *testing.T) string {
 			section("[2003]", "MaleModel=obj\\char\\b_suit_f\\b_cloth_f", "FemaleModel=obj\\char\\g_suit_f\\g_cloth_f"),
 			section("[2010]", "MaleModel=obj\\char\\b_fcoat_a\\b_cloth_a"),
 			section("[2011]", "MaleModel=obj\\char\\b_fcoat_a\\b_helmet_a"),
+			section("[2012]", "MaleModel="+cardTestPantsPack),
 			section("[2020]", "MaleModel=obj\\char\\b_fhat_a\\b_helmet_a"),
 			section("[2030]", "MaleModel=obj\\char\\b_fshoes_a\\b_shoes_a"),
 			section("[2040]", "MaleModel=obj\\char\\b_newsuit_a\\b_cloth_a"),
@@ -104,6 +107,9 @@ func writeCardTree(t *testing.T) string {
 			// 主 Cloth 外观包（2999）不在 itemartstatic 里：整套不可用。
 			section("[suit_hat_only]", "EquipType=Suit", "ItemType=180", "ArtPack=2999", "HatArtPack=2002"),
 			section("[fashion_coat_a]", "EquipType=FashionCoat", "ItemType=141", "ArtPack=2010", "HatArtPack=2011"),
+			// 分件装（声明了裤，PlantsArtPack）：不是整体装，没声明的部位仍回落真实装备。
+			section("[suit_parts]", "EquipType=Suit", "ItemType=180", "ArtPack=2001", "PlantsArtPack=2012"),
+			section("[fashion_coat_p]", "EquipType=FashionCoat", "ItemType=141", "ArtPack=2010", "PlantsArtPack=2012"),
 			section("[fashion_hat_a]", "EquipType=FashionHat", "ItemType=140", "ArtPack=2020"),
 			section("[fashion_shoes_a]", "EquipType=FashionShoes", "ItemType=143", "ArtPack=2030"),
 		}, "\n"),

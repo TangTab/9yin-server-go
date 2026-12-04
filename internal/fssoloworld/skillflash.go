@@ -572,6 +572,7 @@ func (s *Server) handleZhaoshiEnd(pl *Player, message entergen.CustomInbound) {
 		return
 	}
 	s.absorbPlayerPosition(pl, pos)
+	s.relayPlayerStop(pl, pos) // 闪击落位：看得到我的人收停止记录（presence.go）
 	kind, _ := values[5].ExactInt32()
 	if kind != zhaoshiEndSkillTranslate || pl.State != PlOnline {
 		return

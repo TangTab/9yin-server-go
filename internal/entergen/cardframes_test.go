@@ -506,14 +506,28 @@ func TestEquipAppearancePropsCosmetic(t *testing.T) {
 	}
 }
 
-// 回落线只有两条、逐部位回落（用户 2026-12-04）：装饰层没声明的部位就是真实装备——整套只
-// 声明衣时衣＝整套，裤 / 鞋 / 帽照旧是真实装备（没有「整套在显示就显裸身」的特例）；两条
-// 通道（0x0D 的 EquipSlotModel / 0x10 的 wornSlotModel）同值。
-func TestCosmeticUndeclaredFallsToEquipment(t *testing.T) {
+// 回落线只有两条、逐部位回落（用户 2026-12-04）：分件装没声明的部位就是真实装备；整体装
+// 例外（用户同日晚裁决，官服群战包 §9.4）：整套 / 时装外套有衣没裤时，它没声明的帽 / 裤 /
+// 鞋不渲染——0x0D 通道（EquipSlotModel）回到空槽基线（帽＝发型、裤鞋＝裸身 000 族），0x10
+// 外观组通道（wornSlotModel）跳过。声明了裤的分件装两条通道同值。
+func TestCosmeticWholeBodyAndPerPart(t *testing.T) {
 	t.Cleanup(func() { SetEquipLooks(nil) })
 	const (
-		suitModel = `obj\char\b_suit\b_suit_cloth01`
-		lookHat   = `obj\char\b_look\b_look_hat01`
+		suitModel  = `obj\char\b_suit\b_suit_cloth01`
+		suitPants  = `obj\char\b_suit\b_suit_pants01`
+		suitHat    = `obj\char\b_suit\b_suit_hat01`
+		coatModel  = `obj\char\b_coat\b_coat`
+		coatHat    = `obj\char\b_coat\b_coat_h`
+		pantsCard  = `obj\char\b_card\b_card_pants01`
+		cardCloth  = `obj\char\b_card\b_card_cloth01`
+		coatShoes  = `obj\char\b_coat\b_coat_shoes`
+		lookHat    = `obj\char\b_look\b_look_hat01`
+		hairModel  = `obj\char\b_hair001`
+		bareCloth  = `obj\char\b_jianghu000\b_cloth000`
+		barePants  = `obj\char\b_jianghu000\b_pants000`
+		bareShoes  = `obj\char\b_jianghu000\b_shoes000`
+		equipPants = `obj\char\b_jianghu002\b_pants002`
+		equipShoes = `obj\char\b_jianghu002\b_shoes002`
 	)
 	SetEquipLooks(func(configID string, sex int) (EquipLook, bool) {
 		if configID == "helmet_b0002" {
@@ -521,47 +535,103 @@ func TestCosmeticUndeclaredFallsToEquipment(t *testing.T) {
 		}
 		return EquipLook{}, false
 	})
-	state := &rolestate.RoleState{Sex: 1, Appearance: []string{"", "", "", "", `obj\char\b_hair001`}, Equips: []rolestate.EquipItem{
+	state := &rolestate.RoleState{Sex: 1, Appearance: []string{"", "", "", "", hairModel}, Equips: []rolestate.EquipItem{
 		{Slot: EquipSlotPants, ConfigID: "pants_b0002", EquipType: "Pants"},
 		{Slot: EquipSlotShoes, ConfigID: "shoes_b0002", EquipType: "Shoes"},
 		{Slot: EquipSlotHat, ConfigID: "helmet_b0002", EquipType: "Hat"},
 	}}
-	equip := map[int]string{
-		EquipSlotPants: clothSeriesModel("b", "pants", 2),
-		EquipSlotShoes: clothSeriesModel("b", "shoes", 2),
-		EquipSlotHat:   lookHat,
+	if bareBodyModel("b", "pants") != barePants || clothSeriesModel("b", "pants", 2) != equipPants || clothSeriesModel("b", "shoes", 2) != equipShoes {
+		t.Fatalf("夹具模型路径变了：%q %q %q", bareBodyModel("b", "pants"), clothSeriesModel("b", "pants", 2), clothSeriesModel("b", "shoes", 2))
 	}
-	for slot, want := range equip {
+	for slot, want := range map[int]string{EquipSlotPants: equipPants, EquipSlotShoes: equipShoes, EquipSlotHat: lookHat} {
 		if got := EquipSlotModel(state, slot); got != want {
 			t.Fatalf("没有装饰层 槽 %d=%q want %q", slot, got, want)
 		}
 	}
-	// 整套只声明衣：衣＝整套；裤 / 鞋 / 帽照旧落到真实装备。
-	cardLayers(t, func(*rolestate.RoleState) CosmeticLayers {
-		return CosmeticLayers{Suit: map[string]string{"Cloth": suitModel}}
-	})
-	want := map[int]string{
-		EquipSlotCloth: suitModel,
-		EquipSlotPants: equip[EquipSlotPants],
-		EquipSlotShoes: equip[EquipSlotShoes],
-		EquipSlotHat:   equip[EquipSlotHat],
-	}
-	for slot, model := range want {
-		if got := EquipSlotModel(state, slot); got != model {
-			t.Fatalf("槽 %d=%q want %q", slot, got, model)
+	// check：四槽逐槽对拍两条通道。materialize＝0x0D 通道应有的值；groupWorn＝外观组通道
+	// 应有的值（空＝该槽跳过）；hidden＝是否被整体装盖住。
+	check := func(step string, layers CosmeticLayers, materialize, groupWorn map[int]string, hidden map[int]bool) {
+		t.Helper()
+		for _, slot := range []int{EquipSlotCloth, EquipSlotPants, EquipSlotShoes, EquipSlotHat} {
+			if got := EquipSlotModel(state, slot); got != materialize[slot] {
+				t.Fatalf("%s：0x0D 通道 槽 %d=%q want %q", step, slot, got, materialize[slot])
+			}
+			if got := wornSlotModel(state, slot); got != groupWorn[slot] {
+				t.Fatalf("%s：外观组通道 槽 %d=%q want %q", step, slot, got, groupWorn[slot])
+			}
+			if got := CosmeticHidden(layers, slot); got != hidden[slot] {
+				t.Fatalf("%s：CosmeticHidden 槽 %d=%v want %v", step, slot, got, hidden[slot])
+			}
 		}
-		if got := wornSlotModel(state, slot); got != model {
-			t.Fatalf("wornSlotModel 槽 %d=%q want %q", slot, got, model)
+		var names []string
+		for _, p := range EquipAppearanceProps(state) {
+			names = append(names, p.Name)
+		}
+		want := []string{"ShowEquipType"}
+		for _, pair := range []struct {
+			slot int
+			name string
+		}{{EquipSlotCloth, "Cloth"}, {EquipSlotPants, "Pants"}, {EquipSlotShoes, "Shoes"}, {EquipSlotHat, "Hat"}} {
+			if groupWorn[pair.slot] != "" {
+				want = append(want, pair.name)
+			}
+		}
+		if CosmeticHead(layers) != "" {
+			want = append(want, "Hair") // 装饰头模在位：外观组带 Hair=""（原有行为）
+		}
+		want = append(want, "ShotWeapon", "Weapon", "ActionSet")
+		if !slices.Equal(names, want) {
+			t.Fatalf("%s：外观组=%v want %v", step, names, want)
 		}
 	}
-	props := EquipAppearanceProps(state)
-	var names []string
-	for _, p := range props {
-		names = append(names, p.Name)
+	// use 登记装饰层并返回（check 对拍 CosmeticHidden 用）。
+	use := func(layers CosmeticLayers) CosmeticLayers {
+		cardLayers(t, func(*rolestate.RoleState) CosmeticLayers { return layers })
+		return layers
 	}
-	if want := []string{"ShowEquipType", "Cloth", "Pants", "Shoes", "Hat", "ShotWeapon", "Weapon", "ActionSet"}; !slices.Equal(names, want) {
-		t.Fatalf("外观组=%v want %v", names, want)
-	}
+
+	// 分件装声明衣裤：衣裤＝整套，鞋 / 帽落到真实装备（两条通道同值）。
+	check("分件整套", use(CosmeticLayers{Suit: map[string]string{"Cloth": suitModel, "Pants": suitPants}}),
+		map[int]string{EquipSlotCloth: suitModel, EquipSlotPants: suitPants, EquipSlotShoes: equipShoes, EquipSlotHat: lookHat},
+		map[int]string{EquipSlotCloth: suitModel, EquipSlotPants: suitPants, EquipSlotShoes: equipShoes, EquipSlotHat: lookHat},
+		map[int]bool{})
+
+	// 整体装只声明衣：裤 / 鞋 / 帽不渲染（空槽基线），不露出真实装备。
+	check("整体整套", use(CosmeticLayers{Suit: map[string]string{"Cloth": suitModel}}),
+		map[int]string{EquipSlotCloth: suitModel, EquipSlotPants: barePants, EquipSlotShoes: bareShoes, EquipSlotHat: hairModel},
+		map[int]string{EquipSlotCloth: suitModel},
+		map[int]bool{EquipSlotPants: true, EquipSlotShoes: true, EquipSlotHat: true})
+
+	// 整体装自带帽：帽＝整套的，裤 / 鞋仍不渲染。
+	check("整体整套带帽", use(CosmeticLayers{Suit: map[string]string{"Cloth": suitModel, "Hat": suitHat}}),
+		map[int]string{EquipSlotCloth: suitModel, EquipSlotPants: barePants, EquipSlotShoes: bareShoes, EquipSlotHat: suitHat},
+		map[int]string{EquipSlotCloth: suitModel, EquipSlotHat: suitHat},
+		map[int]bool{EquipSlotPants: true, EquipSlotShoes: true})
+
+	// 时装外套整体装 + 裤卡：卡牌声明的部位照常显示，没声明的鞋不渲染、帽＝外套自带的。
+	check("整体外套加裤卡", use(CosmeticLayers{Pieces: map[string]string{"Cloth": coatModel, "Hat": coatHat}, Cards: map[string]string{"Pants": pantsCard}}),
+		map[int]string{EquipSlotCloth: coatModel, EquipSlotPants: pantsCard, EquipSlotShoes: bareShoes, EquipSlotHat: coatHat},
+		map[int]string{EquipSlotCloth: coatModel, EquipSlotPants: pantsCard, EquipSlotHat: coatHat},
+		map[int]bool{EquipSlotShoes: true})
+
+	// 时装档衣是卡牌的分件衣、身上还有整体外套：显示的衣不是整体装的，它不盖——裤落到真实
+	// 装备，鞋分件照常。
+	check("卡衣压整体外套", use(CosmeticLayers{Cards: map[string]string{"Cloth": cardCloth}, Pieces: map[string]string{"Cloth": coatModel, "Shoes": coatShoes}}),
+		map[int]string{EquipSlotCloth: cardCloth, EquipSlotPants: equipPants, EquipSlotShoes: coatShoes, EquipSlotHat: lookHat},
+		map[int]string{EquipSlotCloth: cardCloth, EquipSlotPants: equipPants, EquipSlotShoes: coatShoes, EquipSlotHat: lookHat},
+		map[int]bool{})
+
+	// 分件外套（声明了裤）不是整体装：鞋 / 帽落到真实装备。
+	check("分件外套", use(CosmeticLayers{Pieces: map[string]string{"Cloth": coatModel, "Pants": suitPants}}),
+		map[int]string{EquipSlotCloth: coatModel, EquipSlotPants: suitPants, EquipSlotShoes: equipShoes, EquipSlotHat: lookHat},
+		map[int]string{EquipSlotCloth: coatModel, EquipSlotPants: suitPants, EquipSlotShoes: equipShoes, EquipSlotHat: lookHat},
+		map[int]bool{})
+
+	// 只有时装帽分件（没有衣）不是整体装：其余部位照常是真实装备。
+	check("只有时装帽", use(CosmeticLayers{Pieces: map[string]string{"Hat": coatHat}}),
+		map[int]string{EquipSlotCloth: bareCloth, EquipSlotPants: equipPants, EquipSlotShoes: equipShoes, EquipSlotHat: coatHat},
+		map[int]string{EquipSlotPants: equipPants, EquipSlotShoes: equipShoes, EquipSlotHat: coatHat},
+		map[int]bool{})
 }
 
 // 0x0D：装饰头模在位 Hair 清空（帽＝装饰头模）；撤掉 Hair 回建号发型；ShowEquipType 回显

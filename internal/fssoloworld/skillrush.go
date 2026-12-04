@@ -720,7 +720,9 @@ func (s *Server) handleDashLanding(pl *Player, message entergen.CustomInbound) {
 		}
 		pos[i] = value
 	}
-	s.absorbPlayerPosition(pl, [4]float64{float64(pos[0]), float64(pos[1]), float64(pos[2]), float64(pos[3])})
+	pos64 := [4]float64{float64(pos[0]), float64(pos[1]), float64(pos[2]), float64(pos[3])}
+	s.absorbPlayerPosition(pl, pos64)
+	s.relayPlayerStop(pl, pos64) // 冲锋落位：看得到我的人收停止记录（presence.go）
 	st := &pl.combat
 	st.mu.Lock()
 	stage := st.staged

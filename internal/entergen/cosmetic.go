@@ -12,8 +12,12 @@ package entergen
 //
 // 回落线只有两条——身份装 > 装备、风物志 > 装备，互不回落（身份装档不退到卡牌 / 分件，
 // 时装档不退到身份装）。身体四槽逐部位取：选中那一层声明了就是它的模型，没声明就是真实
-// 装备（用户 2026-12-04：帽 / 裤鞋这类小件和有衣的整套 / 时装一样，没有「整套在显示就
-// 显裸身」的特例）。时装档内逐部位卡牌 > 时装分件。
+// 装备（用户 2026-12-04：帽 / 裤鞋这类小件和分件装一样逐部位回落）。时装档内逐部位
+// 卡牌 > 时装分件。
+// 整体装例外（用户 2026-12-04 晚裁决；官服群战包 §9.4）：身份装整套 / 时装外套有衣没裤
+// （只有一个整身模型）时，它没声明的帽 / 裤 / 鞋不渲染——回到空槽基线（帽位＝发型、
+// 裤鞋＝裸身 000 族），不回落真实装备；卡牌 / 整套 / 分件自己声明了的部位照常显示。
+// 声明了裤的分件装仍逐部位回落。
 // 武器：只有手持同类型武器时武器卡的模型才顶上（卸下武器即回落真实武器）；ActionSet 仍跟
 // 手持武器，卡模型的动作集写 WeaponMode（如 blade_card_001 → blade1_1）。
 // 装饰卡：披风 / 腰饰写 Cloak / Waist，背饰 / 臂饰 / 擂台旗写 CardDecorates
@@ -45,6 +49,9 @@ type CosmeticLayers struct {
 	Cloak     string
 	Waist     string
 	Decorates string
+	// MaskCard 穿戴中的面具卡号（旁观者建档的 CurMaskCard；最后一张面具卡，只在时装档
+	// 才有——与宿主 maskBuffOf 同判据）。0＝没有。
+	MaskCard int64
 }
 
 // Any 有没有任何一层。
@@ -89,6 +96,24 @@ func cosmeticModel(l CosmeticLayers, slot int) string {
 		return m
 	}
 	return l.Pieces[name]
+}
+
+// wholeBody 整体装：这一层有衣、没有裤（身份装整套 / 时装外套只有一个整身模型）。
+func wholeBody(part map[string]string) bool {
+	return part["Cloth"] != "" && part["Pants"] == ""
+}
+
+// CosmeticHidden 槽位被整体装盖住：装饰层没给这个部位模型，而此刻显示的衣来自整体装的整套 /
+// 时装外套（cosmetic.go 头注释）——该部位不渲染，不回落真实装备（宿主给旁观者建档时同样
+// 跳过）。衣被别的层顶上时（时装档衣是卡牌的分件衣）整体装不在显示，不盖。
+func CosmeticHidden(l CosmeticLayers, slot int) bool {
+	name := EquipSlotPropName(slot)
+	if name == "" || name == "Cloth" || cosmeticModel(l, slot) != "" {
+		return false
+	}
+	cloth := cosmeticModel(l, EquipSlotCloth)
+	return cloth != "" && ((wholeBody(l.Suit) && l.Suit["Cloth"] == cloth) ||
+		(wholeBody(l.Pieces) && l.Pieces["Cloth"] == cloth))
 }
 
 // CosmeticHead 装饰层头模（卡牌 > 整套 > 分件；没有给空串）。在位时 Hair 清空。

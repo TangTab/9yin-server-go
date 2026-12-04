@@ -111,6 +111,30 @@ func (s *Server) handleMovementUpload(pl *Player, message entergen.CustomInbound
 	// 自机航点（qinggongland.go）。
 	s.qingGongOnMovement(pl, message)
 	s.absorbPlayerPosition(pl, pos)
+	if !pl.haveRoleState || pl.roleState.Position != pos {
+		return // 位置没被收编（越界 / 切图在途 / 任务影像在播）：不转发给旁观的客户端
+	}
+	// 玩家互见（presence.go）：只转两种上报——行走（state 7 长式：idx6/7 目的地、idx8 速度）转一条
+	// 行走记录，停步 / 原地转向（state 4）转一条停止记录。腾空各态（起跳 8 / 空中 6）官服另发带
+	// 跳跃 / 滑翔标志位的物理记录（群战包 §9.7），本仓不转；起跳上报带的（跳跃速度, 重力）只记
+	// 下来（idx9 / idx10，之后位移记录的 Motion2 / 3 带着）。
+	if state == 8 && len(values) >= 11 {
+		if jump, okJump := customFloat(values[9]); okJump {
+			if gravity, okGravity := customFloat(values[10]); okGravity {
+				s.presenceAirParams(pl, jump, gravity)
+			}
+		}
+	}
+	if state == 7 && len(values) >= 9 {
+		speed, okSpeed := customFloat(values[8])
+		destX, okX := customFloat(values[6])
+		destZ, okZ := customFloat(values[7])
+		if okSpeed && okX && okZ {
+			s.presenceWalk(pl, pos[0], pos[1], pos[2], destX, destZ, speed)
+		}
+	} else if state == 4 {
+		s.presenceStop(pl, pos)
+	}
 }
 
 // handleTaskMsg C2S 327 任务消息：sub 6=客户端追踪列表 → 回置已接行的追踪

@@ -599,7 +599,9 @@ func (s *Server) clearSceneBatch() {
 func (s *Server) playerLeave(p *Player) {
 	s.closeCorpseLootBox(p, false)
 	s.releasePlayerDummies(p)
-	s.releaseLuaObjects(p) // Lua 宿主侧对象与会话态（luahost.go）
+	s.releaseLuaObjects(p)    // Lua 宿主侧对象与会话态（luahost.go）
+	s.npcMaterializeDisarm(p) // 撤物化挂账：30s 兜底不能再给已移除的玩家物化（npcinteract.go）
+	s.presenceLeave(p)        // 看得到他的客户端拆除他的对象（presence.go；下线即离场）
 	s.players.RemovePlayer(p.Conn1, p.Conn2)
 }
 

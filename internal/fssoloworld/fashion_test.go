@@ -28,9 +28,10 @@ func fashionWorn(slot int, configID, equipType string, itemType int) rolestate.E
 }
 
 // 外观层按档位三选一：整套 → Suit（身份装档），分件 → Pieces（时装档；单件的帽压过外套捎带
-// 的帽），新体型槽在旧体型槽空时顶上；选中那一层没声明的部位落到真实装备（回落线只有
-// 身份装 > 装备、风物志 > 装备两条），没有可显示的回落装备外观；主 Cloth 模型解析不出来的
-// 整套视为不可用。
+// 的帽），新体型槽在旧体型槽空时顶上；分件装没声明的部位落到真实装备（回落线只有
+// 身份装 > 装备、风物志 > 装备两条）；整体装例外（用户 2026-12-04 晚裁决，官服群战包
+// §9.4）：有衣没裤的 suit_a / fashion_coat_a 没声明的帽 / 裤 / 鞋不渲染（空槽基线）；主
+// Cloth 模型解析不出来的整套视为不可用。
 func TestFashionLayers(t *testing.T) {
 	_, pl := cardFixture(t)
 	st := &pl.roleState
@@ -72,7 +73,10 @@ func TestFashionLayers(t *testing.T) {
 			t.Fatalf("江湖装档槽 %d=%q want %q", slot, got, want)
 		}
 	}
-	// 身份装档：整套声明的部位显示整套；整套没声明的裤 / 鞋是真实装备的；时装分件不参与。
+	// 身份装档：整套声明的部位显示整套；suit_a 是整体装（有衣没裤），没声明的裤 / 鞋不渲染
+	// （空槽基线），不露出真实装备；时装分件不参与。
+	barePants := `obj\char\b_jianghu000\b_pants000`
+	bareShoes := `obj\char\b_jianghu000\b_shoes000`
 	st.ShowEquipType = 1
 	layers := cosmeticLayersOf(st)
 	if layers.Suit["Cloth"] != cardTestSuitACloth || layers.Pieces != nil {
@@ -80,13 +84,13 @@ func TestFashionLayers(t *testing.T) {
 	}
 	for slot, want := range map[int]string{
 		entergen.EquipSlotCloth: cardTestSuitACloth, entergen.EquipSlotHat: cardTestSuitAHat,
-		entergen.EquipSlotPants: equipLook[entergen.EquipSlotPants], entergen.EquipSlotShoes: equipLook[entergen.EquipSlotShoes],
+		entergen.EquipSlotPants: barePants, entergen.EquipSlotShoes: bareShoes,
 	} {
 		if got := entergen.EquipSlotModel(st, slot); got != want {
 			t.Fatalf("身份装档槽 %d=%q want %q", slot, got, want)
 		}
 	}
-	// 时装档：分件显示；整套不参与；分件没声明的裤是真实装备的。
+	// 时装档：分件显示；整套不参与；外套 fashion_coat_a 是整体装（声明衣帽、没声明裤），裤不渲染。
 	st.ShowEquipType = 2
 	layers = cosmeticLayersOf(st)
 	if layers.Suit != nil || layers.Pieces["Cloth"] != fashionTestCoatCloth ||
@@ -95,12 +99,36 @@ func TestFashionLayers(t *testing.T) {
 	}
 	for slot, want := range map[int]string{
 		entergen.EquipSlotCloth: fashionTestCoatCloth, entergen.EquipSlotHat: fashionTestHat, entergen.EquipSlotShoes: fashionTestShoes,
-		entergen.EquipSlotPants: equipLook[entergen.EquipSlotPants],
+		entergen.EquipSlotPants: barePants,
 	} {
 		if got := entergen.EquipSlotModel(st, slot); got != want {
 			t.Fatalf("时装档槽 %d=%q want %q", slot, got, want)
 		}
 	}
+	// 换成声明了裤的分件装：没声明的部位回到真实装备（外套 fashion_coat_p 没声明鞋；
+	// 身份装 suit_parts 没声明鞋 / 帽）。
+	swapEquip(st, "fashion_coat_a", fashionWorn(17, "fashion_coat_p", "FashionCoat", 141))
+	for slot, want := range map[int]string{
+		entergen.EquipSlotCloth: fashionTestCoatCloth, entergen.EquipSlotHat: fashionTestHat,
+		entergen.EquipSlotPants: cardTestPantsPack, entergen.EquipSlotShoes: fashionTestShoes,
+	} {
+		if got := entergen.EquipSlotModel(st, slot); got != want {
+			t.Fatalf("分件外套的时装档槽 %d=%q want %q", slot, got, want)
+		}
+	}
+	st.ShowEquipType = 1
+	swapEquip(st, "suit_a", fashionWorn(16, "suit_parts", "Suit", 180))
+	for slot, want := range map[int]string{
+		entergen.EquipSlotCloth: cardTestSuitACloth, entergen.EquipSlotPants: cardTestPantsPack,
+		entergen.EquipSlotShoes: equipLook[entergen.EquipSlotShoes], entergen.EquipSlotHat: equipLook[entergen.EquipSlotHat],
+	} {
+		if got := entergen.EquipSlotModel(st, slot); got != want {
+			t.Fatalf("分件身份装的身份装档槽 %d=%q want %q", slot, got, want)
+		}
+	}
+	swapEquip(st, "suit_parts", fashionWorn(16, "suit_a", "Suit", 180))
+	swapEquip(st, "fashion_coat_p", fashionWorn(17, "fashion_coat_a", "FashionCoat", 141))
+	st.ShowEquipType = 2
 	// 时装档内卡牌压过分件：卡声明的部位顶上，没声明的（鞋）仍是分件；身份装档不受卡影响。
 	st.Cards.Equipped = []int32{9}
 	if got := entergen.EquipSlotModel(st, entergen.EquipSlotCloth); got != cardTestCloth {
@@ -381,11 +409,13 @@ func TestGmFashion(t *testing.T) {
 	s, pl := cardFixture(t)
 	nc := &attireGMConn{}
 	s.gmFashion(pl, nc, []string{"fashion", "lizy86", "list"})
-	if out := nc.String(); !strings.Contains(out, "已激活 0 套") || !strings.Contains(out, "suit:4") || !strings.Contains(out, "显示档位 0（江湖装）") {
+	// 目录计数含分件装夹具 suit_parts / fashion_coat_p（displaymode_test 的整体装 ↔ 分件装互换用）。
+	if out := nc.String(); !strings.Contains(out, "已激活 0 套") || !strings.Contains(out, "suit:5") ||
+		!strings.Contains(out, "fashioncoat:2") || !strings.Contains(out, "显示档位 0（江湖装）") {
 		t.Fatalf("list=%s", out)
 	}
 	s.gmFashion(pl, nc, []string{"fashion", "who", "grantall"})
-	if len(pl.roleState.Fashion.Suits) != 8 || !strings.Contains(nc.String(), "新激活 8 套") {
+	if len(pl.roleState.Fashion.Suits) != 10 || !strings.Contains(nc.String(), "新激活 10 套") {
 		t.Fatalf("grantall=%v %s", pl.roleState.Fashion.Suits, nc.String())
 	}
 	s.gmFashion(pl, nc, []string{"fashion", "who", "wear", "suit_a"})
@@ -405,7 +435,7 @@ func TestGmFashion(t *testing.T) {
 		t.Fatalf("unequip bad slot=%s", nc.String())
 	}
 	s.gmFashion(pl, nc, []string{"fashion", "who", "push"})
-	if !strings.Contains(nc.String(), "已重建（8 行）") {
+	if !strings.Contains(nc.String(), "已重建（10 行）") {
 		t.Fatalf("push=%s", nc.String())
 	}
 	s.gmFashion(pl, nc, []string{"fashion", "who", "wear", "no_such"})

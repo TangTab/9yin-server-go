@@ -377,7 +377,7 @@ func (s *Server) mountChestActivate(pl *Player, art int32) {
 // ---- 时效 ----
 
 // settleMountExpiry 时效结算（A1）：按日切收 DaysLeft、过期删行；返回应发帧
-//（骑着的坐骑过期 → 先下马帧组；0x12 倒序删过期行；其后各行按新行号整行重发）。
+// （骑着的坐骑过期 → 先下马帧组；0x12 倒序删过期行；其后各行按新行号整行重发）。
 func (s *Server) settleMountExpiry(pl *Player) [][]byte {
 	st := &pl.roleState
 	expired := rolestate.SettleMountDays(st, rolestate.OLEDayOf(time.Now()))
@@ -618,6 +618,7 @@ func (s *Server) rideMountGroup(pl *Player, art int32) {
 		s.trace("ride: 上马帧组编码失败 client=%d: %v", pl.Conn1, b.err)
 	}
 	s.sendFrames(pl, b.frames)
+	s.presenceAppearance(pl) // 同场景看得到他的人收上马增量（0x2D；presence.go）
 	s.sendRoleSave(pl)
 	s.trace("ride: 上马完成（art=%d model=%s）client=%d", art, model, pl.Conn1)
 }
@@ -625,7 +626,7 @@ func (s *Server) rideMountGroup(pl *Player, art int32) {
 // rideBuffAttach 挂骑乘 buff：进战斗列表＋首个空闲槽；帧＝槽串（0 到期、
 // 0 级——官服 "95,obj,own,0,0,0"）＋m169 加（时间位 0）。buf_riding_01 的
 // 客户端脚本 on_buffer_remove 会自己走下马流程——摘帧序必须 Mount="" 先行
-//（rideDismountFrames 已按此排）。
+// （rideDismountFrames 已按此排）。
 func (s *Server) rideBuffAttach(pl *Player, mount mountdata.Mount) [][]byte {
 	id := mount.RideBuffer
 	if id == "" {
@@ -680,7 +681,7 @@ func (s *Server) rideBuffAttach(pl *Player, mount mountdata.Mount) [][]byte {
 // rideDismountFrames 下马帧组（官服 499.733 / 2083.793 逐帧）：
 // Mount="" → m169 摘（时间位 0）→ 槽串清 → 四速 0 → 三基值 → m242 →
 // NewRideID=0 → m242。CurRiderType 保持（官服不清）。基值取本仓 0x0D 口径
-//（MoveSpeed＝面板合速度、JumpSpeed 8.0、DropHeightPub 100000）。
+// （MoveSpeed＝面板合速度、JumpSpeed 8.0、DropHeightPub 100000）。
 // 同时清会话骑乘态与战斗列表里的 buff。
 func (s *Server) rideDismountFrames(pl *Player) [][]byte {
 	art := pl.ride.artPack
@@ -732,6 +733,7 @@ func (s *Server) rideDismountFrames(pl *Player) [][]byte {
 	b.custom(242)
 	b.prop("NewRideID", entergen.Int32Value(0))
 	b.custom(242)
+	s.presenceAppearance(pl) // 同场景看得到他的人收下马增量（Mount 回空串；presence.go）
 	return b.frames
 }
 

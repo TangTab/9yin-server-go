@@ -2,8 +2,9 @@ package fssoloworld
 
 // displaymode_test.go 显示跟人物面板档位走（用户 2026-12-04 裁决）：同一身穿戴（真实装备 +
 // 身份装 + 时装分件 + 卡牌 / 武器卡 / 装饰卡 / 面具卡）在江湖装 / 身份装 / 时装三档下各显示
-// 什么；回落线只有两条（身份装 > 装备、风物志 > 装备，互不回落）——选中那一层没声明的身体
-// 部位就是真实装备，帽 / 裤鞋这类小件和有衣的整套 / 时装一样（用户：身体部分也一样）；
+// 什么；回落线只有两条（身份装 > 装备、风物志 > 装备，互不回落）——分件装与卡牌没声明的身体
+// 部位就是真实装备；整体装例外（用户同日晚裁决，官服群战包 §9.4）：身份装整套 / 时装外套
+// 有衣没裤时，它没声明的帽 / 裤 / 鞋不渲染（空槽基线，不露出真实装备）；
 // 61 切档的帧序；卡牌技能不跟档位；任何一串操作后客户端手里的外观 ≡ 重新物化 0x0D。
 // 数据树复用 card_test.go 的 writeCardTree。
 
@@ -14,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf16"
 
 	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
@@ -25,6 +27,9 @@ const (
 	equipCloth = `obj\char\b_jianghu001\b_cloth001`
 	equipPants = `obj\char\b_jianghu002\b_pants002`
 	equipShoes = `obj\char\b_jianghu002\b_shoes002`
+	// 整体装盖住的部位回到的空槽基线（裸身 000 族）。
+	barePants = `obj\char\b_jianghu000\b_pants000`
+	bareShoes = `obj\char\b_jianghu000\b_shoes000`
 )
 
 // dressInEquipment 身体四槽穿齐真实装备：回落断言对的都是真实装备件，不是裸身。
@@ -34,6 +39,15 @@ func dressInEquipment(st *rolestate.RoleState) {
 		rolestate.EquipItem{Slot: 8, ConfigID: "shoes_b0002", EquipType: "Shoes", ItemType: 143, Seq: 104, UID: "u-shoes"},
 		rolestate.EquipItem{Slot: 1, ConfigID: "helmet_daxia_30301", EquipType: "Hat", ItemType: 140, Seq: 103, UID: "u-hat"},
 	)
+}
+
+// swapEquip 把身上某件 ConfigID 的装备换成另一件（整体装 ↔ 分件装互换用）。
+func swapEquip(st *rolestate.RoleState, from string, to rolestate.EquipItem) {
+	for i := range st.Equips {
+		if st.Equips[i].ConfigID == from {
+			st.Equips[i] = to
+		}
+	}
 }
 
 // displayFixture 同一身穿戴：真剑 / 真实装备衣裤鞋帽，身份装整套 suit_a（衣 + 帽）、时装
@@ -78,24 +92,31 @@ func TestDisplayModes(t *testing.T) {
 		}
 	}
 
-	// 身份装：整套声明的部位（衣 + 帽）显示整套；整套没声明的裤 / 鞋是真实装备的；时装 / 卡牌
-	// 不参与。
+	// 身份装：整套声明的部位（衣 + 帽）显示整套；suit_a 是整体装（有衣没裤），没声明的裤 / 鞋
+	// 不渲染（空槽基线），不露出真实装备；时装 / 卡牌不参与。
 	st.ShowEquipType = 1
 	if layers := cosmeticLayersOf(st); layers.Cards != nil || layers.Pieces != nil || layers.Suit["Cloth"] != cardTestSuitACloth {
 		t.Fatalf("身份装档的装饰层=%+v", layers)
 	}
 	props = displayProps(t, st)
 	for name, value := range map[string]string{
-		"ShowEquipType": "1", "Cloth": cardTestSuitACloth, "Pants": equipPants, "Shoes": equipShoes, "Hat": cardTestSuitAHat,
+		"ShowEquipType": "1", "Cloth": cardTestSuitACloth, "Hat": cardTestSuitAHat,
 		"Hair": "", "Weapon": cardTestWeapon,
 	} {
 		if props[name] != value {
 			t.Fatalf("身份装档 %s=%q want %q（外观=%v）", name, props[name], value, props)
 		}
 	}
+	// 被整体装盖住的槽不进外观组（四槽单值帧显式回推空槽基线，见 TestDisplayModeSwitchFrames）。
+	for _, name := range []string{"Pants", "Shoes"} {
+		if _, has := props[name]; has {
+			t.Fatalf("身份装档整体装盖住的 %s 不应进外观组：%v", name, props)
+		}
+	}
 
-	// 时装：卡牌 > 时装分件（衣帽是卡的、鞋是分件的）；分件没声明的裤是真实装备的；武器卡 /
-	// 披风卡照挂。
+	// 时装：卡牌 > 时装分件（衣帽是卡的、鞋是分件的）；衣是卡的分件衣，卡牌没声明的裤仍是真实
+	// 装备的——外套 fashion_coat_a 虽是整体装，它的衣没在显示，整体装的「不渲染」不生效；武器
+	// 卡 / 披风卡照挂。
 	st.ShowEquipType = 2
 	if layers := cosmeticLayersOf(st); layers.Suit != nil || layers.Pieces["Shoes"] != fashionTestShoes ||
 		layers.Cards["Cloth"] != cardTestCloth || layers.Weapon != cardTestSword || layers.Cloak != cardTestCloak {
@@ -135,18 +156,22 @@ func TestDisplayModes(t *testing.T) {
 }
 
 // 逐部位回落（用户 2026-12-04：身体部分也一样，回落线只有两条）：时装档下只有帽卡 / 裤鞋卡
-// 这类小件，或者有衣但没声明全——没声明的部位都是真实装备（帽位是真实装备帽，不是发型）；
-// 时装分件同理（外套没声明裤 → 真实装备的裤）。末尾钉住回落线只有两条、互不回落。
+// 这类小件，或者卡牌有衣但没声明全——没声明的部位都是真实装备（帽位是真实装备帽，不是发型）；
+// 时装分件同理。整体装例外（用户同日晚裁决）：有衣没裤的外套 / 整套，没声明的帽裤鞋不渲染。
+// 末尾钉住回落线只有两条、互不回落。
 func TestDisplayPerPartFallback(t *testing.T) {
 	_, pl := cardFixture(t)
 	st := &pl.roleState
 	dressInEquipment(st)
 	st.ShowEquipType = 2
 	st.Cards.Collected = []int32{40, 41, 42}
+	// want 四槽断言：期望给空串＝被整体装盖住——外观组不带这个槽（空槽基线由四槽单值帧回推）。
 	want := func(props map[string]string, cloth, pants, shoes, hat string) {
 		t.Helper()
-		if props["Cloth"] != cloth || props["Pants"] != pants || props["Shoes"] != shoes || props["Hat"] != hat {
-			t.Fatalf("外观=%v want 衣 %q 裤 %q 鞋 %q 帽 %q", props, cloth, pants, shoes, hat)
+		for name, want := range map[string]string{"Cloth": cloth, "Pants": pants, "Shoes": shoes, "Hat": hat} {
+			if (want == "") == (props[name] != "") || (want != "" && props[name] != want) {
+				t.Fatalf("外观=%v want 衣 %q 裤 %q 鞋 %q 帽 %q", props, cloth, pants, shoes, hat)
+			}
 		}
 	}
 
@@ -173,15 +198,19 @@ func TestDisplayPerPartFallback(t *testing.T) {
 	props = displayProps(t, st)
 	want(props, `obj\char\b_card\cloth40`, cardTestPantsOnly, cardTestShoesOnly, attireHatModel)
 
-	// 时装分件同理：只穿一件时装帽，衣裤鞋都是装备；再穿上外套（声明衣帽、没声明裤鞋）——
-	// 衣是外套的、帽是单件时装帽的，裤鞋是真实装备的。
+	// 时装分件同理：只穿一件时装帽，衣裤鞋都是装备；再穿上整体外套 fashion_coat_a（声明衣帽、
+	// 没声明裤鞋）——衣是外套的、帽是单件时装帽的，裤鞋不渲染（整体装例外，空槽基线）；换成
+	// 声明了裤的分件外套 fashion_coat_p——裤是外套的，没声明的鞋回到真实装备。
 	st.Cards.Equipped = nil
 	st.Equips = append(st.Equips, fashionWorn(18, "fashion_hat_a", "FashionHat", 140))
 	props = displayProps(t, st)
 	want(props, equipCloth, equipPants, equipShoes, fashionTestHat)
 	st.Equips = append(st.Equips, fashionWorn(17, "fashion_coat_a", "FashionCoat", 141))
 	props = displayProps(t, st)
-	want(props, fashionTestCoatCloth, equipPants, equipShoes, fashionTestHat)
+	want(props, fashionTestCoatCloth, "", "", fashionTestHat)
+	swapEquip(st, "fashion_coat_a", fashionWorn(17, "fashion_coat_p", "FashionCoat", 141))
+	props = displayProps(t, st)
+	want(props, fashionTestCoatCloth, cardTestPantsPack, equipShoes, fashionTestHat)
 
 	// 回落线只有两条（身份装 > 装备、风物志 > 装备），互不回落：风物志档只穿帽卡时，身上穿着
 	// 身份装整套也不显示它——身体仍是装备外观；身份装档显示的是整套（帽卡不顶上来），卸掉整套
@@ -196,7 +225,12 @@ func TestDisplayPerPartFallback(t *testing.T) {
 	want(props, equipCloth, equipPants, equipShoes, cardTestHatOnly)
 	st.ShowEquipType = 1
 	props = displayProps(t, st)
-	want(props, cardTestSuitACloth, equipPants, equipShoes, cardTestSuitAHat)
+	want(props, cardTestSuitACloth, "", "", cardTestSuitAHat)
+	// 整体装换成声明了裤的分件身份装 suit_parts：裤是整套的，没声明的鞋 / 帽回到真实装备。
+	swapEquip(st, "suit_a", fashionWorn(16, "suit_parts", "Suit", 180))
+	props = displayProps(t, st)
+	want(props, cardTestSuitACloth, cardTestPantsPack, equipShoes, attireHatModel)
+	swapEquip(st, "suit_parts", fashionWorn(16, "suit_a", "Suit", 180))
 	st.Equips = slices.DeleteFunc(st.Equips, func(e rolestate.EquipItem) bool { return e.Slot == 16 })
 	if layers := cosmeticLayersOf(st); layers.Any() {
 		t.Fatalf("身份装档没穿整套（身上有帽卡）的装饰层=%+v", layers)
@@ -244,15 +278,21 @@ func TestDisplayModeSwitchFrames(t *testing.T) {
 		t.Fatalf("切档不应动生效卡牌技能：%q → %q", skills, activeCardSkills(st))
 	}
 
-	// 时装 → 身份装：整套声明的衣帽显示，裤鞋回到真实装备的，卡武器 / 披风 / 面具撤掉
-	//（WeaponMode 与 Cloak 同帧回空、面具摘掉）。
+	// 时装 → 身份装：整套声明的衣帽显示；suit_a 是整体装，裤鞋不渲染——外观组跳过这两个槽，
+	// 四槽单值帧显式回推空槽基线（裸身 000 族）；卡武器 / 披风 / 面具撤掉（WeaponMode 与
+	// Cloak 同帧回空、面具摘掉）。
 	appearance, models, masks = switchTo(1)
-	if appearance["ShowEquipType"] != "1" || appearance["Cloth"] != cardTestSuitACloth || appearance["Pants"] != equipPants ||
-		appearance["Shoes"] != equipShoes || appearance["Hat"] != cardTestSuitAHat || appearance["Weapon"] != cardTestWeapon ||
+	if appearance["ShowEquipType"] != "1" || appearance["Cloth"] != cardTestSuitACloth ||
+		appearance["Hat"] != cardTestSuitAHat || appearance["Weapon"] != cardTestWeapon ||
 		appearance["WeaponMode"] != "" || appearance["Hair"] != "" || appearance["Cloak"] != "" {
 		t.Fatalf("切到身份装的外观=%v", appearance)
 	}
-	if want := [][2]string{{"Cloth", cardTestSuitACloth}, {"Pants", equipPants}, {"Shoes", equipShoes}, {"Hat", cardTestSuitAHat}}; !slices.Equal(models, want) {
+	for _, name := range []string{"Pants", "Shoes"} {
+		if _, has := appearance[name]; has {
+			t.Fatalf("整体装盖住的 %s 不应进外观组：%v", name, appearance)
+		}
+	}
+	if want := [][2]string{{"Cloth", cardTestSuitACloth}, {"Pants", barePants}, {"Shoes", bareShoes}, {"Hat", cardTestSuitAHat}}; !slices.Equal(models, want) {
 		t.Fatalf("切到身份装的四槽模型=%v want %v", models, want)
 	}
 	if len(masks) != 1 || masks[0] != [2]string{"remove", "buf_fwz_b_face01"} {
@@ -288,8 +328,8 @@ func TestDisplayModeSwitchFrames(t *testing.T) {
 // 0x0D 不带它（客户端按装备行穿的真武器）。
 var appearanceParityKeys = []string{"ShowEquipType", "Cloth", "Pants", "Shoes", "Hat", "Hair", "WeaponMode", "Cloak", "Waist", "CardDecorates"}
 
-// decodePropsAt 按官方线型解一段属性区（名 → 值串；f32 / f64 / 对象给占符），countAt 是
-// 属性个数的 u16 偏移、bodyAt 是属性区起点。
+// decodePropsAt 按官方线型解一段属性区（名 → 值串；f32 / f64 / 对象给占符，宽串解成 UTF-16
+// 文本），countAt 是属性个数的 u16 偏移、bodyAt 是属性区起点。
 func decodePropsAt(t *testing.T, frame []byte, countAt, bodyAt int) map[string]string {
 	t.Helper()
 	out := map[string]string{}
@@ -314,9 +354,16 @@ func decodePropsAt(t *testing.T, frame []byte, countAt, bodyAt int) map[string]s
 			value, body = "f", body[4:]
 		case 6: // f64
 			value, body = "d", body[8:]
-		case clientdata.WireString, clientdata.WireWideString:
+		case clientdata.WireString:
 			size := int(binary.LittleEndian.Uint32(body))
 			value, body = string(body[4:4+size]), body[4+size:]
+		case clientdata.WireWideString:
+			size := int(binary.LittleEndian.Uint32(body))
+			units := make([]uint16, size/2)
+			for i := range units {
+				units[i] = binary.LittleEndian.Uint16(body[4+2*i:])
+			}
+			value, body = string(utf16.Decode(units)), body[4+size:]
 		case clientdata.WireObject:
 			value, body = "<obj>", body[8:]
 		default:
@@ -426,7 +473,7 @@ func TestDisplayClientMatchesMaterialize(t *testing.T) {
 	switchTo(2)
 	act("时装档卸披风卡", func() { s.cardSave(pl, []int32{9, 5, 310}) })
 
-	// 身份装档运行期：卸整套回装备外观、再造件穿上；真裤脱了（整套没声明裤 → 裸身）再穿回。
+	// 身份装档运行期：卸整套回装备外观、再造件穿上；真裤脱了（裤位空 → 裸身）再穿回。
 	login(1)
 	act("身份装档卸整套", func() { s.handleFashionSuit(pl, cardMsg(cardInt(19), cardInt(2), cardText("Suit"))) })
 	act("身份装档穿整套", func() { s.handleFashionSuit(pl, cardMsg(cardInt(19), cardInt(1), cardText("suit_a"))) })
@@ -439,4 +486,13 @@ func TestDisplayClientMatchesMaterialize(t *testing.T) {
 	act("身份装档穿回真裤", func() {
 		s.moveEquip(pl, int32(entergen.BagWireViewOf(view)), int32(slot), entergen.EquipSlotPants)
 	})
+
+	// 整体装 ↔ 分件装运行期互换（19 穿戴）：身份装档 suit_a（整体）→ suit_parts（分件）→ suit_a；
+	// 时装档 fashion_coat_a（整体）→ fashion_coat_p（分件）→ fashion_coat_a。
+	login(1)
+	act("身份装档整体换分件", func() { s.handleFashionSuit(pl, cardMsg(cardInt(19), cardInt(1), cardText("suit_parts"))) })
+	act("身份装档分件换整体", func() { s.handleFashionSuit(pl, cardMsg(cardInt(19), cardInt(1), cardText("suit_a"))) })
+	login(2)
+	act("时装档整体外套换分件", func() { s.handleFashionSuit(pl, cardMsg(cardInt(19), cardInt(1), cardText("fashion_coat_p"))) })
+	act("时装档分件外套换整体", func() { s.handleFashionSuit(pl, cardMsg(cardInt(19), cardInt(1), cardText("fashion_coat_a"))) })
 }
