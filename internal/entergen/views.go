@@ -7,6 +7,8 @@ package entergen
 
 import (
 	"math"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
@@ -464,8 +466,12 @@ func jingMaiViewRow(m rolestate.Meridian) []ViewProperty {
 // MaxLevel 一列，位置在 Level 之后（官服两份登录抓包逐帧同形——A-初始账号登陆
 // 1.481 #173..#187、A-登陆 19.119 #733..#772）：
 //
-//	ConfigID → ItemType → VarPropNo → StaticData → Level → MaxLevel
+//	ConfigID → ItemType → VarPropNo → StaticData → Level
+//	→ [BufferID → [BufferCondition] → [BufferLevel]] → MaxLevel
 //	→ [CurFillValue] → TotalFillValue → [Quality] → [WuXing]
+//
+// 方括号里的经脉 buff 三列 2026-12-04 才接（证据边界见 jingMaiViewProps）；
+// 官服新号登录行（16 脉 1 周天）没有这几列。
 //
 // 客户端的「周天 X/Y」与满级判定都从这一列起算（form_wuxue_util.lua
 // get_maxlevel_by_conditions：QueryProp("MaxLevel") ≤ 0 直接回 0；
@@ -492,6 +498,20 @@ func jingMaiViewProps(m rolestate.Meridian, withMaxLevel bool) []ViewProperty {
 		{playerIdx("Level"), ByteValue(byte(clampU8(level)))},
 	}
 	if withMaxLevel {
+		// 经脉 buff 三列（BufferCondition / BufferLevel 零省）插在 Level 与
+		// MaxLevel 之间。直接帧证据只有逆脉行（属性系统取证 §7.1：Level=216
+		// BufferID=… BufferCondition=… BufferLevel=1 MaxLevel=216）；阴维 / 冲脉 /
+		// 阳维行按同一规则（档行带 BufferID 即下发）推定，没有帧样本。该层没带
+		// BufferID 的行整组省略；开通形无样本，不带。
+		if m.BufferID != "" {
+			props = append(props, ViewProperty{playerIdx("BufferID"), StringValue(m.BufferID)})
+			if cond, err := strconv.Atoi(strings.TrimSpace(m.BufferCondition)); err == nil && cond > 0 {
+				props = append(props, ViewProperty{playerIdx("BufferCondition"), Int32Value(int32(cond))})
+			}
+			if m.BufferLevel > 0 {
+				props = append(props, ViewProperty{playerIdx("BufferLevel"), Int32Value(m.BufferLevel)})
+			}
+		}
 		props = append(props, ViewProperty{playerIdx("MaxLevel"), Int32Value(JingMaiMaxLevelOf(m))})
 	}
 	if m.Fill > 0 { // 当前周天已积真气（修炼中才有；官服进度帧同属性）

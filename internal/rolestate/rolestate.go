@@ -737,6 +737,12 @@ type Meridian struct {
 	WuXing     int    `json:"wuXing,omitempty"`
 	// Fill 当前周天已积真气（View45 行 CurFillValue）。
 	Fill int `json:"fill,omitempty"`
+	// BufferID / BufferCondition / BufferLevel 该层档行的经脉 buff 位（View45
+	// 行同名列，官服登录行原样下发；随层重取，镜像内功书档的 Buff 族——
+	// 阴维/冲脉全档、阳维 138-180、逆脉 216 顶档才有）。
+	BufferID        string `json:"bufferID,omitempty"`
+	BufferCondition string `json:"bufferCondition,omitempty"`
+	BufferLevel     int32  `json:"bufferLevel,omitempty"`
 }
 
 // JingMaiState 经脉系统的玩家状态（除 View45 行集以外的全部）。

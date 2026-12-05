@@ -92,6 +92,27 @@ type Flow struct {
 	FailedAction   string   // FailedAction
 }
 
+// EventPack 事件包行：逐级行 EventProcess 引用的行，与 Flow 同一张产物表
+// Skill_Flow.xml（docs/combat/坐骑系统模型设计书.md §3.5——flow_config 的行
+// 既作流程包也作事件包）。承载出招时机 / 动作 / 锁定窗，列名照抄源表。
+//
+// 不在行里的两样（2026-12-04 真实树实测）：「挂哪些 buff」的效果列表在官服
+// 服务端专有表里；HitEffect / ActionEffect 也不是官服 m24 40 的特效名
+//（lyfh07 官服发 body_slash_1_self，该行 HitEffect 是 clone021_xgwx——
+// fssoloworld/combatreact.go 文件头）。
+type EventPack struct {
+	PrepareTimeMS  int      // PrepareTime
+	PrepareAction  string   // PrepareAction
+	PrepareEffect  string   // PrepareEffect
+	HitActions     []string // HitAction 逗号列表
+	HitTimeMS      int      // HitTime
+	LockBuffTimeMS int      // LockBuffTime
+	HitEffect      string   // HitEffect
+	ActionEffect   string   // ActionEffect
+	HurtEffect     string   // HurtEffect
+	FailedAction   string   // FailedAction
+}
+
 // Lock 锁定包行（skill_lock_data，ID=LockType）。
 type Lock struct {
 	OK              bool
@@ -333,6 +354,32 @@ func (c *Catalog) SkillIDByStaticData(staticData int) (string, bool) {
 	}
 	id := strings.TrimSpace(row.text("SkillId"))
 	return id, id != ""
+}
+
+// EventPackOf 技能定义的事件包（逐级行 EventProcess → Skill_Flow.xml 同表
+// 联查）。EventProcess 为 0 或行缺席返回 false——真实树事件包行可解（个别
+// 脏档除外），夹具树按需补行。现无生产消费方；坐骑 riding_start 的锁时长
+// 1900 只在事件包里（坐骑设计书 §3.5），接入坐骑施放链时从这里取。
+func (c *Catalog) EventPackOf(def Definition) (*EventPack, bool) {
+	if def.EventProcess == 0 {
+		return nil, false
+	}
+	pack, ok := c.table(fileFlow).lookup(strconv.Itoa(def.EventProcess))
+	if !ok {
+		return nil, false
+	}
+	return &EventPack{
+		PrepareTimeMS:  pack.int("PrepareTime", 0),
+		PrepareAction:  pack.text("PrepareAction"),
+		PrepareEffect:  pack.text("PrepareEffect"),
+		HitActions:     pack.csv("HitAction"),
+		HitTimeMS:      pack.int("HitTime", 0),
+		LockBuffTimeMS: pack.int("LockBuffTime", 0),
+		HitEffect:      pack.text("HitEffect"),
+		ActionEffect:   pack.text("ActionEffect"),
+		HurtEffect:     pack.text("HurtEffect"),
+		FailedAction:   pack.text("FailedAction"),
+	}, true
 }
 
 // compile 四层联查：技能对象行 → 静态包行 → 逐级可变属性行 → 引用包。

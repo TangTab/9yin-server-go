@@ -30,10 +30,14 @@ func writeTree(t *testing.T, files map[string]string) string {
 
 // fixtureFiles 夹具：经脉 1 有 1、2 两级（2 级挂两个包，含一条倍率行），经脉 2
 // 有 1 级，经脉 3 引用了不存在的包；另有一个节名不是数字的节与一个重复节。
+// 经脉 1 的 1 级档带经脉 buff 位（真实树 416 档的形态：BufferID/BufferLevel），
+// 3 级档是逆脉顶档形态（带 BufferCondition、缺 BufferLevel 键——真实树
+// [123216] 同款）。
 func fixtureFiles() map[string]string {
 	return map[string]string{
-		"share/skill/jingmai/jingmai_varprop.ini": "[101001]\nLevel=1\n@PropModifyPackRec=101\n" +
+		"share/skill/jingmai/jingmai_varprop.ini": "[101001]\nLevel=1\n@PropModifyPackRec=101\nBufferID=buf_jm_test\nBufferLevel=1\n" +
 			"[101002]\nLevel=2\n@PropModifyPackRec=102,103\n[102001]\nLevel=1\n@PropModifyPackRec=201\n" +
+			"[101003]\nLevel=3\nBufferID=buff_ni_test\nBufferCondition=202468\n" +
 			"[103001]\nLevel=1\n@PropModifyPackRec=999\n[abc]\nLevel=1\n[101002]\nLevel=9\n",
 		"share/modifypack/proppack.ini": "[101]\nr=,MaxHPAdd,10,0\nr=,StaAdd,2,0\n" +
 			"[102]\nr=,MaxHPAdd,20,0\n[103]\nr=,StrAdd,3,0\nr=,StrMul,5,1\n" +
@@ -77,8 +81,8 @@ func withIsolates(t *testing.T, src MeridianSource, cat *Catalog) {
 
 func TestCatalogLoad(t *testing.T) {
 	cat := loadFixture(t)
-	if cat.Count() != 4 || cat.Levels != 4 {
-		t.Fatalf("档数 = %d / %d，要 4（重复节与节名非数字的节不收）", cat.Count(), cat.Levels)
+	if cat.Count() != 5 || cat.Levels != 5 {
+		t.Fatalf("档数 = %d / %d，要 5（重复节与节名非数字的节不收）", cat.Count(), cat.Levels)
 	}
 	if cat.MissingPacks != 1 {
 		t.Fatalf("缺包引用 = %d，要 1", cat.MissingPacks)
@@ -112,7 +116,7 @@ func TestCatalogLoad(t *testing.T) {
 		seen++
 		return true
 	})
-	if seen != 4 {
+	if seen != 5 {
 		t.Fatalf("Each 走了 %d 档", seen)
 	}
 	if VarPropNoOf(5, 180) != 105180 || VarPropNoOf(50, 1) != 150001 {

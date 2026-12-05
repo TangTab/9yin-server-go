@@ -540,3 +540,38 @@ func TestJingMaiHostLoginPrepare(t *testing.T) {
 	s.jingMaiOnNeiGongChanged(pl)
 	assertJM(t, f.take(), "")
 }
+
+// TestJingMaiHostLoginPrepareBufferRows 登录按目录补齐经脉行的 buff 位：这三列
+// 2026-12-04 才开始随层写，更早的存档里没有——jm_a 3 层行登录后带上（夹具里
+// 只有 3 层档带 buff 位）；没有 buff 位的层上残留的旧值清空；不发帧，重复调用
+// 幂等。
+func TestJingMaiHostLoginPrepareBufferRows(t *testing.T) {
+	files := jingMaiHostFixtureFiles()
+	files["share/skill/jingmai/jingmai_varprop.ini"] = strings.Replace(files["share/skill/jingmai/jingmai_varprop.ini"],
+		"[101003]\nLevel=3\n@PropModifyPackRec=102\n",
+		"[101003]\nLevel=3\n@PropModifyPackRec=102\nBufferID=buf_jm_a\nBufferLevel=1\nBufferCondition=202468\n", 1)
+	f := withJingMaiHostFiles(t, files)
+	s, pl := f.s, f.pl
+	st := &pl.roleState
+	st.JingMai = []rolestate.Meridian{
+		{ConfigID: "jm_a", StaticData: 1, Level: 3, VarPropNo: 101003, Total: 300},
+		{ConfigID: "jm_b", StaticData: 2, BufferID: "stale", BufferLevel: 2, BufferCondition: "1"},
+	}
+	s.jingMaiLoginPrepare(pl)
+	assertJM(t, f.take(), "")
+	a, b := st.JingMai[0], st.JingMai[1]
+	if a.BufferID != "buf_jm_a" || a.BufferLevel != 1 || a.BufferCondition != "202468" {
+		t.Fatalf("jm_a 3 层行应补上 buff 位: %+v", a)
+	}
+	if a.Level != 3 || a.VarPropNo != 101003 || a.Total != 300 {
+		t.Fatalf("补 buff 位不应动其它列: %+v", a)
+	}
+	if b.BufferID != "" || b.BufferLevel != 0 || b.BufferCondition != "" || b.Level != 0 {
+		t.Fatalf("jm_b 1 层档没有 buff 位，旧值应清空且层数不动: %+v", b)
+	}
+	s.jingMaiLoginPrepare(pl)
+	if st.JingMai[0] != a || st.JingMai[1] != b {
+		t.Fatalf("重复调用应幂等: %+v", st.JingMai)
+	}
+	assertJM(t, f.take(), "")
+}

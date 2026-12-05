@@ -100,10 +100,12 @@ func (s *Server) handleParryState(pl *Player, message entergen.CustomInbound) {
 		return // 无变迁零帧（回帧自激成洪流）
 	}
 	if engage && !s.canEnterParry(pl) {
-		// 格挡值 ≤ 0 不能进入格挡（用户 2026-12-02 裁决；parryvalue.go）：不置格挡态、
-		// 零帧——客户端的架势锚在服务端的 InParry 帧上，不举架。长按期间客户端会周期
-		// 重发按压令牌，格挡值回到 0 以上后的下一次按压照常受理。
-		s.trace("manual parry rejected: parry value %d/%d client=%d", s.parryValue(pl), s.parryValueTotal(pl), pl.Conn1)
+		// 格挡值 ≤ 0（用户 2026-12-02 裁决；parryvalue.go）或身上有 CantParry（破架
+		// debuff）不能进入格挡：不置格挡态、零帧——客户端的架势锚在服务端的
+		// InParry 帧上，不举架。长按期间客户端会周期重发按压令牌，条件解除后的
+		// 下一次按压照常受理。
+		s.trace("manual parry rejected: parry value %d/%d cantParry=%t client=%d", s.parryValue(pl), s.parryValueTotal(pl),
+			currentPanelSnapshot(pl).Slot("CantParry") > 0, pl.Conn1)
 		return
 	}
 	s.setParrying(pl, engage)

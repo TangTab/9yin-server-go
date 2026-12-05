@@ -341,6 +341,13 @@ func (s *Server) npcResolveHit(f *npcFighter, seq int, ref npcSkillRef, plan hit
 			entergen.CustomInt(int32(btoi(result.Crit))))
 	}
 	st.mu.Unlock()
+	// NPC 命中附带 debuff（破架等）：判定簇之后、m205 之前，被招架的一击
+	// 同样生效（combatreact.go npcHitSpecs；帧序 jn1 3229-3247）。
+	if !result.Miss {
+		if spec := npcHitSpecOf(ref.def.ID); len(spec.buffs) > 0 || spec.breakParry {
+			s.applyNpcHitSpec(pl, f, spec, sink)
+		}
+	}
 	sink.pubCustom(205, sink.npcValue(f), entergen.CustomString(ref.def.ID), sink.playerObject())
 
 	// 末击收招：NPC.State=""（追击过来时）→ CurSkillID="" →

@@ -1,6 +1,7 @@
 // catalog.go 经脉档目录：jingmai_varprop（每脉每级一档）＋它引用的属性包。
 //
 //	share/skill/jingmai/jingmai_varprop.ini   [VarPropNo] Level=… @PropModifyPackRec=<包号>[,…]
+//	                                          ＋ BufferID / BufferLevel / BufferCondition（416 档带的经脉 buff 位，官服 View45 行同名列）
 //	share/modifypack/proppack.ini              属性包（modifypack 装载，行 r=,<属性名>,<值>,<mode>）
 //
 // 档号 VarPropNo = 1 ＋ 经脉号两位 ＋ 等级三位，是官服 View45 行的 VarPropNo 列
@@ -32,6 +33,15 @@ type Level struct {
 	PackIDs []string
 	// Rows 该档全部属性包的行（包序、行序同源表）。不落到五维槽的行也在这里。
 	Rows []modifypack.Row
+	// BufferID 档行的经脉 buff（官服 View45 行同名列下发；真实树 416 档带——
+	// 阴维/冲脉 1-180 全档、阳维 138-180、12 逆经脉＋逆经筋的 216 顶档）。
+	BufferID string
+	// BufferLevel buff 档（阳维 152-165→2、166-179→3、180→4，其余恒 1；
+	// [123216] 档缺该键，保持 0）。
+	BufferLevel int32
+	// BufferCondition 档行的条件 ID（逆脉 13 顶档全带：Type=3 NeiGongContainer，
+	// 某内功修到 81 层；官服 View45 行同名列原样下发）。
+	BufferCondition string
 }
 
 // Catalog 经脉档目录（进程级只读）。
@@ -132,6 +142,14 @@ func Load(root string) (*Catalog, error) {
 					}
 					level.Rows = append(level.Rows, pack.Rows...)
 				}
+			case "BufferID":
+				level.BufferID = strings.TrimSpace(value)
+			case "BufferLevel":
+				if parsed, err := strconv.ParseInt(strings.TrimSpace(value), 10, 32); err == nil {
+					level.BufferLevel = int32(parsed)
+				}
+			case "BufferCondition":
+				level.BufferCondition = strings.TrimSpace(value)
 			}
 		}
 		c.levels[level.VarPropNo] = level

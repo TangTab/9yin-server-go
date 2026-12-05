@@ -375,6 +375,11 @@ func (s *Server) jingMaiLoginPrepare(pl *Player) {
 	if opened := sys.ApplyOpenRules(&pl.roleState); len(opened) > 0 {
 		s.trace("jingmai: 登录按内功层数补开穴位 %v client=%d", opened, pl.Conn1)
 	}
+	// 经脉行的 buff 位按目录补齐（2026-12-04 起才随层写入，更早的存档没有；
+	// 与上面的 refreshNeiGongBooks 同理）：登录 View45 行的三列随之下发。
+	if sys.RefreshBufferRows(&pl.roleState) {
+		s.trace("jingmai: 登录补齐经脉 buff 位 client=%d", pl.Conn1)
+	}
 }
 
 // ---- 小工具 ----
@@ -703,9 +708,8 @@ func (s *Server) jingMaiLevelSet(pl *Player, id string, level int32) string {
 	if level > m.MaxLevel {
 		level = m.MaxLevel
 	}
-	row.Level, row.Fill = int(level), 0
-	row.VarPropNo = int(jingmaidata.VarPropNoOf(m.StaticData, level))
-	row.Total = int(m.LevelOf(level).Total)
+	row.Fill = 0
+	sys.ApplyLevelRow(row, m, level)
 	// 与结算升层同序：升层帧 → 总等级 → 加成位。
 	if frame, err := entergen.JingMaiLevelUpFrame(jingmai.RowIndex(st, id), 0, level, int32(row.Total)); err == nil {
 		s.sendToClient(pl, frame)

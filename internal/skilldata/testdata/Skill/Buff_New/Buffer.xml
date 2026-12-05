@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Object>
+	<Property ID="buf_CS_wd_tjq08" script="Buffer" StaticData="6300" EffectRatio="100"/>
+	<Property ID="buf_CantParry" script="Buffer" StaticData="4560" EffectRatio="100"/>
+</Object>

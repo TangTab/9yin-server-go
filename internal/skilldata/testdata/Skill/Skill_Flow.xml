@@ -4,4 +4,6 @@
 	<Property ID="1181" HitAction="zs_aq070_01_fd"/>
 	<Property ID="5328" HitAction="CS_jh_cqgf04" LockBuffTime="1000"/>
 	<Property ID="5508" HitAction="CS_jh_cqgf06" LockBuffTime="1100"/>
+	<Property ID="3666" HitTime="1000"/>
+	<Property ID="7461" HitAction="atkhit5" HitTime="500" PrepareTime="3000" PrepareAction="NA_s_atk6_3" HitEffect="body_hit_3_self" ActionEffect="att_BossClone005015_sltzg"/>
 </Object>

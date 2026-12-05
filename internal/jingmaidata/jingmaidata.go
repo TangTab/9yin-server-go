@@ -7,7 +7,7 @@
 //	share/skill/jingmai/jingmai.ini            [jm_*] 经脉：Name / StaticData / ItemType=1003
 //	share/skill/jingmai/jingmai_static.ini     [StaticData] Min/MaxVarPropNo——数据上限＝区间宽
 //	                                          （正经 216、跷脉 225、其余 180）
-//	share/skill/jingmai/jingmai_varprop.ini    [VarPropNo] Level + @PropModifyPackRec（逐层属性包）
+//	share/skill/jingmai/jingmai_varprop.ini    [VarPropNo] Level + @PropModifyPackRec（逐层属性包）＋ BufferID / BufferLevel / BufferCondition（经脉 buff 位，416 档带）
 //	share/modifypack/proppack.ini              属性包行（modifypack 装载）
 //	share/faculty/wuxuelevelinfo.ini           [jm_*] r=<层>,<升下一层所需真气>,<速度 真气/分>,<过关条件>
 //	share/skill/xuewei/xuewei.ini              [xw_*] 穴位：Name / StaticData / ItemType=1004
