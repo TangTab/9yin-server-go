@@ -305,14 +305,14 @@ func TestAttireEquipBlendValidation(t *testing.T) {
 	if !bytes.Contains(frames[len(frames)-2], []byte("obj\\char\\b_jianghu001\\b_cloth001")) {
 		t.Fatal("解绑后外观应回布衣自己的模型")
 	}
-	// 套装尾段：pairs 照绑，use_type 3 只留痕不受理（但这里 use_type 2 带尾段照绑）。
+	// 套装尾段（非精修）：尾段留痕不受理——配对照绑、回 377、不落槽（精修见 TestAttireSuitSave）。
 	frames = attireFramesOf(t, pl, func() {
 		s.handleAttireEquipBlend(pl, attireMsg(692, 2, "Tab_b_cloth0001,u-cloth;0;1"))
 	})
 	if st.Equips[0].Blend != "Tab_b_cloth0001" || frameIndexOfCustom(frames, 377) < 0 {
 		t.Fatalf("套装尾段不应影响图纸对：%q %x", st.Equips[0].Blend, frames)
 	}
-	// use_type 3（select_jh_suit）：客户端只发套装序号、没有配对 → 不动件不回帧（套装未受理）。
+	// use_type 3（select_jh_suit）：非精修不受理 → 不动件不回帧（精修见 TestAttireSelectSuit）。
 	frames = attireFramesOf(t, pl, func() { s.handleAttireEquipBlend(pl, attireMsg(692, 3, "2")) })
 	if st.Equips[1].Blend != "" || len(frames) != 0 {
 		t.Fatalf("套装序号不应动件：%q %x", st.Equips[1].Blend, frames)
@@ -369,6 +369,20 @@ func TestAttireStateRoundTrip(t *testing.T) {
 
 func TestAttireLoginAndReentryPush(t *testing.T) {
 	s, pl := attireFixture(t)
+	pl.roleState.AttireSuits[1] = "Tab_b_cloth0001,Tab_b_helmet0001"
+	// 精修套装槽 blend_collect_suit 走挂载计划行族——登录的 0x0B 前段（PreReadyFrames）：
+	// 恒四行（含空槽），存档的套装在第 1 行。
+	pre, err := entergen.PreReadyFrames(s.enterContext(pl, false), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := attireRecordRows(pre, 180); got != 4 {
+		t.Fatalf("登录前段 blend_collect_suit 行数=%d, want 4", got)
+	}
+	if rows := attireSuitRowsText(pre); len(rows) != 4 || rows[1] != "Tab_b_cloth0001,Tab_b_helmet0001" || rows[0] != "" || rows[3] != "" {
+		t.Fatalf("登录前段 blend_collect_suit 各行=%q", rows)
+	}
+	// 图纸表 blend_collect_rec 在就绪段（ReadyFrames）。
 	frames, err := entergen.ReadyFrames(s.enterContext(pl, false), time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -376,10 +390,157 @@ func TestAttireLoginAndReentryPush(t *testing.T) {
 	if got := attireRecordRows(frames, 179); got != 3 {
 		t.Fatalf("登录就绪簇 blend_collect_rec 行数=%d, want 3（男号）", got)
 	}
+	if got := attireRecordRows(frames, 180); got != 0 {
+		t.Fatalf("就绪段不含挂载计划行族，blend_collect_suit 行数=%d, want 0", got)
+	}
 	frames = attireFramesOf(t, pl, func() { s.reentryReady(pl, &sceneSwitchState{source: "attire-test"}) })
-	_ = frames
 	if got := attireRecordRows(frames, 179); got != 3 {
 		t.Fatalf("切图重入 blend_collect_rec 行数=%d, want 3", got)
+	}
+	if got := attireRecordRows(frames, 180); got != 4 {
+		t.Fatalf("切图重入 blend_collect_suit 行数=%d, want 4", got)
+	}
+}
+
+// attireSuitRowsText 一组帧里 blend_collect_suit 整推（0x11 rec 180）各行的串（按行序拼接）。
+func attireSuitRowsText(frames [][]byte) []string {
+	var out []string
+	for _, f := range frames {
+		if len(f) < 16 || f[0] != 0x11 || binary.LittleEndian.Uint16(f[10:]) != 180 {
+			continue
+		}
+		rows, body := int(binary.LittleEndian.Uint16(f[14:])), f[16:]
+		for i := 0; i < rows && len(body) >= 4; i++ {
+			n := int(binary.LittleEndian.Uint32(body))
+			if n < 1 || len(body) < n+3 {
+				break
+			}
+			out = append(out, string(body[4:4+n-1]))
+			body = body[4+n:]
+		}
+	}
+	return out
+}
+
+// attireGrid 0x13 改格帧里的一格窄串。
+type attireGrid struct {
+	record, row uint16
+	column      byte
+	text        string
+}
+
+// attireGrids 一组帧里全部 0x13 改格帧的窄串格。
+func attireGrids(frames [][]byte) []attireGrid {
+	var out []attireGrid
+	for _, f := range frames {
+		if len(f) < 22 || f[0] != 0x13 {
+			continue
+		}
+		n := int(binary.LittleEndian.Uint32(f[17:]))
+		out = append(out, attireGrid{binary.LittleEndian.Uint16(f[10:]), binary.LittleEndian.Uint16(f[14:]), f[16], string(f[21 : 21+n-1])})
+	}
+	return out
+}
+
+// 精修套装路径——带 ";index;flag" 尾段的保存：送来的配对是全量形象（没配对到的可融合槽位
+// 解绑），flag 1 另存进第 index 槽并推 blend_collect_suit 改格帧（排在 377 之后）；非精修
+// 留痕（配对照绑、不落槽、不改格）；flag 0 / 槽号越界不落槽；解绑落槽＝清空该槽。
+func TestAttireSuitSave(t *testing.T) {
+	s, pl := attireFixture(t)
+	st := &pl.roleState
+	frames := attireFramesOf(t, pl, func() {
+		s.handleAttireEquipBlend(pl, attireMsg(692, 2, "Tab_b_cloth0001,u-cloth,Tab_b_helmet0001,u-hat;0;1"))
+	})
+	if st.AttireSuits != [4]string{} || len(attireGrids(frames)) != 0 || st.Equips[0].Blend != "Tab_b_cloth0001" || st.Equips[1].Blend != "Tab_b_helmet0001" {
+		t.Fatalf("非精修：配对照绑、不落槽、不改格：%+v %x", st.AttireSuits, frames)
+	}
+	st.Vip.End[rolestate.VipTypeJingXiu] = time.Now().Add(time.Hour).Unix()
+	frames = attireFramesOf(t, pl, func() {
+		s.handleAttireEquipBlend(pl, attireMsg(692, 2, "Tab_b_cloth0001,u-cloth;0;1"))
+	})
+	// 帽没配对到 → 解绑（行重推 + 外观）→ 377 → 改格帧。
+	var ops []byte
+	for _, f := range frames {
+		ops = append(ops, f[0])
+	}
+	if string(ops) != string([]byte{0x19, 0x18, 0x10, 0x1E, 0x13}) {
+		t.Fatalf("帧类型序=%x", ops)
+	}
+	if st.Equips[1].Blend != "" || st.AttireSuits[0] != "Tab_b_cloth0001" {
+		t.Fatalf("精修：帽解绑、槽 0 落存：%q %+v", st.Equips[1].Blend, st.AttireSuits)
+	}
+	if grids := attireGrids(frames); len(grids) != 1 || grids[0] != (attireGrid{180, 0, 0, "Tab_b_cloth0001"}) {
+		t.Fatalf("改格帧=%+v", grids)
+	}
+	// flag 0（下拉切换「应用」）：不落槽；值没变只回 377。
+	frames = attireFramesOf(t, pl, func() {
+		s.handleAttireEquipBlend(pl, attireMsg(692, 2, "Tab_b_cloth0001,u-cloth;2;0"))
+	})
+	if st.AttireSuits[2] != "" || len(frames) != 1 || frames[0][0] != 0x1E {
+		t.Fatalf("flag 0 不落槽：%q %x", st.AttireSuits[2], frames)
+	}
+	// 槽号越界：不落槽，其余照常。
+	frames = attireFramesOf(t, pl, func() {
+		s.handleAttireEquipBlend(pl, attireMsg(692, 2, "Tab_b_cloth0001,u-cloth;4;1"))
+	})
+	if st.AttireSuits != [4]string{"Tab_b_cloth0001", "", "", ""} || len(attireGrids(frames)) != 0 {
+		t.Fatalf("槽 4 越界不落槽：%+v %x", st.AttireSuits, frames)
+	}
+	// 解绑落槽＝清空该槽：衣行重推 + 外观 + 377 + 改格（空串）。
+	frames = attireFramesOf(t, pl, func() {
+		s.handleAttireEquipBlend(pl, attireMsg(692, 2, ",u-cloth;0;1"))
+	})
+	if st.AttireSuits[0] != "" || st.Equips[0].Blend != "" {
+		t.Fatalf("清空槽 0：%q %q", st.AttireSuits[0], st.Equips[0].Blend)
+	}
+	if grids := attireGrids(frames); len(grids) != 1 || grids[0] != (attireGrid{180, 0, 0, ""}) {
+		t.Fatalf("清空改格帧=%+v", grids)
+	}
+	// 尾段畸形（不是两段整数）：按普通保存处理，不落槽。
+	frames = attireFramesOf(t, pl, func() {
+		s.handleAttireEquipBlend(pl, attireMsg(692, 2, "Tab_b_cloth0001,u-cloth;x;1"))
+	})
+	if st.AttireSuits[0] != "" || len(attireGrids(frames)) != 0 || st.Equips[0].Blend != "Tab_b_cloth0001" {
+		t.Fatalf("尾段畸形不落槽：%q %x", st.AttireSuits[0], frames)
+	}
+}
+
+// 主界面套装栏选套装（use_type 3，info 只有槽号）：存档的套装套到身上——没配到的可融合槽位
+// 解绑，件重推 + 外观整刷，不回 377、不改格；再选一次零帧；空槽 / 槽号畸形 / 非精修不动件。
+func TestAttireSelectSuit(t *testing.T) {
+	s, pl := attireFixture(t)
+	st := &pl.roleState
+	st.AttireSuits[2] = "Tab_b_helmet0001"
+	frames := attireFramesOf(t, pl, func() { s.handleAttireEquipBlend(pl, attireMsg(692, 3, "2")) })
+	if len(frames) != 0 || st.Equips[1].Blend != "" {
+		t.Fatalf("非精修选套装不动件：%x %q", frames, st.Equips[1].Blend)
+	}
+	st.Vip.End[rolestate.VipTypeJingXiu] = time.Now().Add(time.Hour).Unix()
+	s.handleAttireEquipBlend(pl, attireMsg(692, 2, "Tab_b_cloth0001,u-cloth"))
+	frames = attireFramesOf(t, pl, func() { s.handleAttireEquipBlend(pl, attireMsg(692, 3, "2")) })
+	if st.Equips[1].Blend != "Tab_b_helmet0001" || st.Equips[0].Blend != "" {
+		t.Fatalf("选槽 2：帽绑上、衣解绑：%q %q", st.Equips[1].Blend, st.Equips[0].Blend)
+	}
+	if rows := attireViewRows(frames); len(rows) != 2 || rows[0] != [2]uint16{1, 1} || rows[1] != [2]uint16{1, 3} {
+		t.Fatalf("帽行、衣行重推：%v", rows)
+	}
+	if frameIndexOfCustom(frames, 377) >= 0 || len(attireGrids(frames)) != 0 || !frameContains(frames, []byte(attireHatModel)) {
+		t.Fatalf("选套装不回 377、不改格、刷外观：%x", frames)
+	}
+	if frames = attireFramesOf(t, pl, func() { s.handleAttireEquipBlend(pl, attireMsg(692, 3, "2")) }); len(frames) != 0 {
+		t.Fatalf("再选同一套装值没变应零帧：%x", frames)
+	}
+	for _, text := range []string{"0", "4", "-1", "x"} {
+		if frames = attireFramesOf(t, pl, func() { s.handleAttireEquipBlend(pl, attireMsg(692, 3, text)) }); len(frames) != 0 || st.Equips[1].Blend != "Tab_b_helmet0001" {
+			t.Fatalf("use_type=3 info=%q 不动件：%x", text, frames)
+		}
+	}
+	// 套装里的图纸没有可绑的件（部位没穿件）：跳过，其余照绑。
+	st.AttireSuits[3] = "Tab_b_cloth0001,Tab_b_helmet0001"
+	s.handleAttireEquipBlend(pl, attireMsg(692, 2, ",u-hat"))
+	st.Equips = st.Equips[:1] // 只剩衣
+	if frames = attireFramesOf(t, pl, func() { s.handleAttireEquipBlend(pl, attireMsg(692, 3, "3")) }); st.Equips[0].Blend != "Tab_b_cloth0001" {
+		t.Fatalf("选槽 3：衣绑上、帽没件跳过：%q %x", st.Equips[0].Blend, frames)
 	}
 }
 
@@ -477,7 +638,8 @@ func TestAttireWireTolerance(t *testing.T) {
 	}
 }
 
-// gm flush 前的清表：本性别图纸数那么多行、从尾行倒序 0x12。
+// gm flush 前的清表：本性别图纸数那么多行、从尾行倒序 0x12。挂载计划行族（兵录 /
+// vip_info_rec / blend_collect_suit）不在重放范围内，不能清（清了不重推）——只清图纸表。
 func TestAttireFlushPreclear(t *testing.T) {
 	s, pl := attireFixture(t)
 	frames := attireFramesOf(t, pl, func() { s.attireRepushPreclear(pl) })

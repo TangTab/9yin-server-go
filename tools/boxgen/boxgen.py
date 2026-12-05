@@ -68,6 +68,10 @@ DEFAULT_ROOT = r"E:/Game/9yin/9yin-server-go2/Res"
 DEFAULT_OUT = os.path.join(REPO_ROOT, "testdata")
 DEFAULT_EXTRA_TEXTS = [r"E:/Workspace/project/game/resources/text/chineses"]
 DEFAULT_OVERRIDES = os.path.join(HERE, "overrides.xml")
+# 分布兜底覆写（distribution_fill.py 生成）：与 overrides.xml 同方言，同键时人工表胜。
+DEFAULT_OVERRIDES_DISTRIBUTION = os.path.join(HERE, "overrides_distribution.xml")
+# 招式族定稿覆写（skill_pack_fill.py 生成）：同上；与分布兜底不重叠（域专属箱不进分布兜底）。
+DEFAULT_OVERRIDES_SKILL = os.path.join(HERE, "overrides_skill.xml")
 
 # Box 族逻辑类。GCBoxItem（限时多用匣）/ ChoiceBoxItem（自选窗）/ TreasureChest /
 # FurnitureBox 走各自的界面链路，不是「开了就发」，单列排除。
@@ -298,17 +302,24 @@ RARITY_PACK = {("item_lzy_cbt_dhdj003", 3), ("zhenqi_item_009", 1), ("item_jqsjy
 
 CANON = {}  # 小写号 → 模板行原样大小写（Context 建词典时填）
 
+# 特殊行白名单（官网公告口径的非道具授予；与服务端 internal/itembox 的
+# specialKinds 同集）：vip＝江湖名俊天数、faculty＝修为点数、zhenqi＝真气点数、
+# money＝碎银两数。box_contents.xml / item_boxes.xml 里写成 <Special kind amount/>。
+SPECIAL_KINDS = {"vip": "江湖名俊天数", "faculty": "修为点数", "zhenqi": "真气点数", "money": "碎银两数"}
+
 
 class Grant(object):
     """一件开出物。item 是模板行原样大小写的号（Lua 里发它、物品目录查找是精确匹配）；
-    key 是小写号（对照表的键、同件合并都按它）。"""
+    key 是小写号（对照表的键、同件合并都按它）。kind 非空＝特殊行（item 空，不查物品
+    目录、不占包位，语义随 kind）。"""
 
-    __slots__ = ("item", "key", "amount", "how")
+    __slots__ = ("item", "key", "amount", "how", "kind")
 
-    def __init__(self, item, amount, how):
+    def __init__(self, item, amount, how, kind=""):
         low = key_of(item)
         self.item, self.key = CANON.get(low, item), low
         self.amount, self.how = max(int(amount), 1), how
+        self.kind = kind
 
 
 class Recon(object):
@@ -1002,13 +1013,19 @@ class Context(object):
 
     @staticmethod
     def merge(grants):
+        """同件合并（数量相加）。特殊行按 kind 区分——item 都是空串，不能按 item 键并。"""
         out, idx = [], {}
+
+        def key_of_grant(g):
+            return "special:" + g.kind if g.kind else g.key
+
         for g in grants:
-            if g.key in idx:
-                out[idx[g.key]].amount += g.amount
+            k = key_of_grant(g)
+            if k in idx:
+                out[idx[k]].amount += g.amount
             else:
-                idx[g.key] = len(out)
-                out.append(Grant(g.item, g.amount, g.how))
+                idx[k] = len(out)
+                out.append(Grant(g.item, g.amount, g.how, g.kind))
         return out
 
 
@@ -1228,7 +1245,14 @@ _INT_ATTR = ("min", "max", "amount")  # 清单条目里取整数的属性
 
 
 def grants_text(ctx, grants):
-    return "; ".join("%s×%d" % (ctx.name_of(g.item), g.amount) for g in grants)
+    return "; ".join("%s×%d" % (grant_label(ctx, g), g.amount) for g in grants)
+
+
+def grant_label(ctx, g):
+    """一件开出物的显示：道具＝名(号)；特殊行＝「江湖名俊天数」(kind)——没有物品号。"""
+    if g.kind:
+        return "%s(%s)" % (SPECIAL_KINDS.get(g.kind, g.kind), g.kind)
+    return "%s(%s)" % (ctx.name_of(g.item), g.item)
 
 
 # ---- XML 方言（写 / 读互逆） ----
@@ -1344,13 +1368,17 @@ def rule_dict(el):
 
 
 def contents_doc(fixed):
-    """固定全发清单 → <BoxContents>；fixed 是 {箱号: [Grant]}。"""
+    """固定全发清单 → <BoxContents>；fixed 是 {箱号: [Grant]}（特殊行写 <Special kind min max/>）。"""
     root = ET.Element("BoxContents", {"note": "箱子→内容物对照（tools/boxgen/boxgen.py 按客户端 desc 描述还原，固定全发；"
-                                             "legacy 条目沿用 2433 线旧表）。条件 / 随机箱见 box_conditional.xml 与 lua/item/box/。"})
+                                             "legacy 条目沿用 2433 线旧表；<Special> 是公告口径的非道具授予——"
+                                             "名俊天数 / 修为 / 真气 / 碎银）。条件 / 随机箱见 box_conditional.xml 与 lua/item/box/。"})
     for key in sorted(fixed):
         box = ET.SubElement(root, "Box", {"id": key})
         for g in fixed[key]:
-            ET.SubElement(box, "Item", {"item": g.item, "min": str(g.amount), "max": str(g.amount)})
+            if g.kind:
+                ET.SubElement(box, "Special", {"kind": g.kind, "min": str(g.amount), "max": str(g.amount)})
+            else:
+                ET.SubElement(box, "Item", {"item": g.item, "min": str(g.amount), "max": str(g.amount)})
     return root
 
 
@@ -1360,8 +1388,23 @@ def read_contents(path):
 
 
 def contents_of(root):
-    """<BoxContents> 根 → {箱号: [清单条目]}：同号后到者胜。"""
-    return {box.get("id", ""): [item_dict(x) for x in box.findall("Item")] for box in root.findall("Box")}
+    """<BoxContents> 根 → {箱号: [清单条目]}：同号后到者胜。条目按文档序收
+    <Item> 与 <Special>（Special 记成 {"special": kind, min, max}）。"""
+    out = {}
+    for box in root.findall("Box"):
+        entries = []
+        for x in box:
+            if x.tag == "Item":
+                entries.append(item_dict(x))
+            elif x.tag == "Special":
+                kind = (x.get("kind") or "").strip()
+                if kind not in SPECIAL_KINDS:
+                    fail("box_contents.xml: Box %s 特殊行 kind %r 不在白名单" % (box.get("id", ""), kind))
+                entries.append({"special": kind,
+                                "min": num(x.get("min", x.get("amount", "0"))),
+                                "max": num(x.get("max", x.get("amount", "0")))})
+        out[box.get("id", "")] = entries
+    return out
 
 
 def load_legacy(root):
@@ -1456,13 +1499,15 @@ def read_properties(source, visit):
 
 def drop_box_cycles(boxes):
     """剔除箱子互含成环的条目：内容物里的箱子若能沿内容物回到本箱（含直接列出自身的），这条就是环——
-    开了扣 1 件又发回自身，无限刷。原地改 boxes（{箱号: [(物品号, 数量)]}），剔空的箱一并删；
-    返回「箱 → 物品」。"""
+    开了扣 1 件又发回自身，无限刷。原地改 boxes（{箱号: [(物品号, 数量[, kind])]}, 特殊行
+    没有物品号不参与），剔空的箱一并删；返回「箱 → 物品」。"""
     def reachables(start):
         seen, stack = set(), [start]
         while stack:
-            for item, _ in boxes[stack.pop()]:
-                nxt = key_of(item)
+            for entry in boxes[stack.pop()]:
+                if len(entry) > 2 and entry[2]:
+                    continue  # 特殊行：无物品号，不成环
+                nxt = key_of(entry[0])
                 if nxt in boxes and nxt not in seen:
                     seen.add(nxt)
                     stack.append(nxt)
@@ -1510,10 +1555,12 @@ def pack_item(entry):
     return '    <Item id="%s" min="%d" max="%d" weight="%d"/>\n' % (xml_attr(item), lo, hi, weight)
 
 
-def item_boxes_xml(fixed, contents_md5, root):
-    """box_contents 的固定清单 + 数据根 → (item_boxes.xml 文本, 统计)。fixed 是 {箱号: [(物品号, 数量)]}，
-    contents_md5 是那张表写出字节的 md5（进 XML 头）。"""
-    stats = {"boxes": 0, "entries": 0, "dropped": 0, "merged": 0, "cycles": [], "items": 0, "rewritten": 0,
+def item_boxes_xml(fixed, contents_md5, root, extra_packs=None):
+    """box_contents 的固定清单 + 数据根 → (item_boxes.xml 文本, 统计)。fixed 是 {箱号:
+    [(物品号, 数量[, kind])]}（kind 非空＝特殊行），contents_md5 是那张表写出字节的 md5（进
+    XML 头）。extra_packs 是人工覆写权重包 {包号: [(物品号, min, max, weight)]}，合入后
+    覆盖 drops_mvp.json 的同键包。"""
+    stats = {"boxes": 0, "entries": 0, "specials": 0, "dropped": 0, "merged": 0, "cycles": [], "items": 0, "rewritten": 0,
              "missing": [], "packs": 0, "pack_entries": 0, "pack_dropped": 0, "pack_clash": 0, "packs_read": 0,
              "pack_entries_read": 0, "referenced": 0, "packs_missing": 0, "box_err": None}
     item_dir = os.path.join(root, "ini", "Item")
@@ -1565,11 +1612,21 @@ def item_boxes_xml(fixed, contents_md5, root):
     boxes = {}
     for key in sorted(fixed):
         kept = []
-        for item, amount in fixed[key]:
+        for row in fixed[key]:
+            item, amount = row[0], row[1]
+            kind = row[2] if len(row) > 2 else ""
+            if kind:
+                if kind not in SPECIAL_KINDS:
+                    fail("item_boxes.xml: 箱 %s 特殊行 kind %r 不在白名单" % (key, kind))
+                if amount < 1:
+                    stats["dropped"] += 1
+                    continue
+                kept.append(("", amount, kind))
+                continue
             if not item or amount < 1:
                 stats["dropped"] += 1
                 continue
-            kept.append((item_id(item), amount))
+            kept.append((item_id(item), amount, ""))
         if not kept:
             continue
         lower = key_of(key)
@@ -1578,6 +1635,7 @@ def item_boxes_xml(fixed, contents_md5, root):
         boxes[lower] = boxes.get(lower, []) + kept
     stats["cycles"] = drop_box_cycles(boxes)
     stats["boxes"], stats["entries"] = len(boxes), sum(len(v) for v in boxes.values())
+    stats["specials"] = sum(1 for v in boxes.values() for e in v if len(e) > 2 and e[2])
 
     # 权重包：只保留被箱类行引用到的（键按序处理，撞键先到者胜）。
     packs_raw = read_bytes(os.path.join(root, "share", "drop", "drops_mvp.json"))
@@ -1612,6 +1670,18 @@ def item_boxes_xml(fixed, contents_md5, root):
             continue
         packages[lower] = kept
         stats["pack_entries"] += len(kept)
+    # 人工覆写权重包：绕过引用过滤（覆写的键就是想让运行时查到的），同键覆盖。
+    stats["pack_overridden"] = 0
+    for key in sorted(extra_packs or {}):
+        kept = []
+        for entry in extra_packs[key]:
+            if not entry[0] or entry[3] <= 0 or entry[1] < 1 or entry[2] < entry[1] or entry[2] > 999:
+                fail("overrides 的权重包 %s 条目 %r 非法" % (key, entry))
+            kept.append((item_id(entry[0]),) + entry[1:])
+        if key in packages:
+            stats["pack_overridden"] += 1
+        packages[key] = kept
+        stats["pack_entries"] += len(kept)
     stats["packs"] = len(packages)
     if referenced is not None:
         stats["referenced"] = len(referenced)
@@ -1631,7 +1701,11 @@ def item_boxes_xml(fixed, contents_md5, root):
                contents_md5, md5(packs_raw), md5(box_raw or b""))]
     for key in sorted(boxes):
         out.append('  <Box id="%s">\n' % xml_attr(key))
-        out.extend('    <Item id="%s" amount="%d"/>\n' % (xml_attr(item), amount) for item, amount in boxes[key])
+        for item, amount, kind in boxes[key]:
+            if kind:
+                out.append('    <Special kind="%s" amount="%d"/>\n' % (xml_attr(kind), amount))
+            else:
+                out.append('    <Item id="%s" amount="%d"/>\n' % (xml_attr(item), amount))
         out.append("  </Box>\n")
     for key in sorted(packages):
         out.append('  <Package id="%s">\n' % xml_attr(key))
@@ -1643,21 +1717,21 @@ def item_boxes_xml(fixed, contents_md5, root):
     return "".join(out), stats
 
 
-def write_item_boxes(fixed, contents_md5, root, out):
+def write_item_boxes(fixed, contents_md5, root, out, extra_packs=None):
     """合成 item_boxes.xml 写到 out 并打印统计。"""
-    text, stats = item_boxes_xml(fixed, contents_md5, root)
+    text, stats = item_boxes_xml(fixed, contents_md5, root, extra_packs)
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)  # 散目录平时不存在，写出前建好
     with open(out, "wb") as f:
         f.write(text.encode("utf-8"))
     if stats["box_err"]:
         print("item boxes: %s 不可读（%s）——权重包未按引用过滤，保留全量" % (os.path.join(root, "ini", "Item", "ItemBox.xml"), stats["box_err"]))
-    print("item boxes: 箱 %d（条目 %d，丢弃无效 %d，键合并 %d，成环剔除 %d）" % (
-        stats["boxes"], stats["entries"], stats["dropped"], stats["merged"], len(stats["cycles"])))
+    print("item boxes: 箱 %d（条目 %d，特殊行 %d，丢弃无效 %d，键合并 %d，成环剔除 %d）" % (
+        stats["boxes"], stats["entries"], stats["specials"], stats["dropped"], stats["merged"], len(stats["cycles"])))
     for cycle in stats["cycles"]:
         print("item boxes:   成环剔除 %s" % cycle)
-    print("item boxes: 箱类引用 %d 个 → 权重包命中 %d / 缺失 %d（读入 %d 包 %d 条目，丢弃无效条目 %d，小写撞键 %d）" % (
+    print("item boxes: 箱类引用 %d 个 → 权重包命中 %d / 缺失 %d（读入 %d 包 %d 条目，丢弃无效条目 %d，小写撞键 %d，覆写 %d）" % (
         stats["referenced"], stats["packs"], stats["packs_missing"], stats["packs_read"], stats["pack_entries_read"],
-        stats["pack_dropped"], stats["pack_clash"]))
+        stats["pack_dropped"], stats["pack_clash"], stats["pack_overridden"]))
     print("item boxes: 开出物 %d 种，大小写规范化 %d 处，模板行缺席 %d 种" % (stats["items"], stats["rewritten"], len(stats["missing"])))
     if stats["missing"]:
         print("item boxes: 模板行缺席的开出物（运行时跳过不发）：%s" % " ".join(sorted(stats["missing"])))
@@ -1666,8 +1740,15 @@ def write_item_boxes(fixed, contents_md5, root, out):
 
 
 def fixed_pairs(entries):
-    """box_contents 的清单条目 → [(物品号, 数量)]（固定全发取 max；没写的当 0，后面按无效条目丢弃）。"""
-    return [(entry.get("item", ""), entry.get("max", 0)) for entry in entries]
+    """box_contents 的清单条目 → [(物品号, 数量[, kind])]（固定全发取 max；没写的当 0，
+    后面按无效条目丢弃；<Special> 条目记 (特殊行 kind, 数量)）。"""
+    out = []
+    for entry in entries:
+        if entry.get("special"):
+            out.append(("", entry.get("max", 0), entry["special"]))
+        else:
+            out.append((entry.get("item", ""), entry.get("max", 0)))
+    return out
 
 
 def lua_str(s):
@@ -1755,7 +1836,52 @@ def load_overrides(path):
             spec["rule"] = rule_dict(rule)
         elif box.find("Fixed") is not None:
             spec["fixed"] = items_of(box, "Fixed")
+            specials = [{"kind": sp.get("kind", ""), "amount": num(sp.get("amount", 0))}
+                        for sp in box.find("Fixed").findall("Special")]
+            if specials:
+                spec["specials"] = specials
         out[key_of(box.get("id"))] = spec
+    return out
+
+
+def load_override_packs(path):
+    """overrides.xml 里的 <Pack id note><Item item [min max weight]/>…</Pack>：人工权重包
+    （公告口径的「五选一」概率包），键小写；item 须在物品表里。"""
+    if not path or not os.path.isfile(path):
+        return {}
+    out = {}
+    for pk in ET.parse(path).getroot().findall("Pack"):
+        pid = (pk.get("id") or "").strip()
+        if not pid:
+            raise ValueError("overrides 里有 Pack 没写 id")
+        entries = []
+        for it in pk.findall("Item"):
+            item = (it.get("item") or "").strip()
+            if not item:
+                continue
+            entries.append(pack_entry({"item": item,
+                                       "min": num(it.get("min", "1")),
+                                       "max": num(it.get("max", it.get("min", "1"))),
+                                       "weight": num(it.get("weight", "1"))}))
+        out[key_of(pid)] = entries
+    return out
+
+
+def merged_overrides(primary):
+    """人工覆写表＋两张生成表（招式族定稿、分布兜底；缺档当没有）；同键人工表胜，
+    生成表之间不重叠（招式族是域专属箱，不进分布兜底）。"""
+    out = load_overrides(primary)
+    for path in (DEFAULT_OVERRIDES_SKILL, DEFAULT_OVERRIDES_DISTRIBUTION):
+        for key, spec in load_overrides(path).items():
+            out.setdefault(key, spec)
+    return out
+
+
+def merged_override_packs(primary):
+    """两份覆写表里的 <Pack> 合并（人工表胜）。"""
+    out = load_override_packs(primary)
+    for key, entries in load_override_packs(DEFAULT_OVERRIDES_DISTRIBUTION).items():
+        out.setdefault(key, entries)
     return out
 
 
@@ -1796,14 +1922,22 @@ def apply_override(ctx, r, spec):
         r.status = "rule/override"
     elif "fixed" in spec:
         r.fixed = to_grants(spec["fixed"])
+        for sp in spec.get("specials") or []:
+            kind = sp["kind"]
+            if kind not in SPECIAL_KINDS:
+                raise ValueError("overrides 中箱 %s 特殊行 kind %r 不在白名单" % (r.key, kind))
+            if sp["amount"] < 1:
+                raise ValueError("overrides 中箱 %s 特殊行 %s 数量 %d 非法" % (r.key, kind, sp["amount"]))
+            r.fixed.append(Grant("", sp["amount"], "override", kind))
         r.status = "fixed/override"
     else:
         raise ValueError("overrides 中箱 %s 缺少 Fixed 或 Rule 节点" % r.key)
     r.note = ("人工覆写" + ("：" + note if note else ""))
 
 
-def write_outputs(ctx, results, out, write_lua=True, item_boxes_root=None):
-    """落盘全部产物；item_boxes_root 给了数据根就顺带重建 ini/Item/item_boxes.xml（None＝不重建）。"""
+def write_outputs(ctx, results, out, write_lua=True, item_boxes_root=None, pack_overrides=None):
+    """落盘全部产物；item_boxes_root 给了数据根就顺带重建 ini/Item/item_boxes.xml（None＝不重建）。
+    pack_overrides 是取 <Pack> 权重包的那份人工覆写表（None＝tools/boxgen/overrides.xml）。"""
     drop_dir = os.path.join(out, "share", "drop")
     os.makedirs(drop_dir, exist_ok=True)
     fixed = {r.key: r.fixed for r in results if r.status.startswith("fixed/") and r.fixed}
@@ -1812,8 +1946,9 @@ def write_outputs(ctx, results, out, write_lua=True, item_boxes_root=None):
     write_xml(conditional_doc(ctx, conds), os.path.join(drop_dir, "box_conditional.xml"))
     if item_boxes_root is not None:
         # 同一份清单直接进 item_boxes.xml（XML 头记的就是刚写出字节的 md5）
-        write_item_boxes({key: [(g.item, g.amount) for g in grants] for key, grants in fixed.items()},
-                         md5(contents), item_boxes_root, os.path.join(out, ITEM_BOXES_REL))
+        write_item_boxes({key: [(g.item, g.amount, g.kind) for g in grants] for key, grants in fixed.items()},
+                         md5(contents), item_boxes_root, os.path.join(out, ITEM_BOXES_REL),
+                         extra_packs=merged_override_packs(pack_overrides))
     with open(os.path.join(drop_dir, "boxgen_report.tsv"), "w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f, delimiter="\t")
         w.writerow(["id", "name", "script", "status", "legacy", "grants", "residual", "note"])
@@ -1903,7 +2038,7 @@ def print_box_detail(ctx, cfg, overrides):
         cfg, r.name, ctx.boxes[cfg].get("script"), box_category(cfg, r.name), r.status, r.legacy))
     print("描述:", r.desc.replace("\n", " / ")[:600])
     if r.fixed:
-        print("固定:", ", ".join("%s(%s)×%d" % (ctx.name_of(g.item), g.item, g.amount) for g in r.fixed))
+        print("固定:", ", ".join("%s×%d" % (grant_label(ctx, g), g.amount) for g in r.fixed))
     else:
         print("固定: (无)")
     if r.residual:
@@ -1911,10 +2046,10 @@ def print_box_detail(ctx, cfg, overrides):
     if r.rule is not None:
         print("规则: on=%s fallback=%s" % (r.rule["on"], r.rule.get("fallback")))
         if r.rule["base"]:
-            print("  各支都发:", ", ".join("%s(%s)×%d" % (ctx.name_of(g.item), g.item, g.amount) for g in r.rule["base"]))
+            print("  各支都发:", ", ".join("%s×%d" % (grant_label(ctx, g), g.amount) for g in r.rule["base"]))
         for b in r.rule["branches"]:
-            gtxt = ", ".join("%s(%s)×%d" % (ctx.name_of(g.item), g.item, g.amount) for g in b["grants"])
-            ptxt = ", ".join("%s(%s)×%d" % (ctx.name_of(g.item), g.item, g.amount) for g in b["pick"])
+            gtxt = ", ".join("%s×%d" % (grant_label(ctx, g), g.amount) for g in b["grants"])
+            ptxt = ", ".join("%s×%d" % (grant_label(ctx, g), g.amount) for g in b["pick"])
             print("  支 [%s] %s → %s%s%s" % (
                 when_text(b["when"]), b["label"], gtxt or "(无)",
                 (" + 随机:" + ptxt) if ptxt else "",
@@ -1927,10 +2062,11 @@ def print_box_detail(ctx, cfg, overrides):
 def cmd_build(args):
     text_dirs = resolve_text_dirs(args.root, args.text)
     out = args.out or DEFAULT_OUT
-    overrides = load_overrides(args.overrides)
+    overrides = merged_overrides(args.overrides)
     ctx = Context(args.root, text_dirs)
     results = run_reconstruct(ctx, overrides)
-    written = write_outputs(ctx, results, out, not args.no_lua, None if args.no_xml else args.root)
+    written = write_outputs(ctx, results, out, not args.no_lua, None if args.no_xml else args.root,
+                            pack_overrides=args.overrides)
 
     cnt = collections.Counter(r.status for r in results)
     print("箱类物品 %d（物品名词典 %d 名，人工覆写 %d 个）→ %s" % (len(results), len(ctx.by_name), len(overrides), out))
@@ -1954,12 +2090,13 @@ def cmd_itemboxes(args):
     for key in contents:
         if not key.strip():
             fail("%s: Box %r 缺 id" % (path, key))
-    write_item_boxes({key: fixed_pairs(entries) for key, entries in contents.items()}, md5(raw), args.root, out)
+    write_item_boxes({key: fixed_pairs(entries) for key, entries in contents.items()}, md5(raw), args.root, out,
+                     extra_packs=merged_override_packs(getattr(args, "overrides", "") or None))
 
 
 def cmd_inspect(args):
     text_dirs = resolve_text_dirs(args.root, args.text)
-    overrides = load_overrides(args.overrides)
+    overrides = merged_overrides(args.overrides)
     ctx = Context(args.root, text_dirs)
     for want in args.targets:
         cfg = ctx.lower.get(want.lower())
@@ -2061,6 +2198,8 @@ def cmd_verify(args):
     for label, boxes in tables:
         for box_id, entries in boxes.items():
             for e in entries:
+                if e.get("special"):
+                    continue  # 特殊行：无物品号，语义在 kind 白名单（装载面已校验）
                 item = e["item"]
                 if item.lower() == box_id.lower():
                     errors.append("%s 自引用: %s" % (label, box_id))
@@ -2161,6 +2300,7 @@ def main():
     p_ib.add_argument("-root", default=DEFAULT_ROOT, help="数据根（含 share/drop 与 ini/Item）")
     p_ib.add_argument("-contents", default="", help="箱内容对照 XML（默认 <root>/share/drop/box_contents.xml）")
     p_ib.add_argument("-out", default="", help="输出文件（默认 testdata/ini/Item/item_boxes.xml）")
+    p_ib.add_argument("-overrides", default=DEFAULT_OVERRIDES, help="人工覆写 XML（取其中的 <Pack> 权重包；Box 的 Fixed/Special 走 build 链路）")
     p_ib.set_defaults(func=cmd_itemboxes)
 
     p_insp = sub.add_parser("inspect", help="查看单个或多个箱的还原详情（支持 ID 或名称子串）")

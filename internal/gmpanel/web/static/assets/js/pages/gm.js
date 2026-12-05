@@ -17,7 +17,7 @@
     { id: "mount", title: "坐骑", icon: "flag", desc: "新坐骑拥有行 / 勾选 / 上下马 / 删行（gm mount；上马走坐骑键同一条链）" },
     { id: "jingmai", title: "经脉", icon: "activity", desc: "经脉读数（gm jingmai info / list）与重置经脉数据（reset）" },
     { id: "mail", title: "邮件", icon: "mail", desc: "GM 系统邮件（文本 + 物品附件）" },
-    { id: "skill", title: "武学与修炼", icon: "grad", desc: "重发武学 View40 / 内功 View43 / 轻功 View46 + 内功点数 + 演武倍率" },
+    { id: "skill", title: "武学与修炼", icon: "grad", desc: "重发武学 View40 / 内功 View43 / 轻功 View46 + 内功点数 + 演武倍率 + 名俊 / 精修" },
     { id: "dummy", title: "训练木桩", icon: "target", desc: "面前生成不还手的木桩（新手村官方练习木桩）" },
     { id: "scene", title: "传送与场景", icon: "map", desc: "场景内瞬移（0x1F）+ 跨场景切换（0x0C→0x0B→0x0D→0x09）" },
     { id: "debug", title: "调试工具", icon: "bug", desc: "mXXX 自定义帧探针 + ReadyFrames 重放 + 怒气 / 移动参数" },
@@ -305,7 +305,7 @@
           ["HP", kv.hp], ["MP", kv.mp], ["招架 parry", kv.parry],
           ["碎银 money", UI.fmtNum(kv.money)], ["官银 official", UI.fmtNum(kv.official)], ["黄金 gold", UI.fmtNum(kv.gold)],
           ["技能 / 内功", kv.skills + " / " + kv.neigong], ["当前内功", kv.cur], ["修为种子", kv.facultySeed],
-          ["场景", kv.scene], ["坐标 pos", kv.pos],
+          ["场景", kv.scene], ["坐标 pos", kv.pos], ["会员 vip", kv.vip],
         ];
         stateBox.replaceChildren(...cells.map(([k, v]) => h("div", { class: "state-cell", style: k === "坐标 pos" ? "grid-column:1/-1" : "" }, [h("div", { class: "k" }, [k]), h("div", { class: "v" }, [v === undefined ? "-" : String(v)])])));
       }
@@ -420,6 +420,8 @@
         const ngID = field("内功 configID（如 ng_em_005）", "", "w-lg");
         const ngLv = field("层", "", "w-xs");
         const ratio = field("倍率", "1", "w-xs");
+        const vipType = h("select", { class: "sel" }, [h("option", { value: "mingjun" }, ["名俊"]), h("option", { value: "jingxiu" }, ["精修"])]);
+        const vipDays = field("天数", "30", "w-xs");
         box.append(
           title("grad", "重发视图", h("span", { class: "hint", style: "margin-left:8px" }, ["数据源 = roleState（nx_roles.role_state_json）"])),
           h("div", { class: "frow" }, [h("label", {}, ["视图"]), act("武学 View40", () => need() && send("gm view " + who() + " 40")), act("内功 View43", () => need() && send("gm view " + who() + " 43")), act("轻功 View46", () => need() && send("gm view " + who() + " 46"))]),
@@ -431,6 +433,8 @@
           })]),
           title("gauge", "演武收益倍率", h("span", { class: "hint", style: "margin-left:8px" }, ["全服热值，不落盘；重启回 env NINEYIN_ACT_RATIO"])),
           h("div", { class: "frow" }, [h("label", {}, ["倍率"]), ratio, act("设置", () => need() && ratio.value && send("gm actratio " + who() + " " + ratio.value), "btn-primary"), act("读取", () => need() && send("gm actratio " + who())), act("回缺省", () => need() && send("gm actratio " + who() + " reset"))]),
+          title("shield", "名俊 / 精修", h("span", { class: "hint", style: "margin-left:8px" }, ["落档并推 vip_info_rec 改格，客户端即时生效；名俊在期历练转化无损"])),
+          h("div", { class: "frow" }, [h("label", {}, ["会员"]), vipType, vipDays, act("开通 / 续期", () => need() && vipDays.value && send("gm vip " + who() + " " + vipType.value + " " + vipDays.value), "btn-primary"), act("关闭", () => need() && send("gm vip " + who() + " " + vipType.value + " off")), act("读数", () => need() && send("gm vip " + who()))]),
         );
       }
 

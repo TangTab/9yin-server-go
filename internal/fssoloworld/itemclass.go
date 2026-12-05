@@ -89,7 +89,15 @@ var itemUsePlannerClasses = []struct {
 	{"BagExpand", planBagExpandItems, false}, // Bag：背包扩容
 	{"Box", planBoxItems, false},             // BoxItem / CompensateItem：开包发物（itembox 配置；itembox.go）
 	{"XueWeiItem", planXueWeiItems, true},    // 灵枢遗策 / 穴位-N：打通穴位 / 升融汇重（itemxuewei.go）
+	{"CardItem", planCardItems, true},        // 风物志卡牌道具：使用＝获得对应风物志（card.go）
+	{"PointItem", planVipItems, true},        // 名俊卡（CardType 0/2/3）：江湖名俊续期（vip.go）
+	{"VipItem", planVipItems, true},          // VIP 道具（VipAddDays）：江湖名俊续期（vip.go）
 }
+
+// itemUsePartialFaceClasses 预检只管族里一种物品的族：预检不成立（金券不是名俊卡、
+// 对不上卡号的卡牌道具）时这一族没有别的 Go 效果面，planItemUse 接着看显式 buff 列与
+// 物品脚本。其余族预检不成立就是整件不受理（书全学会了、开包配置不可用）。
+var itemUsePartialFaceClasses = []string{"CardItem", "PointItem", "VipItem"}
 
 var (
 	itemUseOnce   sync.Once
@@ -171,8 +179,17 @@ func planBagExpandItems(s *Server, pl *Player, def *itemdata.Definition) (itemUs
 }
 
 // planItemUseByData 类树缺席 / script 未登记时的效果预检：按模板行数据形态
-// 判定（原口径，顺序：穴位道具 → 学习包 → 钱袋 → 扩容包）。
+// 判定（原口径，顺序：穴位道具 → 学习包 → 钱袋 → 扩容包 → 风物志卡牌 → 名俊卡
+// / VIP 道具 → 显式 buff 列）。别的效果面成立时显式 buff 列叠加进去（与类树路径同）。
 func (s *Server) planItemUseByData(pl *Player, def *itemdata.Definition) (itemUsePlan, bool) {
+	plan, ok := s.planItemUseByDataFace(pl, def)
+	if ok {
+		s.mergeItemBuffs(pl, def, &plan)
+	}
+	return plan, ok
+}
+
+func (s *Server) planItemUseByDataFace(pl *Player, def *itemdata.Definition) (itemUsePlan, bool) {
 	if def.Script() == scriptXueWeiItem {
 		return planXueWeiItems(s, pl, def)
 	}
@@ -185,5 +202,11 @@ func (s *Server) planItemUseByData(pl *Player, def *itemdata.Definition) (itemUs
 	if plan, ok := planBagExpandItems(s, pl, def); ok {
 		return plan, true
 	}
-	return itemUsePlan{}, false
+	if plan, ok := planCardItems(s, pl, def); ok {
+		return plan, true
+	}
+	if plan, ok := planVipItems(s, pl, def); ok || plan.deny != "" {
+		return plan, ok // 门槛不过：带着文案键拒收，不再往下看
+	}
+	return s.planBuffItems(pl, def)
 }

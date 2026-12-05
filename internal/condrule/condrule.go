@@ -54,6 +54,8 @@ type row struct {
 	para           string
 	min, max       string
 	hasMin, hasMax bool
+	// desc 说明文案键（Desc 列，如 desc_condition_18800「非江湖名俊」）。
+	desc string
 }
 
 // node 求值树：叶子（基础条件）或 & / | 组合。
@@ -119,6 +121,8 @@ func Load(root string, direct []string) (*Evaluator, error) {
 			r.min, r.hasMin = strings.TrimSpace(value), true
 		case "max":
 			r.max, r.hasMax = strings.TrimSpace(value), true
+		case "Desc":
+			r.desc = strings.TrimSpace(value)
 		}
 		return nil
 	}); err != nil {
@@ -219,6 +223,19 @@ func (e *Evaluator) Known(id string) bool {
 	}
 	n := e.compile(id, map[string]bool{})
 	return n != nil && !n.unknown
+}
+
+// Desc 条件的说明文案键（condition.ini 的 Desc 列）：拦下时随拒收提示下发
+// （m1[1, Desc]——官服门槛不过的应答形态）。公式组合 / 缺行 / 没写 Desc 给空串。
+func (e *Evaluator) Desc(id string) string {
+	if e == nil {
+		return ""
+	}
+	id = strings.TrimSpace(id)
+	if r := e.rows[id]; r != nil && e.formulas[id] == "" {
+		return r.desc
+	}
+	return ""
 }
 
 // Blocked 门槛口径：只认「求得了、且确实不满足」的那部分，求不了的不拦。给客户端

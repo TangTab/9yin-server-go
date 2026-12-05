@@ -15,6 +15,8 @@ package fssoloworld
 //     14 骑乘）留痕不受理；
 //   - 按持有解锁（用户裁决）：卡牌道具入包（stackOrAddBagItem / grantBagItemTraits 漏斗）
 //     与登录扫描背包即收进收集集，穿戴要求已收集；
+//   - 卡牌道具右键使用（msg31，itemclass.go 的 CardItem 族）＝获得对应风物志：收进收集
+//     集 → CardRec 重建 → 扣件（官方文案「右击可以使用，获得对应风物志」）；
 //   - 面具卡：m169 挂 / 摘 buf_fwz_{b,g}_faceNN（增量 diff；名义时长 3650 天）；
 //   - 外观收口：外观组组尾带非空的 WeaponMode / Cloak / Waist / CardDecorates，装饰头模在位
 //     带 Hair＝空；这些撤掉后显式回空 / 回推（cosmeticRestoreProps 按备忘发）；登录 / 重入
@@ -42,6 +44,7 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/equipdata"
+	"github.com/lizhanyin/9yin-server-go/internal/itemdata"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 )
 
@@ -437,6 +440,31 @@ func (s *Server) cardCollectItem(pl *Player, configID string) {
 	}
 }
 
+// planCardItems 风物志卡牌道具（script=CardItem，ItemType 88）的使用预检：右键使用＝
+// 获得对应风物志（官方文案 desc_card_item_normal「右击可以使用，获得对应风物志」）。
+// 卡牌道具在卡牌目录里有卡号才成立；已收集（持有即解锁）也受理——道具是激活凭证，
+// 用掉即消耗，收集不变。
+func planCardItems(s *Server, pl *Player, def *itemdata.Definition) (itemUsePlan, bool) {
+	catalog := s.cardCatalogOf()
+	if catalog == nil {
+		return itemUsePlan{}, false
+	}
+	id, ok := catalog.CardOfItem(def.ID())
+	if !ok {
+		return itemUsePlan{}, false
+	}
+	return itemUsePlan{cardCollect: id}, true
+}
+
+// applyCardItemUse 卡牌道具使用落账：收进收集集（已收集不变）→ CardRec 位图重建帧
+// （并进使用链的帧序、排在扣件之前）。
+func (s *Server) applyCardItemUse(pl *Player, id int32, b *frameBuilder) {
+	fresh := cardAddCollected(&pl.roleState, id)
+	b.frames = append(b.frames, s.cardRecFrames(pl)...)
+	s.trace("card: 使用卡牌道具 → 激活卡 %d（新收集 %t，共 %d 张）client=%d", id, fresh,
+		len(pl.roleState.Cards.Collected), pl.Conn1)
+}
+
 // ---- 记录表推送 ----
 
 // rebuildRecord 活对象上重建一张记录表：按 memo 记的旧行数倒序删，再从 0 行整推 rows；
@@ -455,10 +483,23 @@ func (s *Server) rebuildRecord(pl *Player, record uint16, oldRows *int, rows [][
 // cardRecord 记录表下标按官方名取。
 func cardRecord(name string) uint16 { return clientdata.MustRecordIndexByName(name) }
 
+// cardRecFrames 收集位图（CardRec）重建帧：按 memo 记的旧行数倒序删，再从 0 行整推；
+// 不落线（调用方并进自己的帧序），memo 同步成新行数。
+func (s *Server) cardRecFrames(pl *Player) [][]byte {
+	rows := entergen.CardRecRows(carddata.CardRecBitmap(pl.roleState.Cards.Collected))
+	id := pl.entergenIdentity()
+	frames, err := entergen.RecordRebuildFrames(id.ObjectID, id.OwnerID, cardRecord("CardRec"), pl.cosmetic.rows.cardRec, rows)
+	if err != nil {
+		s.trace("card: 记录表 CardRec 重建帧编码失败 client=%d: %v", pl.Conn1, err)
+		return nil
+	}
+	pl.cosmetic.rows.cardRec = len(rows)
+	return frames
+}
+
 // pushCardRec 收集位图（CardRec）重建。
 func (s *Server) pushCardRec(pl *Player) {
-	rows := entergen.CardRecRows(carddata.CardRecBitmap(pl.roleState.Cards.Collected))
-	s.rebuildRecord(pl, cardRecord("CardRec"), &pl.cosmetic.rows.cardRec, rows)
+	s.sendFrames(pl, s.cardRecFrames(pl))
 }
 
 // pushUseCardRec 穿戴中的卡（UseCardRec）重建。

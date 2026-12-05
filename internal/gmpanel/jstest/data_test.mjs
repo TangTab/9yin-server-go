@@ -46,7 +46,7 @@ if (!appDir) {
   assert.equal(S.alertTypeLabel({ type: 99, name: "丁" }), "类型 99", "表外码回退");
   assert.equal(S.alertTypeLabel(null), "");
 
-  // parseState：gmcmd.go state 分支的六行
+  // parseState：gmcmd.go state 分支的六行 + 名俊 / 精修行（vipBrief：段内不带空格）
   const kv = S.parseState([
     "account=test001 name=岳绮丝 state=Online",
     "str=3 dex=3 ing=4 spi=5 sta=6",
@@ -54,9 +54,10 @@ if (!appDir) {
     "money=9999 official=12 gold=3",
     "scene=ini\\scene\\born03 pos=1.500,2.500,3.500,1.000",
     "skills=27 neigong=6 cur=ng_wd_001 facultySeed=0",
+    "vip=名俊:剩30d0h(到2027-01-04_12:00:00);精修:未开启",
   ]);
-  eq([kv.account, kv.name, kv.state, kv.str, kv.dex, kv.ing, kv.hp, kv.money, kv.official, kv.gold, kv.scene, kv.pos, kv.skills, kv.neigong, kv.cur],
-    ["test001", "岳绮丝", "Online", "3", "3", "4", "70", "9999", "12", "3", "ini\\scene\\born03", "1.500,2.500,3.500,1.000", "27", "6", "ng_wd_001"]);
+  eq([kv.account, kv.name, kv.state, kv.str, kv.dex, kv.ing, kv.hp, kv.money, kv.official, kv.gold, kv.scene, kv.pos, kv.skills, kv.neigong, kv.cur, kv.vip],
+    ["test001", "岳绮丝", "Online", "3", "3", "4", "70", "9999", "12", "3", "ini\\scene\\born03", "1.500,2.500,3.500,1.000", "27", "6", "ng_wd_001", "名俊:剩30d0h(到2027-01-04_12:00:00);精修:未开启"]);
   eq(S.parseState([]), {});
   eq(S.parseState(['gm state: player "x" not found']), {}, "错误行没有 key=value 段");
 

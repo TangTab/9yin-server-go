@@ -9,10 +9,12 @@
 
 带数据根的用例（NINEYIN_BOXGEN_ROOT，缺省 boxgen 的 -root 缺省值）在数据根不存在时整组跳过。
 """
+import collections
 import contextlib
 import io
 import json
 import os
+import random
 import re
 import sys
 import tempfile
@@ -23,6 +25,8 @@ from types import SimpleNamespace
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import boxgen  # noqa: E402
+import distribution_fill  # noqa: E402
+import skill_pack_fill  # noqa: E402
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 DATA_ROOT = os.environ.get("NINEYIN_BOXGEN_ROOT", boxgen.DEFAULT_ROOT)
@@ -267,6 +271,57 @@ class OverridesTest(TmpDirTest):
         with self.assertRaises(ValueError):  # 开出箱子自己＝开了扣 1 件又发回自身
             boxgen.apply_override(ctx, r, {"fixed": [{"item": "Box_Example_Fixed"}]})
 
+    def test_special_rows_and_override_packs(self):
+        """<Special> 公告口径的非道具授予（名俊天数 / 修为 / 真气 / 碎银）随 Fixed 走，
+        Grant 带 kind、不查物品目录；box_contents 产物写 <Special kind min max>。"""
+        path = self.write("special.xml",
+                          '<Overrides><Box id="b" note="n"><Fixed>'
+                          '<Item item="yaopin_00100" amount="2"/><Special kind="vip" amount="30"/>'
+                          "</Fixed></Box></Overrides>")
+        spec = boxgen.load_overrides(path)
+        self.assertEqual(spec["b"].get("specials"), [{"kind": "vip", "amount": 30}])
+        ctx = SimpleNamespace(lower={"yaopin_00100": "yaopin_00100"}, merge=boxgen.Context.merge)
+        r = SimpleNamespace(key="b", fixed=[], rule=None, residual=[], status="", note="")
+        boxgen.apply_override(ctx, r, spec["b"])
+        self.assertEqual(r.status, "fixed/override")
+        self.assertEqual([(g.item, g.amount, g.kind) for g in r.fixed],
+                         [("yaopin_00100", 2, ""), ("", 30, "vip")])
+        doc = boxgen.contents_doc({"b": r.fixed})
+        self.assertEqual(ET.tostring(doc.find("Box"), encoding="unicode"),
+                         '<Box id="b"><Item item="yaopin_00100" min="2" max="2" />'
+                         '<Special kind="vip" min="30" max="30" /></Box>')
+        # 读回（itemboxes 单跑的入口）保留特殊行；坏 kind 响亮失败
+        self.assertEqual(boxgen.contents_of(doc), {"b": [
+            {"item": "yaopin_00100", "min": 2, "max": 2},
+            {"special": "vip", "min": 30, "max": 30}]})
+        bad = self.write("bad.xml", '<Overrides><Box id="b"><Fixed><Special kind="gold" amount="1"/></Fixed></Box></Overrides>')
+        with self.assertRaises(ValueError):
+            boxgen.apply_override(ctx, SimpleNamespace(key="b", fixed=[], rule=None, residual=[], status="", note=""),
+                                  boxgen.load_overrides(bad)["b"])
+        with self.assertRaises(SystemExit):
+            boxgen.contents_of(ET.fromstring('<BoxContents><Box id="b"><Special kind="gold" min="1" max="1"/></Box></BoxContents>'))
+        # 同件合并按 kind 区分：特殊行的 item 都是空串，名俊天数与修为点数不能并成一条
+        both = boxgen.Context.merge([boxgen.Grant("", 30, "override", "vip"), boxgen.Grant("", 100, "override", "faculty"),
+                                     boxgen.Grant("", 5, "override", "vip")])
+        self.assertEqual([(g.kind, g.amount) for g in both], [("vip", 35), ("faculty", 100)])
+        self.assertEqual(boxgen.grant_label(SimpleNamespace(name_of=lambda cfg: "名"), both[0]), "江湖名俊天数(vip)")
+        self.assertEqual(boxgen.grant_label(SimpleNamespace(name_of=lambda cfg: "名"), boxgen.Grant("x", 1, "name")), "名(x)")
+
+    def test_generated_tables_merge_under_human(self):
+        """招式族定稿 / 分布兜底两张生成表与人工表合并，同键人工胜。"""
+        gen = self.write("gen.xml", '<Overrides><Box id="a"><Fixed><Item item="x" amount="1"/></Fixed></Box>'
+                                     '<Box id="b"><Fixed><Item item="x" amount="2"/></Fixed></Box></Overrides>')
+        human = self.write("human.xml", '<Overrides><Box id="a" note="人工"><Fixed><Item item="y" amount="9"/></Fixed></Box></Overrides>')
+        old = (boxgen.DEFAULT_OVERRIDES_SKILL, boxgen.DEFAULT_OVERRIDES_DISTRIBUTION)
+        boxgen.DEFAULT_OVERRIDES_SKILL, boxgen.DEFAULT_OVERRIDES_DISTRIBUTION = gen, gen
+        try:
+            merged = boxgen.merged_overrides(human)
+        finally:
+            boxgen.DEFAULT_OVERRIDES_SKILL, boxgen.DEFAULT_OVERRIDES_DISTRIBUTION = old
+        self.assertEqual(sorted(merged), ["a", "b"])
+        self.assertEqual((merged["a"]["note"], merged["a"]["fixed"][0]["item"]), ("人工", "y"))
+        self.assertEqual(merged["b"]["fixed"][0]["amount"], 2)
+
 
 class LegacyTest(TmpDirTest):
     def test_absent(self):
@@ -457,15 +512,309 @@ class ItemBoxesTest(TmpDirTest):
         with self.assertRaises(SystemExit):
             boxgen.cmd_itemboxes(SimpleNamespace(root=root, contents="", out=out))
 
+    def test_itemboxes_special_and_override_pack(self):
+        """<Special> 特殊行随对照表进产物（kind 语义、不占包位）；overrides 的 <Pack>
+        人工权重包合入（绕过引用过滤，同键覆盖 drops_mvp）。"""
+        root = self.fake_root(itembox=None)
+        out = self.path("out", "ini", "Item", "item_boxes.xml")
+        self.write("root/share/drop/box_contents.xml",
+                   '<BoxContents><Box id="b"><Item item="gold" min="2" max="2"/>'
+                   '<Special kind="money" min="50" max="50"/></Box></BoxContents>')
+        ov = self.write("ov.xml", '<Overrides><Pack id="Drop_P" note="n"><Item item="gold" weight="3"/></Pack>'
+                                  '<Pack id="pack_a"><Item item="gold"/></Pack></Overrides>')
+        with contextlib.redirect_stdout(io.StringIO()):
+            boxgen.cmd_itemboxes(SimpleNamespace(root=root, contents="", out=out, overrides=ov))
+        text = self.read(out).decode("utf-8")
+        self.assertIn('<Box id="b">\n    <Item id="Gold" amount="2"/>\n    <Special kind="money" amount="50"/>\n  </Box>\n', text)
+        self.assertIn('<Package id="drop_p">\n    <Item id="Gold" min="1" max="1" weight="3"/>\n  </Package>\n', text)
+        # 覆盖 pack_a（drops_mvp 原本两条）
+        self.assertIn('<Package id="pack_a">\n    <Item id="Gold" min="1" max="1" weight="1"/>\n  </Package>\n', text)
+        # 坏 kind 响亮失败
+        self.write("root/share/drop/box_contents.xml",
+                   '<BoxContents><Box id="b"><Special kind="gold" min="1" max="1"/></Box></BoxContents>')
+        with self.assertRaises(SystemExit):
+            boxgen.cmd_itemboxes(SimpleNamespace(root=root, contents="", out=out, overrides=""))
+
+
+class GeneratorScriptsTest(TmpDirTest):
+    """两个生成器脚本的纯函数口径（不依赖数据根）：distribution_fill.py（分布兜底／周年顶格）、
+    skill_pack_fill.py（招式族定稿）。重跑幂等的两条——自己的产物不当已配置、不进样本——在这里钉住。"""
+
+    # ---- distribution_fill ----
+    def test_anniversary_plan_is_tiered(self):
+        df = distribution_fill
+        self.assertEqual(df.anniversary_plan("新手礼包"), (None, None, ""))
+        # 无档位字样的周年箱＝顶格：数量 p75、行数下限 6（卡族同理）
+        self.assertEqual(df.anniversary_plan("1周年礼盒"), (0.75, (6, 8), "周年顶格"))
+        self.assertEqual(df.anniversary_plan("十五周年序章大侠卡")[2], "周年顶格")
+        plan = [df.anniversary_plan(name) for name in
+                ("九周年特等奖礼包", "九周年一等奖礼包", "九周年二等奖礼包", "九周年三等礼包", "九周年纪念礼包")]
+        self.assertEqual([p[2] for p in plan], ["周年×档位%d" % tier for tier in range(1, 6)])
+        # 档位递减：行数上界、数量分位都单调不增；顶档 p75＋行数 8-12，末档 p50＋行数 3-4
+        for tier in range(1, 5):
+            self.assertGreaterEqual(df.TIER_ROW_RANGE[tier][1], df.TIER_ROW_RANGE[tier + 1][1])
+            self.assertGreaterEqual(df.TIER_QUANTILE[tier], df.TIER_QUANTILE[tier + 1])
+        self.assertEqual(plan[0][:2], (0.75, (8, 12)))
+        self.assertEqual(plan[4][:2], (0.5, (3, 4)))
+
+    def test_fill_is_deterministic_and_draws_from_pool(self):
+        df = distribution_fill
+        cats = {"五蕴": {"boxes": 5, "items": collections.Counter({"xm": 3, "xm2": 1}), "amounts": [10, 20, 30]},
+                "兵录": {"boxes": 3, "items": collections.Counter({"bl": 2}), "amounts": [1, 2]},
+                "特殊-碎银": {"boxes": 2, "items": collections.Counter(), "amounts": [50, 500]}}
+        rowcount, order = collections.Counter({1: 1, 3: 1}), ["五蕴", "兵录", "特殊-碎银"]
+        first = [df.fill(random.Random(11), rowcount, cats, order) for _ in range(8)]
+        self.assertEqual(first, [df.fill(random.Random(11), rowcount, cats, order) for _ in range(8)])
+        for rows in first:
+            self.assertLessEqual(len(rows), 3)  # 类目无放回：最多池内类目数
+            self.assertEqual(len({item for item, _ in rows}), len(rows))
+            self.assertTrue(all(item in ("xm", "xm2", "bl", "$money") for item, _ in rows))
+        # 顶格：数量恒取 p75（30 / 2 / 500），行数在区间内
+        top = [row for i in range(20) for row in df.fill(random.Random(i), rowcount, cats, order, 0.75, (2, 2))]
+        self.assertTrue(all(amount in (30, 2, 500) for _, amount in top))
+
+    def test_collect_keeps_own_products_unfilled(self):
+        df = distribution_fill
+        named = {"BoxA": ("甲礼包", "BoxItem"), "BoxB": ("乙礼包", "BoxItem"), "BoxC": ("丙礼包", "BoxItem"),
+                 "BoxD": ("丁秘籍礼包", "BoxItem"), "BoxE": ("戊礼包", "BoxItem"), "BoxF": ("己礼包", "GCBoxItem"),
+                 "BoxG": ("庚礼包", "CompensateItem")}
+        # 报告箱号全小写；状态按小写查（ini 节名大小写混合）
+        status = {"boxb": "fixed/desc", "boxg": "fixed/override"}
+        contents = {"boxa": [("x", 1)], "boxb": [("y", 2)], "boxg": [("z", 1)]}
+        samples, todo, skipped = df.collect(named, status, contents, own={"boxa", "boxe"})
+        # 样本＝已解析且有清单；BoxA 是自己的产物不进样本
+        self.assertEqual(sorted(sec for sec, _ in samples), ["BoxB", "BoxG"])
+        # BoxA：自己的产物，box_contents 里已有仍是待填；BoxE：报告回显 fixed/override 仍是待填；
+        # BoxG：人工覆写被报告记成 fixed/override ＝ 已配置
+        self.assertEqual(todo, ["BoxA", "BoxC", "BoxE"])
+        self.assertEqual(skipped, [("招式", "BoxD", "丁秘籍礼包")])
+        # 不带 own：box_contents 里有的都算已配置（拼接前的首次生成）
+        _, todo, _ = df.collect(named, status, contents, own=set())
+        self.assertEqual(todo, ["BoxC", "BoxE"])
+
+    # ---- skill_pack_fill ----
+    def test_parse_name(self):
+        sf = skill_pack_fill
+        cases = {
+            "惊鸿刀法第一层全招式礼包": ("惊鸿刀法", "layer", (1, 1)),
+            "春江花月夜第十二层全招式礼包": ("春江花月夜", "layer", (12, 12)),
+            "镜花水月刀10-12层全招式礼包": ("镜花水月刀", "range", (10, 12)),
+            "镜花水月刀1-3层全招式礼包": ("镜花水月刀", "range", (1, 3)),
+            "天志谱入门全招式礼包": ("天志谱", "grade", "入门"),
+            "永字八法入门篇全招式礼包": ("永字八法", "grade", "入门"),
+            "魅影剑法礼包（1-10层）": ("魅影剑法", "range", (1, 10)),
+            "捻花功古谱礼包（入门篇）": ("捻花功", "grade", "入门"),
+            "15年88版本礼包（金蛇剑法）（1到3）": ("金蛇剑法", "range", (1, 3)),
+            "15年88版本礼包（雪斋剑法11-12）": ("雪斋剑法", "range", (11, 12)),
+            "15年88版本礼包（雪斋剑法3）": ("雪斋剑法", "layer", (3, 3)),
+            "回弓射犬(古谱)残卷礼包": ("回弓射犬(古谱)", "canjuan", 1),
+            "X残卷礼包（2）": ("X", "canjuan", 2),
+            '"求败棍法"礼盒': ("求败棍法", "bare", None),
+            "青筠剑意门全招式礼包": ("青筠剑意门", "bare", None),
+            "吉祥福袋武学奖励（断情七绝）": ("断情七绝", "bare", None),
+            "刘云剑法礼包": ("刘云剑法", "bare", None),
+            "炎阳刀法+求败棍法礼包": ("炎阳刀法+求败棍法", "bare", None),
+            "吉祥福袋武学奖励": (None, None, None),
+        }
+        for name, want in cases.items():
+            self.assertEqual(sf.parse_name(name), want, name)
+
+    def test_parse_desc(self):
+        sf = skill_pack_fill
+        self.assertEqual(sf.parse_desc("浮光引1至3层全招式武学书页"), ("浮光引", "range", (1, 3)))
+        self.assertEqual(sf.parse_desc("镜花水月刀第4层全招式武学书页"), ("镜花水月刀", "layer", (4, 4)))
+        self.assertEqual(sf.parse_desc("载着全套惊鸿刀法的入门篇"), ("惊鸿刀法", "grade", "入门"))
+        self.assertEqual(sf.parse_desc("天志谱入门全招式全招式武学书页"), ("天志谱", "grade", "入门"))
+        self.assertIsNone(sf.parse_desc("打开后随机获得一种奇珍"))
+
+    def test_resolve_spec(self):
+        sf = skill_pack_fill
+        # 箱名（客户端显示名）有规格就以它为准；报告名是另一代数据的名字，层号不同不影响
+        self.assertEqual(sf.resolve_spec("镜花水月刀9层全招式礼包", "镜花水月刀第4层礼包"),
+                         (("镜花水月刀", "layer", (9, 9), "箱名"), ""))
+        # 箱名只有武学名 → 依次试报告名、desc
+        self.assertEqual(sf.resolve_spec("青筠剑意门全招式礼包", "青筠剑意入门全招式礼包"),
+                         (("青筠剑意", "grade", "入门", "报告名"), ""))
+        self.assertEqual(sf.resolve_spec("青筠剑意门全招式礼包", "", "青筠剑意入门全招式全招式武学书页"),
+                         (("青筠剑意", "grade", "入门", "desc"), ""))
+        # 二字公共前缀算同一门武学（九思录 / 九思篆）
+        self.assertEqual(sf.resolve_spec("九思录第一层全招式礼包", "九思篆第1层")[0][:3], ("九思录", "layer", (1, 1)))
+        # 无层无篇不填；与报告名的武学对不上（断情七绝 / 陪风刀诀）更不填，desc 给了规格也不填
+        self.assertEqual(sf.resolve_spec("吉祥福袋武学奖励（断情七绝）"), (None, "无层/篇规格"))
+        # 报告名 / desc 都没规格（desc 解析返回 None）→ 不填
+        self.assertEqual(sf.resolve_spec("刘云剑法礼包", "刘云剑法礼包", "打开后随机获得一种奇珍"),
+                         (None, "无层/篇规格"))
+        for args in (("吉祥福袋武学奖励（断情七绝）", "吉祥福袋武学奖励（陪风刀诀）"),
+                     ("吉祥福袋武学奖励（断情七绝）", "吉祥福袋武学奖励（陪风刀诀）", "载着全套陪风刀诀的入门篇")):
+            spec, why = sf.resolve_spec(*args)
+            self.assertIsNone(spec, args)
+            self.assertTrue(why.startswith("无层/篇规格（与报告名的武学对不上") and "陪风刀诀" in why, why)
+
+    @staticmethod
+    def skill_items():
+        """合成件族（招 01 / 02）：
+        book_T_txy  新族（同镜花水月刀族的形）：页 01、04-06、09-12；档位书 _1st/_2nd/_3rd（没写
+                    SkillMaxLevel，按后缀）
+        book_T_qy   入门书写成 4 位尾（book_T_qy0101「兵无常势01」，SkillMaxLevel 3）；_jj/_zj
+        book_T_old  古谱老族：页 01/02/03/09-12，没有档位书；有秘籍件「古谱刀法秘籍」
+        """
+        items = {}
+
+        def page(base, move, pg):
+            items["%s%02d%02d" % (base, move, pg)] = {"script": "SkillPage", "SkillMaxLevel": str(pg)}
+
+        def book(sec, level=None):
+            items[sec] = {"script": "SkillBook", "SkillMaxLevel": level or ""}
+
+        for move in (1, 2):
+            for pg in (1, 4, 5, 6, 9, 10, 11, 12):
+                page("book_T_txy", move, pg)
+            for suffix in ("1st", "2nd", "3rd"):
+                book("book_T_txy%02d_%s" % (move, suffix))
+            for pg in (4, 5, 6, 9):
+                page("book_T_qy", move, pg)
+            book("book_T_qy%02d01" % move, "3")
+            book("book_T_qy%02d_jj" % move, "6")
+            book("book_T_qy%02d_zj" % move, "8")
+            for pg in (1, 2, 3, 9, 10):
+                page("book_T_old", move, pg)
+        items["book_T_old"] = {"script": "SkillBook", "ItemType": "20", "Name": "古谱刀法秘籍"}
+        items["cjbook_T_x"] = {"script": "ToolItem", "ItemType": "20", "Name": "魅影残卷"}
+        return items
+
+    def test_families_and_pieces(self):
+        sf = skill_pack_fill
+        book, canjuan, fams = sf.build_indexes(self.skill_items())
+        self.assertEqual((book, canjuan), ({"古谱刀法": "book_T_old"}, {"魅影": "cjbook_T_x"}))
+        self.assertEqual(sorted(fams), ["book_t_old", "book_t_qy", "book_t_txy"])
+        self.assertEqual(fams["book_t_txy"]["books"], {
+            "入门": ["book_T_txy01_1st", "book_T_txy02_1st"], "进阶": ["book_T_txy01_2nd", "book_T_txy02_2nd"],
+            "中阶": ["book_T_txy01_3rd", "book_T_txy02_3rd"]})
+        # 入门书写成 4 位尾：按 SkillMaxLevel（3）归入门档
+        self.assertEqual(fams["book_t_qy"]["books"]["入门"], ["book_T_qy0101", "book_T_qy0201"])
+        self.assertEqual(fams["book_t_old"]["books"], {})
+
+        txy, qy, old = fams["book_t_txy"], fams["book_t_qy"], fams["book_t_old"]
+        pick = lambda fam, kind, spec: sf.spec_items(fam, kind, spec)  # noqa: E731
+        # 篇＝该档档位书全招（不是第 1 页）；有第 9 页也给中阶书
+        self.assertEqual(pick(txy, "grade", "入门"), (["book_T_txy01_1st", "book_T_txy02_1st"], "入门篇书 2 招"))
+        self.assertEqual(pick(qy, "grade", "中阶")[0], ["book_T_qy01_zj", "book_T_qy02_zj"])
+        # 没有档位书的古谱老族：篇 → 页常量
+        self.assertEqual(pick(old, "grade", "入门")[0], ["book_T_old0101", "book_T_old0102", "book_T_old0201", "book_T_old0202"])
+        self.assertEqual(pick(old, "grade", "进阶")[0], ["book_T_old0103", "book_T_old0203"])
+        self.assertEqual(pick(old, "grade", "精研"), ([], ""))  # 老族没有的页 → 给不出
+        # 层：有页给页；1-3 / 7-8 没页落档位书（每种书只给一次）
+        self.assertEqual(pick(txy, "layer", (1, 1))[0], ["book_T_txy0101", "book_T_txy0201"])
+        self.assertEqual(pick(txy, "layer", (2, 2))[0], ["book_T_txy01_1st", "book_T_txy02_1st"])
+        self.assertEqual(pick(txy, "range", (1, 3))[0], sorted(["book_T_txy0101", "book_T_txy0201",
+                                                                 "book_T_txy01_1st", "book_T_txy02_1st"]))
+        self.assertEqual(pick(txy, "range", (4, 6))[0], sorted("book_T_txy%02d%02d" % (mv, pg) for mv in (1, 2) for pg in (4, 5, 6)))
+        self.assertEqual(pick(txy, "range", (7, 9)), (sorted(["book_T_txy01_3rd", "book_T_txy02_3rd", "book_T_txy0109", "book_T_txy0209"]),
+                                                       "中阶书 2 招＋第9页 2 招"))
+        self.assertEqual(pick(txy, "range", (10, 12))[1], "第10页 2 招＋第11页 2 招＋第12页 2 招")
+        self.assertEqual(pick(qy, "range", (1, 10))[1], "入门书 2 招＋第4页 2 招＋第5页 2 招＋第6页 2 招＋中阶书 2 招＋第9页 2 招")
+
+    def test_resolve_bridges_and_gaps(self):
+        sf = skill_pack_fill
+        book, canjuan, fams = sf.build_indexes(self.skill_items())
+        rows, info = sf.resolve("box_old_002", "古谱刀法", "layer", (2, 2), book, canjuan, fams)
+        self.assertEqual(([r[0] for r in rows], info), (["book_T_old0102", "book_T_old0202"], "第2页 2 招（秘籍件）"))
+        rows, info = sf.resolve("box_book_T_txy_004", "新刀法", "layer", (4, 4), book, canjuan, fams)
+        self.assertEqual(([r[0] for r in rows], info), (["book_T_txy0104", "book_T_txy0204"], "第4页 2 招（节名内嵌）"))
+        rows, info = sf.resolve("box_jinwu_txy_001", "新刀法", "grade", "入门", book, canjuan, fams)
+        self.assertEqual((rows, info), ([("book_T_txy01_1st", 1), ("book_T_txy02_1st", 1)], "入门篇书 2 招（节名缩写）"))
+        self.assertEqual(sf.resolve("box_x", "魅影", "canjuan", 2, book, canjuan, fams), ([("cjbook_T_x", 2)], "残卷件×2"))
+        self.assertEqual(sf.resolve("box_x", "没有的刀法", "layer", (1, 1), book, canjuan, fams),
+                         (None, "武学无秘籍/页族（没有的刀法）"))
+        self.assertTrue(sf.resolve("box_old_x", "古谱刀法", "layer", (7, 7), book, canjuan, fams)[1].startswith("规格 (7, 7) 无件"))
+        # 节名缩写要整段命中且唯一：fgy 不命中 fgyx，多义不猜
+        self.assertEqual(sf.token_base("box_x_fgy_001", {"book_t_fgy": {}, "book_t_zz": {}}), "book_t_fgy")
+        self.assertEqual(sf.token_base("box_x_fgy_001", {"book_t_fgyx": {}}), None)
+        self.assertEqual(sf.token_base("box_x_fgy_001", {"book_t_fgy": {}, "book_s_fgy": {}}), None)
+
+    def test_collect_and_render(self):
+        sf = skill_pack_fill
+        named = {"BoxA": ("甲刀法第一层礼包", "BoxItem"), "BoxB": ("乙刀法第一层礼包", "BoxItem"),
+                 "BoxC": ("丙刀法第一层礼包", "BoxItem"), "BoxD": ("丁秘籍礼包", "GCBoxItem")}
+        status = {"boxb": "fixed/override", "boxc": "fixed/desc"}
+        # BoxA：自己的产物，box_contents 已有仍是待填；BoxB：报告回显 fixed/override 仍是待填；
+        # BoxC：人工表写了 / 报告已解析 → 不填；BoxD：非开包族
+        todo = sf.collect_todo(named, status, {"boxa": 1}, own={"boxa", "boxb"}, human={"boxc"})
+        self.assertEqual(todo, ["BoxA", "BoxB"])
+        done = [("Box_Q", '"求败棍法"礼盒', [("x", 1), ("y", 2)], "规格←箱名｜第1页 2 招")]
+        root = ET.fromstring(sf.render(done))
+        self.assertEqual(root.find("Box").get("note"), '招式族定稿｜"求败棍法"礼盒｜规格←箱名｜第1页 2 招')
+        self.assertEqual([(i.get("item"), i.get("amount")) for i in root.find("Box/Fixed")], [("x", "1"), ("y", "2")])
+        self.assertEqual(sf.blocks_text(done), '  <Box id="box_q">\n    <Item item="x" min="1" max="1" />\n'
+                                               '    <Item item="y" min="2" max="2" />\n  </Box>\n')
+
 
 class RepoDataTest(TmpDirTest):
     """仓内 testdata 的真档（不依赖数据根）。"""
 
     def test_contents_table(self):
         contents = boxgen.read_contents(os.path.join(REPO, "testdata", "share", "drop", "box_contents.xml"))
-        self.assertEqual((len(contents), sum(len(v) for v in contents.values())), (6933, 18307))
+        # 6,933 箱 / 18,307 条（描述还原）＋ 2026-12-05 网搜公告定稿 11 箱 / 55 条
+        # （47 道具行＋8 特殊行，overrides.xml 人工覆写）＋同日分布兜底 893 箱 / 2,978 条
+        # （overrides_distribution.xml 生成）＋同日招式族定稿 127 箱 / 1,096 条
+        # （overrides_skill.xml 生成）。
+        self.assertEqual((len(contents), sum(len(v) for v in contents.values())), (7964, 22436))
         # 施毒石礼包「右键点击打开，可以获得20个施毒石」
         self.assertEqual(contents["9ygc_huodong_001"], [{"item": "ronghe_50003", "min": 20, "max": 20}])
+        # 网搜定稿样例：清明礼包（32440）＝道具三行＋名俊 30 天＋修为 100 万。
+        self.assertEqual(contents["box_qingming_0001"], [
+            {"item": "ride_windrunner_001", "min": 1, "max": 1},
+            {"item": "fixitem_002", "min": 500, "max": 500},
+            {"item": "backtown_tool", "min": 20, "max": 20},
+            {"special": "vip", "min": 30, "max": 30},
+            {"special": "faculty", "min": 1000000, "max": 1000000}])
+        # 周年顶格（2026-12-05 裁决）：无档位周年箱行数 ≥6；档位箱特等 > 纪念。
+        self.assertGreaterEqual(len(contents["1yearbox"]), 6)
+        self.assertGreater(len(contents["9ygc_yy_001"]), len(contents["9ygc_yy_005"]))
+        # HEAD 已有条件规则的箱（报告 rule/pick，走 box_conditional＋Lua，运行时脚本优先）
+        # 不进固定清单：分布兜底不碰中秋祈福包；网搜轮盖掉它们的 5 箱覆写与特惠礼包权重包
+        # 已撤回（旧公告的固定清单比当前 desc 的「各支都发＋随机取一」给得少）。
+        for sec in ("box_zqqf_madh", "box_hd_zmjh_01", "box_qxxltzb_001", "box_wnhd_gnhklb01",
+                    "box_lzy_zqqf", "box_yxqf_madh", "box_wnhd_thlb01"):
+            self.assertNotIn(sec, contents, sec)
+        self.assertEqual(boxgen.merged_override_packs(boxgen.DEFAULT_OVERRIDES), {})
+        # 招式族定稿样例（skill_pack_fill.py）：第 N 层＝第 N 页；1-3 层没页落入门书
+        self.assertEqual(contents["box_jinwu_cjhyy_001"], [
+            {"item": "book_CS_jh_cjhyy%02d01" % mv, "min": 1, "max": 1} for mv in range(1, 9)])
+        self.assertEqual([r["item"] for r in contents["box_book_cs_jh_jhsyd_rm"]],
+                         ["book_CS_jh_jhsyd%02d_1st" % mv for mv in range(1, 8)])
+        # 篇＝该档档位书全招（desc「载着全套惊鸿刀法的入门篇」），不是第 1 页 / 第 9 页
+        self.assertEqual([r["item"] for r in contents["box_jhdf_rm"]], ["book_CS_jh_jhdf%02d_rm" % mv for mv in range(1, 9)])
+        self.assertEqual([r["item"] for r in contents["box_qyzf_zj"]], ["book_CS_jh_qyzf%02d_zj" % mv for mv in range(1, 8)])
+        # 7-9 层＝中阶书＋第 9 页（这个族 7-8 层没有页）
+        self.assertEqual([r["item"] for r in contents["box_book_cs_jh_jhsyd_79"]],
+                         [x for mv in range(1, 8) for x in ("book_CS_jh_jhsyd%02d09" % mv, "book_CS_jh_jhsyd%02d_3rd" % mv)])
+        # 青云掌法的入门书是 4 位尾的 SkillBook（book_CS_jh_qyzf0101「兵无常势01」，SkillMaxLevel 3）
+        self.assertEqual([r["item"] for r in contents["box_qyzf_rm"]], ["book_CS_jh_qyzf%02d01" % mv for mv in range(1, 8)])
+        # 箱名无层无篇 / 与报告名的武学对不上（断情七绝 / 陪风刀诀）的不填
+        for sec in ("jixiangfudai_box_002", "jixiangfudai_box_003", "jixiangfudai_box_004"):
+            self.assertNotIn(sec, contents, sec)
+
+    def test_generated_tables_match_committed_contents(self):
+        """两张生成表（分布兜底 / 招式族定稿）逐箱等于仓内 box_contents 里拼进去的行、
+        顺序也等于全量 build 的产物顺序（道具行在前、特殊行在后）——拼接产物与生成源
+        不许漂移；与人工表不重叠。"""
+        contents = boxgen.read_contents(os.path.join(REPO, "testdata", "share", "drop", "box_contents.xml"))
+        human = boxgen.load_overrides(boxgen.DEFAULT_OVERRIDES)
+        seen = set()
+        for name in ("overrides_distribution.xml", "overrides_skill.xml"):
+            table = boxgen.load_overrides(os.path.join(REPO, "tools", "boxgen", name))
+            self.assertTrue(table, name)
+            for key, spec in table.items():
+                self.assertNotIn(key, human, "生成表与人工表重叠: %s" % key)
+                self.assertNotIn(key, seen)
+                seen.add(key)
+                want = [{"item": e["item"], "min": e["amount"], "max": e["amount"]} for e in spec["fixed"]]
+                want += [{"special": s["kind"], "min": s["amount"], "max": s["amount"]} for s in spec.get("specials") or []]
+                self.assertEqual(contents.get(key), want, "%s %s" % (name, key))
+        dist = boxgen.load_overrides(os.path.join(REPO, "tools", "boxgen", "overrides_distribution.xml"))
+        self.assertEqual(len(dist), 893)
+        self.assertEqual(len(boxgen.load_overrides(os.path.join(REPO, "tools", "boxgen", "overrides_skill.xml"))), 127)
 
 
 @unittest.skipUnless(os.path.isdir(DATA_ROOT), "数据根不存在（NINEYIN_BOXGEN_ROOT 或 boxgen 的 -root 缺省值）")
@@ -474,7 +823,8 @@ class RepoItemBoxesTest(unittest.TestCase):
         """仓内 item_boxes.xml ＝ 仓内 box_contents.xml + 数据根 合成的那份（md5 值随数据根副本与行尾走，不比）。"""
         raw = boxgen.read_bytes(os.path.join(REPO, "testdata", "share", "drop", "box_contents.xml"))
         text, _ = boxgen.item_boxes_xml(
-            {key: boxgen.fixed_pairs(entries) for key, entries in boxgen.contents_of(ET.fromstring(raw)).items()}, "0" * 32, DATA_ROOT)
+            {key: boxgen.fixed_pairs(entries) for key, entries in boxgen.contents_of(ET.fromstring(raw)).items()}, "0" * 32, DATA_ROOT,
+            extra_packs=boxgen.merged_override_packs(boxgen.DEFAULT_OVERRIDES))
         committed = boxgen.read_bytes(os.path.join(REPO, "testdata", "ini", "Item", "item_boxes.xml")).decode("utf-8")
 
         def strip(s):

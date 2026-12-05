@@ -501,3 +501,85 @@ func TestAppearanceFrameHatAndShowEquipType(t *testing.T) {
 		t.Fatalf("0x0D 的越界 ShowEquipType 同样回 0：%q", got)
 	}
 }
+
+// suitCells blend_collect_suit 的行体：每行 u32(串长+1) + 串 + 00（窄串列的线上形）。
+func suitCells(suits ...string) []byte {
+	var out []byte
+	for _, suit := range suits {
+		out = binary.LittleEndian.AppendUint32(out, uint32(len(suit)+1))
+		out = append(out, suit...)
+		out = append(out, 0)
+	}
+	return out
+}
+
+// blend_collect_suit（精修套装槽）：官方 schema 180 一列窄串；整推与官服重入形逐字节
+// 一致（初始账号登陆-完整引导-女 17.827：row=0 rows=4，四行各 01 00 00 00 00＝空窄串）；
+// 存档有套装的行＝u32 长度＋串＋00；保存改格帧；越界拒。
+func TestBlendCollectSuitFramesMatchOfficial(t *testing.T) {
+	cardSchema(t, "blend_collect_suit", 180, []byte{7})
+	frames, err := BlendCollectSuitFrames(0x2F05, 0x2F05, [4]string{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(frames) != 1 {
+		t.Fatalf("应是一张 0x11 四行帧，得 %d 张", len(frames))
+	}
+	record, rowStart, rows := cardFrameHead(t, frames[0])
+	if record != 180 || rowStart != 0 || rows != 4 {
+		t.Fatalf("帧头 rec=%d rowStart=%d rows=%d, want 180/0/4", record, rowStart, rows)
+	}
+	if want := suitCells("", "", "", ""); !bytes.Equal(frames[0][16:], want) {
+		t.Fatalf("空槽行体:\n got %x\nwant %x", frames[0][16:], want)
+	}
+	frames, err = BlendCollectSuitFrames(0x2F05, 0x2F05, [4]string{"Tab_b_cloth0001,Tab_b_helmet0001", "", "Tab_g_cloth0002", ""})
+	if err != nil || len(frames) != 1 {
+		t.Fatalf("有套装的整推: %v %d", err, len(frames))
+	}
+	want := suitCells("Tab_b_cloth0001,Tab_b_helmet0001", "", "Tab_g_cloth0002", "")
+	if !bytes.Equal(frames[0][16:], want) {
+		t.Fatalf("有套装的行体:\n got %x\nwant %x", frames[0][16:], want)
+	}
+	frame, err := BlendCollectSuitGridFrame(7, 9, 2, "Tab_b_cloth0001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 13 00 obj own | b4 00 | 格数 1 | 行 2 | 列 0 | u32 长度＋串＋00
+	wantGrid := append(vipHex(t, "13 00 07 00 00 00 09 00 00 00 b4 00 01 00 02 00 00"), suitCells("Tab_b_cloth0001")...)
+	if got := frame; !bytes.Equal(got, wantGrid) {
+		t.Fatalf("保存改格帧:\n got %x\nwant %x", got, want)
+	}
+	if _, err := BlendCollectSuitGridFrame(7, 9, 4, "x"); err == nil {
+		t.Fatal("行 4 越界应报错")
+	}
+	if _, err := BlendCollectSuitGridFrame(7, 9, -1, "x"); err == nil {
+		t.Fatal("行 -1 越界应报错")
+	}
+}
+
+// 挂载计划行源：登录簇恒带一张 blend_collect_suit 四行帧，存档的套装落在对应行。
+func TestMountSequenceCarriesBlendCollectSuit(t *testing.T) {
+	ctx := testContext(t)
+	ctx.State.AttireSuits[3] = "Tab_b_cloth0001"
+	frames, err := MountSequenceFrames(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, f := range frames {
+		if f[0] != 0x11 || binary.LittleEndian.Uint16(f[10:]) != RecordBlendCollectSuit {
+			continue
+		}
+		found++
+		if rows := binary.LittleEndian.Uint16(f[14:]); rows != 4 {
+			t.Fatalf("blend_collect_suit 行数 = %d, want 4", rows)
+		}
+		want := suitCells("", "", "", "Tab_b_cloth0001")
+		if !bytes.Equal(f[16:], want) {
+			t.Fatalf("行体:\n got %x\nwant %x", f[16:], want)
+		}
+	}
+	if found != 1 {
+		t.Fatalf("登录簇应恰有一张 blend_collect_suit 行帧，得 %d", found)
+	}
+}

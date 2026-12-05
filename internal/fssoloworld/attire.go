@@ -14,11 +14,13 @@ package fssoloworld
 //
 // 全解锁免费口径（参考服真机跑通）：所有本性别图纸 blend_collect_rec 恒 OWN=1 / ACTIVE=1，
 // 保存不扣银子 / 火浣布。套装路径（use_type 3、"…;index;flag" 尾段、blend_collect_suit）
-// 是 VIP 精修功能，这里只留痕不受理。
+// 是精修功能：精修在期才受理（四槽存 RoleState.AttireSuits；非精修留痕不受理）——
+// 设计书 docs/reference/名俊与精修VIP系统设计书.md §6.4。
 
 import (
 	"fmt"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -283,11 +285,46 @@ func attireParsePairs(info string) (pairs [][2]string, suitTail string) {
 	return pairs, suitTail
 }
 
+// attireParseSuitTail 套装尾段 "index;flag"（form_attire_jianghu.lua save_changed：
+// index＝下拉序号-1，0..3，下拉「当前」是 0；flag 1＝把这次配对另存进第 index 槽）
+// → 两段都是整数才成立。
+func attireParseSuitTail(tail string) (index, flag int, ok bool) {
+	parts := strings.Split(tail, ";")
+	if len(parts) != 2 {
+		return 0, 0, false
+	}
+	var err error
+	if index, err = strconv.Atoi(strings.TrimSpace(parts[0])); err != nil {
+		return 0, 0, false
+	}
+	if flag, err = strconv.Atoi(strings.TrimSpace(parts[1])); err != nil {
+		return 0, 0, false
+	}
+	return index, flag, true
+}
+
+// attireBlendSlot 这个穿戴槽位是不是可融合部位（帽 / 衣 / 裤 / 鞋）。
+func attireBlendSlot(slot int) bool {
+	switch slot {
+	case entergen.EquipSlotHat, entergen.EquipSlotCloth, entergen.EquipSlotPants, entergen.EquipSlotShoes:
+		return true
+	}
+	return false
+}
+
 // handleAttireEquipBlend C2S 692 [692, use_type, "cfg,uid,…"]（CLIENT_CUSTOMMSG_
 // ATTIRE_EQUIP_BLEND）：use_type 0 银子 / 1 火浣布 / 2 免面板直存 / 3 套装索引——
-// 免费口径下 0–2 同样处理（不扣费），3 连同 ";index;flag" 尾段只留痕。
+// 免费口径下 0–2 同样处理（不扣费）。
 // 每对：空 cfg＝解绑；未知图纸 / 性别不符 / uid 找不到 / 部位不符 → 留痕跳过（不回滚
 // 其余对）。受理 ≥1 对就回 377 文案 16596；值改了的件重推并落档，没改不落档。
+//
+// 精修套装路径（精修在期才受理；非精修留痕——客户端的下拉 / 套装栏本就只在精修可见）：
+//
+//	use_type 2 带 ";index;flag" 尾段  套装下拉模式下的保存：送来的配对是全量形象（draw
+//	                                 grid 先 unlink 四个部位、只挂套装里的图纸），没被配对
+//	                                 到的可融合槽位解绑；flag 1＝另存进第 index 槽 →
+//	                                 blend_collect_suit 改格
+//	use_type 3，info 只有槽号         主界面套装栏点了第 index 槽：把存档的套装套到身上
 func (s *Server) handleAttireEquipBlend(pl *Player, message entergen.CustomInbound) {
 	if len(message.Values) < 3 {
 		s.trace("attire: 692 畸形 values=%d client=%d", len(message.Values), pl.Conn1)
@@ -303,35 +340,148 @@ func (s *Server) handleAttireEquipBlend(pl *Player, message entergen.CustomInbou
 		return
 	}
 	pairs, suitTail := attireParsePairs(message.Values[2].Text)
+	suitMode, saveSuit := false, -1
 	if useType == 3 || suitTail != "" {
-		s.trace("attire: 692 套装路径未受理 use_type=%d tail=%q client=%d", useType, suitTail, pl.Conn1)
+		if !s.vipActiveOf(&pl.roleState, rolestate.VipTypeJingXiu) {
+			s.trace("attire: 692 套装路径非精修不受理 use_type=%d tail=%q client=%d", useType, suitTail, pl.Conn1)
+			if useType == 3 {
+				return
+			}
+		} else {
+			suitMode = true
+			if useType == 3 {
+				s.attireSelectSuit(pl, message.Values[2].Text)
+				return
+			}
+			if index, flag, ok := attireParseSuitTail(suitTail); ok && flag == 1 {
+				if index >= 0 && index < rolestate.AttireSuitCount {
+					saveSuit = index
+				} else {
+					s.trace("attire: 692 套装槽 %d 越界，不落槽 client=%d", index, pl.Conn1)
+				}
+			}
+		}
 	}
-	accepted, changed := 0, make([]attireItemRef, 0, len(pairs))
-	for _, pair := range pairs {
-		cfg, uid := pair[0], pair[1]
-		if uid == "" {
-			continue
-		}
-		ref, mutated, err := s.attireBind(&pl.roleState, uid, cfg)
-		if err != nil {
-			s.trace("attire: 692 skip cfg=%q uid=%s: %v client=%d", cfg, uid, err, pl.Conn1)
-			continue
-		}
-		accepted++
-		if mutated {
-			changed = append(changed, ref)
-		}
-	}
-	if accepted == 0 {
+	accepted, suitCfgs, changed := s.attireBindPairs(pl, pairs, suitMode)
+	if accepted == 0 && len(changed) == 0 && saveSuit < 0 {
 		s.trace("attire: 692 use_type=%d applied nothing info=%q client=%d", useType, message.Values[2].Text, pl.Conn1)
 		return
 	}
 	if len(changed) > 0 {
 		s.attireCommit(pl, changed)
 	}
-	s.attireSaveNotice(pl)
-	s.trace("attire: 692 use_type=%d accepted=%d changed=%d info=%q client=%d",
-		useType, accepted, len(changed), message.Values[2].Text, pl.Conn1)
+	if accepted > 0 {
+		s.attireSaveNotice(pl)
+	}
+	if saveSuit >= 0 {
+		s.attireSaveSuit(pl, saveSuit, suitCfgs)
+	}
+	s.trace("attire: 692 use_type=%d accepted=%d changed=%d suit=%d info=%q client=%d",
+		useType, accepted, len(changed), saveSuit, message.Values[2].Text, pl.Conn1)
+}
+
+// attireBindPairs 逐对绑 / 解绑：空 cfg＝解绑；未知图纸 / 性别不符 / uid 找不到 / 部位
+// 不符 → 留痕跳过（不回滚其余对）。whole＝客户端送来的是全量形象（精修套装模式）：
+// 没被配对到的可融合槽位上穿戴着的有图纸的件解绑。返回受理对数、受理的图纸 cfg（按序，
+// 解绑不计）与值改了的件。
+func (s *Server) attireBindPairs(pl *Player, pairs [][2]string, whole bool) (int, []string, []attireItemRef) {
+	st := &pl.roleState
+	accepted := 0
+	suitCfgs := make([]string, 0, len(pairs))
+	changed := make([]attireItemRef, 0, len(pairs)+4)
+	covered := make(map[int]bool, len(pairs))
+	for _, pair := range pairs {
+		cfg, uid := pair[0], pair[1]
+		if uid == "" {
+			continue
+		}
+		ref, mutated, err := s.attireBind(st, uid, cfg)
+		if err != nil {
+			s.trace("attire: 692 skip cfg=%q uid=%s: %v client=%d", cfg, uid, err, pl.Conn1)
+			continue
+		}
+		accepted++
+		if cfg != "" {
+			suitCfgs = append(suitCfgs, cfg)
+		}
+		if ref.worn {
+			covered[ref.index] = true
+		}
+		if mutated {
+			changed = append(changed, ref)
+		}
+	}
+	if whole {
+		for i := range st.Equips {
+			item := &st.Equips[i]
+			if item.Blend != "" && !covered[i] && attireBlendSlot(item.Slot) {
+				item.Blend = ""
+				changed = append(changed, attireItemRef{worn: true, index: i})
+			}
+		}
+	}
+	return accepted, suitCfgs, changed
+}
+
+// attireWornUIDForBlend 图纸 cfg 该绑到的那件（它部位上穿戴着的那件）的行帧 uid；图纸
+// 不在目录 / 部位不可融合 / 该部位没穿件 → false。
+func (s *Server) attireWornUIDForBlend(st *rolestate.RoleState, cfg string) (string, bool) {
+	bp, ok := s.attireCatalogOf().Get(cfg)
+	if !ok {
+		return "", false
+	}
+	slot := attireWearableSlot(bp.Slot)
+	for i := range st.Equips {
+		if slot != 0 && st.Equips[i].Slot == slot {
+			return entergen.ItemUIDOf(st.Equips[i].UID, st.Equips[i].Seq, slot), true
+		}
+	}
+	return "", false
+}
+
+// attireSelectSuit 主界面套装栏点了第 index 槽（C2S 692 use_type 3，info 只有槽号）：把
+// 存档的套装套到身上——套装里每张图纸绑到它部位上穿戴着的那件（件不在 / 校验不过留痕
+// 跳过），没被套装配到的可融合槽位解绑（与下拉选套装同款）。空槽不受理（不把一身图纸
+// 清掉）；改了的件重推 + 外观整刷 + 落档，不回 377（不是保存）。
+func (s *Server) attireSelectSuit(pl *Player, text string) {
+	index, err := strconv.Atoi(strings.TrimSpace(text))
+	if err != nil || index < 0 || index >= rolestate.AttireSuitCount {
+		s.trace("attire: 692 use_type=3 槽号畸形 info=%q client=%d", text, pl.Conn1)
+		return
+	}
+	suit := pl.roleState.AttireSuits[index]
+	if suit == "" {
+		s.trace("attire: 692 use_type=3 套装槽 %d 为空，不受理 client=%d", index, pl.Conn1)
+		return
+	}
+	var pairs [][2]string
+	for _, cfg := range strings.Split(suit, ",") {
+		if uid, ok := s.attireWornUIDForBlend(&pl.roleState, cfg); ok {
+			pairs = append(pairs, [2]string{cfg, uid})
+		} else {
+			s.trace("attire: 692 use_type=3 套装槽 %d 的图纸 %s 没有可绑的件，跳过 client=%d", index, cfg, pl.Conn1)
+		}
+	}
+	accepted, _, changed := s.attireBindPairs(pl, pairs, true)
+	if len(changed) > 0 {
+		s.attireCommit(pl, changed)
+	}
+	s.trace("attire: 692 use_type=3 套装槽 %d（%q）受理 %d 件改 %d client=%d", index, suit, accepted, len(changed), pl.Conn1)
+}
+
+// attireSaveSuit 把这次受理的图纸组合落进第 index 个套装槽：存档 → blend_collect_suit 改格
+// （行号恒在，只改第 0 格；entergen/attireframes.go）→ 落档。受理为空＝清空该槽。
+func (s *Server) attireSaveSuit(pl *Player, index int, cfgs []string) {
+	suit := strings.Join(cfgs, ",")
+	pl.roleState.AttireSuits[index] = suit
+	id := pl.entergenIdentity()
+	if frame, err := entergen.BlendCollectSuitGridFrame(id.ObjectID, id.OwnerID, index, suit); err != nil {
+		s.trace("attire: 套装槽 %d 改格帧编码失败 client=%d: %v", index, pl.Conn1, err)
+	} else {
+		s.sendToClient(pl, frame)
+	}
+	s.sendRoleSave(pl)
+	s.trace("attire: 套装槽 %d 保存 %q client=%d", index, suit, pl.Conn1)
 }
 
 // customIsText 自定义消息的串值（窄串 6 / 宽串 7 都认，guide / jingmai 同口径）。
@@ -444,6 +594,10 @@ func (s *Server) gmAttire(pl *Player, nc net.Conn, fields []string) {
 				continue
 			}
 			fmt.Fprintf(nc, ">  背包 格 %-3d %-22s %-8s itemType=%-4d uid=%s blend=%q\r", b.Slot, b.ConfigID, b.EquipType, b.ItemType, entergen.ItemUIDOf(b.UID, b.Seq, b.Slot), b.Blend)
+		}
+		// 精修套装槽（blend_collect_suit 四行）。
+		for i, suit := range st.AttireSuits {
+			fmt.Fprintf(nc, ">  套装槽 %d %q\r", i, suit)
 		}
 	case "bind", "unbind":
 		uid, cfg := "", ""

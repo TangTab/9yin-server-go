@@ -38,14 +38,16 @@ type mountRowGenerator func(ctx Context, recordIndex uint16) ([][]byte, error)
 
 // rowGenerators 记录名 → 行推生成器（RoleState 可计算子集）。
 var rowGenerators = map[string]mountRowGenerator{
-	"Task_Completed":   taskCompletedRows,
-	"Task_Accepted":    taskAcceptedRows,
-	"Task_Record":      taskRecordRows,
-	"Repute_Record":    reputeRows,
-	"QingGongRec":      qingGongRows,
-	"ActiveQGSkillRec": activeQGSkillRows,
-	"binglu_rank_rec":  bingluRows,
-	"NewRideRec":       newRideRows,
+	"Task_Completed":     taskCompletedRows,
+	"Task_Accepted":      taskAcceptedRows,
+	"Task_Record":        taskRecordRows,
+	"Repute_Record":      reputeRows,
+	"QingGongRec":        qingGongRows,
+	"ActiveQGSkillRec":   activeQGSkillRows,
+	"binglu_rank_rec":    bingluRows,
+	"blend_collect_suit": blendCollectSuitRows,
+	"NewRideRec":         newRideRows,
+	"vip_info_rec":       vipRows,
 }
 
 // reputeRows Repute_Record 声望行：角色态的声望记录逐行显式行号加（行序

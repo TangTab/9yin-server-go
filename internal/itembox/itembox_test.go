@@ -21,11 +21,14 @@ func repoTable(t *testing.T) *Table {
 }
 
 // 仓内表：规模与生成器统计对齐（tools/boxgen 按客户端描述还原的 box_contents.xml
-// 6,933 箱 / 18,305 条，剔除 8 条箱子互含成环的条目后 6,927 箱 / 18,299 条；
+// 6,933 箱 / 18,307 条；2026-12-05 网搜公告定稿＋11 箱 / 55 条（47 道具行＋8 特殊行）；
+// 同日分布兜底（tools/boxgen/overrides_distribution.xml，周年顶格版）＋893 箱 /
+// 2,978 条；同日招式族定稿（tools/boxgen/overrides_skill.xml）＋127 箱 / 1,096 条
+// ＝ 7,964 箱 / 22,436 条，剔除 8 条箱子互含成环的条目后 7,958 箱 / 22,428 条；
 // drops_mvp.json 里被箱类行引用到的 40 包 / 330 条；兜底阶梯 4 条）。
 func TestRepoTable(t *testing.T) {
 	table := repoTable(t)
-	if got, want := table.Size(), (Size{Boxes: 6927, Rewards: 18299, Packages: 40, Entries: 330, FallbackLen: 4}); got != want {
+	if got, want := table.Size(), (Size{Boxes: 7958, Rewards: 22428, Specials: 8, Packages: 40, Entries: 330, FallbackLen: 4}); got != want {
 		t.Fatalf("仓内表规模异常: %+v", got)
 	}
 	if src := table.Source(); !strings.HasPrefix(src, "item_boxes:") || !strings.Contains(src, "item_boxes.xml") {
@@ -34,6 +37,15 @@ func TestRepoTable(t *testing.T) {
 	// 描述清单：施毒石礼包「右键点击打开，可以获得20个施毒石」。
 	if got := table.Contents("9ygc_huodong_001"); len(got) != 1 || got[0] != (Reward{Item: "ronghe_50003", Amount: 20}) {
 		t.Fatalf("箱内容对照异常: %+v", got)
+	}
+	// 网搜公告定稿（overrides.xml）：清明礼包（32440）＝道具三行＋名俊 30 天＋修为 100 万。
+	if got := table.Contents("box_qingming_0001"); len(got) != 5 ||
+		got[0] != (Reward{Item: "ride_windrunner_001", Amount: 1}) ||
+		got[1] != (Reward{Item: "fixitem_002", Amount: 500}) ||
+		got[2] != (Reward{Item: "backtown_tool", Amount: 20}) ||
+		got[3] != (Reward{Kind: "vip", Amount: 30}) ||
+		got[4] != (Reward{Kind: "faculty", Amount: 1000000}) {
+		t.Fatalf("清明礼包对照异常: %+v", got)
 	}
 	// 内功层页包：「右键打开可获得第73-81层书页」→ 凌云心经第 73～81 层九页。
 	if got := table.Contents("box_drop_books_ng_book_cf_73_81"); len(got) != 9 || got[0] != (Reward{Item: "ng_book_cf_00273_fc_jh_2y", Amount: 1}) ||
@@ -201,8 +213,57 @@ func TestParseRejectsBadRows(t *testing.T) {
 	}
 }
 
+// 特殊行：与 Item 并列解析进固定清单；kind 白名单外 / 数量非正响亮失败；
+// Fixed 透传 Kind；Size 里 Specials 含在 Rewards 内单列。
+func TestParseSpecialRows(t *testing.T) {
+	table, err := Parse([]byte(`<ItemBoxes><Box id="vip_pack"><Item id="x" amount="2"/><Special kind="vip" amount="30"/><Special kind="money" amount="500"/></Box></ItemBoxes>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := table.Contents("VIP_PACK")
+	want := []Reward{{Item: "x", Amount: 2}, {Kind: "vip", Amount: 30}, {Kind: "money", Amount: 500}}
+	if len(got) != len(want) {
+		t.Fatalf("特殊行应并列进固定清单: %+v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("特殊行解析异常: 得 %+v 期望 %+v", got, want)
+		}
+	}
+	if size := table.Size(); size != (Size{Boxes: 1, Rewards: 3, Specials: 2}) {
+		t.Fatalf("Specials 应含在 Rewards 内单列: %+v", size)
+	}
+	grants := Fixed(got)
+	if grants[1] != (Grant{Kind: "vip", Amount: 30}) || grants[2] != (Grant{Kind: "money", Amount: 500}) {
+		t.Fatalf("Fixed 应透传 Kind: %+v", grants)
+	}
+	for name, xml := range map[string]string{
+		"kind 不在白名单": `<ItemBoxes><Box id="a"><Special kind="gold" amount="1"/></Box></ItemBoxes>`,
+		"特殊行数量非正":    `<ItemBoxes><Box id="a"><Special kind="vip" amount="0"/></Box></ItemBoxes>`,
+		"特殊行数量超上限":   `<ItemBoxes><Box id="a"><Special kind="vip" amount="3000000000"/></Box></ItemBoxes>`,
+	} {
+		if _, err := Parse([]byte(xml)); err == nil {
+			t.Errorf("%s：应报错", name)
+			continue
+		} else if name == "kind 不在白名单" && !strings.Contains(err.Error(), "faculty, money, vip, zhenqi") {
+			t.Errorf("白名单报错应列出可用的 kind: %v", err)
+		}
+	}
+	// Merge 按 Item＋Kind 认件：特殊行的 Item 都是空串，不同 kind 不能并成一条。
+	merged := Merge(nil, Grant{Kind: "vip", Amount: 30}, Grant{Kind: "faculty", Amount: 100}, Grant{Kind: "vip", Amount: 5})
+	wantMerge := []Grant{{Kind: "vip", Amount: 35}, {Kind: "faculty", Amount: 100}}
+	if len(merged) != len(wantMerge) {
+		t.Fatalf("不同 kind 的特殊行不应合并: %+v", merged)
+	}
+	for i := range wantMerge {
+		if merged[i] != wantMerge[i] {
+			t.Fatalf("同 kind 相加、不同 kind 分列: 得 %+v 期望 %+v", merged, wantMerge)
+		}
+	}
+}
+
 // 2433 DropPacks.roll 同算法（rolls=1）：第 1 掷按累计权重选条目，第 2 掷
-// 定数量（区间宽度 1 时不掷）；边界 r→1 落最后一条。
+// 定数量（区间宽度 1 时不掷）；边界 r→1 落最后一条）。
 func TestRollPicksByWeightAndAmount(t *testing.T) {
 	entries := []Entry{{Item: "a", Min: 1, Max: 1, Weight: 1}, {Item: "b", Min: 2, Max: 3, Weight: 3}}
 	seq := func(values ...float64) func() float64 {

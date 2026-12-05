@@ -3,8 +3,8 @@ package fssoloworld
 // itemuselua_test.go 物品 → Lua（itemuselua.go）：Go 没有效果面的物品按功能包
 // LuaScript 跑 on_use / can_use；扣件契约（宿主扣 1，脚本自扣的不再扣）。
 //
-// 夹具：物品目录里挑第一件带 LuaScript 的物品，把它的脚本键落到临时脚本根
-// （VM 按 LuaDir/<键>.lua 取）；帧摘要用 describeFrames。
+// 夹具：物品目录里挑字典序最小的一件带 LuaScript、且没有 Go 效果面的物品，把它的
+// 脚本键落到临时脚本根（VM 按 LuaDir/<键>.lua 取）；帧摘要用 describeFrames。
 
 import (
 	"os"
@@ -18,17 +18,20 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 )
 
-// luaScriptedItem 目录里第一件功能包带 LuaScript 的物品（ConfigID、脚本键、分类
-// 页）；构建产物缺席或没有这样的物品即跳过。
+// luaScriptedItem 目录里功能包带 LuaScript 的物品中字典序最小的一件（ConfigID、脚本键、
+// 分类页；目录遍历是 map 随机序，取最小才确定）。Go 效果面优先于物品脚本的物品不入选
+// （显式 buff 列 / 名俊卡 / 风物志卡牌：itembuff.go / vip.go / card.go——挑到它们就看不到
+// on_use）。构建产物缺席或没有这样的物品即跳过。
 func luaScriptedItem(t *testing.T, s *Server) (configID, key string, viewID int) {
 	t.Helper()
 	cat := s.itemCatalogOf()
 	if cat == nil || !cat.FromXML() {
 		t.Skip("物品构建产物缺席（go run ./tools/datagen item）")
 	}
+	cards := s.cardCatalogOf()
 	found := false
 	cat.Each(func(entry itemdata.Entry) {
-		if found {
+		if found && entry.ConfigID >= configID {
 			return
 		}
 		def, ok := cat.Definition(entry.ConfigID)
@@ -38,6 +41,14 @@ func luaScriptedItem(t *testing.T, s *Server) (configID, key string, viewID int)
 		pack, ok := def.FuncPack()
 		if !ok || strings.TrimSpace(pack.LuaScript) == "" {
 			return
+		}
+		if len(itemBuffIDs(def)) > 0 || vipItemDays(def) > 0 {
+			return
+		}
+		if cards != nil {
+			if _, ok := cards.CardOfItem(def.ID()); ok {
+				return
+			}
 		}
 		luaKey := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(pack.LuaScript), `\`, "/"))
 		luaKey = strings.TrimSuffix(luaKey, ".lua") // 脚本键不带 .lua（scriptPath 同口径）

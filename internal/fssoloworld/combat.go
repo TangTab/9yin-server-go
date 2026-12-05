@@ -412,8 +412,9 @@ func (o *playerObject) Query(name string) (script.Value, bool) {
 
 // condProp 物品脚本的条件开包（item/box/*，tools/boxgen 生成）按它分支的玩家状态：
 // Sex / PowerLevel / GameStep 与触发器条件求值同源（triggerProp）；VipStatus 按名俊
-// 开关（livepointVip：NINEYIN_LIVEPOINT_VIP＝全员名俊）；门派域三件与登录数据同源
-// ——建号无门派、门派未建模，恒为空串（按门派分支的箱无门派不开，不白扣件）。
+// 是否在期（玩家自己的名俊卡 / gm vip，或全服开关 NINEYIN_LIVEPOINT_VIP＝全员名俊；
+// vip.go vipActiveOf）；门派域三件与登录数据同源——建号无门派、门派未建模，恒为空串
+// （按门派分支的箱无门派不开，不白扣件）。
 // 其余属性名不在这一面（取不到＝脚本里的「判不了」）。
 func (o *playerObject) condProp(name string) (script.Value, bool) {
 	switch name {
@@ -423,7 +424,7 @@ func (o *playerObject) condProp(name string) (script.Value, bool) {
 			return script.Int(n), true
 		}
 	case "VipStatus":
-		return script.Int(int64(btoi(livepointVip()))), true
+		return script.Int(int64(btoi(o.s.vipActiveOf(&o.pl.roleState, rolestate.VipTypeNormal)))), true
 	case "School", "Force", "NewSchool":
 		return script.String(""), true
 	}

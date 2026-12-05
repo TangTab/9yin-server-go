@@ -131,10 +131,9 @@ func (s *Server) luaItemUseAtFinish(pl *Player, item rolestate.BagItem, plan *it
 // consumeItemBySeq 按 Seq 重定位背包行再扣 1 件（读条期间行下标可能变了：任务奖励
 // 入包、GM 发物都会挪行；受理时记的 index 不能用到读条结束）。行已不在＝不扣。
 func (s *Server) consumeItemBySeq(pl *Player, seq int64) [][]byte {
-	for i := range pl.roleState.BagItems {
-		if row := &pl.roleState.BagItems[i]; row.Seq == seq {
-			return s.consumeItemCountFrame(pl, i, int32(entergen.BagViewOf(row.ViewID)), int32(row.Slot), 1)
-		}
+	if i := bagRowBySeq(&pl.roleState, seq); i >= 0 {
+		row := &pl.roleState.BagItems[i]
+		return s.consumeItemCountFrame(pl, i, int32(entergen.BagViewOf(row.ViewID)), int32(row.Slot), 1)
 	}
 	s.trace("item use: 读条结束扣件时行（seq=%d）已不在背包 client=%d", seq, pl.Conn1)
 	return nil

@@ -38,7 +38,7 @@ const vals = (line, c = full) => {
 };
 
 /* ---- 1. 命令表 ---- */
-assert.equal(G.COMMANDS.length, 38, "命令条数（world gmcmd.go 的 case + ratio / loot / items / taolu 四个无目标分流）");
+assert.equal(G.COMMANDS.length, 39, "命令条数（world gmcmd.go 的 case + ratio / loot / items / taolu 四个无目标分流）");
 assert.equal(new Set(G.COMMANDS.map((c) => c.name)).size, G.COMMANDS.length, "命令名不重复");
 assert.equal(G.COMMANDS[0].name, "ratio", "补全列表按表的语义序（ratio / 读状态 / 改属性打头），不按字典序");
 for (const c of G.COMMANDS) {
@@ -110,6 +110,13 @@ assert.equal(res("gm jingmai 叶孤鸿 power ").hint.includes("实力等级"), t
 eq(vals("gm jingmai 叶孤鸿 tonic 叶孤鸿 "), ["suiyin", "yinzi"], "分支第三位");
 eq(vals("gm title 叶孤鸿 grant t1 "), [], "grant 的第二参数是自由文本");
 eq(vals("gm trigger 叶孤鸿 reset "), ["*"], "reset <号|*>：枚举 * + 数值提示");
+
+// 名俊 / 精修：型与动作两位都可省（裸命令读数）；动作位 = off 枚举 + 天数提示
+eq(vals("gm vip 叶孤鸿 "), ["mingjun", "jingxiu"], "vip 型别位");
+eq(vals("gm vip 叶孤鸿 mingjun "), ["off"]);
+assert.equal(res("gm vip 叶孤鸿 mingjun ").hint, "天数 1–3650");
+assert.equal(res("gm vip 叶孤鸿 mingjun off ").open, true);
+assert.equal(res("gm vip 叶孤鸿 mingjun off ").items.length, 0, "off 之后没有更多位");
 
 // anyOf：倍率位 = reset 枚举 + 数值提示
 eq(vals("gm ratio "), ["act", "livepoint", "faculty", "zhenqi", "respawn", "drop"], "ratio 无目标：第二位就是键");

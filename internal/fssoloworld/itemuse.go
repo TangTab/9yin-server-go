@@ -47,10 +47,18 @@ package fssoloworld
 //	穴位道具 script=XueWeiItem（灵枢遗策·<穴名> / 穴位-<穴名>N）：扣修为 CostFac
 //	         → 打通穴位（View44 追加行 + 武技点）或升融汇重（[View44,行]
 //	         RonghuiLevel）→ m1；见 itemxuewei.go。
-//	其余     药品（UseSkillPack 回血结算未接）、带 LuaScript 的官服物品脚本
-//	         （脚本本体缺失）等效果面未接 → 拒 + trace。
+//	风物志卡牌 script=CardItem：收进收集集（CardRec 位图重建）→ 扣件。官方文案
+//	         desc_card_item_normal「右击可以使用，获得对应风物志」；card.go。
+//	名俊卡   PointItem（CardType 0/2/3）/ VipItem（VipAddDays）：江湖名俊续期 N 天
+//	         （vip_info_rec 改格 → VipStatus 属性位）；vip.go。
+//	buff 物品 行上带 AddBufferList / BufferID / Bufferid 的消耗品（菜肴 / 药丸 / 酒…）：
+//	         挂对应 buff（itembuff.go）；纯 buff 面带读条的在读条结束才挂。显式 buff 列是
+//	         叠加面：别的效果面已成立（礼盒开包）时并进那份计划（mergeItemBuffs）。
+//	其余     回血药等只带 UseSkillPack 的药品（技能的事件效果包不在客户端树里）、带
+//	         LuaScript 的官服物品脚本（脚本本体缺失）等效果面未接 → 拒 + trace。
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -99,9 +107,11 @@ type itemUseFlow struct {
 	// hintSeq 受理时发过帮助窗推进帧（m435 [9]）的话，当时的提示序号；0＝没发。
 	// 读条结束提示序号没变（没有别的提示顶过帮助窗）才再推进一格。
 	hintSeq uint64
-	// luaUse 脚本物品（itemuselua.go）带读条时的读条结束段：on_use 效果帧 + 冷却 +
-	// 扣件，接在 m26 → State="" → 行解锁之后；nil＝受理时已落定（Go 效果面 / 瞬时使用）。
-	luaUse func() [][]byte
+	// atFinish 读条结束段（读条定时器上不能碰状态，整段投回事件循环在 finishItemUse
+	// 里跑；nil＝受理时已落定）：脚本物品（itemuselua.go）的 on_use 效果帧 + 冷却 + 扣件；
+	// 带读条的 buff 物品（itembuff.go）的挂 buff + 冷却 + 扣件——酒 10 秒饮态＋酒劲 45 秒，
+	// 受理即挂会白掉读条那一段时长。
+	atFinish func() [][]byte
 }
 
 // itemUsePlan 一次使用的效果预检产物。
@@ -122,6 +132,12 @@ type itemUsePlan struct {
 	luaConsumed bool
 	// xueWei 穴位道具的预检结果（开穴 / 升融汇重 / 修为消耗；itemxuewei.go）。
 	xueWei *jingmai.XueWeiItemUse
+	// cardCollect 风物志卡牌道具激活的卡号（0＝不是；card.go）。
+	cardCollect int32
+	// vip 名俊卡 / VIP 道具加的名俊天数（vip.go）。
+	vip vipUse
+	// buffs 物品行显式 buff 列要挂的 buff（itembuff.go）。
+	buffs []itemBuff
 }
 
 // handleUseItem C2S 31 [31, view, slot, count]：官服一次使用恒扣 1 件
@@ -189,9 +205,11 @@ func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
 		return
 	}
 	// 扩容包（script=Bag）无功能包也受理：右击使用是 desc 官方口径
-	//（「右击或者拖入空闲扩展格中使用」），瞬时生效不读条。
+	//（「右击或者拖入空闲扩展格中使用」），瞬时生效不读条。VIP 道具（script=VipItem，
+	// VipAddDays）同样没有功能包：右键瞬时续名俊天数（vip.go）。
 	expand := s.bagPackBoostOf(def) > 0
-	if !hasPack && !expand {
+	vipDays := vipItemDays(def)
+	if !hasPack && !expand && vipDays <= 0 {
 		s.trace("item use: %s 不可使用（无功能包）client=%d", item.ConfigID, pl.Conn1)
 		return
 	}
@@ -239,6 +257,16 @@ func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
 	// 在读条起跑时就动），效果帧 / 冷却 / 扣件都挪到读条结束那一段
 	// （itemuselua.go luaItemUseAtFinish；返回 nil＝不是这种情形）。
 	deferred := s.luaItemUseAtFinish(pl, item, &plan, hasPack && funcPack.PrepareTimeMS > 0, category, coolDownMS, nowMS)
+	// 纯 buff 面的物品带读条：挂 buff / 冷却 / 扣件整段挪到读条结束（酒 10 秒饮态＋酒劲
+	// 45 秒，受理即挂会白掉读条那一段时长；itembuff.go）。另有别的效果面的（礼盒开包另送
+	// buff）照常在受理时落定，buff 跟着在受理时挂——那些效果受理即落定，扣件不能等到
+	// 读条结束（流断了就成了白拿）。
+	buffsDeferred := deferred == nil && hasPack && funcPack.PrepareTimeMS > 0 && plan.buffOnly()
+	buffCount := len(plan.buffs)
+	var deferredBuffs []itemBuff
+	if buffsDeferred {
+		deferredBuffs, plan.buffs = plan.buffs, nil
+	}
 	if deferred == nil {
 		s.applyItemUse(pl, item, def, &plan, tail)
 	}
@@ -249,7 +277,30 @@ func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
 	// BindStatus=1；行同步帧补在扣件帧之前（脚本自扣过件的余量行是在置位前发出的，
 	// 靠这张帧把客户端行刷到 1）——客户端 form_itembind_use 点「确定」后不再问。
 	tail.frames = append(tail.frames, s.bindUseCommitted(pl, index, view, slot)...)
-	if deferred == nil {
+	// 两个分支互斥（buffsDeferred 成立时脚本闭包必为 nil）。
+	switch {
+	case buffsDeferred:
+		// 扣件也挪到读条结束，脚本物品同一纪律（itemuselua.go luaItemUseAtFinish）：读条中途
+		// 下线 / 流被清掉时读条结束段不跑，整次作废——不能让玩家白吃一件；受理处不扣件。
+		coolDown := category > 0 && coolDownMS > 0
+		deferred = func() [][]byte {
+			// 读条结束按 Seq 重定位行（读条期间行下标可能变了）；行已不在＝作废（不挂 buff）。
+			if bagRowBySeq(&pl.roleState, item.Seq) < 0 {
+				s.trace("item use: %s 读条结束扣件时行（seq=%d）已不在背包，本次使用作废（不挂 buff）client=%d",
+					item.ConfigID, item.Seq, pl.Conn1)
+				return nil
+			}
+			b := newFrameBuilder(pl)
+			s.applyItemBuffs(pl, item.ConfigID, deferredBuffs, b)
+			out := b.frames
+			if coolDown {
+				out = append(out, s.startItemCooldown(pl, category, coolDownMS, nowMS)...)
+			}
+			out = append(out, s.consumeItemBySeq(pl, item.Seq)...)
+			s.sendRoleSave(pl)
+			return out
+		}
+	case deferred == nil:
 		if category > 0 && coolDownMS > 0 {
 			tail.frames = append(tail.frames, s.startItemCooldown(pl, category, coolDownMS, nowMS)...)
 		}
@@ -270,8 +321,9 @@ func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
 	if hasPack {
 		prepareMS = funcPack.PrepareTimeMS
 	}
-	s.trace("item use: %s（%s）读条 %dms 学会 %d 件/招式抬上限 %d 行/内功 %d 本/轻功 %d 项/入账 %d/开包 %d 件/穴位 %v client=%d", item.ConfigID, def.Str("Name"),
-		prepareMS, len(plan.learn), len(plan.skillTicks), len(plan.books), len(plan.qinggong), plan.capital, len(plan.grants), xueWeiSummary(plan.xueWei), pl.Conn1)
+	s.trace("item use: %s（%s）读条 %dms 学会 %d 件/招式抬上限 %d 行/内功 %d 本/轻功 %d 项/入账 %d/开包 %d 件/穴位 %v/风物志卡 %d/名俊 %d 天/buff %d 个 client=%d", item.ConfigID, def.Str("Name"),
+		prepareMS, len(plan.learn), len(plan.skillTicks), len(plan.books), len(plan.qinggong), plan.capital, len(plan.grants), xueWeiSummary(plan.xueWei),
+		plan.cardCollect, plan.vip.days, buffCount, pl.Conn1)
 
 	// 帮助窗正指向这件物品（玩家照着「右键点击…」的提示用了它）：推进一格
 	// 关窗。现行客户端技能书右键走预览窗分支，开完窗不推进，书用掉后箭头
@@ -315,7 +367,7 @@ func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
 	}
 	s.sendFrames(pl, b.frames)
 
-	flow := &itemUseFlow{configID: item.ConfigID, view: view, slot: slot, hintSeq: flowHintSeq, luaUse: deferred}
+	flow := &itemUseFlow{configID: item.ConfigID, view: view, slot: slot, hintSeq: flowHintSeq, atFinish: deferred}
 	// 读条结束帧序（官服）：m26 → State="" → 行解锁 → 效果 → 冷却 → 扣件。
 	done := newFrameBuilder(pl)
 	done.custom(26)
@@ -357,10 +409,10 @@ func (s *Server) finishItemUse(pl *Player, flow *itemUseFlow) {
 			frames = append([][]byte{frame}, frames...)
 		}
 	}
-	if flow.luaUse != nil {
-		// 脚本物品的读条结束段：m26 → State="" → 行解锁 之后才跑 on_use（效果 →
-		// 冷却 → 扣件；itemuselua.go）。
-		frames = append(frames, flow.luaUse()...)
+	if flow.atFinish != nil {
+		// 读条结束段：m26 → State="" → 行解锁 之后才跑（脚本物品的 on_use：效果 →
+		// 冷却 → 扣件，itemuselua.go；带读条的 buff 物品：挂 buff → 冷却 → 扣件）。
+		frames = append(frames, flow.atFinish()...)
 	}
 	s.sendFrames(pl, frames)
 }
@@ -379,6 +431,26 @@ func (p *itemUsePlan) learnedWuXue() (kind, id string, ok bool) {
 	return "", "", false
 }
 
+// buffOnly 这次的全部效果只有显式 buff 列。只有这种面带读条时才把挂 buff 整段挪到
+// 读条结束（那时扣件也一起挪过去）；另有开包 / 入账 / 学会等效果的面，那些效果受理
+// 即落定，buff 跟着在受理时挂。
+func (p *itemUsePlan) buffOnly() bool {
+	return p.lua == "" && len(p.buffs) > 0 && len(p.learn) == 0 && len(p.skillTicks) == 0 &&
+		len(p.books) == 0 && len(p.qinggong) == 0 && p.bagExpand == 0 && p.capital == 0 &&
+		len(p.grants) == 0 && p.xueWei == nil && p.cardCollect == 0 && p.vip.days == 0
+}
+
+// bagRowBySeq 背包里 Seq 为 seq 的行下标（没有 -1）。读条结束段按 Seq 重定位行用：
+// 受理时记的下标不能用到读条结束（任务奖励入包、GM 发物都会挪行）。
+func bagRowBySeq(st *rolestate.RoleState, seq int64) int {
+	for i := range st.BagItems {
+		if st.BagItems[i].Seq == seq {
+			return i
+		}
+	}
+	return -1
+}
+
 // planItemUse 效果预检：按逻辑类分派（itemclass.go）——类树在、族齐、script 已
 // 登记时沿继承链取族上挂的预检（武学书 / 钱袋 / 扩容包），族上没挂＝效果面
 // 未接；类树缺席、缺族或 script 未登记 → 整套按模板行数据形态判定。
@@ -386,14 +458,15 @@ func (s *Server) planItemUse(pl *Player, item rolestate.BagItem, def *itemdata.D
 	reg := itemUseRegistry()
 	s.traceItemUseMiss()
 	if reg == nil || !reg.Tree().Has(def.Script()) {
-		if plan, ok := s.planItemUseByData(pl, def); ok {
-			return plan, true
+		plan, ok := s.planItemUseByData(pl, def)
+		if ok || plan.deny != "" {
+			return plan, ok // 门槛不过：带着文案键拒收，不落到物品脚本
 		}
 		return s.planLuaItemUse(pl, item, def) // Go 没有效果面：看物品脚本（itemuselua.go）
 	}
-	planner, _, ok := reg.Resolve(def.Script())
+	planner, class, ok := reg.Resolve(def.Script())
 	if !ok {
-		return s.planLuaItemUse(pl, item, def)
+		return s.planBuffOrLua(pl, item, def)
 	}
 	plan, ok := planner(s, pl, def)
 	if ok && plan.lua != "" {
@@ -401,7 +474,27 @@ func (s *Server) planItemUse(pl *Player, item rolestate.BagItem, def *itemdata.D
 		// item/box/<箱号> 脚本就只报脚本键）。
 		return s.planLuaItemUse(pl, item, def)
 	}
-	return plan, ok
+	if !ok {
+		if plan.deny == "" && slices.Contains(itemUsePartialFaceClasses, class) {
+			// 这几族的预检只管族里的一种物品（金券不是名俊卡、对不上卡号的卡牌道具）：
+			// 预检不成立＝这一族没有别的 Go 效果面，接着看显式 buff 列与物品脚本——与
+			// 没挂预检的族同一条路（挂预检之前这几类就走这条路）。门槛不过的保持拒收提示。
+			return s.planBuffOrLua(pl, item, def)
+		}
+		return plan, false
+	}
+	s.mergeItemBuffs(pl, def, &plan) // 显式 buff 列是叠加面（礼盒开包另送 buff；itembuff.go）
+	return plan, true
+}
+
+// planBuffOrLua 这一族没有别的 Go 效果面：先看物品行的显式 buff 列（Go 效果面优先，
+// itembuff.go），再看物品脚本。buff 列的门槛不过时带着文案键拒收，不落到脚本。
+func (s *Server) planBuffOrLua(pl *Player, item rolestate.BagItem, def *itemdata.Definition) (itemUsePlan, bool) {
+	plan, ok := s.planBuffItems(pl, def)
+	if ok || plan.deny != "" {
+		return plan, ok
+	}
+	return s.planLuaItemUse(pl, item, def)
 }
 
 // planLearnSkill 武学书预检：学习包目标里挑出「招式且未学／已学可抬上限」者、
@@ -592,6 +685,20 @@ func (s *Server) applyItemUse(pl *Player, item rolestate.BagItem, def *itemdata.
 	}
 	if plan.xueWei != nil {
 		s.applyXueWeiItem(pl, plan, b)
+	}
+	if plan.cardCollect > 0 {
+		// 风物志卡牌道具：收进收集集 → CardRec 位图重建帧（card.go）。
+		s.applyCardItemUse(pl, plan.cardCollect, b)
+	}
+	if plan.vip.days > 0 {
+		// 名俊卡 / VIP 道具：续期落账 → vip_info_rec 改格 + VipStatus 属性位（vip.go）。
+		if _, frames := s.vipApply(pl, plan.vip.vipType, plan.vip.days); len(frames) > 0 {
+			b.frames = append(b.frames, frames...)
+		}
+	}
+	if len(plan.buffs) > 0 {
+		// 瞬时使用的 buff 物品（带读条的挪到了读条结束段）：属性位 → 槽串 → m169。
+		s.applyItemBuffs(pl, item.ConfigID, plan.buffs, b)
 	}
 	if len(plan.books) > 0 {
 		// 新书的 varprop 点数改三才等级/实力点数（并可能满足开穴规则）：状态

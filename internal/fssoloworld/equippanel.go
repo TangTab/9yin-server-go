@@ -189,6 +189,10 @@ func (v playerCondView) Prop(name string) (string, bool) {
 		return strconv.Itoa(v.state.Sex), true
 	case "Level":
 		return "1", true // 建号等级（0x0D 的 Level 字节）
+	case "VipStatus":
+		return strconv.Itoa(btoi(v.s.vipActiveOf(&v.state, rolestate.VipTypeNormal))), true
+	case "SuperVipStatus":
+		return strconv.Itoa(btoi(v.state.VipActive(rolestate.VipTypeJingXiu, combatNow().Unix()))), true
 	}
 	return "", false
 }

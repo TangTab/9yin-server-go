@@ -116,7 +116,8 @@ func livepointPriceOf() int32 {
 }
 
 // livepointVip NINEYIN_LIVEPOINT_VIP=true → 全员名俊：转化无损（缺省
-// false=普通档 70% 进修为 30% 进潜能——2433 线 -livepoint-vip 对应物）。
+// false=普通档 70% 进修为 30% 进潜能——2433 线 -livepoint-vip 对应物）。玩家级的
+// 名俊在期（vip.go）另有判定，两者任一成立即无损。
 func livepointVip() bool {
 	return strings.EqualFold(strings.TrimSpace(os.Getenv("NINEYIN_LIVEPOINT_VIP")), "true")
 }
@@ -483,12 +484,12 @@ func accrueLivepoint(st *rolestate.RoleState) bool {
 }
 
 // convertLivepoint 转化：每槽按官方公式扣毫历练产修为；普通档 70% 进
-// 修为、30% 进潜能；名俊（NINEYIN_LIVEPOINT_VIP=true）无损全进修为
-//（form_faculty.lua：if not is_vip then speed = int(speed*0.7)——
-// 2433 线 -livepoint-vip 对应物）。
+// 修为、30% 进潜能；名俊无损全进修为——玩家自己在期（名俊卡 / gm vip，
+// vip.go）或全服总开关 NINEYIN_LIVEPOINT_VIP=true（form_faculty.lua：if not
+// is_vip then speed = int(speed*0.7)——2433 线 -livepoint-vip 对应物）。
 func convertLivepoint(st *rolestate.RoleState) bool {
 	changed := false
-	vip := livepointVip()
+	vip := livepointVip() || st.VipActive(rolestate.VipTypeNormal, time.Now().Unix())
 	for i := 1; i <= grooveCount; i++ {
 		if st.LiveGrooves[i] <= 0 {
 			continue

@@ -4,7 +4,8 @@
 // 最小假 DOM（fakedom.mjs）+ fetch 桩，真跑 pages/gm.js 的 mount(view, "skill")：
 // 重发 View40/43/46 三个既有按钮不回归；内功点数的 gm ngpoint 命令行（逐书
 // 汇总 / 单门计算，层参留空不带）与演武倍率的 gm actratio 命令行（设置 /
-// 读取 / 回缺省）须与 world echo 方言（gmcmd.go）逐字对得上。环境变量：
+// 读取 / 回缺省）须与 world echo 方言（gmcmd.go）逐字对得上；名俊 / 精修的 gm vip
+// 命令行（开通续期 / 关闭 / 读数，vip.go）同。环境变量：
 //
 //	GM_JS_APP=<目录>      含 api.js / ui.js / data.js / shared.js / pages/gm.js（从嵌入资源拷出）
 //
@@ -103,6 +104,26 @@ w.posted.length = 0;
 await button(ui.view, "设置").fire("click");
 await settle();
 assert.equal(w.posted.length, 0, "倍率留空不发");
+
+// ---- 6. 名俊 / 精修：开通续期带型与天数、关闭带型与 off、读数裸命令；天数留空不发 ----
+const [vipSel] = ui.view.collect("SELECT");
+const vipDays = byPlaceholder(ui.view, "天数");
+assert.ok(vipSel && vipSel.value === "mingjun" && vipDays.value === "30", "会员：缺省名俊 30 天");
+assert.ok(titles.some((t) => t.startsWith("名俊 / 精修")), "分组标题");
+await button(ui.view, "开通 / 续期").fire("click");
+await settle();
+assert.equal(w.posted.pop(), "gm vip 岳绮丝 mingjun 30", "开通续期 = 型 + 天数");
+vipSel.value = "jingxiu";
+await button(ui.view, "关闭").fire("click");
+await settle();
+assert.equal(w.posted.pop(), "gm vip 岳绮丝 jingxiu off", "关闭 = 型 + off");
+await button(ui.view, "读数").fire("click");
+await settle();
+assert.equal(w.posted.pop(), "gm vip 岳绮丝", "读数 = 裸 gm vip");
+vipDays.value = "";
+w.posted.length = 0;
+await button(ui.view, "开通 / 续期").fire("click");
+assert.equal(w.posted.length, 0, "天数留空不发");
 
 console.log("all assertions passed");
 process.exit(0);

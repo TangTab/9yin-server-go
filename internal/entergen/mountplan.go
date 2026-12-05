@@ -52,6 +52,9 @@ var MountPlan = []MountSpec{
 	{Name: "new_note_rec", Sub: 0},
 	{Name: "HuaShanPointRec", Sub: 0},
 	{Name: "binglu_rank_rec", Sub: 0},
+	// blend_collect_suit 是后补：官服首登记录行（资料\初始账号登陆-完整引导-女
+	// 17.713）兵录行之后紧跟它、再是 vip_info_rec——按样本紧跟兵录。
+	{Name: "blend_collect_suit", Sub: 0},
 	{Name: "MatchRankBase", Sub: 0},
 	{Name: "GrowGiftRec", Sub: 0},
 	{Name: "AssistantCompleteRec", Sub: 0},

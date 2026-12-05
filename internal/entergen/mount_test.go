@@ -8,12 +8,12 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
 )
 
-// TestMountPlanShape 钉死挂载计划（golden 0x14 帧提取＋后补的 ActiveQGSkillRec
-// 与 NewRideRec）：50 项、4 全局 + 46 玩家域、顺序首尾锚、全部记录名在当前
-// 方言表可解析。
+// TestMountPlanShape 钉死挂载计划（golden 0x14 帧提取＋后补的 ActiveQGSkillRec /
+// NewRideRec / blend_collect_suit）：51 项、4 全局 + 47 玩家域、顺序首尾锚、全部
+// 记录名在当前方言表可解析。
 func TestMountPlanShape(t *testing.T) {
-	if len(MountPlan) != 50 {
-		t.Fatalf("挂载计划 50 项（golden 48 ＋ ActiveQGSkillRec ＋ NewRideRec），得 %d", len(MountPlan))
+	if len(MountPlan) != 51 {
+		t.Fatalf("挂载计划 51 项（golden 48 ＋ ActiveQGSkillRec ＋ NewRideRec ＋ blend_collect_suit），得 %d", len(MountPlan))
 	}
 	global, player := 0, 0
 	for _, spec := range MountPlan {
@@ -27,8 +27,8 @@ func TestMountPlanShape(t *testing.T) {
 		}
 		clientdata.MustRecordIndexByName(spec.Name) // 缺名 panic
 	}
-	if global != 4 || player != 46 {
-		t.Fatalf("sub 分布 4 全局 + 46 玩家，得 %d/%d", global, player)
+	if global != 4 || player != 47 {
+		t.Fatalf("sub 分布 4 全局 + 47 玩家，得 %d/%d", global, player)
 	}
 	anchors := []struct {
 		idx  int
@@ -38,7 +38,9 @@ func TestMountPlanShape(t *testing.T) {
 		{4, "TiGuanRec"}, {5, "Task_Accepted"}, {7, "Task_Completed"},
 		// ActiveQGSkillRec 紧跟 QingGongRec、在 data_record 之前（官服大号 #427..#431）。
 		{25, "QingGongRec"}, {26, "ActiveQGSkillRec"}, {27, "data_record"},
-		{48, "OffLineJob_Log"},
+		// blend_collect_suit 紧跟兵录（官服首登记录行 17.713：178 → 180 → 41）。
+		{36, "binglu_rank_rec"}, {37, "blend_collect_suit"},
+		{49, "OffLineJob_Log"},
 	}
 	for _, a := range anchors {
 		if MountPlan[a.idx].Name != a.name {

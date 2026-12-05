@@ -460,6 +460,9 @@ func appearanceProps(ctx Context) []IndexedProperty {
 		}
 		props = append(props, ap("ShowEquipType", ByteValue(byte(show))))
 	}
+	// 名俊 / 精修在期位（VipStatus / SuperVipStatus；vipframes.go）：在期才带——客户端一键
+	// 换装栏、VIP 表情直接读这两位，场内属性只认 0x0D 属性区。
+	props = append(props, VipActiveProps(&state, time.Now().Unix())...)
 	// 装饰层的卡武器动作集 / 披风 / 腰饰 / 背饰臂饰旗：非空才带（没有装饰层的号不出现）。
 	props = append(props, CosmeticProps(layers, hasLayers)...)
 	return withKeybindArchiveProps(props, keybindArchiveProps(state))

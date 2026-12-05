@@ -5,8 +5,10 @@
 //
 // 三块：
 //   - Box       箱 → 固定全发清单（按箱子描述文案重建的对照，优先级最高）；
+//     条目两种：Item 道具行（占包位）与 Special 特殊行（名俊天数 / 修为 /
+//     真气 / 碎银——公告口径的直发值，不占包位）；
 //   - Package   DropID → 带权条目（每次 roll 按权重抽 1 条，数量 Min..Max
-//     均匀取，同物品合并）；
+//     均匀取，同物品合并；不支持特殊行）；
 //   - Fallback  缺包兜底阶梯——引用到的包不在 Package 里时用它 roll；空表
 //     即「未配置的箱拒收」。
 //
@@ -27,8 +29,11 @@ package itembox
 import (
 	"encoding/xml"
 	"fmt"
+	"maps"
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -44,9 +49,13 @@ const (
 )
 
 // Reward 箱内容对照的一条：固定发 Amount 件（源表 min=max，2433 取 max）。
+// Kind 非空＝特殊行（官网公告的「名俊 N 天 / 修为 / 真气 / 碎银」口径，
+// tool_item.xml 产物面没有对应道具可引）：Item 空、Amount 语义随 Kind
+// （vip＝天数、faculty/zhenqi＝点数、money＝两）。
 type Reward struct {
 	Item   string
 	Amount int
+	Kind   string
 }
 
 // Entry 权重包的一条：按 Weight 抽中后数量在 Min..Max 均匀取。
@@ -57,11 +66,27 @@ type Entry struct {
 	Weight int
 }
 
-// Grant 一次开包落定的一件发放。
+// Grant 一次开包落定的一件发放（Kind 语义同 Reward）。
 type Grant struct {
 	Item   string
 	Amount int
+	Kind   string
 }
+
+// specialKinds 特殊行白名单（kind → 语义注释）。权重包不支持特殊行——
+// 概率特殊发放不在配置面（公告里概率项都进了 Package 的道具条目）。
+var specialKinds = map[string]string{
+	"vip":     "江湖名俊天数",
+	"faculty": "修为点数",
+	"zhenqi":  "真气点数",
+	"money":   "碎银两数",
+}
+
+// specialKindNames 白名单的展示串（报错用；maps.Keys 是迭代器，直接 %v 打出来是地址）。
+var specialKindNames = strings.Join(slices.Sorted(maps.Keys(specialKinds)), ", ")
+
+// maxSpecialAmount 特殊行数量上限：名俊天数落 int32，四类统一按它设界。
+const maxSpecialAmount = math.MaxInt32
 
 // Table 解析后的配置表（只读；零值/nil 的查询恒空）。
 type Table struct {
@@ -71,10 +96,11 @@ type Table struct {
 	fallback []Entry
 }
 
-// Size 表规模（诊断面）。
+// Size 表规模（诊断面）。Specials 是特殊行条数（含在 Rewards 里）。
 type Size struct {
 	Boxes       int
 	Rewards     int
+	Specials    int
 	Packages    int
 	Entries     int
 	FallbackLen int
@@ -84,6 +110,13 @@ type Size struct {
 
 type rewardXML struct {
 	ID     string `xml:"id,attr"`
+	Amount int    `xml:"amount,attr"`
+}
+
+// specialXML Box 下的特殊行：<Special kind="vip" amount="30"/>——与 <Item>
+// 并列，固定全发，不占包位。
+type specialXML struct {
+	Kind   string `xml:"kind,attr"`
 	Amount int    `xml:"amount,attr"`
 }
 
@@ -97,8 +130,9 @@ type entryXML struct {
 type itemBoxesDoc struct {
 	XMLName xml.Name `xml:"ItemBoxes"`
 	Box     []struct {
-		ID   string      `xml:"id,attr"`
-		Item []rewardXML `xml:"Item"`
+		ID      string       `xml:"id,attr"`
+		Item    []rewardXML  `xml:"Item"`
+		Special []specialXML `xml:"Special"`
 	} `xml:"Box"`
 	Package []struct {
 		ID   string     `xml:"id,attr"`
@@ -128,12 +162,21 @@ func Parse(data []byte) (*Table, error) {
 		if _, dup := table.boxes[key]; dup {
 			return nil, fmt.Errorf("item_boxes.xml: Box %q 重复", box.ID)
 		}
-		list := make([]Reward, 0, len(box.Item))
+		list := make([]Reward, 0, len(box.Item)+len(box.Special))
 		for _, item := range box.Item {
 			if item.ID == "" || item.Amount < 1 {
 				return nil, fmt.Errorf("item_boxes.xml: Box %q 条目 %q 数量 %d 非法", box.ID, item.ID, item.Amount)
 			}
 			list = append(list, Reward{Item: item.ID, Amount: item.Amount})
+		}
+		for _, sp := range box.Special {
+			if _, ok := specialKinds[sp.Kind]; !ok {
+				return nil, fmt.Errorf("item_boxes.xml: Box %q 特殊行 kind %q 不在白名单 %s", box.ID, sp.Kind, specialKindNames)
+			}
+			if sp.Amount < 1 || sp.Amount > maxSpecialAmount {
+				return nil, fmt.Errorf("item_boxes.xml: Box %q 特殊行 %s 数量 %d 非法", box.ID, sp.Kind, sp.Amount)
+			}
+			list = append(list, Reward{Kind: sp.Kind, Amount: sp.Amount})
 		}
 		table.boxes[key] = list
 	}
@@ -294,6 +337,11 @@ func (t *Table) Size() Size {
 	size := Size{Boxes: len(t.boxes), Packages: len(t.packages), FallbackLen: len(t.fallback)}
 	for _, list := range t.boxes {
 		size.Rewards += len(list)
+		for _, reward := range list {
+			if reward.Kind != "" {
+				size.Specials++
+			}
+		}
 	}
 	for _, list := range t.packages {
 		size.Entries += len(list)
@@ -304,11 +352,11 @@ func (t *Table) Size() Size {
 // ---- 抽取（2433 DropPacks.roll 同算法，rolls 恒 1；差别只在区间宽度为 1
 // 时不掷第 2 次——2433 恒掷两次、结果丢掉，分布等价） ----
 
-// Fixed 内容对照转发放清单（固定全发）。
+// Fixed 内容对照转发放清单（固定全发；特殊行按 Kind 原样透传）。
 func Fixed(list []Reward) []Grant {
 	out := make([]Grant, 0, len(list))
 	for _, reward := range list {
-		out = append(out, Grant{Item: reward.Item, Amount: reward.Amount})
+		out = append(out, Grant{Item: reward.Item, Amount: reward.Amount, Kind: reward.Kind})
 	}
 	return out
 }
@@ -344,12 +392,14 @@ func Roll(entries []Entry, rnd func() float64) []Grant {
 
 // Merge 把 more 并进 grants：同物品数量相加（原地改 grants 的元素），新物品
 // 追加在后，顺序按首见。
+// Merge 同件合并（数量相加、首见顺序）。按 Item＋Kind 认件：特殊行的 Item 都是
+// 空串，只看 Item 会把名俊天数和修为点数并成一条。
 func Merge(grants []Grant, more ...Grant) []Grant {
 	out := grants
 	for _, grant := range more {
 		merged := false
 		for i := range out {
-			if out[i].Item == grant.Item {
+			if out[i].Item == grant.Item && out[i].Kind == grant.Kind {
 				out[i].Amount += grant.Amount
 				merged = true
 				break

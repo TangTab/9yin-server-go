@@ -255,7 +255,17 @@ type RoleState struct {
 	// Mounts 已激活的新坐骑（NewRideRec 行；按坐骑号升序＝行序。时效结算与
 	// 骑乘会话态在 fssoloworld/mount.go；设计书 §五）。
 	Mounts []OwnedMount `json:"mounts,omitempty"`
+	// Vip 名俊 / 精修（vip_info_rec 两行的数据源；fssoloworld/vip.go）。下标＝
+	// VIP 型（1 江湖名俊 / 2 少侠精修），见 vip.go。旧档缺键＝非 VIP；全零不落盘
+	//（omitzero——结构体 / 定长数组上 omitempty 不起作用）。
+	Vip Vip `json:"vip,omitzero"`
+	// AttireSuits 梳妆阁套装槽（记录表 blend_collect_suit 四行的数据源：
+	// "图纸cfg,图纸cfg,…"，空串＝空槽；精修功能，fssoloworld/attire.go）。
+	AttireSuits [4]string `json:"attireSuits,omitzero"`
 }
+
+// AttireSuitCount 梳妆阁套装槽数（记录表 blend_collect_suit 恒推四行）。
+const AttireSuitCount = 4
 
 // Cards 风物志收集与穿戴。
 type Cards struct {

@@ -44,6 +44,8 @@ func boxProduct(t *testing.T) {
 	<Property ID="box_unknown" script="BoxItem" ItemType="2102" ViewID="1" Name="全未知箱" MaxAmount="1" FuncPack="1"/>
 	<Property ID="box_partial" script="BoxItem" ItemType="2102" ViewID="1" Name="部分未知箱" MaxAmount="1" FuncPack="1"/>
 	<Property ID="box_bulk" script="BoxItem" ItemType="2102" ViewID="1" Name="大额箱" MaxAmount="1" FuncPack="1"/>
+	<Property ID="box_special" script="BoxItem" ItemType="2102" ViewID="1" Name="混装箱" MaxAmount="1" FuncPack="2"/>
+	<Property ID="box_vip_only" script="BoxItem" ItemType="2102" ViewID="1" Name="纯特殊行箱" MaxAmount="1" FuncPack="2"/>
 </Object>`)
 	write("item_func_static.xml", `<Object><Property ID="1" PrepareTime="1000"/><Property ID="2"/></Object>`)
 	t.Setenv("NINEYIN_ITEM_XML", dir)
@@ -64,6 +66,8 @@ const boxTestTable = `<ItemBoxes>
   <Box id="box_unknown"><Item id="ghost" amount="1"/></Box>
   <Box id="box_partial"><Item id="gift_a" amount="2"/><Item id="ghost" amount="1"/></Box>
   <Box id="box_bulk"><Item id="gift_c" amount="150"/><Item id="gift_c" amount="100"/><Item id="gift_d" amount="5"/></Box>
+  <Box id="box_special"><Item id="gift_a" amount="1"/><Special kind="vip" amount="30"/><Special kind="money" amount="500"/><Special kind="faculty" amount="2000000"/></Box>
+  <Box id="box_vip_only"><Special kind="vip" amount="7"/></Box>
   <Package id="pack_a"><Item id="gift_a" min="1" max="1" weight="1"/><Item id="gift_b" min="2" max="3" weight="3"/></Package>
   <Package id="pack_b"><Item id="gift_a" min="1" max="1" weight="1"/><Item id="ghost" min="1" max="1" weight="1"/></Package>
   <Fallback><Item id="gift_c" min="1" max="2" weight="1"/></Fallback>
@@ -389,6 +393,62 @@ func TestUseItemBoxSkipsSelfReference(t *testing.T) {
 	f.s.dispatchCustom(f.pl, useMsg(2, 3, 1))
 	if frames := f.take(); len(frames) != 0 || f.busy() || amounts(st)["box_missing"] != 1 {
 		t.Fatalf("只剩自身的箱应拒收不扣件: frames=%d busy=%t bag=%v", len(frames), f.busy(), amounts(st))
+	}
+}
+
+// 特殊行（公告口径的名俊天数 / 修为 / 碎银）：道具行照发；特殊行各走原生挂点
+// （vip 帧并入批、修为直发进度帧、碎银属性位），不占包位、不查物品目录。
+func TestUseItemBoxSpecialRows(t *testing.T) {
+	boxProduct(t)
+	withBoxTable(t, boxTestTable)
+	withBoxRoll(t)
+	f := newItemUseFixture(t)
+	st := &f.pl.roleState
+	seedBag(st, "box_special", 0)
+	money0, faculty0 := st.Money, st.Faculty
+
+	f.s.dispatchCustom(f.pl, useMsg(2, 3, 1))
+	frames := f.take()
+	if f.busy() {
+		t.Fatal("瞬时箱不应进读条态")
+	}
+	if got := amounts(st); got["gift_a"] != 1 || got["box_special"] != 0 {
+		t.Fatalf("道具行应照发、箱子消耗: %v", got)
+	}
+	if st.Money != money0+500 {
+		t.Fatalf("碎银特殊行应入账: %d → %d", money0, st.Money)
+	}
+	if st.Faculty != faculty0+2000000 {
+		t.Fatalf("修为特殊行应入账: %d → %d", faculty0, st.Faculty)
+	}
+	if end := st.Vip.End[rolestate.VipTypeNormal]; end <= 0 || st.Vip.Total[rolestate.VipTypeNormal] < 30*86400 {
+		t.Fatalf("名俊特殊行应续期 30 天: %+v", st.Vip)
+	}
+	// 末尾是扣件删行对（与道具箱同口径）。
+	if len(frames) < 2 || string(frames[len(frames)-2]) != string(mustHex(t, "1902000300")) ||
+		string(frames[len(frames)-1]) != string(mustHex(t, "19ae000300")) {
+		t.Fatalf("扣件删行对应在帧序末尾: % x", frames)
+	}
+}
+
+// 纯特殊行的箱：背包塞满也能开——特殊行不占包位（预检只看道具行）。
+func TestUseItemBoxSpecialOnlyWithFullBag(t *testing.T) {
+	boxProduct(t)
+	withBoxTable(t, boxTestTable)
+	withBoxRoll(t)
+	f := newItemUseFixture(t)
+	st := &f.pl.roleState
+	seedBag(st, "box_vip_only", 89) // 道具页无空位
+	f.s.dispatchCustom(f.pl, useMsg(2, 3, 1))
+	if f.busy() {
+		t.Fatal("瞬时箱不应进读条态")
+	}
+	f.take()
+	if got := amounts(st); got["box_vip_only"] != 0 {
+		t.Fatalf("纯特殊行箱应照常消耗: %v", got)
+	}
+	if end := st.Vip.End[rolestate.VipTypeNormal]; end <= 0 {
+		t.Fatalf("名俊特殊行应落账: %+v", st.Vip)
 	}
 }
 

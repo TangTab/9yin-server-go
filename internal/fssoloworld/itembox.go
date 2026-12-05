@@ -116,6 +116,12 @@ func planBoxItems(s *Server, pl *Player, def *itemdata.Definition) (itemUsePlan,
 	catalog := s.itemCatalogOf()
 	var plan itemUsePlan
 	for _, grant := range grants {
+		if grant.Kind != "" {
+			// 特殊行（名俊天数 / 修为 / 真气 / 碎银）：不走物品目录、不占包位，
+			// 预检只看道具行——纯特殊行的箱也放行。
+			plan.grants = append(plan.grants, grant)
+			continue
+		}
 		if strings.EqualFold(grant.Item, def.ID()) {
 			// 生成器已剔除成环条目；这里兜住手改配置：开出箱子自身＝开了扣 1 件
 			// 又发回自身，无限刷。
@@ -131,8 +137,14 @@ func planBoxItems(s *Server, pl *Player, def *itemdata.Definition) (itemUsePlan,
 	if len(plan.grants) == 0 {
 		return itemUsePlan{}, false
 	}
-	if !boxGrantsFit(&pl.roleState, catalog, plan.grants) {
-		s.trace("item use box: %s 开出 %d 件背包放不下（整单预检）client=%d", def.ID(), len(plan.grants), pl.Conn1)
+	itemGrants := make([]itembox.Grant, 0, len(plan.grants))
+	for _, grant := range plan.grants {
+		if grant.Kind == "" {
+			itemGrants = append(itemGrants, grant)
+		}
+	}
+	if !boxGrantsFit(&pl.roleState, catalog, itemGrants) {
+		s.trace("item use box: %s 开出 %d 件背包放不下（整单预检）client=%d", def.ID(), len(itemGrants), pl.Conn1)
 		return itemUsePlan{}, false
 	}
 	return plan, true
@@ -192,17 +204,53 @@ func boxGrantsFit(st *rolestate.RoleState, catalog *itemdata.Catalog, grants []i
 	return true
 }
 
-// applyBoxGrants 开包发放：逐件 grantItemUnits（预检已过，目录/容量不会再
-// 拒发），入包帧攒进 b——读条结束后排在扣件帧之前下发。
+// applyBoxGrants 开包发放：道具行逐件 grantItemUnits（预检已过，目录/容量
+// 不会再拒发），入包帧攒进 b——读条结束后排在扣件帧之前下发。特殊行走各自
+// 原生挂点：vip 帧并入 b；修为 / 真气 / 碎银里修为面与真气面（sendFacultyState
+// / jingMaiAccrue）是直发帧的现成口径，沿用其发送时机。
 func (s *Server) applyBoxGrants(pl *Player, grants []itembox.Grant, b *frameBuilder) {
+	st := &pl.roleState
 	for _, grant := range grants {
-		s.grantItemUnits(pl, grant.Item, grant.Amount, "item use box", func(row rolestate.BagItem, _ string) {
-			push, err := entergen.BagItemPushFrames(row)
-			if err != nil {
-				s.trace("item use box: 物品 %s 入包帧编码失败: %v", grant.Item, err)
-				return
+		switch grant.Kind {
+		case "":
+			s.grantItemUnits(pl, grant.Item, grant.Amount, "item use box", func(row rolestate.BagItem, _ string) {
+				push, err := entergen.BagItemPushFrames(row)
+				if err != nil {
+					s.trace("item use box: 物品 %s 入包帧编码失败: %v", grant.Item, err)
+					return
+				}
+				b.frames = append(b.frames, push...)
+			})
+		case "vip":
+			// 名俊卡同款落点（itemuse.go 的 plan.vip 分支）：续期落账＋改格帧。
+			if _, frames := s.vipApply(pl, rolestate.VipTypeNormal, int32(grant.Amount)); len(frames) > 0 {
+				b.frames = append(b.frames, frames...)
 			}
-			b.frames = append(b.frames, push...)
-		})
+			s.trace("item use box: 江湖名俊 +%d 天 client=%d", grant.Amount, pl.Conn1)
+		case "faculty":
+			// 修为直加（公告「N 万修为」）：潜能不动，夹 int32 上限防溢。
+			add := int64(grant.Amount)
+			if room := int64(math.MaxInt32) - int64(st.Faculty); add > room {
+				add = max(room, 0)
+			}
+			if add <= 0 {
+				s.trace("item use box: 修为已满 %d，+%d 丢弃 client=%d", st.Faculty, grant.Amount, pl.Conn1)
+				continue
+			}
+			st.Faculty += int32(add)
+			s.sendFacultyState(pl)
+			s.trace("item use box: 修为 +%d → %d client=%d", add, st.Faculty, pl.Conn1)
+		case "zhenqi":
+			sys := s.jingMaiSystemOf()
+			if sys == nil {
+				s.trace("item use box: 真气 +%d 无法入账（经脉系统不可用）client=%d", grant.Amount, pl.Conn1)
+				continue
+			}
+			s.jingMaiAccrue(pl, sys, int64(grant.Amount))
+		case "money":
+			// 钱袋同款（itemuse.go 的 plan.capital 分支）：碎银＋属性位帧。
+			st.Money += int64(grant.Amount)
+			b.prop("CapitalType1", entergen.Int64Value(st.Money))
+		}
 	}
 }

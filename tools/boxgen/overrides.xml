@@ -784,4 +784,109 @@
       <Item item="bind_money_1" amount="3"/>
     </Fixed>
   </Box>
+
+  <!-- ===== 网搜公告定稿（2026-12-05，tmp/giftpack/礼包网上数据调研.md） ===== -->
+<!-- 网搜公告定稿（2026-12-05）：11 箱。同日审查撤回 5 箱＋1 权重包（茅塞顿开礼盒 / 齐心协力挑战礼包 /
+     感恩回馈礼包 / 中秋·元宵祈福礼包 / 特惠礼包）——它们在 HEAD 已有按当前客户端 desc 还原的条件规则
+     （各支都发＋随机取一，box_conditional＋Lua），旧公告的固定清单不该盖掉它；
+     落表与不落清单见 tmp/giftpack/落表清单.md -->
+  <Box id="box_qzlb_01" note="奇珍礼包｜10121/10164/10234（2013 充值有奖）；随机奇珍×5 运营随机面不落">
+    <Fixed>
+      <Item item="zhenqi_activity_002" amount="1"/><!-- 紫宸丹 -->
+      <Item item="item_clone_damage0" amount="1"/><!-- 金元再生丹 -->
+    </Fixed>
+  </Box>
+  <Box id="box_wnhd_czjl01" note="充值有奖礼包｜10121 等（2013）；随机奇珍×3 不落">
+    <Fixed>
+      <Item item="zhenqi_activity_002" amount="1"/><!-- 紫宸丹 -->
+      <Item item="item_wfqb01" amount="2"/><!-- 直捣黄龙 -->
+    </Fixed>
+  </Box>
+  <Box id="box_wnhd_3013" note="回归礼包｜40004（义海琴天·三内档，分档简化）；重出江湖令牌不在表">
+    <Fixed>
+      <Special kind="money" amount="500"/><!-- 碎银500两 -->
+      <Item item="Game_growitem_5" amount="3"/><!-- 气海凝神丹 -->
+      <Item item="itm_neixiu_02" amount="3"/><!-- 月凝内修丹 -->
+      <Item item="binglu113" amount="10"/><!-- 百晓生兵录（上等） -->
+      <Item item="item_clone_damage0" amount="2"/><!-- 金元再生丹 -->
+      <Item item="ride_windrunner_004" amount="1"/><!-- 御风神水（7天） -->
+    </Fixed>
+  </Box>
+  <Box id="box_wnhd_ghlb02" note="公会新手礼包｜10065（2013 春节）；大天承丹/藏头露尾（壹）不在表">
+    <Fixed>
+      <Item item="yaopin90010" amount="10"/><!-- 苍术药丸 -->
+      <Item item="yaopin10229" amount="10"/><!-- 环心药丹 -->
+      <Item item="item_clone_damage0" amount="2"/><!-- 金元再生丹 -->
+      <Item item="may_lifeitem_3" amount="5"/><!-- 大如意丸 -->
+    </Fixed>
+  </Box>
+  <Box id="sdhd_gonghui_001" note="公会扶持礼包｜10065（2013 春节）；大天承丹/藏头露尾/声望卷不落，奇珍礼盒作整体一件">
+    <Fixed>
+      <Item item="zhenqi_item_001" amount="20"/><!-- 玄灵丹 -->
+      <Item item="may_lifeitem_3" amount="10"/><!-- 大如意丸 -->
+      <Item item="item_clone_damage0" amount="2"/><!-- 金元再生丹 -->
+      <Item item="box_qztz_qz" amount="1"/><!-- 奇珍礼盒 -->
+      <Item item="yaopin90028" amount="30"/><!-- 明心药丸 -->
+      <Item item="yaopin90029" amount="30"/><!-- 天王护心药丹 -->
+      <Special kind="money" amount="500"/><!-- 碎银500两 -->
+    </Fixed>
+  </Box>
+  <Box id="51hd_box_001" note="五一礼包｜9880（2012 五一）">
+    <Fixed>
+      <Item item="yaopin90006" amount="3"/><!-- 清心药酒 -->
+      <Item item="caiyao10176" amount="3"/><!-- 衡水金鱼 -->
+      <Item item="offitem_hscd01" amount="5"/><!-- 画影图形 -->
+    </Fixed>
+  </Box>
+  <Box id="box_wnhd_3005" note="实力提升大礼包｜10043（2013 元旦幸运奖）；门派荣誉证书按门派分流不可表达、声望 5 万不落">
+    <Fixed>
+      <Special kind="faculty" amount="1000000"/><!-- 修为100万 -->
+      <Special kind="zhenqi" amount="1000000"/><!-- 真气100万 -->
+    </Fixed>
+  </Box>
+  <Box id="box_qingming_0001" note="清明礼包｜32440（2016 清明名俊包）；首购加赠不落，御风神水取无标注版（30 天变体不在表）">
+    <Fixed>
+      <Special kind="vip" amount="30"/><!-- 江湖名俊30天 -->
+      <Item item="ride_windrunner_001" amount="1"/><!-- 御风神水 -->
+      <Item item="fixitem_002" amount="500"/><!-- 修补工具 -->
+      <Item item="backtown_tool" amount="20"/><!-- 行脚令 -->
+      <Special kind="faculty" amount="1000000"/><!-- 修为100万 -->
+    </Fixed>
+  </Box>
+  <Box id="box_qztz_qz" note="奇珍礼盒｜10065/10261：内含 10 奇珍＝八派各 1＋雪莲子 2（qizhen_0102..0109 恰八种非雪莲子）">
+    <Fixed>
+      <Item item="qizhen_0101" amount="2"/><!-- 雪莲子 -->
+      <Item item="qizhen_0102" amount="1"/><!-- 血梨 -->
+      <Item item="qizhen_0103" amount="1"/><!-- 剑芝 -->
+      <Item item="qizhen_0104" amount="1"/><!-- 玉蜂浆 -->
+      <Item item="qizhen_0105" amount="1"/><!-- 冰蚁 -->
+      <Item item="qizhen_0106" amount="1"/><!-- 冰蟾 -->
+      <Item item="qizhen_0107" amount="1"/><!-- 空青石乳 -->
+      <Item item="qizhen_0108" amount="1"/><!-- 红线金蝉 -->
+      <Item item="qizhen_0109" amount="1"/><!-- 魔蛭 -->
+    </Fixed>
+  </Box>
+  <Box id="box_wnhd_3004" note="狂欢礼包｜47601（2018 国庆狂欢）；万灵金券/木通药剂不在表">
+    <Fixed>
+      <Item item="Game_item_mt_001" amount="50"/><!-- 馒头 -->
+      <Item item="cs_shejian_1001" amount="5"/><!-- 煎饼卷大葱 -->
+      <Item item="cs_shejian_1002" amount="5"/><!-- 乐山嫩豆花 -->
+      <Item item="item_wgm_fanshenwan" amount="10"/><!-- 十香返生丸 -->
+      <Item item="item_wgm_huxindan" amount="10"/><!-- 定神护心丹 -->
+      <Item item="yaopin90026" amount="5"/><!-- 十香暖药散 -->
+      <Item item="duyao10194" amount="5"/><!-- 孔雀毒散 -->
+      <Special kind="money" amount="50"/><!-- 碎银50两 -->
+      <Item item="relive_clone_001" amount="5"/><!-- 九转通冥丸 -->
+      <Item item="backtown_tool" amount="5"/><!-- 行脚令 -->
+      <Item item="item_exchange_xm_mark" amount="20"/><!-- 五蕴伏魔品 -->
+      <Item item="binglu113" amount="5"/><!-- 百晓生兵录（上等） -->
+    </Fixed>
+  </Box>
+  <Box id="9ygc_vip_002" note="江湖名俊特权礼包｜9964（2012-10 公告版）；声望×1000 与每周随机时装不落">
+    <Fixed>
+      <Item item="may_lifeitem_1" amount="2"/><!-- 小如意丸 -->
+      <Special kind="money" amount="50"/><!-- 碎银50两 -->
+      <Item item="growitem_27" amount="1"/><!-- 镇心理气丸 -->
+    </Fixed>
+  </Box>
 </Overrides>

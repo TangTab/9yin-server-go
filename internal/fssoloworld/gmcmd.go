@@ -99,7 +99,7 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		return
 	}
 	if len(fields) < 2 {
-		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|equiptmpl|treasure|mail|dummy|scene|guide|rage|move|livepoint|holdfaculty|livespeed|actratio|five|jingmai|title|origin|ngpoint|binglu|trigger|save> <who> [args]\r>gm ratio [key [倍率|reset]] / gm loot [normal|always|off|reset] / gm items <query> [viewID] [limit] / gm taolu <type>：无目标玩家\r>end\r")
+		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|equiptmpl|treasure|mail|dummy|scene|guide|rage|move|livepoint|holdfaculty|livespeed|actratio|five|jingmai|title|origin|ngpoint|binglu|trigger|vip|save> <who> [args]\r>gm ratio [key [倍率|reset]] / gm loot [normal|always|off|reset] / gm items <query> [viewID] [limit] / gm taolu <type>：无目标玩家\r>end\r")
 		return
 	}
 	sub, who := fields[0], fields[1]
@@ -163,6 +163,10 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 			st.Position[0], st.Position[1], st.Position[2], st.Position[3])
 		fmt.Fprintf(nc, ">skills=%d neigong=%d cur=%s facultySeed=%d\r",
 			len(st.Skills), len(st.NeiGong), st.CurNeiGong, st.FacultySeed)
+		// 名俊 / 精修概览（vip.go；面板「角色状态」子页可读）。
+		now := combatNow().Unix()
+		fmt.Fprintf(nc, ">vip=%s;%s\r", vipBrief(&st, rolestate.VipTypeNormal, now),
+			vipBrief(&st, rolestate.VipTypeJingXiu, now))
 	case "set":
 		if len(fields) < 4 {
 			fmt.Fprint(nc, ">usage: gm set <who> <prop> <value>\r")
@@ -437,6 +441,9 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		// gm mount <who> <list|give|select|ride|dismount|forget>：新坐骑读数与
 		// 测试动作（gmmount.go）。
 		s.gmMountCommand(nc, pl, who, fields)
+	case "vip":
+		// gm vip <who> [mingjun|jingxiu] [days|off]：名俊 / 精修读数与开关（vip.go）。
+		s.gmVipCommand(nc, pl, who, fields)
 	case "save":
 		if !s.sendRoleSave(pl) {
 			fmt.Fprint(nc, ">gm save: store not connected, save not sent\r")

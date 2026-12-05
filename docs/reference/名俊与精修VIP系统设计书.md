@@ -1,7 +1,11 @@
-# 名俊与精修 VIP 系统设计书（2026-12-04，设计定稿待实现）
+# 名俊与精修 VIP 系统设计书（2026-12-04 定稿；2026-12-05 落地）
 
-> 状态：**计划文档，尚未实现**。实现时按本文逐节落地；协议依据均已用本仓客户端
-> 源码与官方 0x0A 记录表钉死，无官服抓包逐字节对拍的部分在 §九 风险里单列。
+> 状态：**核心已实现（2026-12-05；未提交、未部署、未真机）**——名俊 / 精修存档与帧层、
+> 名俊卡与 VIP 道具使用、`gm vip`、历练转化无损、条件求值面、GM 面板、精修的梳妆阁套装
+> 路径；落地记录与对本文的订正见 **§十二**，实现与本文不一致处以 §十二 为准。
+> （原说明：协议依据均已用本仓客户端
+> 源码与官方 0x0A 记录表钉死；vip_info_rec / blend_collect_suit 已补官服抓包逐字节对拍，
+> 见 §12.2。）
 > 参考工程核查结论：`9yin-go-server2` 与 `9yin-go-server1-2433` 均无 VIP 实现，
 > 无可借鉴代码。
 
@@ -365,3 +369,76 @@ if useType == 3 || suitTail != "" {
 | internal/gmpanel/web/.../pages/gm.js | subSkill「名俊 / 精修」块 |
 | internal/gmpanel/web/.../gmcomplete.js | COMMANDS 加 vip 条目 |
 | internal/gmpanel/jstest_test.go | 方言回归表按需补 gm vip |
+
+## 十二、落地记录与订正（2026-12-05；未提交、未部署、未真机）
+
+起因：用户「风物志的卡片使用没有激活对应的风物志。有些物品用了会给buff。明俊/名俊卡
+开会员等。」（进度 §94）。§一的三条裁决都已落地：GM 开关（`gm vip`）、名俊卡使用、
+精修连带梳妆阁套装保存路径。
+
+### 12.1 已实现
+
+- `internal/rolestate`：`vip.go`（`Vip{End, Total [3]}`、`VipAddDays / VipActive /
+  VipOff`）；`RoleState.Vip`、`AttireSuits [4]string`（都 `omitzero`——结构体 / 定长
+  数组上 `omitempty` 不起作用）、`AttireSuitCount`。
+- `internal/entergen`：`vipframes.go`（`vip_info_rec` 恒两行整推 / 运行期改格 / 0x0D 在期
+  位）；`attireframes.go` `BlendCollectSuitFrames / BlendCollectSuitGridFrame`。两张表都
+  登记进挂载计划行源（`mount.go rowGenerators`）——登录 `PreReadyFrames` 与切图重入
+  自动带行；`blend_collect_suit` 在 `MountPlan` 里紧跟兵录。
+- `internal/fssoloworld`：`vip.go`（名俊卡 / VIP 道具预检、`itemUseGate`、`vipApply /
+  vipOff`、`gm vip`）；`itemclass.go / itemuse.go` 接线；`faculty.go` 名俊在期转化无损；
+  `combat.go / equippanel.go` 条件面 `VipStatus / SuperVipStatus`；`attire.go` 精修套装
+  路径。
+- GM / 面板：`gm vip <who> [mingjun|jingxiu] [days 1-3650|off]`；`gm state` 加 `>vip=`
+  行（段内不带空格——面板按空格切 key=value）；`gm attire list` 列四个套装槽；
+  `gmcomplete.js` `vip` 条目；`pages/gm.js` 武学与修炼页「名俊 / 精修」行。
+
+### 12.2 官服帧（订正 §九.1「vip_info_rec 行值无官服抓包逐字节对拍」）
+
+`tools/pcapdump` 转储 `资料\初始账号登陆-完整引导-女` / `跳过引导-男` / `大号登陆`：
+
+- `vip_info_rec`（41）：首登＝逐行 `0x11` 零行 → `0x13 [r c0]=型` → `0x13 [r c2]=到期秒`；
+  重入＝一张 `0x11` 两整行；运行期＝`0x13` 单格。非 VIP 号 status 0；行的型序不固定
+  （客户端按型查行）。本服：登录 / 重入用重入形，运行期三张单格（到期秒 → 累计秒 →
+  在期标志）。`entergen/vipframes_test.go` 逐字节对拍。
+- `blend_collect_suit`（180，一列窄串）：首登＝四张单行 `0x11`（row 0..3，各
+  `01 00 00 00 00`＝空窄串）；重入＝一张 `0x11` 四整行——**恒四行含空槽**。首登记录
+  行的序是兵录 178 → 180 → 41。`entergen/attireframes_test.go` 行体逐字节对拍。
+
+### 12.3 对本文的订正
+
+1. §一 / §2.2「名俊卡物品静态表无行」不成立：部署根 `Res\ini\Item\ItemUse.xml` 里有行
+   ——`card_item_001..004` 是 `PointItem CardType=0`（行上没有天数列）；`CardType=2/3` 的
+   `CardValue` 就是天数（御赐名俊腰牌 `VIP_CARD_DIBAO` CardType 3）；`VipItem VipAddDays`
+   （sd_021 / sd_027 / VIP_CARD_NEW / vip_leave_001）；`card_item_005 / vip_card_002` 目录
+   里没有。天数来源＝`CardValue / VipAddDays` → `vipCardDays` 表 → 名字里的「N天」。
+   `CardType=1` 金券（4 件，加黄金）未接。
+2. §6.1 的分流点没有照做：名俊卡走使用链的类树预检（`itemUsePlannerClasses` 的
+   `PointItem / VipItem` 族，optional）＋数据形态兜底，不是 `Definition` 之前按
+   configID 分流；无功能包的 VIP 道具放行瞬时受理。
+3. 御赐腰牌的门：`UseCondition=18800` 走 `condrule.Blocked`，在期拒收回 `m1[1, Desc]`
+   （新增 `condrule.Desc`），不是静默拒。
+4. 运行期不用 `RecordRebuildFrames`：官服运行期是 `0x13` 单格（§12.2）。
+5. 多做了两项：玩家属性 `VipStatus`(170) / `SuperVipStatus`(171)——客户端一键换装栏 /
+   VIP 表情 / 聊天脸直读（0x0D 在期才带、变更 0x10 推）；条件求值面同两名（原只看 env
+   开关）。
+6. §5.2 套装行不在 `sequence.go / sceneswitch.go` 里手推，登记进挂载计划；
+   **`attireRepushPreclear` 不清这张表**——`gm flush` 重放的 `ReadyFrames` 不含挂载计划
+   行族（兵录 / vip_info_rec / blend_collect_suit），清了不会重推。
+7. §6.4 套装尾段按客户端 `form_attire_jianghu.lua` 重核：带 `;index;flag` 尾段的保存
+   （`save_suit_with_no_form`）送来的配对是全量形象（`fresh_draw_grid` 先 unlink 四个
+   部位、只挂套装里的图纸）→ 没被配对到的可融合槽位解绑；flag 1 落槽并推改格帧。
+   `use_type 3` 是主界面套装栏点槽（`select_jh_suit`，info 只有槽号）→ 把存档的套装套到
+   身上、不回 377；空槽不受理。非精修一律留痕。无官服 692 样本，这一节只有客户端源码依据。
+
+### 12.4 没做 / 待核
+
+- 名俊卡 / 卡牌道具 / buff 物品的使用都没有官服 m31 样本：应答帧形只有单测，要真机核。
+- 到期没有 tick（§九.4 同）；充值流不接（§九.5）。
+- `VipValidTime / TotalVipTime` 两个玩家属性没推（单位不明，客户端 Lua 不读）。
+
+### 12.5 同日审核
+
+实现落地后用户「审核代码」，订正代码七处＋测试覆盖缺口一处、补七条用例（明细在进度 §94「同日审核订正八处」）；
+与本设计书相关的两条：御赐腰牌的门槛在数据形态路径（类树缺席）下原被吞成零应答，已修；
+`VipStatus` 条件面的求值器在 buff 物品、名俊卡两处同用（`itemUseGate`）。

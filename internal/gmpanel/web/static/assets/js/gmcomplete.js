@@ -95,6 +95,7 @@
       dismount: { label: "强制下马（完整下马帧组）", args: [] },
       forget: { label: "删行（0x12＋后续行重发）", args: [NUM("坐骑号")] },
     })] },
+    { name: "vip", usage: "gm vip <who> [mingjun|jingxiu] [days 1-3650|off]", desc: "名俊 / 精修：裸命令读两型到期 / 剩余 / 累计；带型与天数＝开通续期，off＝关闭（落档并推 vip_info_rec 改格）", args: [WHO, OPT(ENUM([["mingjun", "江湖名俊"], ["jingxiu", "精修"]])), OPT(ANY(NUM("天数 1–3650", 1, 3650), ENUM([["off", "关闭"]]))) ] },
     { name: "mail", usage: "gm mail <who> <title> <content> [itemConfig[:amount]]", desc: "GM 系统邮件（下划线转空格；离线走 store 投递）", args: [WHO, TEXT("标题（_ 转空格）"), TEXT("正文（_ 转空格）"), OPT(TEXT("附件 configID[:数量]，- = 无"))] },
     { name: "dummy", usage: "gm dummy <who> [hp|clear] [count]", desc: "面前生成训练木桩 / 清除", args: [WHO, ANY(NUM("血量 ≥ 1", 1), ENUM([["clear", "清除全部"]])), OPT(NUM("数量", 1, 20))] },
     { name: "scene", usage: "gm scene <who> <key> [x y z [orient]]", desc: "跨场景切换（0x0C→0x0B→0x0D→0x09）；不带 key 列全部键", args: [WHO, SCENE, OPT(NUM("x")), OPT(NUM("y")), OPT(NUM("z")), OPT(NUM("orient"))] },
