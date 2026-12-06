@@ -39,8 +39,12 @@ func customMsg(id int32, values ...entergen.CustomInboundValue) entergen.CustomI
 	return entergen.CustomInbound{Values: append([]entergen.CustomInboundValue{{Type: 2, Int32: id}}, values...)}
 }
 
-func customStr(v string) entergen.CustomInboundValue  { return entergen.CustomInboundValue{Type: 6, Text: v} }
-func customInt(v int32) entergen.CustomInboundValue   { return entergen.CustomInboundValue{Type: 2, Int32: v} }
+func customStr(v string) entergen.CustomInboundValue {
+	return entergen.CustomInboundValue{Type: 6, Text: v}
+}
+func customInt(v int32) entergen.CustomInboundValue {
+	return entergen.CustomInboundValue{Type: 2, Int32: v}
+}
 func customDouble(v float64) entergen.CustomInboundValue {
 	return entergen.CustomInboundValue{Type: 5, Float64: v}
 }
@@ -131,7 +135,7 @@ func repeatSemicolon(n int) string {
 
 // TestShortcutEditLifecycle 200/201：建号基线＝StarterSet ShortcutPos
 // 预置行（无合成打坐条目——再战江湖跳线才授予）→ 首次编辑物化基线
-//（Set 置位）→ 替换预置行/删除 → 删除即删除不复活。
+// （Set 置位）→ 替换预置行/删除 → 删除即删除不复活。
 func TestShortcutEditLifecycle(t *testing.T) {
 	s, pl := newCustomTestServer(t)
 	fresh := pl.roleState.Shortcuts
@@ -227,6 +231,7 @@ func TestCustomRejectedWithoutRoleState(t *testing.T) {
 		t.Fatalf("edits accepted without role state: %q %+v", pl.roleState.Customizing, pl.roleState.Shortcuts)
 	}
 }
+
 // TestCustomizingPoisonedUploadRejected 客户端本地配置被历史坏串污染后，
 // 转储里原样带着 U+FFFD——拒收不落库，后续干净上传照常入库；有干净
 // 存档时无论登录期还是 ClientReady 之后，坏串都不得覆盖。

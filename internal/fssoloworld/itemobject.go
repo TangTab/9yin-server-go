@@ -535,7 +535,8 @@ func (o *itemObject) attachBag(pl *Player, seq int64) {
 	o.pl, o.seq, o.placed, o.equipIdx = pl, seq, true, -1
 }
 
-// Query 物品属性：行属性 + 模板行属性 + 静态包列（按列名全包查）。
+// Query 物品属性：行属性 + 模板行属性 + 静态包列（itemdata.ColumnOf：只看本行引用到的
+// 包行，按 packRefs 的固定序）。
 func (o *itemObject) Query(name string) (script.Value, bool) {
 	if row := o.bagRow(); row != nil {
 		switch name {

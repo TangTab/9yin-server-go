@@ -18,6 +18,7 @@ package fssoloworld
 //	    本客户端上行号口径会漂，真机实证拖出不移除/图标重叠）；
 //	240 原生打坐切换 [240, 1 进/0·2 出]（LogicState=102 + dazuo_old 动作帧，
 //	    每秒回复结算；sitcross.go）；
+//	292 Z 拔刀 / 收刀（零参）：翻 LogicState 0↔2，单属性帧应答（warning.go）；
 //	972 单机引导步骤 [972, 4|5]（新手副本黑幕窗点选：初出茅庐／再战江湖，
 //	    guide.go）；
 //	950 新手帮助步骤完成 [950, 0, "<下一步>"]（回写 HelpStepID，guide.go）；
@@ -113,6 +114,8 @@ func (s *Server) clientActivity(pl *Player, frame []byte) bool {
 		if motionPacketState(frame) == 4 {
 			s.relayPlayerStop(pl, pos)
 		}
+		// 绑票：携带被绑者走到买家身边自动成交（offlineabduct.go）。
+		s.offlineAbductSaleCheck(pl)
 		return true
 	}
 	message, ok, err := entergen.ParseActivityCustomMessage(frame)
@@ -257,6 +260,50 @@ func (s *Server) dispatchCustom(pl *Player, message entergen.CustomInbound) {
 		s.handleZhaoshiEnd(pl, message)
 	case clientCustomTaskMsg:
 		s.handleTaskMsg(pl, message)
+	case clientCustomAskOpenDaily:
+		// msg819 退出时问离线江湖（offline.go）：当场应答 111——不应答的话
+		// 客户端白等 2 秒才走兜底确认框（真机线路 28/75 会话实证）。
+		s.handleAskOpenDaily(pl)
+	case clientCustomGetOfflinePrize:
+		// msg824 领离线奖励 [prizeID]（offlineprize.go）。
+		if s.requireRoleState(pl, id) {
+			s.handleOfflinePrize(pl, message)
+		}
+	case clientCustomOfflineDailyPrize:
+		// msg818 领当日奖励（offlineprize.go）。
+		if s.requireRoleState(pl, id) {
+			s.handleOfflineDailyPrize(pl)
+		}
+	case clientCustomOfflineInteract:
+		// msg816 打赏 [目标名, 档, 名义]（offlinefee.go）→ 117 回礼窗。
+		if s.requireRoleState(pl, id) {
+			s.handleOfflineInteract(pl, message)
+		}
+	case clientCustomOfflineFeePrize:
+		// msg817 兑现打赏回礼（offlinefee.go）。
+		if s.requireRoleState(pl, id) {
+			s.handleOfflineFeePrize(pl)
+		}
+	case clientCustomStartOfflineTrustee:
+		// msg811 设离线修炼 [小时, 每小时费用]（offlinetrustee.go）。
+		if s.requireRoleState(pl, id) {
+			s.handleStartTrustee(pl, message)
+		}
+	case clientCustomEndOfflineTrustee:
+		// msg812 撤销未起算的离线修炼（offlinetrustee.go）。
+		if s.requireRoleState(pl, id) {
+			s.handleEndTrustee(pl)
+		}
+	case clientCustomOfflineSetFree:
+		// msg821 赎身 [类型, 目标名]（offlineabduct.go）。
+		if s.requireRoleState(pl, id) {
+			s.handleOfflineSetFree(pl, message)
+		}
+	case clientCustomGiveupAbduct:
+		// msg822 放弃绑架（offlineabduct.go）。
+		if s.requireRoleState(pl, id) {
+			s.handleGiveupAbduct(pl)
+		}
 	case clientCustomBeforeEndMovie, clientCustomEndMovie, clientCustomAgreeMovie:
 		// 影像消息（m805 将结束/m806 结束/m807 同意播放）：接取影像是一场
 		// 客户端剧情副本，m806 结束上报触发收尾簇（taskmovie.go）。
@@ -316,6 +363,10 @@ func (s *Server) dispatchCustom(pl *Player, message entergen.CustomInbound) {
 		// msg54 手动格挡（含非战斗态）：三属性权威帧，不碰 LogicState
 		//（parry.go；2026-11-24 官服抓包逐帧复核）。
 		s.handleParryState(pl, message)
+	case clientCustomChangeWarning:
+		// m292 Z 拔刀 / 收刀（零参）：翻 LogicState 0↔2，单属性帧应答
+		//（warning.go；官服「切换武器与招架」定版）。
+		s.handleChangeWarning(pl, message)
 	case clientCustomUseNeiGong:
 		// msg215 运行内功切换：MaxSP 专帧 → 资源批 → 战斗面板 → m169
 		// 新书 buff（neigonguse.go，2433 线定版）。
@@ -348,6 +399,33 @@ func (s *Server) dispatchCustom(pl *Player, message entergen.CustomInbound) {
 		// msg943 兵录修改：子消息 0 扩充上限（binglu.go；1 提灌加级 / 2 回收未接）。
 		if s.requireRoleState(pl, id) {
 			s.handleModifyBinglu(pl, message)
+		}
+	case clientCustomEntryClone:
+		// msg112 副本入口选档（form_clone_talk → custom_entry_clone；NPC 对象
+		// 是授权边界）——cloneentry.go。
+		if s.requireRoleState(pl, id) {
+			s.handleEntryClone(pl, message)
+		}
+	case clientCustomRandomClone:
+		// msg84 副本列表进入 / 离开（form_clone_info → custom_random_clone
+		// 子令 4/5）——cloneentry.go。
+		if s.requireRoleState(pl, id) {
+			s.handleRandomClone(pl, message)
+		}
+	case clientCustomResetSaveClone:
+		// msg131 重置检查点（form_clone_guide → reset_save_clone）——
+		// clonerecord.go。
+		if s.requireRoleState(pl, id) {
+			s.handleCloneReset(pl, message)
+		}
+	case clientCustomCaptainReset:
+		// msg134 队长重置（单人一期无队长，未做）。
+		s.trace("custom message unhandled client=%d id=134 (captain reset)", pl.Conn1)
+	case clientCustomGetCloneLeaveMsg:
+		// msg140 form_clone_guide 打开刷新（GET_LEAVE_TIME_CLONE）——
+		// clonerecord.go。
+		if s.requireRoleState(pl, id) {
+			s.handleCloneGuideRefresh(pl)
 		}
 	default:
 		s.trace("custom message unhandled client=%d id=%d values=%d", pl.Conn1, id, len(message.Values))

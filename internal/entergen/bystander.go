@@ -9,8 +9,9 @@ package entergen
 //	外观变化 0x2D（ServerAllPropFrame）：只带变化的属性，不发 ShowEquipType
 //	离开视口 0x0E（SceneRemoveObjectFrame）
 //
-// 建档带的是已解析的逐部位外观（与自己的 0x0D 同源，appearanceProps）：Hair / Cloth 恒发，
-// 其余部位在显示才发——空槽、服装声明不渲染的部位（cosmetic.go）不发；ShowEquipType 只在
+// 建档带的是已解析的逐部位外观（与自己的 0x0D 同源，appearanceProps）：Cloth 恒发；Hair 在
+// 没有装饰头模时带（装饰头模自带发型，Hair 清空后不带）；其余部位在显示才发——空槽、服装
+// 声明不渲染的帽 / 裤 / 鞋（cosmetic.go）不发；ShowEquipType 只在
 // 1 / 2 时发；WeaponMode / WeaponName 不进建档。属性序是官服序的子集（bystanderOrder）：与
 // 群战包全部 1,592 帧玩家建档相容（任何一帧里都没有「本仓排在后的属性排在前面」）。
 // 头部标志官服是位域（站立多为 0 / 0xa0000000，行进中末位为 1），本仓建档一律按站立 0，
@@ -23,7 +24,8 @@ import (
 )
 
 // bystanderOrder 官服玩家建档属性序里本仓发得出的那一部分（Name@178 宽串 …
-// CurMaskCard@1398；下标一律按名经 clientdata 解析）。
+// CurMaskCard@1398；下标一律按名经 clientdata 解析）。离线化身追加
+// OfflineJobStep@1412 起（都在 CurMaskCard 之后，与官服序相容）。
 var bystanderOrder = []string{
 	"Name", "GuildKillLevel", "Mount", "CurRiderType", "Book", "Type", "Photo", "Face", "Hair",
 	"PowerLevel", "ActionSpeed", "BodyType", "BodyScale", "TitleID", "InteractStatus", "DropHeightPub",
@@ -31,6 +33,13 @@ var bystanderOrder = []string{
 	"Cloak", "Waist", "HasLearnExtSkill", "PKMode", "LogicState", "HPRatio", "MPRatio",
 	"ParryRatio", "HitHPRatio", "FacultyState", "FacultyStyle", "FacultyName", "LevelTitle",
 	"CardDecorates", "OldCardDecorates", "CurMaskCard",
+}
+
+// bystanderShadowOrder 离线化身的追加属性（OfflineJobStep@1412 起都在
+// CurMaskCard@1398 之后，与官服序相容；群战包观测序里没有离线角色，故单列
+// ——TestBystanderOrderFollowsOfficial 只校验 bystanderOrder）。
+var bystanderShadowOrder = []string{
+	"OfflineJobStep", "OfflineJobId", "WorkCloth", "OffLineState", "TrusteeTime", "IsAbducted",
 }
 
 // BystanderOrder 官服玩家建档属性序的子集（名；测试对拍用）。
@@ -55,17 +64,7 @@ func BystanderProps(ctx Context) []IndexedProperty {
 		hidden[EquipSlotPropName(slot)] = CosmeticHidden(layers, slot)
 	}
 	hidden["Hat"] = hidden["Hat"] || EquipSlotModel(&state, EquipSlotHat) == hair
-	weapon := ""
-	if look, ok := EquipWeaponLook(&state); ok {
-		weapon = look.Model
-	}
-	if hasLayers && layers.Weapon != "" {
-		weapon = layers.Weapon // 武器卡：手持同类型武器时顶上
-	}
-	shot := ""
-	if look, ok := EquipShotWeaponLook(&state); ok {
-		shot = look.Model
-	}
+	weapon, shot := weaponLooks(&state, layers, hasLayers)
 	fixed := func(name string, value PropertyValue) (IndexedProperty, bool) {
 		return IndexedProperty{Index: playerIdx(name), Name: name, Value: value}, true
 	}
@@ -99,8 +98,12 @@ func BystanderProps(ctx Context) []IndexedProperty {
 			return fixed("CurRiderType", Int32Value(ctx.RiderType))
 		},
 	}
-	props := make([]IndexedProperty, 0, len(bystanderOrder))
-	for _, name := range bystanderOrder {
+	order := bystanderOrder
+	if ctx.Shadow != nil {
+		order = append(append([]string(nil), bystanderOrder...), bystanderShadowOrder...)
+	}
+	props := make([]IndexedProperty, 0, len(order))
+	for _, name := range order {
 		p, ok := own[name]
 		if pick[name] != nil {
 			p, ok = pick[name]()
@@ -175,10 +178,9 @@ func BystanderLook(ctx Context) []IndexedProperty {
 	return out
 }
 
-// BystanderClear 外观部位撤掉 / 被服装盖住不渲染后推给旁观者的清空值：帽回空串（官服切全身
-// 身份装时显式清帽）、服装声明不渲染的裤 / 鞋回不渲染的占位模型 NonePartModel（官服切
-// 整体套 b_s_festival_1_33：Pants / Shoes='obj\char\none\none'，群战包 t=2473.070——不是
-// 空槽的裸身 000 族）、其余串回空串（下马清 Mount 等）、CurMaskCard 回 0。以下给 false：
+// BystanderClear 外观部位撤掉 / 被服装盖住不渲染后推给旁观者的清空值：串一律回空串（官服切
+// 全身身份装时显式清帽；本人那一侧同一份外观值的帽 / 裤 / 鞋也是空串，大号服装切换
+// t=26.944——不是空槽的裸身 000 族）、CurMaskCard 回 0。以下给 false：
 // Cloth 恒发；CurRiderType 官服下马不清（宿主只从快照里摘掉）；不是外观部位的属性。
 func BystanderClear(name string) (IndexedProperty, bool) {
 	if name == "Cloth" || name == "CurRiderType" {
@@ -189,8 +191,6 @@ func BystanderClear(name string) (IndexedProperty, bool) {
 			switch name {
 			case "CurMaskCard":
 				return IndexedProperty{Index: playerIdx(name), Name: name, Value: Int64Value(0)}, true
-			case "Pants", "Shoes":
-				return IndexedProperty{Index: playerIdx(name), Name: name, Value: StringValue(NonePartModel)}, true
 			}
 			return IndexedProperty{Index: playerIdx(name), Name: name, Value: StringValue("")}, true
 		}

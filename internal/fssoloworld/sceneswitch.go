@@ -72,7 +72,10 @@ func (s *Server) transferPlayer(pl *Player, dest sceneDestination, source string
 	if dest.Config == "" || dest.Resource == "" {
 		return fmt.Errorf("bad destination (config=%q resource=%q)", dest.Config, dest.Resource)
 	}
-	if dest.Resource == pl.roleState.Resource {
+	// 同场景判定比场景键（目录 + 实例号）：同一副本资源里的两个实例互为
+	// 跨场景（销毁再进不能被当成同场景传送，clonescene.go §6.2）。
+	sameScene := dest.Resource == pl.roleState.Resource && dest.Instance == pl.playerInstanceNo()
+	if sameScene {
 		s.closeCorpseLootBox(pl, true)
 		// 同场景传送：0x1F 落位 + 存档（gm tp 同款；不动 NPC 视口）。
 		pl.roleState.Position = dest.Position
@@ -86,18 +89,31 @@ func (s *Server) transferPlayer(pl *Player, dest sceneDestination, source string
 			dest.Position[0], dest.Position[1], dest.Position[2])
 		return nil
 	}
-	// 离场：关闭掉落箱视图并摘掉 LeaveSceneClear 的 buff（先于 0x0C 发出）。
+	// 离场：关闭掉落箱视图并摘掉 LeaveSceneClear 的 buff（先于 0x0C 发出）；
+	// 这场战斗也就此收束（combatcore.go endFightSession）。
 	s.closeCorpseLootBox(pl, true)
 	s.detachPlayerBuffsWhere(pl, func(buff combatBuff) bool { return buff.leaveSceneClear })
+	s.endFightSession(pl, "切图离场")
+	// 离开副本实例（gm scene / 传送门把人从副本里直接切走——不是走
+	// cloneLeave 的回锚点，实例就地销毁；锚点已在玩家身上，roleState 马上
+	// 被下面改写为目标场景，存档不再落回锚点＝就地离本，clonescene.go）。
+	if inst := pl.cloneInst; inst != nil && dest.Instance != inst.no {
+		cloneDropInstance(pl)
+		s.cloneDestroyInstance(inst)
+	}
 	// 跨场景：先落权威态（重登/中断兜底也指向新场景），开图点亮新场景位。
+	// 副本实例不写开图位（A12 裁决：副本不是「开图」；玩家级累积位保持
+	// 进本前的值）。
 	pl.roleState.Scene = dest.Config
 	pl.roleState.Resource = dest.Resource
 	pl.roleState.Position = dest.Position
-	sceneIndex := s.sceneGlobalIndexOf(dest.Resource)
-	openBits := entergen.EffectiveOpenMapBits(pl.roleState, sceneIndex)
-	pl.roleState.OpenMaps = openBits[:]
-	if sceneIndex >= 0 {
-		pl.sceneID = sceneIndex
+	if dest.Instance == 0 {
+		sceneIndex := s.sceneGlobalIndexOf(dest.Resource)
+		openBits := entergen.EffectiveOpenMapBits(pl.roleState, sceneIndex)
+		pl.roleState.OpenMaps = openBits[:]
+		if sceneIndex >= 0 {
+			pl.sceneID = sceneIndex
+		}
 	}
 	state := &sceneSwitchState{dest: dest, startedAt: time.Now(), source: source}
 	pl.sceneSwitchMu.Lock()
@@ -396,6 +412,9 @@ func (s *Server) reentryReady(pl *Player, pending *sceneSwitchState) {
 	//（官服 496.691 → 499.733；A3 建议面——禁骑区数据缺，一律按样本走）。
 	// NewRideRec 行已随上面的 MountSequenceFrames 重推。
 	s.rideReentryForbid(pl)
+	// 副本倒计时行首推（cloneentry.go；有时限的实例才发，stage_main 稳定后
+	// 有一次替换重推）。
+	s.cloneReadyTail(pl)
 	s.sendRoleSave(pl)
 	s.trace("scene switch reentry ready client=%d scene=%s (%s) %d frames",
 		pl.Conn1, pl.roleState.Resource, pending.source, sent)

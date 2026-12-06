@@ -291,43 +291,72 @@ func parse(data []byte) (map[uint16]int, []stream) {
 
 func dot(b []byte) string { return string([]byte{b[0], '.', b[1], '.', b[2], '.', b[3]}) }
 
+// reassemble 一条流的段按 seq 拼成字节流（每个字节带时间戳）。同序号的重复段先到先得，但重叠
+// 区里先到的零让给后到的真数据：官服丢包时会先发一个 6 字节全零的探测段、随后才重传，先到
+// 先得会把帧头吃掉（首字节解成 0xCC）。迟到的探测段（同序号的真数据已先到）整段忽略；探测段
+// 比它替的那一段长（重传的那段不足 6 字节）时截掉多出来的零——否则多出来的零会被当成帧。
+// 序号空洞填零续解。
+func reassemble(segs []segRun) (data []byte, ts []float64, abs []uint64) {
+	sort.Slice(segs, func(i, j int) bool { return seqDelta(segs[i].seq, segs[j].seq) < 0 })
+	var expect uint32
+	first := true
+	for _, s := range segs {
+		d := s.b
+		if first {
+			expect, first = s.seq, false
+		} else if s.seq != expect {
+			if dd := seqDelta(s.seq, expect); dd < 0 {
+				skip := int(-dd) // expect 恒等于首段 seq ＋ 已拼字节数，skip 不会超过 data 的长度
+				if allZero(d) {
+					continue
+				}
+				for i := 0; i < min(len(d), skip); i++ {
+					if j := len(data) - skip + i; data[j] == 0 {
+						data[j] = d[i]
+					}
+				}
+				if extra := skip - len(d); extra > 0 && allZero(data[len(data)-extra:]) {
+					data, ts, abs = data[:len(data)-extra], ts[:len(ts)-extra], abs[:len(abs)-extra]
+					expect -= uint32(extra)
+					skip = len(d)
+				}
+				if skip >= len(d) {
+					continue
+				}
+				d = d[skip:]
+			} else {
+				for i := int32(0); i < dd; i++ { // 序号空洞填零续解
+					data = append(data, 0)
+					ts = append(ts, s.ts)
+					abs = append(abs, s.abs)
+				}
+				expect = s.seq
+			}
+		}
+		data = append(data, d...)
+		for range d {
+			ts = append(ts, s.ts)
+			abs = append(abs, s.abs)
+		}
+		expect += uint32(len(d))
+	}
+	return data, ts, abs
+}
+
+func allZero(b []byte) bool {
+	for _, x := range b {
+		if x != 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // decode 各流按 seq 重组、成帧、解密。
 func decode(streams []stream) []frame {
 	var frames []frame
 	for _, st := range streams {
-		sort.Slice(st.segs, func(i, j int) bool { return seqDelta(st.segs[i].seq, st.segs[j].seq) < 0 })
-		var stream []byte
-		var tsArr []float64
-		var absArr []uint64
-		var expect uint32
-		first := true
-		for _, s := range st.segs {
-			d := s.b
-			if first {
-				expect, first = s.seq, false
-			} else if s.seq != expect {
-				if dd := seqDelta(s.seq, expect); dd < 0 {
-					if skip := int(-dd); skip >= len(d) {
-						continue
-					} else {
-						d = d[skip:]
-					}
-				} else {
-					for i := int32(0); i < dd; i++ { // 序号空洞填零续解
-						stream = append(stream, 0)
-						tsArr = append(tsArr, s.ts)
-						absArr = append(absArr, s.abs)
-					}
-					expect = s.seq
-				}
-			}
-			stream = append(stream, d...)
-			for range d {
-				tsArr = append(tsArr, s.ts)
-				absArr = append(absArr, s.abs)
-			}
-			expect += uint32(len(d))
-		}
+		stream, tsArr, absArr := reassemble(st.segs)
 		if len(stream) == 0 {
 			continue
 		}

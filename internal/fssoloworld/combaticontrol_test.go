@@ -21,12 +21,23 @@ func itemCastMessage(skill string) entergen.CustomInbound {
 		{Type: 2, Int32: clientCustomItemSkill}, {Type: 6, Text: skill}}}
 }
 
-// giveSP 让玩家进入战斗态并带上指定战意（任务技能的消耗是 SP）。
+// giveSP 让玩家带上指定战意（任务技能的消耗是 SP）。
 func (f *combatFixture) giveSP(sp int) {
 	st := &f.pl.combat
 	st.mu.Lock()
 	f.s.ensureLiveLocked(st, f.pl)
 	st.live.sp = sp
+	st.mu.Unlock()
+}
+
+// fighting 置战斗态：女号包 721~815s 的任务技能都放在 719.750 LogicState=1
+// 之后，受理簇因此不带常态出招的簇尾 LogicState=2（warning.go）。fightAt 留空，
+// 普通技的首击照常走「首次交手」帧序。锁定技的受理即交手见 engaged。
+func (f *combatFixture) fighting() {
+	st := &f.pl.combat
+	st.mu.Lock()
+	f.s.ensureLiveLocked(st, f.pl)
+	st.live.logic = logicFighting
 	st.mu.Unlock()
 }
 
@@ -47,6 +58,7 @@ func stripRows(text string) string {
 // 动作（判定帧 533 / 967ms）。
 func TestItemSkillCastNormalSkillHasNoPositionFrames(t *testing.T) {
 	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "2000"})
+	f.fighting()
 	f.s.handleItemSkillCast(f.pl, itemCastMessage("skill_musejuben_2"))
 	got := stripRows(wantText(combatText(f.s, f.pl, f.monster, f.take())))
 	want := "me:CurSkillID=skill_musejuben_2 | me:MPRatio=87 | me:MP=48 | m20(me,s:CS_jz_xytf03,o:0/0,i:0,f:0.000)"
@@ -73,10 +85,12 @@ func TestItemSkillCastNormalSkillHasNoPositionFrames(t *testing.T) {
 
 // m270 锁定类任务技能（musejuben_8，耗 SP 25）：目标回落最近选靶，帧序同
 // m211 锁定技直收，但没有 m337、LastWG 位是目标名、m19 技能名位是锁定包
-// 的命中动作（抓包 769.504）；命中按该动作的判定帧结算。
+// 的命中动作（抓包 769.504）；命中按该动作的判定帧结算。已在同该目标交手中
+// （抓包 166.866 的形）：受理簇不带交手三件套，首击只刷新关系行。
 func TestItemSkillCastLockSkillUsesLockPackageAction(t *testing.T) {
 	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "9000"})
 	f.giveSP(59)
+	f.engaged()
 	st := &f.pl.combat
 	st.mu.Lock()
 	st.selected = *f.target()
@@ -95,7 +109,7 @@ func TestItemSkillCastLockSkillUsesLockPackageAction(t *testing.T) {
 	// 动画（Stagger=0）：命中帧之外不发受击帧（抓包 musejuben_8 4 次命中零受击帧）。
 	hp := f.hp()
 	got = wantText(f.pump(1634 * time.Millisecond))
-	want = wantText([]string{"view41.1:CurTargetCount=1", "me:FP=2", "me:SP=36", f.aggro(),
+	want = wantText([]string{"view41.1:CurTargetCount=1", "me:FP=2", "me:SP=36", "me:rec114[0.1]=T",
 		f.hit17("skill_musejuben_8", "SkillLock", hp-f.hp()), "me:MaxHits=1", "m205(me,s:skill_musejuben_8,npc)"})
 	if got != want {
 		t.Fatalf("m270 锁定技首击帧序不符:\n got: %s\nwant: %s", got, want)
@@ -167,6 +181,7 @@ func pushPullPlan() hitPlan {
 func TestQuestPushPullSkillControl(t *testing.T) {
 	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "9000"})
 	f.giveSP(44)
+	f.fighting()
 	f.s.handleItemSkillCast(f.pl, itemCastMessage("skill_musejuben_4"))
 	got := stripRows(wantText(combatText(f.s, f.pl, f.monster, f.take())))
 	want := "me:CurSkillID=skill_musejuben_4 | me:SP=9 | me:CantBeSkillLocked=1 | me:CantBeSkillMustLocked=1 | " +

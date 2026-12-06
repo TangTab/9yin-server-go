@@ -1,22 +1,24 @@
 package fssoloworld
 
 // bookorder.go 书的生效上限与页序 / 篇序（msg31 学书链共用：itembook.go 内功、
-// itemuse.go planLearnSkill 武学）。
+// itemuse.go planLearnSkill 武学 / 轻功实例）。
 //
 // 数据形态（ini/Item/SkillBook.xml 3.2 万行，script 族 SkillPage / SkillBook /
 // SkillScroll）：
 //
 //	页   script=SkillPage、SkillMaxLevel=N＝第 N 页。未学只能用第 1 页（学会、上限
 //	     1 层）；已学须「当前上限 == N-1」才抬到 N——每页 +1 层上限，不能跳页。
+//	     轻功页书（ItemType 27 且写了 SkillMaxLevel：「通天步法01…05」等 5 个可修炼
+//	     轻功各 5 页）script 写的是 SkillBook，同按页序。
 //	篇   script=SkillBook：入门篇 / 进阶篇 / 中阶篇 / 高阶篇…（内功 9/18/30/36…、
 //	     武学 3/6/8…）。上限写在 SkillMaxLevel；没写的取 share/skill/skill_maxlevel.ini
 //	     （官服建号抓包：tbook_CS_jh_cqgf03 表值 1=3，学会帧正是 MaxLevel=3）。
 //
 // 顺序的官方编码是 condition.ini Type 3 Container（内功 NeiGongContainer、武学
-// SkillContainer；Para2=MaxLevel，min/max＝当前上限区间）：页＝min=max=N-1；篇＝
-// [上一篇档, 本档-1]。官方门槛行在表里时以它为准（itembook.go bookGateCheck）；
-// 写了条件号但 condition.ini 里缺这一节（部署根 4,198 行）的，按这里的档位规则
-// 兜底：
+// SkillContainer、轻功实例 QingGongContainer；Para2=MaxLevel，min/max＝当前上限区间）：
+// 页＝min=max=N-1；篇＝[上一篇档, 本档-1]。官方门槛行在表里时以它为准（itembook.go
+// bookGateCheck）；写了条件号但 condition.ini 里缺这一节（部署根 4,198 行）的，按这里
+// 的档位规则兜底：
 //
 //	页   恒按序（与官方门槛窗口同口径；School / Force 这类非上限门槛不表达顺序）。
 //	篇   须「上一篇档上限 <= 当前上限 < 本书上限」。上一篇档＝同目标非页书（篇 / 手卷）
@@ -30,10 +32,12 @@ package fssoloworld
 // 不进档位序：只管新学（上限＝摇值），已学的目标再用不生效（沿用「已学的书再用
 // 不动」；摇出更高才抬、摇低不扣件等于免费重摇，没有数据支撑——待裁决）。
 //
-// 武学没有升级链（内修 / 演武只对内功书生效）：页 / 篇只抬 View40 行的 MaxLevel，
-// 层数不动。传承心法（SkillScroll 的 AddLevel 直升层）未接：按 AddMaxLevel 抬上限。
+// 招式 / 轻功的层数靠主修炼位（内修 / 丹药灌注，facultytarget.go）：页 / 篇只抬 View40 /
+// View46 行的 MaxLevel，层数不动；书的上限夹到目标的可修炼满层（skillmax.go）。传承
+// 心法（SkillScroll 的 AddLevel 直升层）未接：按 AddMaxLevel 抬上限。
 
 import (
+	"fmt"
 	"math/rand"
 	"path/filepath"
 	"strconv"
@@ -53,6 +57,11 @@ const bookProductType = "SkillBook"
 // 有 202 行 script 写成了 SkillBook（「断念（第六页）」「神闲气定9」「疯魔噬日6」一类，
 // 编号与上限都接着前后的页），按物品类型一并算页。
 const bookPageItemType = 2017
+
+// bookQingGongItemType 轻功书的物品类型（27）：其中写了 SkillMaxLevel 的是页书——通天
+// 步法 / 登萍渡水 / 八步登空 / 追云赶月 / 秘策·云行九霄各 01~05，上限 1~5；没写的是
+// 一遍学会的轻功（轻烟身法一类，概率表 1=1）。
+const bookQingGongItemType = 27
 
 // bookRoll / bookRollInt 概率表摇值（测试缝）。
 var (
@@ -224,32 +233,43 @@ func (o *bookOrder) declaredCap(def *itemdata.Definition) (cap int, rolled bool)
 	return rollMaxLevel(rows), true
 }
 
-// isSkillPageItem 书是不是页族：物品类型是书页（bookPageItemType），或逻辑类沿
-// 继承链属于 SkillPage（类树在时；缺席按字面）。
+// isSkillPageItem 书是不是页族：物品类型是书页（bookPageItemType），逻辑类沿继承链属于
+// SkillPage（类树在时；缺席按字面），或轻功页书（轻功书类型且写了 SkillMaxLevel）。
 func isSkillPageItem(def *itemdata.Definition) bool {
 	return def.ItemType() == bookPageItemType ||
+		def.ItemType() == bookQingGongItemType && def.Int("SkillMaxLevel") > 0 ||
 		classIsA(def.Script(), "SkillPage", func(s string) bool { return strings.EqualFold(s, "SkillPage") })
 }
 
-// allows 页序 / 篇序判定：这本书（声明上限 declared、夹目录满层后 cap）用在当前上限
-// current（未学 0）的目标上是否成立。
+// reject 页序 / 篇序不成立的原因（空串＝成立）：这本书（声明上限 declared、夹目录满层后
+// cap）用在当前上限 current（未学 0）的目标上。
 //
 //	cap <= current   无生效目标（不抬上限）。
-//	页               cap == current+1：未学只认第 1 页，已学恰好下一页（恒判）。
+//	页               cap == current+1：未学只认第 1 页，已学恰好下一页（恒判）；篇抬过
+//	                 上限也照接（篇 5 → 第 6 页 → 6，第 7 页要等上限 6）。
 //	非页、tiered     须先到上一篇档（floor）——只给「写了条件号但条件表缺节」的书
 //	                 （itembook.go bookTiered）。
 //	其余非页         官方门槛行已判过（以它为准），或官方没写条件（不限顺序）。
+//
+// 页与篇互不垫档：页只看当前上限，篇只看同目标非页书的档位——两种混用时谁先谁后
+// 都成立，只要上限是逐级上去的。
+func (o *bookOrder) reject(target string, page, tiered bool, declared, cap, current int) string {
+	switch {
+	case cap <= current:
+		return fmt.Sprintf("无生效目标：书上限 %d 不高于当前上限 %d", cap, current)
+	case page && cap != current+1:
+		return fmt.Sprintf("页不按序：书上限 %d、当前上限 %d（页只能用在恰好下一页）", cap, current)
+	case !page && tiered:
+		if floor := o.floor(target, declared); floor > current {
+			return fmt.Sprintf("篇不按序：须先到上一篇档上限 %d，当前上限 %d", floor, current)
+		}
+	}
+	return ""
+}
+
+// allows 页序 / 篇序判定（reject 的布尔形）。
 func (o *bookOrder) allows(target string, page, tiered bool, declared, cap, current int) bool {
-	if cap <= current {
-		return false
-	}
-	if page {
-		return cap == current+1
-	}
-	if !tiered {
-		return true
-	}
-	return o.floor(target, declared) <= current
+	return o.reject(target, page, tiered, declared, cap, current) == ""
 }
 
 // floor 篇序的下限：用上限 cap 的非页书之前须先到的档位＝同目标非页书里上限更低的

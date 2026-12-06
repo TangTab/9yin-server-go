@@ -48,6 +48,25 @@ var rowGenerators = map[string]mountRowGenerator{
 	"blend_collect_suit": blendCollectSuitRows,
 	"NewRideRec":         newRideRows,
 	"vip_info_rec":       vipRows,
+	"clone_rec_save":     cloneRecRows,
+}
+
+// cloneRecRows 副本检查点行（clone_rec_save；切片序＝行号，运行期增删帧
+// 同序——fssoloworld/clonerecord.go）。
+func cloneRecRows(ctx Context, recordIndex uint16) ([][]byte, error) {
+	if len(ctx.State.CloneRecs) == 0 {
+		return nil, nil
+	}
+	now := time.Now()
+	frames := make([][]byte, 0, len(ctx.State.CloneRecs))
+	for i, rec := range ctx.State.CloneRecs {
+		frame, err := CloneRecRowFrame(ctx.Identity.ObjectID, ctx.Identity.OwnerID, uint16(i), rec, ctx.Session.Account, now)
+		if err != nil {
+			return nil, err
+		}
+		frames = append(frames, frame)
+	}
+	return frames, nil
 }
 
 // reputeRows Repute_Record 声望行：角色态的声望记录逐行显式行号加（行序

@@ -50,7 +50,7 @@ type SkillRowInfo struct {
 	// HasTotalFill TotalFill 取到了表值（含 0——官服零省）。false＝数据面没有这一行，
 	// 回落存档列 Total。
 	HasTotalFill bool
-	CurFill      int  // 当前级已积（升级玩法未建，0）
+	CurFill      int  // 本层已积修炼度（存档行 Fill：易筋丹 / 凤血丹灌注写；没有为 0）
 	Usable       bool // 使用限制包成立（CanUse）
 }
 
@@ -582,12 +582,12 @@ func JingMaiViewFrames(state rolestate.RoleState) ([][]byte, error) {
 }
 
 // QingGongViewFrames View46 轻功容器：建视图（官服 #2066 cap=512）+ 每个已学实例一行
-// （行号 1 起、序＝QingGongSkills；行形见 qinggongframes.go qingGongViewProps——目录
-// 数据面登记后是官服列序，未登记保持旧 ConfigID 单列形）。
+// （行号 1 起、序＝QingGongSkills；行形见 qinggongframes.go qingGongRowProps——目录
+// 数据面登记后是官服列序＋本层进度，未登记保持旧 ConfigID 单列形）。
 func QingGongViewFrames(state rolestate.RoleState) ([][]byte, error) {
 	frames := [][]byte{mustCreateView(ViewportQingGong, qingGongViewCapacity)}
 	for index, id := range state.QingGongSkills {
-		frame, err := QingGongRowFrame(index+1, id, state.QingGongLevel[id])
+		frame, err := QingGongRowFrame(index+1, state, id)
 		if err != nil {
 			return nil, err
 		}

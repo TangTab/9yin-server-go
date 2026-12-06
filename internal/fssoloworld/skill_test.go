@@ -60,22 +60,22 @@ func newSkillFixture(t *testing.T) *skillFixture {
 		// 作废本夹具遗留的真实时钟定时器（序号对不上即空转）。
 		pl.combat.mu.Lock()
 		pl.combat.castSeq++
-			if stage := pl.combat.staged; stage != nil {
-				if stage.expiry != nil {
-					stage.expiry.Stop()
-				}
-				if stage.landing != nil {
-					stage.landing.Stop()
-				}
-				if stage.airFollow != nil {
-					stage.airFollow.Stop()
-				}
-				pl.combat.staged = nil
+		if stage := pl.combat.staged; stage != nil {
+			if stage.expiry != nil {
+				stage.expiry.Stop()
 			}
-			if pl.combat.areaRush != nil {
-				pl.combat.areaRush.Stop()
-				pl.combat.areaRush = nil
+			if stage.landing != nil {
+				stage.landing.Stop()
 			}
+			if stage.airFollow != nil {
+				stage.airFollow.Stop()
+			}
+			pl.combat.staged = nil
+		}
+		if pl.combat.areaRush != nil {
+			pl.combat.areaRush.Stop()
+			pl.combat.areaRush = nil
+		}
 		pl.combat.mu.Unlock()
 	})
 	return &skillFixture{s: s, pl: pl, out: &frames, clock: &now, origin: now}
@@ -284,7 +284,8 @@ const (
 )
 
 // 自身范围技首放：帧序 = 抓包 209.389 簇（CurSkillID → 冷却三行 → MP → 0x1F
-// → m337 → m20）。新号 CurSkillTarget 本就是 None，不发。
+// → m337 → m20）。新号 CurSkillTarget 本就是 None，不发。常态首放簇尾带
+// LogicState=2（拔刀，官服完整引导-女 600.431 同形；warning.go）。
 func TestSkillCastAreaSkillFirstCast(t *testing.T) {
 	f := newSkillFixture(t)
 	f.s.handleSkillCast(f.pl, castMessage(areaSkill, 100, 5, 200, 1, nil, 0, 0, 0))
@@ -292,15 +293,22 @@ func TestSkillCastAreaSkillFirstCast(t *testing.T) {
 		"CurSkillID="+areaSkill+" | "+cdInsert("0", "5830", "+0ms", "+3000ms", teamNone)+" | "+
 			cdInsert("1", catWindow, "+0ms", "+1000ms", teamNone)+" | "+
 			cdInsert("2", "50000", "+0ms", "+7000ms", "50124")+" | MPRatio=94 | MP=52 | "+casterLoc+" | "+
-			casterSync+" | m20(o:1/1,s:"+areaSkill+",o:0/0,i:0,f:0.000)")
+			casterSync+" | m20(o:1/1,s:"+areaSkill+",o:0/0,i:0,f:0.000) | LogicState=2")
 	if state := f.combatStateText(); state != `cur="CS_jh_cqgf04" rows=3 mp=52 qgp=150 staged=false locked=false` {
 		t.Errorf("受理后会话态不符: %s", state)
+	}
+	f.pl.combat.mu.Lock()
+	logic := f.pl.combat.live.logic
+	f.pl.combat.mu.Unlock()
+	if logic != logicWarning {
+		t.Errorf("常态出招受理后应落警戒态: %d", logic)
 	}
 }
 
 // 普攻带目标：三行（个人 2012 / 窗口 / 组内公共 50001）、无 MP 帧、朝向指向
 // 目标、m20 取流程包连招动作；冷却中零应答，个人行过期被清扫（单发删除，
 // 抓包 397.170 同形）而组内公共行仍在时依旧静默（抓包 397.08/397.45）。
+// 首放簇尾的 LogicState=2 只在常态出招时带，受理后已落警戒态，后续出招不带。
 func TestSkillCastBasicAttackTargetsAndCools(t *testing.T) {
 	f := newSkillFixture(t)
 	target := testTarget
@@ -313,7 +321,7 @@ func TestSkillCastBasicAttackTargetsAndCools(t *testing.T) {
 		"CurSkillID="+basicAttack+" | CurSkillTarget="+testTargetText+" | "+
 			cdInsert("0", "2012", "+0ms", "+1200ms", teamNone)+" | "+
 			cdInsert("1", catWindow, "+0ms", "+1000ms", teamNone)+" | "+
-			cdInsert("2", "50001", "+0ms", "+2000ms", teamNone)+" | "+action("01"))
+			cdInsert("2", "50001", "+0ms", "+2000ms", teamNone)+" | "+action("01")+" | LogicState=2")
 
 	f.finish()
 	f.advance(500 * time.Millisecond)
@@ -464,11 +472,12 @@ func TestSkillRushStagedGrantLanding(t *testing.T) {
 		casterX, targetX = 100.0, 106.0 // 相距 6m：超直收带（3.5）、在冲锋带（6.5）内
 		approachX        = 104.5        // 进带上报位
 	)
-	// 暂存（抓包 206.558）：冷却/MP 此刻不结。
+	// 暂存（抓包 206.558）：冷却/MP 此刻不结。常态下暂存簇尾同样带 LogicState=2
+	//（官服技能1 95.733、技能6 181.122、技能4 20.098 同形）。
 	f.s.handleSkillCast(f.pl, castMessage(rushSkill, casterX, 5, 200, 1, &target, targetX, 5, 200))
 	f.assertFrames(t, f.take(),
 		"CurSkillID="+rushSkill+" | CurSkillTarget="+testTargetText+" | m25(i:30000,s:skill_pause) | "+
-			"PauseSkill="+rushSkill+" | m707(i:15)")
+			"PauseSkill="+rushSkill+" | m707(i:15) | LogicState=2")
 	if state := f.combatStateText(); state != `cur="CS_jh_cqgf01" rows=0 mp=55 qgp=150 staged=true locked=false` {
 		t.Errorf("暂存不应结算冷却/MP: %s", state)
 	}

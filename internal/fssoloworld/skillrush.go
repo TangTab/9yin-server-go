@@ -658,12 +658,15 @@ func (s *Server) tryPlanAreaGroundRushLocked(pl *Player, st *combatState, b *fra
 	}, true
 }
 
-// rushLandingFrames 落地释放簇（锚 = 落地位）。调用方持会话锁。
-func rushLandingFrames(ident wireIdent, def skilldata.Definition, stage *stagedRush, pos [4]float32) *frameBuilder {
+// rushLandingFrames 落地释放簇（锚 = 落点位）。调用方持会话锁。锁定技受理
+// 即交手：三件套紧随 m26（官服技能4 包 20.538），首击只刷新关系行；返回的
+// 广播项由调用方在帧发给本人之后交给 broadcastEngagement。
+func (s *Server) rushLandingFrames(pl *Player, st *combatState, def skilldata.Definition, stage *stagedRush, pos [4]float32) (*frameBuilder, []engageBroadcast) {
 	orient := towardOrient(float64(pos[0]), float64(pos[2]), stage.targetPos[0], stage.targetPos[2])
 	facing := normalizeOrient(orient)
 	f32 := entergen.CustomFloat32
-	b := &frameBuilder{ident: ident.orFixed()}
+	ident := pl.wireIdent()
+	b := &frameBuilder{ident: ident}
 	if stage.airborne {
 		b.add(qinggongReleaseFrame(ident, pos[0], pos[1], pos[2], facing), nil)
 	}
@@ -673,6 +676,7 @@ func rushLandingFrames(ident wireIdent, def skilldata.Definition, stage *stagedR
 	b.prop("CurBreathState", entergen.Int32Value(0))
 	b.prop("PauseSkill", entergen.StringValue(""))
 	b.custom(26)
+	engage := s.lockEngageLocked(pl, st, b, s.skillTargets(pl, def, rushCast(def, pos, stage.target)), combatNow())
 	b.location(pos[0], pos[1], pos[2], facing)
 	b.custom(337, b.selfValue(), f32(pos[0]), f32(pos[1]), f32(pos[2]), f32(facing), entergen.CustomInt(0))
 	if stage.targetName != "" {
@@ -686,7 +690,7 @@ func rushLandingFrames(ident wireIdent, def skilldata.Definition, stage *stagedR
 	b.prop("CantMove", entergen.ByteValue(1))
 	b.prop("CantParry", entergen.Int32Value(1))
 	b.location(pos[0], pos[1], pos[2], facing)
-	return b
+	return b, engage
 }
 
 // settleRushLanding 落地收尾（调用方持会话锁）：消费暂存态，CurSkillID 保持
@@ -730,7 +734,7 @@ func (s *Server) handleDashLanding(pl *Player, message entergen.CustomInbound) {
 		st.mu.Unlock()
 		return
 	}
-	b := rushLandingFrames(pl.wireIdent(), stage.def, stage, pos)
+	b, engage := s.rushLandingFrames(pl, st, stage.def, stage, pos)
 	if b.err != nil {
 		st.mu.Unlock()
 		s.trace("skill %s rush landing encode failed client=%d: %v", stage.def.ID, pl.Conn1, b.err)
@@ -739,6 +743,7 @@ func (s *Server) handleDashLanding(pl *Player, message entergen.CustomInbound) {
 	def, target, seq := stage.def, stage.target, settleRushLanding(st, stage)
 	st.mu.Unlock()
 	s.sendFrames(pl, b.frames)
+	s.broadcastEngagement(pl, engage)
 	// 命中计划自落地起算（抓包：m19@207.777 → 判定 208.229/208.459/208.741）。
 	lastHit := s.scheduleSkillHits(pl, def, rushCast(def, pos, target), def.ID, 0)
 	s.scheduleFinish(pl, def, seq, true, lastHit)
@@ -762,7 +767,7 @@ func (s *Server) rushLandingFallback(pl *Player, seq int) {
 	}
 	reported := pl.roleState.Position
 	pos := [4]float32{float32(reported[0]), float32(reported[1]), float32(reported[2]), float32(reported[3])}
-	b := rushLandingFrames(pl.wireIdent(), stage.def, stage, pos)
+	b, engage := s.rushLandingFrames(pl, st, stage.def, stage, pos)
 	if b.err != nil {
 		st.mu.Unlock()
 		return
@@ -770,6 +775,7 @@ func (s *Server) rushLandingFallback(pl *Player, seq int) {
 	def, target, landed := stage.def, stage.target, settleRushLanding(st, stage)
 	st.mu.Unlock()
 	s.sendFrames(pl, b.frames)
+	s.broadcastEngagement(pl, engage)
 	lastHit := s.scheduleSkillHits(pl, def, rushCast(def, pos, target), def.ID, 0)
 	s.scheduleFinish(pl, def, landed, true, lastHit)
 	s.trace("skill %s rush landing fallback seq=%d client=%d", def.ID, landed, pl.Conn1)

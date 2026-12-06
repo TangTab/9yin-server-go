@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lizhanyin/9yin-server-go/internal/clonedata"
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/eventbus"
 	"github.com/lizhanyin/9yin-server-go/internal/npcdata"
@@ -304,11 +305,26 @@ func (w *combatWorld) MoveTo(self script.Handle, x, y, z, orient float64) bool {
 }
 
 // CreateObj 在玩家场景里建一个 NPC 对象（与 GM 训练木桩同一条动态对象路）。
+// 副本实例语境改走实例目录（§6.6.5：进揭示 / 关推进 / 死亡集，同实例成员
+// 都看得见——不是玩家私有动态表）。
 func (w *combatWorld) CreateObj(configID string, capacity int, x, y, z, orient float64) (script.Handle, bool) {
 	h := w.s.luaObjs.context()
 	pl := w.playerOf(h)
 	if pl == nil {
 		return script.NullHandle, false
+	}
+	if inst := pl.cloneInst; inst != nil {
+		pl.npcMu.Lock()
+		scene := pl.npcScene
+		pl.npcMu.Unlock()
+		if scene == inst.key {
+			spawn, err := w.s.luaSpawnCloneInstance(inst, configID, [4]float64{x, y, z, orient})
+			if err != nil {
+				w.s.trace("lua host: nx_create_obj %s 实例生成失败 client=%d: %v", configID, pl.Conn1, err)
+				return script.NullHandle, false
+			}
+			return npcHandle(w.s.fighterFor(scene, spawn)), true
+		}
 	}
 	spawn, err := w.s.luaSpawnDynamic(pl, configID, [4]float64{x, y, z, orient})
 	if err != nil {
@@ -658,4 +674,101 @@ func parseFloatOr0(s string) float64 {
 		return 0
 	}
 	return f
+}
+
+// ---- 副本玩法（script.CloneHost；clonelua.go 玩法层的 nx_* 面） ----
+
+// CloneScene nx_clone_scene(self, config, level)：走客户端同一进本执行器。
+func (w *combatWorld) CloneScene(self script.Handle, config string, level int) bool {
+	pl := w.playerOf(self)
+	if pl == nil {
+		return false
+	}
+	def := w.s.cloneCatalog().ByConfig(config)
+	if def == nil {
+		return false
+	}
+	w.s.cloneEnterFromClient(pl, def, level, "lua nx_clone_scene")
+	return pl.cloneInst != nil
+}
+
+// CloneClose nx_close_clone(self)：离开回锚点。
+func (w *combatWorld) CloneClose(self script.Handle) bool {
+	pl := w.playerOf(self)
+	if pl == nil || pl.cloneInst == nil {
+		return false
+	}
+	return w.s.cloneLeave(pl, "lua nx_close_clone") == nil
+}
+
+// ClonePass nx_clone_pass(self)：强制通关收尾。
+func (w *combatWorld) ClonePass(self script.Handle) bool {
+	pl := w.playerOf(self)
+	if pl == nil {
+		return false
+	}
+	inst := pl.cloneInst
+	if inst == nil || inst.passed || inst.def == nil {
+		return false
+	}
+	if level := inst.def.Levels[inst.level]; level != nil {
+		inst.progress, inst.colIndex = len(level.Cols), len(level.Cols)
+	}
+	w.s.cloneFinish(inst)
+	return true
+}
+
+// CloneMaxNum nx_get_clone_maxnum：每日新开上限（缺省 3）。
+func (w *combatWorld) CloneMaxNum(config string, level int) int {
+	_ = config
+	_ = level
+	return cloneDailyLimit
+}
+
+// CloneMaxPlayers nx_get_clone_maxplayers：菜单 cnt 口径（人数）。
+func (w *combatWorld) CloneMaxPlayers(config string, level int) int {
+	if def := w.s.cloneCatalog().ByConfig(config); def != nil {
+		return w.s.cloneCatalog().MaxPlayersOf(def, level)
+	}
+	return 1
+}
+
+// CloneProtoSceneID nx_get_proto_scene_id：scenes.ini 首节号（-1＝未收录）。
+func (w *combatWorld) CloneProtoSceneID(config string) int {
+	if def := w.s.cloneCatalog().ByConfig(config); def != nil {
+		return def.SceneID
+	}
+	return -1
+}
+
+// CloneSetEnterCount nx_set_clone_enter_count(self, n)：当日剩余新开次数改成
+// n（口径未核：作用在该玩家当日全部副本档上）。
+func (w *combatWorld) CloneSetEnterCount(self script.Handle, n int) bool {
+	pl := w.playerOf(self)
+	if pl == nil || n < 0 {
+		return false
+	}
+	if pl.roleState.CloneDailyUsed == nil {
+		pl.roleState.CloneDailyUsed = map[string]int{}
+	}
+	for key := range pl.roleState.CloneDailyUsed {
+		pl.roleState.CloneDailyUsed[key] = max(cloneDailyLimit-n, 0)
+	}
+	return true
+}
+
+// CloneClearTimes nx_clear_clone_times(self)：清当日次数。
+func (w *combatWorld) CloneClearTimes(self script.Handle) bool {
+	pl := w.playerOf(self)
+	if pl == nil {
+		return false
+	}
+	pl.roleState.CloneDailyDay, pl.roleState.CloneDailyUsed = "", nil
+	return true
+}
+
+// CloneReloadConfig nx_reload_clone_config()：副本数据层缓存重载。
+func (w *combatWorld) CloneReloadConfig() {
+	clonedata.ResetCache()
+	w.s.cloneCatalog()
 }

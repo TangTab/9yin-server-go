@@ -476,6 +476,8 @@ func (s *Server) buffSlotFrameExpiry(pl *Player, slot int, buff combatBuff, stat
 	ident := pl.wireIdent().orFixed()
 	if buff.id != "" {
 		text = fmt.Sprintf("%X,%X,%X,%d,%X,0", staticData, ident.objectID, ident.ownerID, buff.level, expiry)
+	} else {
+		text = s.clearedBuffSlotText(pl, slot, entergen.Identity{ObjectID: ident.objectID, OwnerID: ident.ownerID})
 	}
 	frame, err := entergen.ObjectPropertyFrame(ident.objectID, ident.ownerID, 0, []entergen.IndexedProperty{
 		entergen.NamedProperty("BufferInfo"+strconv.Itoa(slot), entergen.StringValue(text))})
@@ -507,12 +509,13 @@ func (s *Server) yufengStateFrame(pl *Player, state int32) []byte {
 // playerRiding 骑乘中判定（mount.go 的会话态）。
 func (s *Server) playerRiding(pl *Player) bool { return pl.ride.mounted }
 
-// playerFighting 战斗状态判定（脱战时刻未过＝战斗中）。
+// playerFighting 战斗状态判定：脱战时刻未过，或还在战斗态（对手没走时玩家
+// 会留在 LogicState=1 到关系行超时，combatcore.go playerCalm）。
 func (s *Server) playerFighting(pl *Player) bool {
 	st := &pl.combat
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	return st.calmAt.After(combatNow())
+	return st.calmAt.After(combatNow()) || (st.live.ready && st.live.logic == logicFighting)
 }
 
 // consumeYufengItem 扣件＋同步格子（有效期已过的死件）。

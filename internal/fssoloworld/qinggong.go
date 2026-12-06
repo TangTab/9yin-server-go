@@ -136,8 +136,17 @@ func (s *Server) qingGongCatalogOf() *qinggong.Set {
 		entergen.SetQingGongRowSource(qingGongRowInfoOf)
 		entergen.SetQingGongHighLearned(qingGongHighLearned)
 		entergen.SetQingGongActiveSource(qingGongActiveRowsOf)
+		// 轻功的层需求（View46 行的本层所需 / 主修炼位内修）同内功书、招式一张表。
+		entergen.SetQingGongTotalSource(qingGongTotalOf)
 	})
 	return qingGongCatalogSet
+}
+
+// qingGongTotalOf 轻功某层的本层修炼度需求（wuxuelevelinfo.ini 当前级一行——
+// qgskillprop 没记升级修为，轻功的层需求只在这张表里）。内功目录没装载 / 曲线缺这一
+// 层 false。只读已装载的目录（帧层钩子里调，不能在这里触发冷装载）。
+func qingGongTotalOf(id string, level int32) (int32, bool) {
+	return neiGongCatalogLoaded().LevelFill(id, level)
 }
 
 // qingGongRowInfoOf View46 行数据面（entergen 登记面）：savedLevel＝存档层（0＝没记过，
@@ -316,7 +325,7 @@ func (s *Server) qgLearnSkill(pl *Player, id string, skill qinggong.Skill, known
 	if _, recorded := st.QingGongLevel[id]; !recorded {
 		st.QingGongLevel[id] = skill.LevelOf(0)
 	}
-	row, err := entergen.QingGongRowFrame(len(st.QingGongSkills), id, st.QingGongLevel[id])
+	row, err := entergen.QingGongRowFrame(len(st.QingGongSkills), *st, id)
 	if err != nil {
 		s.trace("qinggong: View46 行编码失败 %s client=%d: %v", id, pl.Conn1, err)
 	} else {

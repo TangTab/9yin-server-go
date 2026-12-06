@@ -482,7 +482,7 @@ func (s *Server) guideLearnZuoWangGong(pl *Player, out *taskFrames, id entergen.
 		entergen.NamedProperty("FacultyStyle", entergen.Int32Value(st.FacultyStyle)),
 		entergen.NamedProperty("FillSpeed", entergen.Int32Value(st.FacultyFillSpeed)),
 	}
-	out.add(entergen.ObjectPropertyFrame(id.ObjectID, id.OwnerID, 0, append(facultyProps, facultyProgressProps(st)...)))
+	out.add(entergen.ObjectPropertyFrame(id.ObjectID, id.OwnerID, 0, append(facultyProps, s.facultyProgressProps(st)...)))
 	s.trace("npc task guide: 再战江湖学坐忘功 %s（运行 %s 修炼 %s）client=%d",
 		guideZuoWangGong, st.CurNeiGong, st.FacultyName, pl.Conn1)
 	return learned

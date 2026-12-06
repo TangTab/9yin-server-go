@@ -82,6 +82,10 @@ type npcCatalog struct {
 	// 动态对象取号共用）：场景号已知（scenes.ini）时必有；不在 scenes.ini
 	// 的场景为 nil（静态 NPC 落固定段、动态对象回落固定动态段）。
 	ident *npcfeed.SceneIdent
+	// identBaseIndex/Serial 静态目录装载完的续分起点（建造时定格）——实例
+	// 目录克隆分配器从这里起算（clonescene.go；不是 ident 的当前值：世界
+	// 场景进过玩家后计数器已前移）。
+	identBaseIndex, identBaseSerial uint32
 	// owners obj → own（0x0E 移除帧取 own：官服形态 own 是独立序列号，
 	// 不可由 obj 反推）。
 	owners map[uint32]uint32
@@ -93,6 +97,40 @@ type npcCatalog struct {
 	// 进场物化 / 视口对账 / 影像重发都不再发它。
 	deadMu sync.RWMutex
 	dead   map[uint32]struct{}
+	// instance 副本实例目录（clonescene.go）：刷新规则改「没给刷新时间
+	// 的怪不复活」（世界场景维持「尸体停留＋15s」缺省）。
+	instance bool
+	// held 副本实例的未揭示集（clonescene.go cloneprogress.go：阶段 / 关
+	// 补位 Boss）：物化与视口对账按「不存在」处理（与死亡集同一条过滤路）。
+	// 世界目录恒空。
+	heldMu sync.RWMutex
+	held   map[uint32]struct{}
+}
+
+// isHeld 对象在未揭示集里。
+func (c *npcCatalog) isHeld(objectID uint32) bool {
+	c.heldMu.RLock()
+	defer c.heldMu.RUnlock()
+	_, held := c.held[objectID]
+	return held
+}
+
+// hold / reveal 揭示集写（实例目录）。
+func (c *npcCatalog) hold(objectID uint32) {
+	c.heldMu.Lock()
+	if c.held == nil {
+		c.held = map[uint32]struct{}{}
+	}
+	c.held[objectID] = struct{}{}
+	c.heldMu.Unlock()
+}
+
+func (c *npcCatalog) reveal(objectIDs []uint32) {
+	c.heldMu.Lock()
+	for _, id := range objectIDs {
+		delete(c.held, id)
+	}
+	c.heldMu.Unlock()
 }
 
 // ownerOf 对象的 own（目录外对象回落固定段公式）。
@@ -112,8 +150,8 @@ var (
 // （可见集/场景/巡逻首拍时刻）。场景键经 resolveSceneDir 解析为权威摆放
 // 目录（变体目录字典序陷阱见其注释），npcScene 存目录名。
 func (s *Server) sceneNPCEnter(pl *Player, scene string, origin [4]float64) [][]byte {
-	s.releasePlayerDummies(pl) // 旧场景的木桩随场景消失（gmdummy.go）
-	dir := s.resolveSceneDir(pl.roleState.Scene, scene)
+	s.releasePlayerDummies(pl)         // 旧场景的木桩随场景消失（gmdummy.go）
+	dir := s.playerSceneKey(pl, scene) // 副本实例挂实例号（clonescene.go）；世界场景＝目录名（现状）
 	frames, visible := s.sceneNPCViewFrames(dir, origin)
 	pl.npcMu.Lock()
 	pl.npcPos = origin
@@ -267,10 +305,36 @@ func applyResourceOverride(spawns []npcfeed.Spawn) []npcfeed.Spawn {
 
 // sceneNPCCatalog 场景目录（缓存；装载时顺带巡逻绑定——epoch=装载时刻，
 // 同场景所有连接共享同一时间表，NPC 位置跨连接一致）。key=摆放目录名或
-// 场景键：精确目录名命中（大小写不敏感）优先，否则场景键前缀匹配兜底
+// instanceClone 原型目录的实例浅拷贝（clonescene.go 副本实例用）：spawns
+// 复制切片（实例会追加补位 Boss / 脚本生成对象，不能共享底层数组）、
+// stats/bind/sceneID 沿用；ident 用原型静态装完的续分起点新建（各实例独立
+// 取号，高字节同原型场景号）；owners 拷贝、combat/dead 自有（零值）。
+func (c *npcCatalog) instanceClone(key string) *npcCatalog {
+	inst := &npcCatalog{
+		dir:     key,
+		sceneID: c.sceneID,
+		spawns:  append([]npcfeed.Spawn(nil), c.spawns...),
+		stats:   c.stats,
+		bind:    c.bind,
+	}
+	if c.ident != nil {
+		inst.ident = npcfeed.SceneIdentFrom(c.sceneID, c.identBaseIndex, c.identBaseSerial)
+	}
+	inst.owners = make(map[uint32]uint32, len(c.owners))
+	for id, own := range c.owners {
+		inst.owners[id] = own
+	}
+	return inst
+}
+
+// sceneNPCCatalog 场景键：精确目录名命中（大小写不敏感）优先，否则场景键前缀匹配兜底
 // （born03 → born03_yanyuzhuang）。多变体前缀（school01_fangong 抢在
 // school01_JinYiWei 前）须由 resolveSceneDir 先解析出权威目录再进来。
+// 副本实例键（目录名#实例号，clonescene.go）走原型目录的实例浅拷贝。
 func (s *Server) sceneNPCCatalog(key string) *npcCatalog {
+	if _, no := sceneKeyParts(key); no > 0 {
+		return s.sceneInstanceCatalog(key)
+	}
 	npcCatalogMu.Lock()
 	defer npcCatalogMu.Unlock()
 	if cached, ok := npcCatalogCache[strings.ToLower(key)]; ok {
@@ -298,6 +362,9 @@ func (s *Server) sceneNPCCatalog(key string) *npcCatalog {
 	}
 	spawns, stats, alloc, err := npcfeed.BuildCatalogDirScene(root, dir, catalog.sceneID)
 	catalog.ident = alloc
+	if alloc != nil {
+		catalog.identBaseIndex, catalog.identBaseSerial = alloc.Base()
+	}
 	if err != nil {
 		s.trace("npc catalog: %v", err)
 		npcCatalogCache[strings.ToLower(key)] = catalog
@@ -323,6 +390,28 @@ func (s *Server) sceneNPCCatalog(key string) *npcCatalog {
 		s.trace("npc catalog: 样本 %s", sample)
 	}
 	npcCatalogCache[strings.ToLower(key)] = catalog
+	return catalog
+}
+
+// sceneInstanceCatalog 副本实例键的目录：先查缓存，未命中时克隆原型目录
+// （sceneNPCCatalog(目录名) 会完成原型装载），再查一次缓存后落缓存。
+func (s *Server) sceneInstanceCatalog(key string) *npcCatalog {
+	lower := strings.ToLower(key)
+	npcCatalogMu.Lock()
+	if cached, ok := npcCatalogCache[lower]; ok {
+		npcCatalogMu.Unlock()
+		return cached
+	}
+	npcCatalogMu.Unlock()
+	dir, _ := sceneKeyParts(key)
+	proto := s.sceneNPCCatalog(dir)
+	npcCatalogMu.Lock()
+	defer npcCatalogMu.Unlock()
+	if cached, ok := npcCatalogCache[lower]; ok {
+		return cached
+	}
+	catalog := proto.instanceClone(key)
+	npcCatalogCache[lower] = catalog
 	return catalog
 }
 
@@ -461,7 +550,7 @@ func npcViewportDiff(catalog *npcCatalog, pos [4]float64, nowMs int64, visible m
 	nowVisible = make(map[uint32]bool, len(visible))
 	for i := range catalog.spawns {
 		spawn := &catalog.spawns[i]
-		if catalog.isDead(spawn.ObjectID) {
+		if catalog.isDead(spawn.ObjectID) || catalog.isHeld(spawn.ObjectID) {
 			if visible[spawn.ObjectID] {
 				nowVisible[spawn.ObjectID] = true
 			}

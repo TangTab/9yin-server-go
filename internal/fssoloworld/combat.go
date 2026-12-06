@@ -9,7 +9,8 @@ package fssoloworld
 //	战斗关系  NPC 仇恨/被击 → NPC.LogicState=1 → 玩家 fight_relation_rec
 //	          （rec114，行=[对手, word]）加行 → 玩家.LogicState=1 →
 //	          m24[npc,37,"npc_foundplayer"]；每次命中刷新该行（0x13）；
-//	          对手死亡/脱战删行（0x12）。
+//	          对手死亡/脱战删行（0x12）。锁定技的三件套（除 m24 37）在受理簇
+//	          里就发、首击不重发（combatcore.go lockEngageLocked）。
 //	命中      技能行 CurTargetCount → 攻击者 FP/SP → 关系行刷新 →
 //	          m24[目标,17,伤害,0,0,技能,逻辑类,目标名,攻击者名,暴击] →
 //	          [第 2 击起 m24[攻击者,10,累计击数] + MaxHits] →
@@ -40,8 +41,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/attrspace"
+	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/npcfeed"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 	"github.com/lizhanyin/9yin-server-go/internal/skilldata"
@@ -53,7 +54,9 @@ import (
 const (
 	logicNormal   = 0 // LS_NORMAL
 	logicFighting = 1 // LS_FIGHTING
-	logicWarning  = 2 // LS_WARNING（脱战过渡）
+	// logicWarning LS_WARNING（拔刀）：脱战落到的状态、常驻不自动回 0（官服
+	// 各包实证）；常态下出招与 Z 拔刀也进它（warning.go）。
+	logicWarning = 2
 	// logicSitcross LS_SITCROSS 原生打坐（sitcross.go）：坐姿动画由客户端
 	// 负责，何时允许进入由服务端决定。
 	logicSitcross = 102
@@ -72,10 +75,13 @@ const (
 	// （女号包 49 个样本对钟后中位 36862ms，抖动 ±50ms）。
 	fightRelationLeadMS = 36860
 	// playerLeaveFight / playerCalmDelay 玩家脱战：最后一次战斗活动 3s 后
-	// LogicState=2、FP/SP 清零（抓包 228.138 → 231.152/231.303），再 2s 回 0。
+	// LogicState=2、FP/SP 清零（抓包 228.138 → 231.152/231.303；官服击杀段
+	// 击杀 +3.0s）；对手还活着时玩家保持战斗态，活动停满 5s 才删关系行。
+	// 警戒态常驻，不回 0（combatcore.go playerCalm）。
 	playerLeaveFight = 3 * time.Second
 	playerCalmDelay  = 5 * time.Second
-	// npcCalmDelay NPC 脱战（抓包 228.138 → 230.166）。
+	// npcCalmDelay NPC 脱战（抓包 228.138 → 230.166）；也是关系行删除到
+	// 对手归位、玩家进警戒态的间隔（官服技能1 包 641.855 → 643.910）。
 	npcCalmDelay = 2 * time.Second
 	// corpseKeep / npcRespawnDelay 尸体停留与重生（推断：抓包未覆盖）。
 	corpseKeep      = 5 * time.Second
@@ -186,6 +192,7 @@ type npcFighter struct {
 	logic    int
 	target   uint64 // 仇恨目标（玩家连接键；0 = 无）
 	fightAt  time.Time
+	wakeDue  bool // 锁定技受理时登记了交手、还手决策留到首击（combatcore.go lockEngageLocked）
 	cast     *npcCast
 	castSeq  int
 	nextCast time.Time
@@ -401,6 +408,9 @@ func (o *playerObject) Query(name string) (script.Value, bool) {
 	if v, ok := o.condProp(name); ok {
 		return v, true
 	}
+	if v, ok := o.facultyProp(name); ok { // 修炼族静态属性（修为 / 主修炼位进度 / 当前经脉）
+		return v, true
+	}
 	if v, ok := o.live(name); ok {
 		return v, true
 	}
@@ -581,7 +591,7 @@ type auxObject struct {
 	def     skilldata.Definition
 	props   map[string]script.Value
 	records map[string][][]script.Value
-	owner   script.Handle // 技能：施法者；buff：Sender
+	owner   script.Handle               // 技能：施法者；buff：Sender
 	data    map[string]script.DataEntry // Lua 临时数据（nx_*_data；luahost.go；懒建）
 }
 

@@ -900,6 +900,10 @@ func (s *Server) dispatch(serial, msg uint32, payload []byte) {
 				body = appendU32(body, uint32(br.Power))
 			}
 		}
+		// RSL1 存档尾段（Go 内网扩展，同款手法）：appendRoleStateTail——world 端选角
+		// 0x04 按档里的装备 / 卡牌 / 显示档位算模型（官服选角帧的帽衣裤鞋武器＝进场
+		// 0x0D 同值）。空档 / 装不下的角色长 0，world 回落布衣默认。
+		body = appendRoleStateTail(body, briefs)
 		s.emit(serial, back, body)
 	case 0x0B: // delete（solo ==0xAC）：与 create 同头 + uid@0x71 →
 		// MessageDelete（软删 UPDATE deleted=1, delete_time=NOW()

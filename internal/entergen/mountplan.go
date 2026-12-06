@@ -68,4 +68,7 @@ var MountPlan = []MountSpec{
 	{Name: "OffLineJob", Sub: 0},
 	{Name: "OffLineJob_Log", Sub: 0},
 	{Name: "NewRideRec", Sub: 0},
+	// clone_rec_save 副本检查点（官方 147）：官服登录样本未覆盖其位，按
+	// 尾项追加（行推次序对客户端无语义；2026-12-05 M5）。
+	{Name: "clone_rec_save", Sub: 0},
 }

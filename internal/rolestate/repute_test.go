@@ -50,21 +50,29 @@ func TestAddLiveGrooveCapClamp(t *testing.T) {
 	}
 }
 
-// TestAddLivePoints 点历练按序填槽（×1000 毫、单次 1..999 点、满槽溢出
-// 丢弃——2433 GM add_livepoint 同形）。
+// TestAddLivePoints 点历练五级槽起往下填（×1000 毫、槽 5 → 1、单次 1..999 点、
+// 全满溢出丢弃——GM add_livepoint 同形）。
 func TestAddLivePoints(t *testing.T) {
-	s := &RoleState{LiveGrooves: [6]int32{0, 999_000, 400_000, 0, 0, 0}}
-	// 槽 1 已满、槽 2 余 599 点：发 700 点 → 槽 2 填满、槽 3 进 101 点。
-	if added := s.AddLivePoints(700); added != (599_000 + 101_000) {
+	s := &RoleState{LiveGrooves: [6]int32{0, 0, 0, 400_000, 999_000, 599_000}}
+	// 槽 5 余 400 点、槽 4 已满、槽 3 余 599 点：发 700 点 → 槽 5 填满、跳过槽 4、槽 3 进 300 点。
+	if added := s.AddLivePoints(700); added != 700_000 {
 		t.Fatalf("入槽毫数 = %d, want 700000", added)
 	}
-	if s.LiveGrooves[2] != LiveGrooveCap || s.LiveGrooves[3] != 101_000 {
-		t.Fatalf("落槽 = %d/%d, want 999000/101000", s.LiveGrooves[2], s.LiveGrooves[3])
+	if s.LiveGrooves[5] != LiveGrooveCap || s.LiveGrooves[3] != 700_000 {
+		t.Fatalf("落槽 = %d/%d, want 999000/700000", s.LiveGrooves[5], s.LiveGrooves[3])
+	}
+	if s.LiveGrooves[1] != 0 || s.LiveGrooves[2] != 0 {
+		t.Fatalf("五级起填，一 / 二级槽不该动: %d/%d", s.LiveGrooves[1], s.LiveGrooves[2])
 	}
 	// 单次上限 999 点。
 	s2 := &RoleState{}
 	s2.AddLivePoints(5000)
-	if s2.LiveGrooves[1] != 999_000 {
-		t.Fatalf("单次超 999 点应钳: %d", s2.LiveGrooves[1])
+	if s2.LiveGrooves[5] != 999_000 {
+		t.Fatalf("单次超 999 点应钳: %d", s2.LiveGrooves[5])
+	}
+	// 全满丢弃。
+	s3 := &RoleState{LiveGrooves: [6]int32{1: LiveGrooveCap, 2: LiveGrooveCap, 3: LiveGrooveCap, 4: LiveGrooveCap, 5: LiveGrooveCap}}
+	if added := s3.AddLivePoints(1); added != 0 || s3.HasLiveSpace() {
+		t.Fatalf("全满应丢弃: added=%d", added)
 	}
 }

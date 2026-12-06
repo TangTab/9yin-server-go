@@ -193,22 +193,16 @@ func playerVitalBatchProps(ctx Context) []IndexedProperty {
 	if facultyName == "" {
 		facultyName = bookCurNeiGong
 	}
-	cultivated := book
-	for i := range state.NeiGong {
-		if state.NeiGong[i].ConfigID == facultyName {
-			cultivated = state.NeiGong[i]
-			break
-		}
-	}
+	curLevel, curFill, curTotal := CultivatedProgress(state, book)
 	props = append(props,
 		ap("CurNeiGong", StringValue(bookCurNeiGong)),
 		ap("Faculty", Int32Value(int32(state.Faculty))),
 		ap("FacultyState", Int32Value(state.FacultyState)),
 		ap("FacultyStyle", Int32Value(state.FacultyStyle)),
 		ap("FacultyName", StringValue(facultyName)),
-		ap("CurFillValue", Int32Value(int32(cultivated.Fill))),
-		ap("TotalFillValue", Int32Value(int32(cultivated.Total))),
-		ap("CurLevel", Int32Value(int32(cultivated.Level))),
+		ap("CurFillValue", Int32Value(int32(curFill))),
+		ap("TotalFillValue", Int32Value(int32(curTotal))),
+		ap("CurLevel", Int32Value(int32(curLevel))),
 		ap("FillSpeed", Int32Value(state.FacultyFillSpeed)),
 		// 历练层 5 条（角色态累计，任务完成奖励累加；建号全零）+ 转化加成
 		// + 潜能存量。

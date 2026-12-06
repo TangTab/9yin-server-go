@@ -17,7 +17,7 @@
     { id: "mount", title: "坐骑", icon: "flag", desc: "新坐骑拥有行 / 勾选 / 上下马 / 删行（gm mount；上马走坐骑键同一条链）" },
     { id: "jingmai", title: "经脉", icon: "activity", desc: "经脉读数（gm jingmai info / list）与重置经脉数据（reset）" },
     { id: "mail", title: "邮件", icon: "mail", desc: "GM 系统邮件（文本 + 物品附件）" },
-    { id: "skill", title: "武学与修炼", icon: "grad", desc: "重发武学 View40 / 内功 View43 / 轻功 View46 + 内功点数 + 演武倍率 + 名俊 / 精修" },
+    { id: "skill", title: "武学与修炼", icon: "grad", desc: "重发武学 View40 / 内功 View43 / 轻功 View46 + 增加历练 / 修为 / 真气 + 内功点数 + 演武倍率 + 名俊 / 精修" },
     { id: "dummy", title: "训练木桩", icon: "target", desc: "面前生成不还手的木桩（新手村官方练习木桩）" },
     { id: "scene", title: "传送与场景", icon: "map", desc: "场景内瞬移（0x1F）+ 跨场景切换（0x0C→0x0B→0x0D→0x09）" },
     { id: "debug", title: "调试工具", icon: "bug", desc: "mXXX 自定义帧探针 + ReadyFrames 重放 + 怒气 / 移动参数" },
@@ -56,6 +56,8 @@
     desc: "world echo gm 命令族透传 · 角色测试台",
     icon: "terminal",
     children: SUBS.map((s) => ({ id: s.id, title: s.title })),
+    // 当前目标角色名（只读）：GM 工具组里别的页面（副本）的目标缺省取这里
+    getTarget: () => targetName,
     mount(view, sub) {
       sub = SUBS.some((s) => s.id === sub) ? sub : "role";
       const meta = SUBS.find((s) => s.id === sub);
@@ -422,9 +424,37 @@
         const ratio = field("倍率", "1", "w-xs");
         const vipType = h("select", { class: "sel" }, [h("option", { value: "mingjun" }, ["名俊"]), h("option", { value: "jingxiu" }, ["精修"])]);
         const vipDays = field("天数", "30", "w-xs");
+        const lpPts = field("历练点数 1–999", "100", "w-xs");
+        const facVal = field("修为数量", "1000000");
+        const zqPts = field("真气点数", "100000");
+        // 资源输入框取值：留空＝不发；填了就要是 world 受理区间内的整数（越界 / 小数 /
+        // 非数字弹提示，不进控制台历史）
+        const amountOf = (inp, label, max) => {
+          const v = inp.value.trim();
+          if (!v) return "";
+          if (!/^\d+$/.test(v) || Number(v) < 1 || Number(v) > max) {
+            UI.toast(label + "要填 1–" + max + " 的整数", "warn");
+            return "";
+          }
+          return v;
+        };
         box.append(
           title("grad", "重发视图", h("span", { class: "hint", style: "margin-left:8px" }, ["数据源 = roleState（nx_roles.role_state_json）"])),
           h("div", { class: "frow" }, [h("label", {}, ["视图"]), act("武学 View40", () => need() && send("gm view " + who() + " 40")), act("内功 View43", () => need() && send("gm view " + who() + " 43")), act("轻功 View46", () => need() && send("gm view " + who() + " 46"))]),
+          title("plus", "增加资源", h("span", { class: "hint", style: "margin-left:8px" }, ["历练进五级槽起；修为直接加（潜能不动）；真气入账修炼中的经脉"])),
+          h("div", { class: "frow" }, [h("label", {}, ["历练"]), lpPts, act("增加历练", () => {
+            const v = amountOf(lpPts, "历练点数", 999);
+            if (need() && v) send("gm livepoint " + who() + " " + v);
+          }, "btn-primary"), hint("1–999 点，从五级槽起往下填，槽满部分丢弃。")]),
+          h("div", { class: "frow" }, [h("label", {}, ["修为"]), facVal, act("增加修为", () => {
+            const v = amountOf(facVal, "修为", 2000000000);
+            if (need() && v) send("gm faculty " + who() + " " + v);
+          }, "btn-primary"), hint("加到修为余额，潜能不动；修炼资源批即时生效并存档。")]),
+          h("div", { class: "frow" }, [h("label", {}, ["真气"]), zqPts, act("增加真气", () => {
+            const v = amountOf(zqPts, "真气点数", 10000000);
+            if (need() && v) send("gm jingmai " + who() + " zhenqi " + v);
+          }, "btn-primary"), hint("入账修炼中的经脉（追加今日额度，升层照走）；目标没设修炼位时 world 回提示——控制台 gm jingmai <目标> list 取经脉 ID、cultivate <ID> 设修炼。")]),
+          h("div", { class: "frow" }, [h("label", {}, ["读数"]), act("修为 / 历练", () => need() && send("gm livepoint " + who())), act("真气 / 经脉", () => need() && send("gm jingmai " + who() + " info"))]),
           title("zap", "内功点数"),
           h("div", { class: "frow" }, [h("label", {}, ["汇总"]), act("逐书汇总", () => need() && send("gm ngpoint " + who()), "btn-primary"), hint("单门点数 = varprop 表 [MinVarPropNo+层-1].NeiGongLevel；三才等级按各门五行归阵。")]),
           h("div", { class: "frow" }, [h("label", {}, ["单门计算"]), ngID, ngLv, act("计算", () => {

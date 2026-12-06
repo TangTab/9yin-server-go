@@ -4,7 +4,11 @@ package fssoloworld
 // 登陆-完整引导-女.pcapng 8032 线 14 次 m31，tools/pcapitem 解码）。
 //
 // 上行（0x0A 活动信封）：[31, view, slot, count]，恰 4 值；view 是线缆
-// 视图号（2 道具/121 装备/123 材料/125 任务）。
+// 视图号（2 道具/121 装备/123 材料/125 任务）。count＝连续使用的件数：客户端批量
+// 使用时输入次数，**只发这一条**、后面的件不自动补发（2026-12-06 本服线路抓取
+// logs\capture 127-0-0-1-52930：count＝48 / 5 / 3 各一条，之后没有补发的 m31）——
+// 连用由服务端驱动，替玩家逐件「再右键一次」（itemusebatch.go）。官服抓包里 count
+// 全是 1，连用的帧序没有官服样本，按单件受理逐件重复是本服口径。
 //
 // 受理帧序（官服 #1~#4/#7/#9/#10 逐帧）：
 //
@@ -21,6 +25,11 @@ package fssoloworld
 // 拒绝方言：读条进行中/出招锁定中/冷却中/不可使用 → 零应答（官服 #11~#14
 // 移动中连点无任何下行）；打坐中 → m1[2,"9402"]（「正在打坐，不能执行该
 // 操作。」，sitcross.go 态机）。
+//
+// 读条：m25 的时长就是功能包的 PrepareTime，0＝瞬时、不读条（官服
+// 初始账号登陆-任务-入门 +1241.207：1w修为丹 m31 → 紧跟 m1[1,"1012",10000]，
+// 没有 m25）。礼包（BoxItem，功能包 103）500ms interact041，开出来的修为丹
+// （功能包 101）不读条。
 //
 // 状态变更在受理时同步落定（学会/入账/扣件/冷却行），读条定时器只补发
 // 尾段帧：roleState 的写只发生在收包协程，定时器不碰状态（与技能链
@@ -112,6 +121,9 @@ type itemUseFlow struct {
 	// 带读条的 buff 物品（itembuff.go）的挂 buff + 冷却 + 扣件——酒 10 秒饮态＋酒劲 45 秒，
 	// 受理即挂会白掉读条那一段时长。
 	atFinish func() [][]byte
+	// chain 连续使用（C2S 31 的 count > 1；itemusebatch.go）：这一件之后还要连用几件、
+	// 受理时行的 Seq 与件数。读条结束这一件扣了件就接着用下一件（finishItemUse）。
+	chain useChain
 }
 
 // itemUsePlan 一次使用的效果预检产物。
@@ -119,7 +131,8 @@ type itemUsePlan struct {
 	learn      []rolestate.StarterSkill // 学会的招式（View40 追加行）
 	skillTicks []skillRaise             // 已学招式抬修炼上限（页 / 篇；View40 行级增量）
 	books      []bookLearn              // 生效的内功书目标（View43 追加行 / 抬上限）
-	qinggong   []string                 // 习得的轻功类别（QingGongRec 行）
+	qinggong   []qingGongLearn          // 习得的轻功（类别落 QingGongRec 行；实例落 View46 行、上限按书）
+	qgTicks    []skillRaise             // 已学轻功实例抬修炼上限（页书；View46 行级增量；index＝已学实例下标）
 	bagExpand  int                      // 扩容包落的背包页（锚点行；0=无）
 	capital    int64                    // 入账碎银（钱袋）
 	grants     []itembox.Grant          // 开包发放（Box 族礼盒 / 补偿包；itembox.go）
@@ -140,10 +153,23 @@ type itemUsePlan struct {
 	buffs []itemBuff
 }
 
-// handleUseItem C2S 31 [31, view, slot, count]：官服一次使用恒扣 1 件
-// （count 是客户端连续使用的申报数，官服按次回读条——连点由读条进行中
-// 闸门逐次拦下）。
+// handleUseItem C2S 31 [31, view, slot, count]：一次右键的受理（useItemOnce）；count > 1
+// 是连续使用，第 1 件办完接着用后面的（itemusebatch.go useItemChain）。
 func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
+	// 一批（count > 1）办完统一存一次档，不是每件存一次（itemusebatch.go）。
+	s.withHeldRoleSave(pl, func() {
+		var chain useChain
+		s.useItemOnce(pl, message, &chain)
+		if chain.done && !chain.readBar {
+			s.useItemChain(pl, chain) // 瞬时的：同一拍里逐件接着办；带读条的等 finishItemUse
+		}
+	})
+}
+
+// useItemOnce 一次右键的受理：gate（读条进行中 / 出招 / 打坐 / 冷却）→ 专属分支 → 效果
+// 预检 → 受理。链 chain 记连续使用要用的几样（受理成立填 accepted，这一件办成填 done）；
+// nil＝不关心。
+func (s *Server) useItemOnce(pl *Player, message entergen.CustomInbound, chain *useChain) {
 	if len(message.Values) != 4 {
 		s.trace("item use: 畸形 values=%d client=%d", len(message.Values), pl.Conn1)
 		return
@@ -175,6 +201,24 @@ func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
 		return
 	}
 	item := st.BagItems[index]
+	// count（连续使用的件数）按行余量夹。专属分支（绑架迷药 / 新式坐骑 / 御风）各有各的
+	// 受理，只认 1 件（chain.accepted 不置位，不连用）。
+	uses := int(count)
+	if uses > item.Amount {
+		uses = item.Amount
+	}
+	// 绑架迷药（offitem_miyao01..10，ItemType 91）：选靶离线化身专用分支
+	//（offlineabduct.go；不读条不进功能包面）。出招 / 打坐闸门与主链同款。
+	if tier := miyaoTier(item.ConfigID); tier > 0 {
+		pl.combat.mu.Lock()
+		casting := pl.combat.curSkill != "" || pl.combat.locked
+		pl.combat.mu.Unlock()
+		if casting || pl.sitting() {
+			return
+		}
+		s.handleAbductItemUse(pl, index, view, slot, tier)
+		return
+	}
 	def, ok := s.itemCatalogOf().Definition(item.ConfigID)
 	if !ok {
 		s.trace("item use: %s 无模板行（物品目录为设计态 ini 回退或未知物品）client=%d", item.ConfigID, pl.Conn1)
@@ -241,10 +285,7 @@ func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
 		if plan.deny != "" {
 			// 门槛不过（官服建号-05-轻功2.pcapng +219.266：没学 qinggong_4 时用
 			// book_qinggong_5）：单帧 m1[1, "desc_condition_6422"]，不读条不扣件。
-			// denyArgs 接在文案键后面（穴位道具的「X穴还未开通」带穴位名）。
-			b := newFrameBuilder(pl)
-			b.custom(1, append([]entergen.CustomValue{entergen.CustomInt(1), entergen.CustomString(plan.deny)}, plan.denyArgs...)...)
-			s.sendFrames(pl, b.frames)
+			s.sendFrames(pl, s.itemUseDenyFrames(pl, &plan))
 		}
 		s.trace("item use: %s（script=%s FuncPack=%d 类=%s）效果面未接或无可生效目标 client=%d",
 			item.ConfigID, def.Script(), funcPack.ID, classPath(def.Script()), pl.Conn1)
@@ -252,6 +293,9 @@ func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
 	}
 
 	// ---- 受理：效果/冷却/扣件同步落定，尾段帧备好 ----
+	if chain != nil {
+		*chain = useChain{seq: item.Seq, remain: uses - 1, amount: item.Amount, accepted: true}
+	}
 	tail := newFrameBuilder(pl)
 	// 脚本物品带读条：on_use 在读条结束才跑（官服口径；回城一类会切场景，不能
 	// 在读条起跑时就动），效果帧 / 冷却 / 扣件都挪到读条结束那一段
@@ -272,6 +316,9 @@ func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
 	}
 	if plan.skipUse {
 		return // 落锚失败已回滚：什么都不发、不扣件
+	}
+	if chain != nil {
+		chain.done = true // 这一件办成了：效果落定、会扣件（带读条的扣在读条结束）
 	}
 	// 使用绑定（逻辑包 BindType=3，itembind.go）：效果落定即绑。余量行的扣件帧自带
 	// BindStatus=1；行同步帧补在扣件帧之前（脚本自扣过件的余量行是在置位前发出的，
@@ -321,9 +368,9 @@ func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
 	if hasPack {
 		prepareMS = funcPack.PrepareTimeMS
 	}
-	s.trace("item use: %s（%s）读条 %dms 学会 %d 件/招式抬上限 %d 行/内功 %d 本/轻功 %d 项/入账 %d/开包 %d 件/穴位 %v/风物志卡 %d/名俊 %d 天/buff %d 个 client=%d", item.ConfigID, def.Str("Name"),
-		prepareMS, len(plan.learn), len(plan.skillTicks), len(plan.books), len(plan.qinggong), plan.capital, len(plan.grants), xueWeiSummary(plan.xueWei),
-		plan.cardCollect, plan.vip.days, buffCount, pl.Conn1)
+	s.trace("item use: %s（%s）读条 %dms 学会 %d 件/招式抬上限 %d 行/内功 %d 本/轻功 %d 项/轻功抬上限 %d 行/入账 %d/开包 %d 件/穴位 %v/风物志卡 %d/名俊 %d 天/buff %d 个/连用申报 %d client=%d", item.ConfigID, def.Str("Name"),
+		prepareMS, len(plan.learn), len(plan.skillTicks), len(plan.books), len(plan.qinggong), len(plan.qgTicks), plan.capital, len(plan.grants), xueWeiSummary(plan.xueWei),
+		plan.cardCollect, plan.vip.days, buffCount, count, pl.Conn1)
 
 	// 帮助窗正指向这件物品（玩家照着「右键点击…」的提示用了它）：推进一格
 	// 关窗。现行客户端技能书右键走预览窗分支，开完窗不推进，书用掉后箭头
@@ -368,6 +415,11 @@ func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
 	s.sendFrames(pl, b.frames)
 
 	flow := &itemUseFlow{configID: item.ConfigID, view: view, slot: slot, hintSeq: flowHintSeq, atFinish: deferred}
+	if chain != nil {
+		// 带读条：后面的件等这一条读条结束再接（finishItemUse）。
+		chain.readBar = true
+		flow.chain = *chain
+	}
 	// 读条结束帧序（官服）：m26 → State="" → 行解锁 → 效果 → 冷却 → 扣件。
 	done := newFrameBuilder(pl)
 	done.custom(26)
@@ -385,6 +437,15 @@ func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
 	time.AfterFunc(time.Duration(funcPack.PrepareTimeMS)*time.Millisecond, func() {
 		s.onEventLoop(func() { s.finishItemUse(pl, flow) })
 	})
+}
+
+// itemUseDenyFrames 预检不过的提示帧：m1[1, 文案键]，denyArgs 接在文案键后面（穴位
+// 道具的「X穴还未开通」带穴位名）。单件受理直接发；批量的第 2..N 件并进尾段，排在
+// 前面几件的效果帧之后（itemusebatch.go）。
+func (s *Server) itemUseDenyFrames(pl *Player, plan *itemUsePlan) [][]byte {
+	b := newFrameBuilder(pl)
+	b.custom(1, append([]entergen.CustomValue{entergen.CustomInt(1), entergen.CustomString(plan.deny)}, plan.denyArgs...)...)
+	return b.frames
 }
 
 // finishItemUse 读条结束：清读条态并补发尾段帧。流已被清掉/替换（测试
@@ -415,6 +476,11 @@ func (s *Server) finishItemUse(pl *Player, flow *itemUseFlow) {
 		frames = append(frames, flow.atFinish()...)
 	}
 	s.sendFrames(pl, frames)
+	// 连续使用：这一件扣了件、后面还有 → 紧接着用下一件（itemusebatch.go）。没扣件的
+	// （读条期间复核不过 / on_use 没生效）就停，和玩家手动再点一次被拦下一样。
+	if flow.chain.remain > 0 && s.luaItemAmount(pl, flow.chain.seq) < flow.chain.amount {
+		s.withHeldRoleSave(pl, func() { s.useItemChain(pl, flow.chain) })
+	}
 }
 
 // learnedWuXue 这次使用学会的武学（发 OnLearnWuXue 用）：kind 与官服 m141
@@ -426,7 +492,7 @@ func (p *itemUsePlan) learnedWuXue() (kind, id string, ok bool) {
 	case len(p.books) > 0:
 		return "NeiGong", p.books[0].configID, true
 	case len(p.qinggong) > 0:
-		return "QingGong", p.qinggong[0], true
+		return "QingGong", p.qinggong[0].configID, true
 	}
 	return "", "", false
 }
@@ -435,7 +501,7 @@ func (p *itemUsePlan) learnedWuXue() (kind, id string, ok bool) {
 // 读条结束（那时扣件也一起挪过去）；另有开包 / 入账 / 学会等效果的面，那些效果受理
 // 即落定，buff 跟着在受理时挂。
 func (p *itemUsePlan) buffOnly() bool {
-	return p.lua == "" && len(p.buffs) > 0 && len(p.learn) == 0 && len(p.skillTicks) == 0 &&
+	return p.lua == "" && len(p.buffs) > 0 && len(p.learn) == 0 && len(p.skillTicks) == 0 && len(p.qgTicks) == 0 &&
 		len(p.books) == 0 && len(p.qinggong) == 0 && p.bagExpand == 0 && p.capital == 0 &&
 		len(p.grants) == 0 && p.xueWei == nil && p.cardCollect == 0 && p.vip.days == 0
 }
@@ -515,12 +581,10 @@ func (s *Server) planLearnSkill(pl *Player, def *itemdata.Definition, targets []
 			}
 			continue
 		}
-		if strings.HasPrefix(id, qingGongIDPrefix) || strings.HasPrefix(id, qingGongInstancePrefix) {
-			// 轻功书目标：类别 qinggong_N（book_qinggong_*）落 QingGongRec 行；实例 QG_*
-			// （book_QG_*，目录里的技能）落 View46 行 / ActiveQGSkillRec 行——两种都带
-			// m98/m141["QingGong"]/m1（applyQingGongLearn）。已习得跳过；否则先过门槛
-			// （Type 4 QingGongRec：须已学会某类别——条件号在学习包行上），不过记下
-			// 文案键由受理处回 m1[1, Desc]。
+		if strings.HasPrefix(id, qingGongIDPrefix) {
+			// 轻功类别书目标（book_qinggong_*）：落 QingGongRec 行，带 m98/m141["QingGong"]/
+			// m1（applyQingGongLearn）。已习得跳过；否则先过门槛（Type 4 QingGongRec：须已
+			// 学会某类别——条件号在学习包行上），不过记下文案键由受理处回 m1[1, Desc]。
 			if qingGongKnown(&pl.roleState, id) {
 				continue
 			}
@@ -530,7 +594,12 @@ func (s *Server) planLearnSkill(pl *Player, def *itemdata.Definition, targets []
 				}
 				continue
 			}
-			plan.qinggong = append(plan.qinggong, id)
+			plan.qinggong = append(plan.qinggong, qingGongLearn{configID: id})
+			continue
+		}
+		if strings.HasPrefix(id, qingGongInstancePrefix) {
+			// 轻功实例（book_QG_* → QG_*）：页书定修炼上限（skillmax.go planQingGongBook）。
+			s.planQingGongBook(pl, def, id, &plan)
 			continue
 		}
 		if catalog == nil {
@@ -547,7 +616,10 @@ func (s *Server) planLearnSkill(pl *Player, def *itemdata.Definition, targets []
 				break
 			}
 		}
-		cap, deny, ok := s.bookTargetCap(pl, def, id, skill.Levels, current)
+		// 可修炼满层＝wuxuelevelinfo 行数＋1（配置；没曲线节的取目录逐级行数）：书的上限
+		// 夹到它。
+		full := s.skillTrainMaxOf(id, skill.Levels)
+		cap, deny, ok := s.bookTargetCap(pl, def, id, full, current)
 		if !ok {
 			if plan.deny == "" {
 				plan.deny = deny
@@ -562,7 +634,7 @@ func (s *Server) planLearnSkill(pl *Player, def *itemdata.Definition, targets []
 			continue
 		}
 		if cap <= 0 {
-			cap = max(skill.Levels, 1) // 声明不了上限（无字段、概率表也没有）：目录满层
+			cap = full // 声明不了上限（无字段、概率表也没有）：可修炼满层
 		}
 		plan.learn = append(plan.learn, rolestate.StarterSkill{
 			ConfigID:   skill.ID,
@@ -573,7 +645,7 @@ func (s *Server) planLearnSkill(pl *Player, def *itemdata.Definition, targets []
 			PauseTime:  float64(skill.PauseTimeMS),
 		})
 	}
-	return plan, len(plan.learn) > 0 || len(plan.skillTicks) > 0 || len(plan.books) > 0 || len(plan.qinggong) > 0
+	return plan, len(plan.learn) > 0 || len(plan.skillTicks) > 0 || len(plan.books) > 0 || len(plan.qinggong) > 0 || len(plan.qgTicks) > 0
 }
 
 // qingGongIDPrefix 轻功类目号前缀（qinggong_1..17/26..29/qinggong_gaojie；
@@ -669,8 +741,24 @@ func (s *Server) applyItemUse(pl *Player, item rolestate.BagItem, def *itemdata.
 	for _, learn := range plan.books {
 		s.applyBookLearn(pl, learn, b)
 	}
-	for _, id := range plan.qinggong {
-		s.applyQingGongLearn(pl, id, b)
+	for _, raise := range plan.qgTicks {
+		// 已学轻功实例抬修炼上限（页书）：只推 MaxLevel 行级增量，层不动，无学会通知。
+		if raise.index >= len(st.QingGongSkills) || st.QingGongSkills[raise.index] != raise.configID {
+			continue
+		}
+		setQingGongMax(st, raise.configID, int32(raise.cap))
+		if frame, err := entergen.QingGongMaxLevelFrame(raise.index+1, int32(raise.cap)); err != nil {
+			s.trace("item use: 轻功 %s 上限帧编码失败: %v", raise.configID, err)
+			continue
+		} else {
+			b.frames = append(b.frames, frame)
+		}
+		s.trace("item use: 轻功 %s 修炼上限 → %d client=%d", raise.configID, raise.cap, pl.Conn1)
+	}
+	for _, learn := range plan.qinggong {
+		// 实例页书的修炼上限先记档再建行（View46 追加行带的就是这个上限）。
+		s.recordQingGongBookCap(st, learn.configID, learn.cap)
+		s.applyQingGongLearn(pl, learn.configID, b)
 	}
 	if plan.bagExpand > 0 {
 		// 扩容包落锚（可行性已在预检 bagAnchorFeasible 把关：扩展格满不受理
@@ -740,6 +828,9 @@ func (s *Server) applyItemUse(pl *Player, item rolestate.BagItem, def *itemdata.
 // **QingGongRec 不记实例**（官服大号登录态 #428 / #430 / #2067..#2071：QingGongRec
 // 只有类别行，实例只在 View46；此前「照 qinggong 接入」把实例记成类别行，客户端
 // 轻功页找不到 View46 行＝学会了也不显示）。通知帧与类别同形。
+//
+// 实例的修炼上限（页书：通天步法 01 学会＝上限 1）由调用方先记档再调（recordQingGongBookCap，
+// skillmax.go）——View46 追加行带的就是这个上限。
 func (s *Server) applyQingGongLearn(pl *Player, id string, b *frameBuilder) {
 	st := &pl.roleState
 	record := clientdata.MustRecordIndexByName("QingGongRec")

@@ -4,11 +4,18 @@ import (
 	"bytes"
 	"encoding/binary"
 	"time"
+
+	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 )
 
 // pwL1Magic 0x0D 角色清单回执的实力点数尾段标识（'PWL1'，fssolostore
 // server.go 0x10 Go 内网扩展；与 0x02 回执 'RST1' 尾段同款手法）。
 const pwL1Magic uint32 = 0x314C5750
+
+// rsL1Magic 0x0D 角色清单回执的存档尾段标识（'RSL1'，fssolostore
+// backend.go appendRoleStateTail；与 PWL1 同款手法）：{'RSL1', u32 n, n×(u32
+// 字节长, role_state_json 字节)}——选角 0x04 按档算模型的档源。
+const rsL1Magic uint32 = 0x314C5352
 
 // ProcessEntryMsg 官方 id2 0..5 分发表（§5.1 跳表 @0x10084D78；编号与
 // fsserver/wire.go EntryMsgType* 同源钉死：0=register/1=accept/2=closed/
@@ -82,8 +89,9 @@ func (s *Server) entryClientClosed(id1 uint32, p []byte) bool {
 	// 0x04 下线存档（GM 热改后的 roleState 权威快照落库；无 roleState
 	// 的未进场会话跳过）。存档发出后不等待回执（0x03 trace 簿记）。
 	if pl.haveRoleState {
-		s.sendRoleSave(pl)
+		s.sendRoleSave(pl) // 副本实例内：锚点替换在此生效（gmsave.go）
 	}
+	s.cloneLeaveOnDisconnect(pl) // 副本实例销毁（断线不回跳，clonescene.go）
 	s.playerLeave(pl)
 	return true
 }
@@ -231,6 +239,9 @@ func (s *Server) clientChooseRole(pl *Player, body []byte) bool {
 	}
 	s.players.SetupPlayerName(pl.Conn1, pl.Conn2, name)
 	s.players.SetPlayerState(pl, PlChoosing)
+	// 离线化身接管（offlineavatar.go）：化身存档先于查档走同一条 store 连接
+	//（TCP 序保证 store 先存后读——本人拿到化身存过的档）。
+	s.offlineTakeover(name)
 	frame := buildLoadRoleStore(pl.Conn1, pl.Conn2, uint32(s.cfg.ServerID), pl.Account, name)
 	ok := s.inner.SendToAllStore(0, 0x02, frame)
 	s.trace("load role sent(%v) name=%q client=%d", ok, name, pl.Conn1)
@@ -498,6 +509,31 @@ func (s *Server) storeRolesList(id1 uint32, p []byte) bool {
 		if m := int(binary.LittleEndian.Uint32(rest[4:])); m == len(roles) && 8+m*4 <= len(rest) {
 			for i := range roles {
 				roles[i].power = int32(binary.LittleEndian.Uint32(rest[8+i*4:]))
+			}
+			rest = rest[8+m*4:]
+		}
+	}
+	// RSL1 存档尾段（紧随 PWL1）：角色数一致才认；逐角色 {u32 字节长, 存档
+	// JSON}。长 0（空档 / 旧档）、解不出的档不带 state——sendRolesFrame 回落
+	// 建号态布衣默认。
+	if len(rest) >= 8 && binary.LittleEndian.Uint32(rest[0:]) == rsL1Magic {
+		if m := int(binary.LittleEndian.Uint32(rest[4:])); m == len(roles) {
+			body := rest[8:]
+			for i := range roles {
+				if len(body) < 4 {
+					break
+				}
+				size := int(binary.LittleEndian.Uint32(body))
+				body = body[4:]
+				if size < 0 || size > len(body) {
+					break
+				}
+				if size > 0 {
+					if st, err := rolestate.UnmarshalRoleState(string(body[:size])); err == nil {
+						roles[i].state = &st
+					}
+				}
+				body = body[size:]
 			}
 		}
 	}

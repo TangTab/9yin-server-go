@@ -19,17 +19,30 @@ var roleSaveObserver func(payload []byte)
 // combatState.mu）；身上的 buff 只存 OffLineClear=0 的（跨登录保留，裁决 Q3；
 // buffpanel.go persistedBuffs）。
 func (s *Server) sendRoleSave(pl *Player) bool {
+	if pl.roleSaveHeld > 0 {
+		// 连续使用期间压住（itemusebatch.go withHeldRoleSave）：批末统一补存一次。
+		pl.roleSaveMissed = true
+		return true
+	}
 	s.syncLiveVitals(pl)
 	state := pl.roleState
 	state.Buffs = persistedBuffs(pl.roleState.Buffs, combatNow())
 	// 按小时计时的扩容包：档里存折算后的剩余（离线不计时，读档重新起算）。
 	state.BagAnchors = rolestate.FoldBagAnchorsForSave(state.BagAnchors, time.Now().Unix())
+	// 存档锚点（clonescene.go §6.4）：进本期间 roleState 照常反映副本场景，
+	// 落库换成进本前位置——重登不回副本。state 是拷贝，改它不碰运行期权威态。
+	savePos := state.Position
+	if inst := pl.cloneInst; inst != nil {
+		state.Scene, state.Resource = inst.anchor.scene, inst.anchor.resource
+		state.Position = inst.anchor.position
+		savePos = inst.anchor.position
+	}
 	rst1, err := rolestate.MarshalRoleState(state)
 	if err != nil {
 		s.trace("gm save marshal failed client=%d: %v", pl.Conn1, err)
 		return false
 	}
-	payload := buildSaveStore(pl.Conn1, pl.Conn2, pl.Account, pl.Name, pl.roleState.Position, []byte(rst1))
+	payload := buildSaveStore(pl.Conn1, pl.Conn2, pl.Account, pl.Name, savePos, []byte(rst1))
 	if roleSaveObserver != nil {
 		roleSaveObserver(payload)
 	}

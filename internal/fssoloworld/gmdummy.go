@@ -312,8 +312,11 @@ func (s *Server) releasePlayerDummies(pl *Player) {
 // afterNpcDeath 排定死亡收尾：先调 Lua on_npc_drop 生成掉落箱（早于 0x2D 死亡帧
 // 以便同帧附带 PickMember/CanPick），再排 2s 后退战斗逻辑态（npcDeathCalm）、
 // 尸体停留后移除（有掉落走 max(DestroyTime2, DestroyTime1)，无掉落走 DestroyTime1）；
-// 一次性对象（Spawn.Once）随后注销，其余隔重生延迟（恒 >= keep+1s）复活。
+// 一次性对象（Spawn.Once）随后注销，其余隔重生延迟（恒 >= keep+1s）复活
+// （副本实例内没给刷新时间的怪不复活——monster.go）。副本引擎的击杀咽喉点
+// 也挂这里（cloneprogress.go cloneOnNpcDeath）。
 func (s *Server) afterNpcDeath(f *npcFighter, killer *Player) {
+	s.cloneOnNpcDeath(f, killer)
 	s.markNpcDead(f, true)
 	f.mu.Lock()
 	deathSeq := f.deathSeq
@@ -345,7 +348,9 @@ func (s *Server) afterNpcDeath(f *npcFighter, killer *Player) {
 		s.after(keep, func() { s.releaseDynamic(f.spawn.ObjectID, false) })
 		return
 	}
-	s.after(npcRespawnDelayWithKeep(f, keep), func() { s.npcRespawn(f, deathSeq) })
+	if delay := npcRespawnDelayWithKeep(f, keep); delay > 0 {
+		s.after(delay, func() { s.npcRespawn(f, deathSeq) })
+	} // delay 0＝副本内没给刷新时间的怪，不复活（monster.go）
 }
 
 // releaseDynamic 注销一条运行时对象：登记表、战斗体、玩家视口簿记、玩家

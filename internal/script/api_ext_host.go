@@ -920,3 +920,113 @@ func (vm *VM) fnLootHasScript(L *lua.LState) int {
 	L.Push(lua.LBool(ok))
 	return 1
 }
+
+// ---- 副本玩法（CloneHost；签名本仓口径，官服原件签名未核） ----
+
+func (vm *VM) cloneHost(want string) CloneHost {
+	if h, ok := vm.world.(CloneHost); ok {
+		return h
+	}
+	vm.absent(want, "CloneHost")
+	return nil
+}
+
+// fnCloneScene nx_clone_scene(self, config, level) → bool：走客户端同一进本
+// 执行器（门槛 / 日次数 / 检查点续打全套）。
+func (vm *VM) fnCloneScene(L *lua.LState) int {
+	ok := false
+	if h := vm.cloneHost("nx_clone_scene"); h != nil {
+		if self, valid := toHandle(L, 1); valid {
+			ok = h.CloneScene(self, strings.TrimSpace(argValue(L, 2).Text), int(argValue(L, 3).Number()))
+		}
+	}
+	L.Push(lua.LBool(ok))
+	return 1
+}
+
+// fnCloneClose nx_close_clone(self) → bool：离开回锚点。
+func (vm *VM) fnCloneClose(L *lua.LState) int {
+	ok := false
+	if h := vm.cloneHost("nx_close_clone"); h != nil {
+		if self, valid := toHandle(L, 1); valid {
+			ok = h.CloneClose(self)
+		}
+	}
+	L.Push(lua.LBool(ok))
+	return 1
+}
+
+// fnClonePass nx_clone_pass(self) → bool：强制通关收尾（不受接管抑制）。
+func (vm *VM) fnClonePass(L *lua.LState) int {
+	ok := false
+	if h := vm.cloneHost("nx_clone_pass"); h != nil {
+		if self, valid := toHandle(L, 1); valid {
+			ok = h.ClonePass(self)
+		}
+	}
+	L.Push(lua.LBool(ok))
+	return 1
+}
+
+// fnCloneMaxNum nx_get_clone_maxnum(config, level) → int。
+func (vm *VM) fnCloneMaxNum(L *lua.LState) int {
+	n := 0
+	if h := vm.cloneHost("nx_get_clone_maxnum"); h != nil {
+		n = h.CloneMaxNum(strings.TrimSpace(argValue(L, 1).Text), int(argValue(L, 2).Number()))
+	}
+	L.Push(lua.LNumber(n))
+	return 1
+}
+
+// fnCloneMaxPlayers nx_get_clone_maxplayers(config, level) → int。
+func (vm *VM) fnCloneMaxPlayers(L *lua.LState) int {
+	n := 1
+	if h := vm.cloneHost("nx_get_clone_maxplayers"); h != nil {
+		n = h.CloneMaxPlayers(strings.TrimSpace(argValue(L, 1).Text), int(argValue(L, 2).Number()))
+	}
+	L.Push(lua.LNumber(n))
+	return 1
+}
+
+// fnCloneProtoSceneID nx_get_proto_scene_id(config) → int（-1＝未收录）。
+func (vm *VM) fnCloneProtoSceneID(L *lua.LState) int {
+	id := -1
+	if h := vm.cloneHost("nx_get_proto_scene_id"); h != nil {
+		id = h.CloneProtoSceneID(strings.TrimSpace(argValue(L, 1).Text))
+	}
+	L.Push(lua.LNumber(id))
+	return 1
+}
+
+// fnCloneSetEnterCount nx_set_clone_enter_count(self, n) → bool。
+func (vm *VM) fnCloneSetEnterCount(L *lua.LState) int {
+	ok := false
+	if h := vm.cloneHost("nx_set_clone_enter_count"); h != nil {
+		if self, valid := toHandle(L, 1); valid {
+			ok = h.CloneSetEnterCount(self, int(argValue(L, 2).Number()))
+		}
+	}
+	L.Push(lua.LBool(ok))
+	return 1
+}
+
+// fnCloneClearTimes nx_clear_clone_times(self) → bool。
+func (vm *VM) fnCloneClearTimes(L *lua.LState) int {
+	ok := false
+	if h := vm.cloneHost("nx_clear_clone_times"); h != nil {
+		if self, valid := toHandle(L, 1); valid {
+			ok = h.CloneClearTimes(self)
+		}
+	}
+	L.Push(lua.LBool(ok))
+	return 1
+}
+
+// fnCloneReloadConfig nx_reload_clone_config()。
+func (vm *VM) fnCloneReloadConfig(L *lua.LState) int {
+	if h := vm.cloneHost("nx_reload_clone_config"); h != nil {
+		h.CloneReloadConfig()
+	}
+	L.Push(lua.LBool(true))
+	return 1
+}

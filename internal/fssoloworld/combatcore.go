@@ -238,14 +238,14 @@ func (s *Server) fighterFor(scene string, spawn npcfeed.Spawn) *npcFighter {
 	s.nextHandle++
 	handle := s.nextHandle
 	s.combatMu.Unlock()
-		space := newNPCSpace(spawn, &attrspace.EvalContext{Expr: true, Formula: s.attrFormulaEval})
-		f := &npcFighter{
-			handle: handle, spawn: spawn, scene: catalog.dir, catalog: catalog, logic: logicNormal,
-			pos:    [4]float64{float64(spawn.X), float64(spawn.Y), float64(spawn.Z), float64(spawn.Orient)},
-			space:  space,
-			hurtBy: map[uint64]bool{},
-		}
-		f.hp = f.maxHPLocked()
+	space := newNPCSpace(spawn, &attrspace.EvalContext{Expr: true, Formula: s.attrFormulaEval})
+	f := &npcFighter{
+		handle: handle, spawn: spawn, scene: catalog.dir, catalog: catalog, logic: logicNormal,
+		pos:    [4]float64{float64(spawn.X), float64(spawn.Y), float64(spawn.Z), float64(spawn.Orient)},
+		space:  space,
+		hurtBy: map[uint64]bool{},
+	}
+	f.hp = f.maxHPLocked()
 	catalog.combat[spawn.ObjectID] = f
 	s.combatMu.Lock()
 	s.fighters[handle] = f
@@ -366,7 +366,7 @@ func killNpcLocked(f *npcFighter, now time.Time) (clearState, wasCasting bool) {
 	clearState = f.moving || f.spawn.Schedule != nil || now.Before(f.stunUntil)
 	wasCasting = f.cast != nil
 	f.dead, f.deathAt = true, now
-	f.cast, f.moving, f.target = nil, false, 0
+	f.cast, f.moving, f.target, f.wakeDue = nil, false, 0, false
 	f.stunUntil = time.Time{}
 	f.castSeq++
 	f.stunSeq++
@@ -446,6 +446,78 @@ func (k *frameSink) engageFrames(f *npcFighter, first, entered, added bool, row 
 	}
 }
 
+// engageBroadcast 锁定技受理簇里要广播给旁人的公共帧：NPC 进战斗态那一帧。
+type engageBroadcast struct {
+	npc    *npcFighter
+	frames [][]byte
+}
+
+// lockEngageLocked 锁定技受理即交手。官服锁定技的首次交手三件套不在首击，而在
+// 受理簇里（技能包 157.836：m284 → NPC.LogicState=1 → 关系行加行 →
+// LogicState=1 → [其余目标：NPC.LogicState=1 → 关系行加行]；暂存冲锋在落地
+// 释放簇的 m26 之后，技能4 包 20.538），首击只刷新关系行，也没有 m24 37。
+// 已在同该目标交手中的不重发（技能包 166.866）、也不动它：只在把对手从非战斗态
+// 拉进来的那一次登记「还手决策留到首击」（npcFighter.wakeDue）与它的交手时刻——
+// 已在战斗里的对手（重复受理、或在追打别人）的首次命中不算首次交手，不重排
+// 还手决策、「只发首次」的受击帧也不发（技能包 166.910 再放锁定技：首击 FP →
+// SP → 关系行刷新 → m24 17）。帧按上述次序追加进 b，返回值给调用方在锁外
+// 广播（broadcastEngagement）。调用方持 combatState.mu；没有可交手的存活目标时
+// 不动状态、返回 nil。
+func (s *Server) lockEngageLocked(pl *Player, st *combatState, b *frameBuilder, targets []*npcFighter, now time.Time) []engageBroadcast {
+	if len(targets) == 0 {
+		return nil
+	}
+	ident, key := b.playerIdent(), persistKey(pl.Conn1, pl.Conn2)
+	var broadcast []engageBroadcast
+	var engaged int
+	for _, f := range targets {
+		f.mu.Lock()
+		if f.dead {
+			f.mu.Unlock()
+			continue
+		}
+		if f.logic != logicFighting {
+			frame, err := entergen.ObjectPropertyFrame(f.spawn.ObjectID, f.spawn.OwnerID, 0,
+				[]entergen.IndexedProperty{entergen.NamedProperty("LogicState", entergen.ByteValue(logicFighting))})
+			b.add(frame, err)
+			if err == nil {
+				broadcast = append(broadcast, engageBroadcast{npc: f, frames: [][]byte{frame}})
+			}
+			f.logic, f.target = logicFighting, key
+			f.fightAt, f.wakeDue = now, true
+		}
+		f.mu.Unlock()
+		if engaged == 0 {
+			s.ensureLiveLocked(st, pl)
+		}
+		target := uint64(f.spawn.ObjectID) | uint64(f.spawn.OwnerID)<<32
+		if relationIndex(st.live.relations, target) < 0 {
+			frame, err := relationAddFrame(ident, uint16(len(st.live.relations)), target, now)
+			b.add(frame, err)
+			st.live.relations = append(st.live.relations, fightRelation{target: target, at: now})
+		}
+		if noteFightLocked(st, now) {
+			frame, err := entergen.ObjectPropertyFrame(ident.objectID, ident.ownerID, 0,
+				[]entergen.IndexedProperty{entergen.NamedProperty("LogicState", entergen.ByteValue(logicFighting))})
+			b.add(frame, err)
+		}
+		engaged++
+	}
+	if engaged == 0 {
+		return nil
+	}
+	s.armCalmLocked(st, pl, now)
+	return broadcast
+}
+
+// broadcastEngagement 锁定技受理簇发给本人之后，把其中 NPC 进战斗态的公共帧
+// 广播给同场景看得见该 NPC 的其它玩家。
+func (s *Server) broadcastEngagement(skip *Player, broadcast []engageBroadcast) {
+	for _, item := range broadcast {
+		s.broadcastNPC(skip, item.npc, item.frames)
+	}
+}
+
 // pubCustom 公共自定义帧。
 func (k *frameSink) pubCustom(messageID int32, values ...entergen.CustomValue) {
 	k.pub(entergen.CustomMessageFrame(messageID, values...))
@@ -460,21 +532,30 @@ func (k *frameSink) playerObject() entergen.CustomValue {
 	return entergen.CustomObject(k.ident.objectID, k.ident.ownerID)
 }
 
-// relationAdd / relationTouch / relationDel fight_relation_rec 行操作帧
-// （官服方言：加行 = 0x11 整行，刷新 = 0x13 只写第 2 列，删行 = 0x12）。
-func (k *frameSink) relationAdd(row uint16, target uint64, now time.Time) {
+// relationAddFrame / relationTouchFrame fight_relation_rec 加行 / 刷新行的帧
+// （官服方言：加行 = 0x11 整行，刷新 = 0x13 只写第 2 列）。
+func relationAddFrame(ident wireIdent, row uint16, target uint64, now time.Time) ([]byte, error) {
 	record := clientdata.MustRecordIndexByName("fight_relation_rec")
-	k.pri(entergen.RecordAddRowFrame(k.ident.objectID, k.ident.ownerID, record, row, []entergen.RecordCell{
+	return entergen.RecordAddRowFrame(ident.objectID, ident.ownerID, record, row, []entergen.RecordCell{
 		entergen.RecordInt64(int64(target)), entergen.RecordInt(uint32(fightRelationWord(now))),
-	}))
+	})
+}
+
+func relationTouchFrame(ident wireIdent, row uint16, now time.Time) ([]byte, error) {
+	record := clientdata.MustRecordIndexByName("fight_relation_rec")
+	return entergen.RecordGridFrame(ident.objectID, ident.ownerID, record, row,
+		entergen.GridWord(1, fightRelationWord(now)))
+}
+
+func (k *frameSink) relationAdd(row uint16, target uint64, now time.Time) {
+	k.pri(relationAddFrame(k.ident, row, target, now))
 }
 
 func (k *frameSink) relationTouch(row uint16, now time.Time) {
-	record := clientdata.MustRecordIndexByName("fight_relation_rec")
-	k.pri(entergen.RecordGridFrame(k.ident.objectID, k.ident.ownerID, record, row,
-		entergen.GridWord(1, fightRelationWord(now))))
+	k.pri(relationTouchFrame(k.ident, row, now))
 }
 
+// relationDel 删行帧（0x12）。
 func (k *frameSink) relationDel(row uint16) {
 	record := clientdata.MustRecordIndexByName("fight_relation_rec")
 	k.add(entergen.RecordDelRowFrame(k.ident.objectID, k.ident.ownerID, record, row), nil, true)
@@ -570,10 +651,20 @@ func (s *Server) parryRegen(pl *Player) [][]byte {
 	return b.frames
 }
 
-// playerCalm 脱战检查（由 armCalmLocked 排在最后一次战斗活动
-// playerLeaveFight 之后）：满 playerLeaveFight → 警戒态并清 FP/SP，
-// 再过 playerCalmDelay − playerLeaveFight → 回常态、关系行全删、对手 NPC
-// 同步脱战（抓包 228.138 → 231.152 → 231.303）。
+// playerCalm 脱战检查（由 armCalmLocked 排在最后一次战斗活动 playerLeaveFight
+// 之后）。官服口径（技能 / 技能1 / 挑战包的击杀段，技能1 包 641.855 的非击杀段）：
+//
+//	对手都不在了  活动停满 playerLeaveFight → 警戒态，战意 / 怒气清零；
+//	对手还在     玩家保持战斗态；活动停满 playerCalmDelay → 关系行全删，
+//	             再过 npcCalmDelay → 对手归位与玩家进警戒态同一刻；删行时已
+//	             没有还在追打本人的对手 → 不等这 2s，同刻进警戒态；
+//	警戒态       常驻，不自动回常态（收刀走 Z：warning.go；翻找掉落箱关箱、
+//	             离场 / 重新进场也回常态：loot.go sendLootCloseProps、
+//	             endFightSession）。
+//
+// calmAt 记本条计时最近排到的那一拍（活动后 3s / 等关系行超时的 5s / 删行后的
+// 7s），同一条计时的重复到点靠它去重。击杀后 3.0s 进警戒态的那批之外，官服
+// 还有 4.0s 的一小批（击杀后招式还在收尾），帧里看不到续计时的锚，未建模。
 func (s *Server) playerCalm(pl *Player) {
 	st := &pl.combat
 	st.mu.Lock()
@@ -582,60 +673,165 @@ func (s *Server) playerCalm(pl *Player) {
 		st.mu.Unlock()
 		return
 	}
-	idle := combatNow().Sub(st.live.fightAt)
-	b := newFrameBuilder(pl)
-	looting := pl.openLoot != nil
-	switch {
-	case idle >= playerCalmDelay:
-		st.live.logic = logicNormal
-		st.live.fightAt, st.calmAt = time.Time{}, time.Time{}
-		if !looting {
-			b.prop("LogicState", entergen.ByteValue(logicNormal))
-		}
-	case idle >= playerLeaveFight && st.live.logic == logicFighting:
-		st.live.logic = logicWarning
-		if st.live.fp > 0 {
-			b.prop("FP", entergen.Int32Value(0))
-		}
-		if st.live.sp > 0 {
-			b.prop("SP", entergen.Int32Value(0))
-		}
-		st.live.fp, st.live.sp = 0, 0
-		if !looting {
-			b.prop("LogicState", entergen.ByteValue(logicWarning))
-		}
-		s.after(playerCalmDelay-playerLeaveFight, func() { s.playerCalm(pl) })
-	default:
-		// 更晚的活动已另排检查，本次作废。
-		st.calmAt = time.Time{}
-	}
-	relations := st.live.relations
-	if idle >= playerCalmDelay {
-		st.live.relations = nil
-	}
-	st.mu.Unlock()
-	if idle < playerLeaveFight {
+	fightAt := st.live.fightAt
+	idle := combatNow().Sub(fightAt)
+	if idle < playerLeaveFight || st.calmAt.Equal(fightAt.Add(playerCalmDelay+npcCalmDelay)) {
+		// 更晚的活动已另排检查（calmAt 记的是那一次），或关系行已删、归位那一拍
+		// 已排（relationCalm 收尾）——本次作废。
+		st.mu.Unlock()
 		return
 	}
-	if idle >= playerCalmDelay {
-		for _, row := range relations {
-			if f := s.npcByKey(row.target); f != nil {
-				s.npcCalm(f, "player calm")
+	b := newFrameBuilder(pl)
+	// 活动停满 playerCalmDelay → 关系行全删；否则只清对手已死（别人击杀）的行。
+	dropped := dropRelationsLocked(pl, st, b, func(row fightRelation) bool {
+		if idle >= playerCalmDelay {
+			return true
+		}
+		f := s.npcByKey(row.target)
+		return f == nil || f.isDead()
+	})
+	if idle < playerCalmDelay && len(st.live.relations) > 0 {
+		// 对手还在：保持战斗态，等关系行超时（排到名义时刻，检查晚到不顺延）。
+		if at := fightAt.Add(playerCalmDelay); !st.calmAt.Equal(at) {
+			st.calmAt = at
+			s.after(at.Sub(combatNow()), func() { s.playerCalm(pl) })
+		}
+		st.mu.Unlock()
+		s.sendFrames(pl, b.frames)
+		return
+	}
+	if idle >= playerCalmDelay && len(dropped) > 0 {
+		// 删行后 npcCalmDelay：还在追打本人的对手归位、玩家同刻进警戒态
+		// （relationCalm）。没有这样的对手（已自行脱战、或转去追打别人）就没有
+		// 要等的归位，删行同刻进警戒态。
+		targets := make([]uint64, 0, len(dropped))
+		for _, row := range dropped {
+			if f := s.npcByKey(row.target); f != nil && f.fights(persistKey(pl.Conn1, pl.Conn2)) {
+				targets = append(targets, row.target)
 			}
 		}
-		// 关系行倒序删（每次删行后余行前移）。
-		record := clientdata.MustRecordIndexByName("fight_relation_rec")
-		ident := pl.wireIdent().orFixed()
-		for i := len(relations) - 1; i >= 0; i-- {
-			b.frames = append(b.frames, entergen.RecordDelRowFrame(ident.objectID, ident.ownerID, record, uint16(i)))
+		if len(targets) > 0 {
+			st.calmAt = fightAt.Add(playerCalmDelay + npcCalmDelay)
+			// 排到名义时刻（不是「此刻 + 2s」）：检查晚到时归位拍不跟着顺延。
+			s.after(st.calmAt.Sub(combatNow()), func() { s.relationCalm(pl, targets) })
+			st.mu.Unlock()
+			s.sendFrames(pl, b.frames)
+			return
 		}
 	}
+	warnLocked(pl, st, b)
+	st.mu.Unlock()
+	s.warnPlayer(pl, b)
+}
+
+// warnPlayer 脱战 → 警戒态的帧下发，并摘掉 EndFightClear 的 buff（进警戒态＝
+// 脱战；buff_static 标志表驱动，设计书 §2.8；buffpanel.go）。
+func (s *Server) warnPlayer(pl *Player, b *frameBuilder) {
 	s.sendFrames(pl, b.frames)
-	if idle >= playerCalmDelay {
-		// 回常态＝脱战：摘掉 EndFightClear 的 buff（buff_static 标志表驱动，
-		// 设计书 §2.8；buffpanel.go）。
-		s.detachPlayerBuffsWhere(pl, func(buff combatBuff) bool { return buff.endFightClear })
+	s.detachPlayerBuffsWhere(pl, func(buff combatBuff) bool { return buff.endFightClear })
+}
+
+// endFightSession 这场战斗到此为止、不发脱战帧——本人离场（切图 / 下线）或
+// 重新进场（enter.go storeLoadEnter）：进场帧写的就是 LogicState=0、切图后客户端
+// 的玩家对象随场景重建，服务端若还留在警戒态，此后常态出招就不补拔刀帧
+// （warning.go）；战斗中的战意 / 怒气清零（原由 3s 后的脱战帧清，同归）、脱战
+// 计时与关系行一并清掉。没在战斗里时战意 / 怒气原样带过去（重入簇带会话怒气，
+// gmdebug_test）。在途的脱战定时器到点见 fightAt 已清即空转。
+func (s *Server) endFightSession(pl *Player, reason string) {
+	st := &pl.combat
+	st.mu.Lock()
+	inFight := !st.live.fightAt.IsZero() || st.live.logic == logicFighting || st.live.logic == logicWarning
+	if st.live.logic == logicFighting || st.live.logic == logicWarning {
+		st.live.logic = logicNormal
 	}
+	if !st.live.fightAt.IsZero() {
+		st.live.fp, st.live.sp = 0, 0
+	}
+	st.live.fightAt, st.calmAt = time.Time{}, time.Time{}
+	st.live.relations = nil
+	st.mu.Unlock()
+	if inFight {
+		s.releasePendingEngagements(pl)
+		s.trace("combat: %s 战斗会话收束（%s）", pl.Name, reason)
+	}
+}
+
+// releasePendingEngagements 锁定技受理时被拉进战斗态、首击还没来的对手
+// （npcFighter.wakeDue）脱战：它们的还手决策留到首击、没有决策循环，平时由
+// 本人的脱战链到点收尾（relationCalm）；链被 endFightSession 收掉之后没人替
+// 它们归位，会一直挂在战斗态。
+func (s *Server) releasePendingEngagements(pl *Player) {
+	key := persistKey(pl.Conn1, pl.Conn2)
+	for _, f := range s.allFighters() {
+		f.mu.Lock()
+		pending := !f.dead && f.wakeDue && f.target == key
+		f.mu.Unlock()
+		if pending {
+			s.npcCalm(f, "fight session ended")
+		}
+	}
+}
+
+// relationCalm 关系行超时删除后的 npcCalmDelay：还在追打本人、且这段时间没有
+// 新交手的对手脱战归位；本人没有更新的战斗活动（calmAt 仍是删行时记的那一拍）、
+// 对手也不在了 → 同刻进警戒态（技能1 包：641.855 删行 → 643.910
+// NPC.LogicState=0 → LogicState=2）。更晚的活动另排了检查，这里不动（它的检查
+// 若恰与本拍同刻，补跑一次）。
+func (s *Server) relationCalm(pl *Player, targets []uint64) {
+	key := persistKey(pl.Conn1, pl.Conn2)
+	for _, target := range targets {
+		if f := s.npcByKey(target); f != nil {
+			s.npcCalmFor(f, key)
+		}
+	}
+	st := &pl.combat
+	st.mu.Lock()
+	pending := st.live.ready && !st.live.fightAt.IsZero() &&
+		st.calmAt.Equal(st.live.fightAt.Add(playerCalmDelay+npcCalmDelay)) && len(st.live.relations) == 0
+	if !pending {
+		st.mu.Unlock()
+		s.playerCalm(pl) // 更晚的活动：它的检查若恰与本拍同刻（armCalmLocked 去重），由这里补跑
+		return
+	}
+	b := newFrameBuilder(pl)
+	warnLocked(pl, st, b)
+	st.mu.Unlock()
+	s.warnPlayer(pl, b)
+}
+
+// warnLocked 脱战 → 警戒态：LogicState=2 在前、战意 / 怒气归零在后（官服两帧
+// 各自晚于 LogicState=2，间隔无规律，这里同簇发）；翻找掉落箱时只改状态不发帧。
+// 调用方持 combatState.mu。
+func warnLocked(pl *Player, st *combatState, b *frameBuilder) {
+	st.live.logic = logicWarning
+	st.live.fightAt, st.calmAt = time.Time{}, time.Time{}
+	if pl.openLoot == nil {
+		b.prop("LogicState", entergen.ByteValue(logicWarning))
+	}
+	if st.live.fp > 0 {
+		b.prop("FP", entergen.Int32Value(0))
+	}
+	if st.live.sp > 0 {
+		b.prop("SP", entergen.Int32Value(0))
+	}
+	st.live.fp, st.live.sp = 0, 0
+}
+
+// dropRelationsLocked 删 fight_relation_rec 的行：0x12 倒序发（每删一行余行
+// 前移），返回被删的行。调用方持 combatState.mu。
+func dropRelationsLocked(pl *Player, st *combatState, b *frameBuilder, drop func(fightRelation) bool) []fightRelation {
+	record := clientdata.MustRecordIndexByName("fight_relation_rec")
+	ident := pl.wireIdent().orFixed()
+	var dropped []fightRelation
+	for i := len(st.live.relations) - 1; i >= 0; i-- {
+		if !drop(st.live.relations[i]) {
+			continue
+		}
+		b.frames = append(b.frames, entergen.RecordDelRowFrame(ident.objectID, ident.ownerID, record, uint16(i)))
+		dropped = append(dropped, st.live.relations[i])
+		st.live.relations = append(st.live.relations[:i], st.live.relations[i+1:]...)
+	}
+	return dropped
 }
 
 // npcByKey fight_relation_rec 行里的对手（对象键 → 战斗体）。

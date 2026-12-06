@@ -267,12 +267,15 @@ func (s *Server) releaseSelfBuffLocked(pl *Player, st *combatState) [][]byte {
 
 // buffSlotFrame 玩家 buff 槽串帧 BufferInfoN：在身时为
 // "静态包ID,目标对象,own,等级,到期(1601 纪元毫秒),0"（各段大写十六进制），
-// 摘除后为空串。
+// 摘除后为空串——槽 4 上是运行内功的常驻 buff 时不抹空（buffpanel.go
+// clearedBuffSlotText）。
 func (s *Server) buffSlotFrame(pl *Player, slot int, buff combatBuff, staticData int) []byte {
 	text := ""
 	ident := pl.wireIdent().orFixed()
 	if buff.id != "" {
 		text = fmt.Sprintf("%X,%X,%X,%d,%X,0", staticData, ident.objectID, ident.ownerID, buff.level, filetimeMS(buff.expireAt))
+	} else {
+		text = s.clearedBuffSlotText(pl, slot, entergen.Identity{ObjectID: ident.objectID, OwnerID: ident.ownerID})
 	}
 	frame, err := entergen.ObjectPropertyFrame(ident.objectID, ident.ownerID, 0, []entergen.IndexedProperty{
 		entergen.NamedProperty("BufferInfo"+strconv.Itoa(slot), entergen.StringValue(text))})

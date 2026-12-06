@@ -21,8 +21,8 @@
   档位书入门/进阶/中阶＝3/6/8。desc 实证：「载着全套惊鸿刀法的入门篇」＝入门书全招
   （不是第 1 页）、「惊鸿刀法第一层全招式武学书页」＝第 1 页。
 
-解不了的（武学无件族 / 名字解不出 / 无规格 / 与报告名的武学对不上）不改不填，出到
--list 清单留用户裁决。
+解不了的（武学无件族 / 名字解不出 / 无规格 / 与报告名的武学对不上 / 选出的件里同一招
+同一角色给了两件）不改不填，出到 -list 清单留用户裁决。
 
 产物 tools/boxgen/overrides_skill.xml（独立生成文件；boxgen merged_overrides 与人工表
 合并、人工胜）。重跑幂等：自己上一版里的箱不因「box_contents 里已有」被当成已配置。
@@ -55,12 +55,20 @@ BAND_OF_LEVEL = ((3, "入门"), (6, "进阶"), (8, "中阶"))
 GRADE_BOOK_SUFFIX = {"rm": "入门", "jj": "进阶", "zj": "中阶", "1st": "入门", "2nd": "进阶", "3rd": "中阶"}
 # 没有档位书的古谱老族（页只有 1/2/3/9-12）：篇 → 页。
 GRADE_PAGES = {"入门": (1, 2), "进阶": (3,), "中阶": (9,), "高阶": (10,), "精研": (11, 12)}
+# 件族成员：base＋两位招序号＋尾段（页位件尾段＝两位页号；档位书尾段＝_rm/_1st… 或没有）
+MEMBER = re.compile(r"^(?P<base>.+?\D)(?P<move>\d{2})(?P<tail>.*)$")
 
 # 节名内嵌 base：box_book_CS_jh_jhsyd_004 / …_1012 / …_rm / …_jj / …_zj → book_CS_jh_jhsyd
 EMBED_BASE = re.compile(r"^box_(book_[A-Za-z0-9_]+?)_(?:\d{1,4}|rm|jj|zj|cq|3rd)(?:_a)?$", re.I)
 # 节名缩写桥的分词停用词（活动前缀不是武学缩写）。
 STOP_TOKENS = {"box", "book", "item", "new", "gift", "sell",
                "huodong", "wnhd", "jinwu", "senluo", "jjgg", "shp"}
+# 武学名 → 件族 base 必含的分段：缩写不是拼音首字母、又没有秘籍件当桥的族。证据＝同族箱
+# 「名 ↔ 节名」成对出现 40 多箱（Box_Yanm_hyjf_lv07「雪斋剑法7」、box_drop_hyjf_rm
+# 「雪斋剑法1至3层武学包」…），招式名也在这个族的节上（惊雪无常 / 锋霜影雪 / 漫天风雪）。
+# 光写 hyjf 会同时命中昆仑的两族（book_CS_kl_hyjf / book_CS_kl_tyhg_hyjf），要带上门类段 jh。
+# 流云剑法：武技书「武技书·断雨残云【流云剑法】」的招式名都在 jh 族（wd 那族是两仪剑法）。
+ART_ALIAS = {"雪斋剑法": ("jh", "hyjf"), "流云剑法": ("jh", "lyjf")}
 
 NAME_PATTERNS = [
     # 惊鸿刀法第一层全招式礼包 / 镜花水月刀9层全招式礼盒 / 镜花水月刀10-12层全招式礼包
@@ -81,18 +89,21 @@ BRACKET = NAME_PATTERNS[5]
 SPEC_RE = re.compile(r"^(?P<a>%s)(?:[-—到至](?P<b>%s))?层?$" % (NUM, NUM))
 GRADE_WORD = re.compile(r"^(入门|进阶|中阶|高阶|精研)篇?$")
 INNER = re.compile(r"^(?P<art>.+?)(?P<a>%s)(?:[-—到至](?P<b>%s))?层?$" % (NUM, NUM))
-QUOTED = re.compile(r'^"(?P<art>[^"]+)"')
+QUOTED = re.compile(r'^["“](?P<art>[^"”]+)["”]')  # "求败棍法"礼盒 / “炎阳刀”礼盒（两代数据的引号写法不同）
+QUOTES = str.maketrans("", "", '"“”')
 TAIL_BRACKET = re.compile(r"[（(]([^（）()]+)[)）]\s*$")
 # 报告名里的武学名：层 / 篇 / 包字 / 括注之前的那段（「九思篆第1层」「浮光引入门全招式宝箱」）。
 ART_CUT = re.compile(r"第?%s层|入门|进阶|中阶|高阶|精研|礼(?:包|盒)|宝箱|[（(]" % NUM)
 
-# desc 文案（boxgen_report.tsv 的 note 列）里的规格。
+# desc 文案（boxgen_report.tsv 的 note 列）里的规格。层区间有两种语序：「浮光引1至3层全招式
+# 武学书页」（武学名在前）和「11-12层流云剑法武学」（层数在前）——pre / rest 各取一边当武学名。
 DESC_PATTERNS = [
-    re.compile(r"(?P<art>.+?)第?(?P<a>%s)(?:至|到|[-—])(?P<b>%s)层" % (NUM, NUM)),  # 浮光引1至3层
-    re.compile(r"(?P<art>.+?)第(?P<a>%s)层" % NUM),                                # 镜花水月刀第4层
+    re.compile(r"^(?P<pre>.*?)第?(?P<a>%s)(?:至|到|[-—])(?P<b>%s)层(?P<rest>.*)$" % (NUM, NUM)),
+    re.compile(r"^(?P<pre>.*?)第(?P<a>%s)层(?P<rest>.*)$" % NUM),
     re.compile(r"载着全套(?P<art>.+?)的(?P<grade>入门|进阶|中阶|高阶|精研)篇"),
-    re.compile(r"^(?P<art>.+?)(?P<grade>入门|进阶|中阶|高阶|精研)篇?"),            # 天志谱入门全招式…
+    re.compile(r"^(?P<art>.+?)(?P<grade>入门|进阶|中阶|高阶|精研)篇?"),  # 天志谱入门全招式…
 ]
+DESC_TAIL = re.compile(r"(?:全招式|武学|书页|书卷|礼包|礼盒|宝箱|书)$")
 
 
 def to_int(s):
@@ -183,20 +194,27 @@ def parse_desc(text):
         g = m.groupdict()
         if g.get("a"):
             kind, spec = _span(g["a"], g.get("b"))
-            return (g.get("art") or text[:m.start()]).strip() or None, kind, spec
+            art = g.get("pre", "").strip() or DESC_TAIL.sub("", g.get("rest", "")).strip()
+            return art or None, kind, spec
         return g["art"].strip(), "grade", g["grade"]
     return None
 
 
 def same_art(a, b):
-    """两个写法指同一门武学：相同，或有二字公共前缀（九思录 / 九思篆、青筠剑意门 / 青筠剑意）。"""
-    return bool(a) and bool(b) and (a == b or len(os.path.commonprefix([a, b])) >= 2)
+    """两个写法指同一门武学（引号写法不计）：相同；或有二字公共前缀（九思录 / 九思篆、
+    青筠剑意门 / 青筠剑意）；或同长只差一个字（刘云剑法 / 流云剑法 的误写）。"""
+    a, b = (a or "").translate(QUOTES).strip(), (b or "").translate(QUOTES).strip()
+    if not a or not b:
+        return False
+    if a == b or len(os.path.commonprefix([a, b])) >= 2:
+        return True
+    return len(a) == len(b) and sum(x != y for x, y in zip(a, b)) <= 1
 
 
 def report_art(report_name):
-    """报告名里的武学名（箱名解不出时按「层 / 篇 / 包字 / 括注之前」切）。"""
+    """报告名里的武学名（箱名解不出时按「层 / 篇 / 包字 / 括注之前」切；引号写法不计）。"""
     parsed = parse_name(report_name)
-    return parsed[0] or ART_CUT.split(report_name, 1)[0].strip()
+    return (parsed[0] or ART_CUT.split(report_name, 1)[0].strip()).translate(QUOTES).strip()
 
 
 def resolve_spec(name, report_name="", desc=""):
@@ -209,7 +227,15 @@ def resolve_spec(name, report_name="", desc=""):
     alt = report_art(report_name) if report_name and report_name != name else ""
     conflict = "与报告名的武学对不上（%s / %s）" % (art, alt) if art and alt and not same_art(art, alt) else ""
     if kind in SPECIFIC:
-        return (None, conflict) if conflict else ((art, kind, spec, "箱名"), "")
+        if conflict:
+            return None, conflict
+        # 箱名写单层、同一节的报告名写区间且区间顶就是这一层（「四至六层」→「6」，四个节都这样
+        # 缩写）：同一件商品的短标签，按区间给。
+        parsed = parse_name(report_name) if report_name and report_name != name else None
+        if kind == "layer" and parsed and same_art(art, parsed[0]) and parsed[1] == "range" and parsed[2][1] == spec[0]:
+            return (art, "range", parsed[2], "箱名单层＝报告名区间顶"), ""
+        return (art, kind, spec, "箱名"), ""
+    mismatch = ""
     for label, text, parse in (("报告名", report_name, parse_name), ("desc", desc, parse_desc)):
         if not text or text == name:
             continue
@@ -217,12 +243,15 @@ def resolve_spec(name, report_name="", desc=""):
         if not parsed or parsed[1] not in SPECIFIC:
             continue
         a, k, sp = parsed
-        if conflict and a and not same_art(art, a):
-            break
+        # 报告名 / desc 里的武学要和箱名对得上（同一门武学的不同写法才算）；对不上就不拿它的规格
+        if a and art and not same_art(art, a):
+            mismatch = mismatch or "%s的武学对不上（%s / %s）" % (label, art, a)
+            continue
         return (a or art, k, sp, label), ""
+    why = conflict or mismatch
     if kind == "bare":
-        return None, "无层/篇规格" + ("（%s）" % conflict if conflict else "")
-    return None, "名字解析不了" + ("（%s）" % conflict if conflict else "")
+        return None, "无层/篇规格" + ("（%s）" % why if why else "")
+    return None, "名字解析不了" + ("（%s）" % why if why else "")
 
 
 def grade_of_level(level):
@@ -266,7 +295,6 @@ def build_indexes(items):
     先看后缀、没后缀看 SkillMaxLevel 落的层带（book_CS_jh_qyzf0101「兵无常势01」＝3 → 入门）。
     """
     book, canjuan, fams = {}, {}, {}
-    member = re.compile(r"^(?P<base>.+?\D)(?P<move>\d{2})(?P<tail>.*)$")
     for sec, kv in items.items():
         nm = kv.get("Name", "")
         # 秘籍 / 残卷件按名字认（ItemType 20），先于件族：它们的 script 也可能是 SkillBook
@@ -279,7 +307,7 @@ def build_indexes(items):
         script = kv.get("script")
         if script not in ("SkillPage", "SkillBook"):
             continue
-        m = member.match(sec)
+        m = MEMBER.match(sec)
         if not m:
             continue
         base, move, tail = m.group("base"), int(m.group("move")), m.group("tail")
@@ -309,7 +337,7 @@ def token_base(sec, fams):
 
 
 def find_base(sec, art, book, fams):
-    """武学件族：秘籍件 → 节名内嵌 base → 节名缩写。→ (base, 桥) 或 (None, "")。"""
+    """武学件族：秘籍件 → 节名内嵌 base → 节名缩写 → 武学名别名表。→ (base, 桥) 或 (None, "")。"""
     b = book.get(art) or book.get(art + "（古谱）")
     if b and b.lower() in fams:
         return b.lower(), "秘籍件"
@@ -317,7 +345,11 @@ def find_base(sec, art, book, fams):
     if m and m.group(1).lower() in fams:
         return m.group(1).lower(), "节名内嵌"
     b = token_base(sec, fams)
-    return (b, "节名缩写") if b else (None, "")
+    if b:
+        return b, "节名缩写"
+    toks = ART_ALIAS.get(art)
+    hits = sorted(b for b in fams if toks and set(toks) <= set(b.split("_")))
+    return (hits[0], "武学名别名") if len(hits) == 1 else (None, "")
 
 
 def layer_pieces(fam, layer):
@@ -356,6 +388,25 @@ def spec_items(fam, kind, spec):
     return sorted(set(secs)), "＋".join(parts)
 
 
+def repeated_moves(fam, secs):
+    """选出的件里「同一招同一角色（页号 / 档）给了两件」的 (招, 角色) 列表。
+
+    有的页位件 script 写的是 SkillBook（…fmzf0101「疯魔噬日1」Max=1、…0102 Max=2）：层带把它们
+    都认成入门书，「入门篇」就会每招给两件。这种族不猜——给不出干净的「每招各 1 件」就不填。
+    """
+    role = {s: (mv, "第%d页" % p) for mv, p, s in fam["pages"]}
+    for grade, lst in fam["books"].items():
+        for s in lst:
+            m = MEMBER.match(s)
+            if m:
+                role[s] = (int(m.group("move")), grade + "书")
+    count = {}
+    for s in secs:
+        if s in role:
+            count[role[s]] = count.get(role[s], 0) + 1
+    return sorted(k for k, v in count.items() if v > 1)
+
+
 def resolve(sec, art, kind, spec, book, canjuan, fams):
     """→ ([(件节, 数量)], 依据) 或 (None, 原因)。"""
     if kind == "canjuan":
@@ -373,6 +424,9 @@ def resolve(sec, art, kind, spec, book, canjuan, fams):
         fam = fams[base]
         return None, "规格 %r 无件（现有页 %s / 档位书 %s）" % (
             spec, sorted({p for _, p, _ in fam["pages"]}), sorted(fam["books"]))
+    repeat = repeated_moves(fams[base], secs)
+    if repeat:
+        return None, "同招同角色重复（%s）" % "、".join("招%02d %s" % r for r in repeat[:3])
     return [(s, 1) for s in secs], "%s（%s）" % (basis, bridge)
 
 

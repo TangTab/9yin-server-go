@@ -7,23 +7,28 @@ package fssoloworld
 //	                                  ActiveQGSkillRec 行、第一个高阶补 QingGongRec 六行）
 //	gm qinggong <who> active <id>      激活（同 217 子令 1）
 //	gm qinggong <who> forget <id>      遗忘（同 217 子令 7）
-//	gm qinggong <who> info             读数：已学 / 层 / 激活 / 两池 / 链状态
+//	gm qinggong <who> cap <id> <n>     把已学实例的修炼上限设成 n（页书逐页抬的那个值；改之前
+//	                                  学会的实例存档没记上限、按静态满层——用它补）
+//	gm qinggong <who> info             读数：已学 / 层 / 上限 / 激活 / 两池 / 链状态
 //	gm yufeng <who> on|off             御风两段流起跑 / 清御风
 
 import (
 	"fmt"
 	"net"
+	"strconv"
 	"strings"
+
+	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 )
 
-// gmQingGongCommand gm qinggong <who> <learn|active|forget|info> …。
+// gmQingGongCommand gm qinggong <who> <learn|active|forget|cap|info> …。
 func (s *Server) gmQingGongCommand(nc net.Conn, pl *Player, who string, fields []string) {
 	if s.qingGongCatalogOf() == nil {
 		fmt.Fprint(nc, ">gm qinggong: 大轻功目录缺席（数据根缺 share/skill/qinggong）\r")
 		return
 	}
 	if len(fields) < 3 {
-		fmt.Fprint(nc, ">usage: gm qinggong <who> <learn <id>|all|active <id>|forget <id>|info>\r")
+		fmt.Fprint(nc, ">usage: gm qinggong <who> <learn <id>|all | active <id> | forget <id> | cap <id> <n> | info>\r")
 		return
 	}
 	st := &pl.roleState
@@ -84,6 +89,39 @@ func (s *Server) gmQingGongCommand(nc net.Conn, pl *Player, who string, fields [
 		}
 		s.qgHandleActiveOp(pl, qgOpForget, fields[3])
 		fmt.Fprintf(nc, ">gm qinggong %s: forget %s（只能忘 qgdefine CanDelete=1 的条目）\r", who, fields[3])
+	case "cap":
+		// 修炼上限落档（QingGongMaxLevel，页书逐页抬的同一个值）＋ [View46,行] MaxLevel 行级增量。
+		if len(fields) < 5 {
+			fmt.Fprint(nc, ">usage: gm qinggong <who> cap <id> <n>\r")
+			return
+		}
+		id := fields[3]
+		n, err := strconv.Atoi(fields[4])
+		skill, inCatalog := qingGongCatalogSet.Skill(id)
+		if err != nil || !inCatalog || !qgLearned(st, id) || n < 1 || n > int(skill.MaxLevel) {
+			fmt.Fprintf(nc, ">gm qinggong: %s 须是已学的目录实例，上限 1–%d\r", id, skill.MaxLevel)
+			return
+		}
+		index, level := -1, qgSkillLevelOf(st, id)
+		for i, have := range st.QingGongSkills {
+			if have == id {
+				index = i
+				break
+			}
+		}
+		if n < int(level) {
+			fmt.Fprintf(nc, ">gm qinggong: %s 已是 %d 层，上限不能低于层（先 gm qinggong info 读数）\r", id, level)
+			return
+		}
+		setQingGongMax(st, id, int32(n))
+		if frame, err := entergen.QingGongMaxLevelFrame(index+1, int32(n)); err != nil {
+			fmt.Fprintf(nc, ">gm qinggong %s: 上限帧编码失败: %v\r", who, err)
+			return
+		} else {
+			s.sendFrames(pl, [][]byte{frame})
+		}
+		s.sendRoleSave(pl)
+		fmt.Fprintf(nc, ">gm qinggong %s: cap %s → %d\r", who, id, n)
 	case "info":
 		link := qgLinkOf(pl)
 		pl.combat.mu.Lock()
@@ -92,7 +130,7 @@ func (s *Server) gmQingGongCommand(nc net.Conn, pl *Player, who string, fields [
 		var learned []string
 		for _, id := range st.QingGongSkills {
 			if level := qgSkillLevelOf(st, id); level > 0 {
-				learned = append(learned, fmt.Sprintf("%s:L%d", id, level))
+				learned = append(learned, fmt.Sprintf("%s:L%d/M%d", id, level, qingGongMaxOf(st, id)))
 			} else {
 				learned = append(learned, id)
 			}

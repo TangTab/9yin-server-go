@@ -610,6 +610,7 @@ class GeneratorScriptsTest(TmpDirTest):
             "回弓射犬(古谱)残卷礼包": ("回弓射犬(古谱)", "canjuan", 1),
             "X残卷礼包（2）": ("X", "canjuan", 2),
             '"求败棍法"礼盒': ("求败棍法", "bare", None),
+            '“炎阳刀”礼盒(酒和招式都绑定)': ("炎阳刀", "bare", None),  # 全角引号是另一代数据的写法
             "青筠剑意门全招式礼包": ("青筠剑意门", "bare", None),
             "吉祥福袋武学奖励（断情七绝）": ("断情七绝", "bare", None),
             "刘云剑法礼包": ("刘云剑法", "bare", None),
@@ -625,6 +626,9 @@ class GeneratorScriptsTest(TmpDirTest):
         self.assertEqual(sf.parse_desc("镜花水月刀第4层全招式武学书页"), ("镜花水月刀", "layer", (4, 4)))
         self.assertEqual(sf.parse_desc("载着全套惊鸿刀法的入门篇"), ("惊鸿刀法", "grade", "入门"))
         self.assertEqual(sf.parse_desc("天志谱入门全招式全招式武学书页"), ("天志谱", "grade", "入门"))
+        # 层数在前、武学名在后的语序（刘云剑法礼包的 desc）；开头就是数字不能把 art 吃成「1」
+        self.assertEqual(sf.parse_desc("11-12层流云剑法武学"), ("流云剑法", "range", (11, 12)))
+        self.assertEqual(sf.parse_desc("9-10层流云剑法武学"), ("流云剑法", "range", (9, 10)))
         self.assertIsNone(sf.parse_desc("打开后随机获得一种奇珍"))
 
     def test_resolve_spec(self):
@@ -637,10 +641,25 @@ class GeneratorScriptsTest(TmpDirTest):
                          (("青筠剑意", "grade", "入门", "报告名"), ""))
         self.assertEqual(sf.resolve_spec("青筠剑意门全招式礼包", "", "青筠剑意入门全招式全招式武学书页"),
                          (("青筠剑意", "grade", "入门", "desc"), ""))
+        # 箱名写单层、同一节的报告名写区间且区间顶就是这一层（「四至六层」→「6」）→ 按区间给；
+        # 对不上（旧「第4层」 vs 新「9层」）仍按箱名
+        self.assertEqual(sf.resolve_spec("如意福袋（雪斋剑法6）", "如意福袋（雪斋剑法四至六层）"),
+                         (("雪斋剑法", "range", (4, 6), "箱名单层＝报告名区间顶"), ""))
+        self.assertEqual(sf.resolve_spec("如意福袋（雪斋剑法6）", "如意福袋（雪斋剑法六层）")[0][1:3], ("layer", (6, 6)))
+        self.assertEqual(sf.resolve_spec("镜花水月刀9层全招式礼包", "镜花水月刀第4层礼包")[0][1:3], ("layer", (9, 9)))
         # 二字公共前缀算同一门武学（九思录 / 九思篆）
         self.assertEqual(sf.resolve_spec("九思录第一层全招式礼包", "九思篆第1层")[0][:3], ("九思录", "layer", (1, 1)))
         # 无层无篇不填；与报告名的武学对不上（断情七绝 / 陪风刀诀）更不填，desc 给了规格也不填
         self.assertEqual(sf.resolve_spec("吉祥福袋武学奖励（断情七绝）"), (None, "无层/篇规格"))
+        # 箱名把武学写错一个字（刘云剑法 / 流云剑法）、规格在 desc 里 → 按 desc 的武学与规格
+        self.assertEqual(sf.resolve_spec("刘云剑法礼包", "刘云剑法礼包", "1-3层流云剑法武学"),
+                         (("流云剑法", "range", (1, 3), "desc"), ""))
+        # 报告名 / desc 的武学和箱名对不上（既非同门前缀、也非一字之差）→ 不拿它的规格
+        spec, why = sf.resolve_spec("古谱礼包", "古谱礼包", "镜花水月刀第4层全招式武学书页")
+        self.assertIsNone(spec)
+        self.assertTrue(why.startswith("无层/篇规格（desc的武学对不上（古谱 / 镜花水月刀）"), why)
+        self.assertTrue(sf.same_art("刘云剑法", "流云剑法") and not sf.same_art("断情七绝", "陪风刀诀"))
+        self.assertTrue(sf.same_art('"南洋拳法"', '"“南洋拳法”"'))  # 引号写法不算对不上
         # 报告名 / desc 都没规格（desc 解析返回 None）→ 不填
         self.assertEqual(sf.resolve_spec("刘云剑法礼包", "刘云剑法礼包", "打开后随机获得一种奇珍"),
                          (None, "无层/篇规格"))
@@ -678,6 +697,15 @@ class GeneratorScriptsTest(TmpDirTest):
             book("book_T_qy%02d_zj" % move, "8")
             for pg in (1, 2, 3, 9, 10):
                 page("book_T_old", move, pg)
+            for pg in (4, 5, 6, 7, 8):  # 雪斋剑法族：缩写 hyjf 不是拼音首字母，靠别名表
+                page("book_T_jh_hyjf", move, pg)
+            book("book_T_jh_hyjf%02d_rm" % move, "3")
+            page("book_T_kl_hyjf", move, 4)  # 昆仑的同缩写族：光写 hyjf 会多义
+            page("book_T_wd_lyjf", move, 4)  # 武当的同缩写族（两仪剑法）：光写 lyjf 会多义
+            page("book_T_jh_lyjf", move, 9)
+            # 页位件的 script 写成 SkillBook（疯魔噬日族的形）：01 Max=1、02 Max=2 都被层带认成入门书
+            book("book_T_fmfz%02d01" % move, "1")
+            book("book_T_fmfz%02d02" % move, "2")
         items["book_T_old"] = {"script": "SkillBook", "ItemType": "20", "Name": "古谱刀法秘籍"}
         items["cjbook_T_x"] = {"script": "ToolItem", "ItemType": "20", "Name": "魅影残卷"}
         return items
@@ -686,7 +714,8 @@ class GeneratorScriptsTest(TmpDirTest):
         sf = skill_pack_fill
         book, canjuan, fams = sf.build_indexes(self.skill_items())
         self.assertEqual((book, canjuan), ({"古谱刀法": "book_T_old"}, {"魅影": "cjbook_T_x"}))
-        self.assertEqual(sorted(fams), ["book_t_old", "book_t_qy", "book_t_txy"])
+        self.assertEqual(sorted(fams), ["book_t_fmfz", "book_t_jh_hyjf", "book_t_jh_lyjf", "book_t_kl_hyjf",
+                                        "book_t_old", "book_t_qy", "book_t_txy", "book_t_wd_lyjf"])
         self.assertEqual(fams["book_t_txy"]["books"], {
             "入门": ["book_T_txy01_1st", "book_T_txy02_1st"], "进阶": ["book_T_txy01_2nd", "book_T_txy02_2nd"],
             "中阶": ["book_T_txy01_3rd", "book_T_txy02_3rd"]})
@@ -731,6 +760,20 @@ class GeneratorScriptsTest(TmpDirTest):
         self.assertEqual(sf.token_base("box_x_fgy_001", {"book_t_fgy": {}, "book_t_zz": {}}), "book_t_fgy")
         self.assertEqual(sf.token_base("box_x_fgy_001", {"book_t_fgyx": {}}), None)
         self.assertEqual(sf.token_base("box_x_fgy_001", {"book_t_fgy": {}, "book_s_fgy": {}}), None)
+        # 别名表：缩写不是拼音首字母的族（雪斋剑法 → hyjf）
+        rows, info = sf.resolve("ruyifudai_box_x", "雪斋剑法", "range", (4, 6), book, canjuan, fams)
+        self.assertEqual((rows, info), (
+            [(s, 1) for s in sorted("book_T_jh_hyjf%02d%02d" % (mv, pg) for mv in (1, 2) for pg in (4, 5, 6))],
+            "第4页 2 招＋第5页 2 招＋第6页 2 招（武学名别名）"))
+        rows, info = sf.resolve("ruyifudai_box_x", "雪斋剑法", "range", (1, 3), book, canjuan, fams)
+        self.assertEqual([r[0] for r in rows], ["book_T_jh_hyjf01_rm", "book_T_jh_hyjf02_rm"])
+        rows, info = sf.resolve("box_jsdc_shp_x", "流云剑法", "layer", (9, 9), book, canjuan, fams)
+        self.assertEqual([r[0] for r in rows], ["book_T_jh_lyjf0109", "book_T_jh_lyjf0209"])
+        # 同招同角色重复不填：页位件 script 写成 SkillBook 的族，入门篇会每招给两件（01 与 02 都算入门书）
+        self.assertEqual(fams["book_t_fmfz"]["books"], {"入门": ["book_T_fmfz0101", "book_T_fmfz0102",
+                                                               "book_T_fmfz0201", "book_T_fmfz0202"]})
+        self.assertEqual(sf.resolve("box_fmfz_rm", "疯魔噬日", "grade", "入门", book, canjuan, fams),
+                         (None, "同招同角色重复（招01 入门书、招02 入门书）"))
 
     def test_collect_and_render(self):
         sf = skill_pack_fill
@@ -756,9 +799,9 @@ class RepoDataTest(TmpDirTest):
         contents = boxgen.read_contents(os.path.join(REPO, "testdata", "share", "drop", "box_contents.xml"))
         # 6,933 箱 / 18,307 条（描述还原）＋ 2026-12-05 网搜公告定稿 11 箱 / 55 条
         # （47 道具行＋8 特殊行，overrides.xml 人工覆写）＋同日分布兜底 893 箱 / 2,978 条
-        # （overrides_distribution.xml 生成）＋同日招式族定稿 127 箱 / 1,096 条
+        # （overrides_distribution.xml 生成）＋同日招式族定稿 152 箱 / 1,609 条
         # （overrides_skill.xml 生成）。
-        self.assertEqual((len(contents), sum(len(v) for v in contents.values())), (7964, 22436))
+        self.assertEqual((len(contents), sum(len(v) for v in contents.values())), (7989, 22949))
         # 施毒石礼包「右键点击打开，可以获得20个施毒石」
         self.assertEqual(contents["9ygc_huodong_001"], [{"item": "ronghe_50003", "min": 20, "max": 20}])
         # 网搜定稿样例：清明礼包（32440）＝道具三行＋名俊 30 天＋修为 100 万。
@@ -791,6 +834,19 @@ class RepoDataTest(TmpDirTest):
                          [x for mv in range(1, 8) for x in ("book_CS_jh_jhsyd%02d09" % mv, "book_CS_jh_jhsyd%02d_3rd" % mv)])
         # 青云掌法的入门书是 4 位尾的 SkillBook（book_CS_jh_qyzf0101「兵无常势01」，SkillMaxLevel 3）
         self.assertEqual([r["item"] for r in contents["box_qyzf_rm"]], ["book_CS_jh_qyzf%02d01" % mv for mv in range(1, 8)])
+        # 雪斋剑法：缩写 hyjf 不是拼音首字母，走别名表；箱名写单层、同一节的报告名写区间且
+        # 区间顶＝这一层（「四至六层」→「6」）按区间给；1-3 层没页落入门书
+        self.assertEqual([r["item"] for r in contents["ruyifudai_box_031"]],
+                         sorted("book_CS_jh_hyjf%02d%02d" % (mv, pg) for mv in range(1, 9) for pg in (4, 5, 6)))
+        self.assertEqual([r["item"] for r in contents["fudai15_88_box_035"]],
+                         ["book_CS_jh_hyjf%02d_rm" % mv for mv in range(1, 9)])
+        # 刘云剑法礼包：箱名把武学写错一个字、规格全在 desc 里（「1-3层流云剑法武学」）→ 流云剑法
+        # 的 jh 族；1-3 层＝第 1 页＋入门书（这个族只有第 1 页和 9-12 页）
+        self.assertEqual([r["item"] for r in contents["box_jsdc_shp_001"]],
+                         sorted(["book_CS_jh_lyjf%02d01" % mv for mv in range(1, 8)]
+                                + ["book_CS_jh_lyjf%02d_1st" % mv for mv in range(1, 8)]))
+        self.assertEqual([r["item"] for r in contents["box_jsdc_shp_011_12"]],
+                         sorted("book_CS_jh_lyjf%02d%02d" % (mv, pg) for mv in range(1, 8) for pg in (11, 12)))
         # 箱名无层无篇 / 与报告名的武学对不上（断情七绝 / 陪风刀诀）的不填
         for sec in ("jixiangfudai_box_002", "jixiangfudai_box_003", "jixiangfudai_box_004"):
             self.assertNotIn(sec, contents, sec)
@@ -814,7 +870,7 @@ class RepoDataTest(TmpDirTest):
                 self.assertEqual(contents.get(key), want, "%s %s" % (name, key))
         dist = boxgen.load_overrides(os.path.join(REPO, "tools", "boxgen", "overrides_distribution.xml"))
         self.assertEqual(len(dist), 893)
-        self.assertEqual(len(boxgen.load_overrides(os.path.join(REPO, "tools", "boxgen", "overrides_skill.xml"))), 127)
+        self.assertEqual(len(boxgen.load_overrides(os.path.join(REPO, "tools", "boxgen", "overrides_skill.xml"))), 152)
 
 
 @unittest.skipUnless(os.path.isdir(DATA_ROOT), "数据根不存在（NINEYIN_BOXGEN_ROOT 或 boxgen 的 -root 缺省值）")
@@ -831,6 +887,16 @@ class RepoItemBoxesTest(unittest.TestCase):
             return re.sub(r"md5=[0-9a-f]{32}", "md5=…", s.replace("\r\n", "\n"))
 
         self.assertEqual(strip(text), strip(committed))
+
+
+@unittest.skipUnless(os.path.isdir(DATA_ROOT), "数据根不存在（NINEYIN_BOXGEN_ROOT 或 boxgen 的 -root 缺省值）")
+class RepoSkillAliasTest(unittest.TestCase):
+    def test_alias_tokens_hit_exactly_one_family(self):
+        """ART_ALIAS 里每条的分段组合在真实物品表里恰好命中一个件族（别名表过期 / 写错在这里红）。"""
+        _, _, fams = skill_pack_fill.build_indexes(skill_pack_fill.load_items(DATA_ROOT))
+        for art, token in skill_pack_fill.ART_ALIAS.items():
+            hits = sorted(b for b in fams if set(token) <= set(b.split("_")))
+            self.assertEqual(len(hits), 1, "%s → %s 命中 %s" % (art, token, hits))
 
 
 if __name__ == "__main__":

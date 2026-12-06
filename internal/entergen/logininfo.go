@@ -21,6 +21,7 @@ const (
 	MsgJyzDomain      = 416 // ["DomainJiuYinZhi", step]
 	MsgTimeSync       = 294 // 对钟应答
 	MsgServerTimeNow  = 52
+	MsgServerAsynTime = 2 // custom_asyn_time(i64 FILETIME 毫秒)：官服在就绪簇 m24 后 m607 前
 )
 
 // fileTimeEpochOffsetMs 1601-01-01 相对 1970-01-01 的毫秒差。
@@ -58,8 +59,16 @@ func LoginInfoFrames(ctx Context) ([][]byte, error) {
 }
 
 // ReadyInfoFrames 就绪位帧簇（ClientReady 后首拍）：m607/m52/m586。
+// 2026-12-05 起头部补 m2 custom_asyn_time（官服「大号登陆」就绪簇内
+// m24 后 m607 前；倒计时窗的时间基准，A13——本簇没有 m24，取簇首＝
+// m607 之前的最近位）。
 func ReadyInfoFrames(ctx Context, now time.Time) ([][]byte, error) {
-	frames := make([][]byte, 0, 3)
+	frames := make([][]byte, 0, 4)
+	asynFrame, err := ServerAsynTimeFrame(now)
+	if err != nil {
+		return nil, err
+	}
+	frames = append(frames, asynFrame)
 	cardFrame, err := CustomMessageFrame(MsgAccountCard,
 		CustomString(ctx.Session.Account), CustomWideString(ctx.RoleName))
 	if err != nil {

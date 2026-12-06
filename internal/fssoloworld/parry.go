@@ -210,7 +210,6 @@ func (s *Server) sendParryStateFrame(pl *Player) {
 	pl.parryMu.Unlock()
 	snap := currentPanelSnapshot(pl)
 	move, runAdd := parrySpeeds(snap, parrying)
-	id := pl.wireIdent()
 	if parrying {
 		s.sendParryProp(pl, entergen.NamedProperty("MoveSpeed", entergen.Float32Value(move)))
 		s.sendParryProp(pl, entergen.NamedProperty("RunSpeedAdd", entergen.Float32Value(runAdd)))
@@ -218,7 +217,7 @@ func (s *Server) sendParryStateFrame(pl *Player) {
 		s.sendParryProp(pl, entergen.NamedProperty("ParryUpSpeedAdd",
 			entergen.Int32Value(s.parryUpSpeedValue(pl, snap, true))))
 		if slot != 0 {
-			s.sendParryProp(pl, parryBuffSlotProperty(id, slot, false))
+			s.sendParryProp(pl, s.parryBuffSlotProperty(pl, slot, false))
 		}
 		s.sendParryBuffNotice(pl, true)
 		s.sendParryProp(pl, entergen.NamedProperty("InManualParry", entergen.Int32Value(1)))
@@ -226,7 +225,7 @@ func (s *Server) sendParryStateFrame(pl *Player) {
 	}
 	s.sendParryBuffNotice(pl, false)
 	if slot != 0 {
-		s.sendParryProp(pl, parryBuffSlotProperty(id, slot, true))
+		s.sendParryProp(pl, s.parryBuffSlotProperty(pl, slot, true))
 	}
 	s.sendParryProp(pl, entergen.NamedProperty("InParry", entergen.Int32Value(0)))
 	s.sendParryProp(pl, entergen.NamedProperty("MoveSpeed", entergen.Float32Value(move)))
@@ -265,11 +264,16 @@ func (s *Server) parryUpSpeedValue(pl *Player, snap *entergen.PanelSnapshot, par
 }
 
 // parryBuffSlotProperty 格挡 buff 的 BufferInfoN 槽串属性：架中为
-// "11CE,对象,own,1,0,0"（静态包号 4558、等级 1、无到期），松开为空串。
-func parryBuffSlotProperty(id wireIdent, slot int, clear bool) entergen.IndexedProperty {
+// "11CE,对象,own,1,0,0"（静态包号 4558、等级 1、无到期），松开为空串——格挡 buff
+// 当时落的是槽 4 而运行内功此后拿到了常驻 buff 时，清槽帧改写成运行书 buff 的
+// 槽串（buffpanel.go clearedBuffSlotText）。
+func (s *Server) parryBuffSlotProperty(pl *Player, slot int, clear bool) entergen.IndexedProperty {
 	text := ""
+	id := pl.wireIdent()
 	if !clear {
 		text = fmt.Sprintf("11CE,%X,%X,1,0,0", id.objectID, id.ownerID)
+	} else {
+		text = s.clearedBuffSlotText(pl, slot, entergen.Identity{ObjectID: id.objectID, OwnerID: id.ownerID})
 	}
 	return entergen.NamedProperty("BufferInfo"+strconv.Itoa(slot), entergen.StringValue(text))
 }

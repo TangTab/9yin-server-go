@@ -89,9 +89,11 @@ func (s *Server) bookTargetCap(pl *Player, def *itemdata.Definition, target stri
 		s.trace("item use: %s（%s）摇值上限 %d（%s）client=%d", def.ID(), def.Script(), cap, target, pl.Conn1)
 		return cap, "", true
 	}
-	if !order.allows(target, isSkillPageItem(def), s.bookTiered(def), declared, cap, current) {
-		s.trace("item use: %s（%s）对 %s 不按序：书上限 %d、当前上限 %d client=%d",
-			def.ID(), def.Script(), target, cap, current, pl.Conn1)
+	// 不生效的原因分三种落 trace（拒收对客户端都是零应答——官服没有这类应答的样本）：
+	// 书上限不高于当前上限 / 页跳页 / 篇没到上一篇档。目标是学习包定的，不是玩家正开着的
+	// 招式——真机排障先看这一行的目标与两个上限。
+	if reason := order.reject(target, isSkillPageItem(def), s.bookTiered(def), declared, cap, current); reason != "" {
+		s.trace("item use: %s（%s）对 %s %s client=%d", def.ID(), def.Script(), target, reason, pl.Conn1)
 		return 0, "", false
 	}
 	return cap, "", true
@@ -191,9 +193,10 @@ const (
 	gateLearnedQingGong = 2 // Type 4 QingGongRec：须已学会某轻功类别
 )
 
-// bookContainerNames 上限类门槛的容器名：内功书行 / 武学技能行的 MaxLevel。轻功
-// 实例（QingGongContainer）与阵法（ZhenFaContainer，Para2=Level）的容器未接，不收。
-var bookContainerNames = map[string]bool{"NeiGongContainer": true, "SkillContainer": true}
+// bookContainerNames 上限类门槛的容器名：内功书行 / 武学技能行 / 轻功实例的 MaxLevel
+// （轻功页书「通天步法02…05」的官方顺序编码：QingGongContainer min=max=N-1）。阵法
+// （ZhenFaContainer，Para2=Level）的容器未接，不收。
+var bookContainerNames = map[string]bool{"NeiGongContainer": true, "SkillContainer": true, "QingGongContainer": true}
 
 // bookGate 一条书门槛：
 //   - gateCap 修炼上限（Type 3 Container：Para1=目标 ConfigID、Para2=MaxLevel、
@@ -361,7 +364,7 @@ func (s *Server) bookGateCheck(pl *Player, def *itemdata.Definition, target stri
 	if gate.target == "" {
 		gate.target = target
 	}
-	cap := containerCapOf(&pl.roleState, gate.target)
+	cap := s.containerCapOf(&pl.roleState, gate.target)
 	if gate.allows(cap) {
 		return true, ""
 	}
@@ -397,9 +400,9 @@ func bookCondOf(def *itemdata.Definition) int {
 	return def.LearnCondition()
 }
 
-// containerCapOf 目标当前的修炼上限（Container 门槛的判定值）：内功取书行
-// MaxLevel，招式取技能行 MaxLevel；未学 0。
-func containerCapOf(st *rolestate.RoleState, configID string) int {
+// containerCapOf 目标当前的修炼上限（Container 门槛的判定值）：内功取书行 MaxLevel，
+// 招式取技能行 MaxLevel，轻功实例取存档上限（没记＝目录静态满层；未学 0）。
+func (s *Server) containerCapOf(st *rolestate.RoleState, configID string) int {
 	if book := equipBookOf(st, configID); book != nil {
 		return book.MaxLevel
 	}
@@ -407,6 +410,9 @@ func containerCapOf(st *rolestate.RoleState, configID string) int {
 		if st.Skills[i].ConfigID == configID {
 			return st.Skills[i].MaxLevel
 		}
+	}
+	if qgLearned(st, configID) {
+		return int(qingGongMaxOf(st, configID))
 	}
 	return 0
 }

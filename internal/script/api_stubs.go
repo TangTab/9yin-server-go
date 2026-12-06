@@ -31,6 +31,8 @@ var nxUnimplemented = map[string]string{
 	"nx_fragment_compose":      "碎片合成",
 	"nx_add_ranpro":            "随机词条",
 	"nx_gotopos":               "客栈绑定坐标",
+	"nx_set_clone_pass_score":  "副本评分（一期不算分，设计书 §九）",
+	"nx_set_reward_rand_count": "副本奖励随机数（A8 未裁决，设计书 §九）",
 }
 
 // registerStubs 登记显式桩（registerExt 调用）。

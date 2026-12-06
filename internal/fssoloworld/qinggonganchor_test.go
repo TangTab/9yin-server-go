@@ -101,7 +101,7 @@ func qgAnchorCheck(t *testing.T, pl *Player, location []byte, anchor []entergen.
 }
 
 // TestQingGongRushAnchorEchoesFacing 段开始坐标锚的朝向＝客户端 217/6 带上来的那个
-//（官服原样回显），不看存档朝向。样本＝真机第二段：存档朝向已被污染成 13.0，客户端
+// （官服原样回显），不看存档朝向。样本＝真机第二段：存档朝向已被污染成 13.0，客户端
 // 请求的朝向是 3.125——此前发 13.0，客户端朝 13.0 rad（≡0.43）冲、折回第一段起跳处。
 func TestQingGongRushAnchorEchoesFacing(t *testing.T) {
 	s, pl := qgFixture(t)

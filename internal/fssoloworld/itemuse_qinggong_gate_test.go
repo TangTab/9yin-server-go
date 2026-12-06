@@ -93,7 +93,7 @@ func TestUseItemQingGongBookGate(t *testing.T) {
 	}
 	f2.finish(t)
 	tail := f2.take()
-	viewRow, err := entergen.QingGongRowFrame(1, "QG_WD_005", 0)
+	viewRow, err := entergen.QingGongRowFrame(1, rolestate.RoleState{}, "QG_WD_005")
 	if err != nil {
 		t.Fatal(err)
 	}

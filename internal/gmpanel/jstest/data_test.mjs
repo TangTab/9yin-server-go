@@ -282,6 +282,46 @@ if (!appDir) {
   assert.equal(S.parseJingmaiInfo(["gm jingmai 甲: 没有经脉目录（数据根缺 jingmai.ini）"]), null, "无读数行 → null");
   assert.equal(S.parseJingmaiInfo([]), null);
 
+  // parseCloneList：gm clone list 的应答行（world clonescene.go list 分支方言；echocli 已剥
+  // 前导 >）。页脚「（实例表：…）」为界，界前的才算清单；按基名排序（桩里故意倒序）
+  const cloneList = S.parseCloneList([
+    "prison01 死牢 [无入口门]",
+    "clone021 青云堡",
+    "  档1 门槛36 关数3 → 关:关 clone021_231 的 Boss bossclone021001 无来处（不在摆放、无补位行）",
+    "  档3 门槛56 关数7 → 开",
+    "clone003 暮色之村",
+    "  档1 门槛11 关数5 → 开",
+    "  档2 门槛200 关数5 → 关:该档未开放（cloneinfo 门槛 200）",
+    "clone004_qb 雁门关",
+    "（实例表：gm clone <who> insts）",
+  ]);
+  eq(cloneList, [
+    { dir: "clone003", desc: "暮色之村", noEntry: false, levels: [
+      { n: 1, power: 11, cols: 5, open: true, why: "" },
+      { n: 2, power: 200, cols: 5, open: false, why: "该档未开放（cloneinfo 门槛 200）" },
+    ] },
+    { dir: "clone004_qb", desc: "雁门关", noEntry: false, levels: [] },
+    { dir: "clone021", desc: "青云堡", noEntry: false, levels: [
+      { n: 1, power: 36, cols: 3, open: false, why: "关 clone021_231 的 Boss bossclone021001 无来处（不在摆放、无补位行）" },
+      { n: 3, power: 56, cols: 7, open: true, why: "" },
+    ] },
+    { dir: "prison01", desc: "死牢", noEntry: true, levels: [] },
+  ]);
+  // 带 > 的原方言；没有名称的配置；第 4 档门槛 0；页脚之后的行不算
+  eq(S.parseCloneList([">clone003", ">  档4 门槛0 关数6 → 开", ">（实例表：gm clone <who> insts）", ">clone099 页脚后的"]), [
+    { dir: "clone003", desc: "", noEntry: false, levels: [{ n: 4, power: 0, cols: 6, open: true, why: "" }] },
+  ], "带 > / 无名称 / 页脚后的行不算");
+  eq(S.parseCloneList([">prison01 [无入口门]", ">（实例表：gm clone <who> insts）"]), [{ dir: "prison01", desc: "", noEntry: true, levels: [] }], "只有尾注没有名称");
+  // 没有页脚 = 没有清单：表缺席提示、world 的回执 / 用法行、面板的错误文本都不是配置
+  eq(S.parseCloneList(["clone configs: (none——share\\clone 表缺席？)"]), [], "表缺席");
+  eq(S.parseCloneList(['gm clone: unknown sub "list"']), [], "旧 world 的回执");
+  eq(S.parseCloneList(["usage: gm clone <who> <enter|leave|destroy|info|list> …"]), [], "用法行");
+  eq(S.parseCloneList(["echo 127.0.0.1:15001 不可达: dial tcp : connection refused"]), [], "面板错误文本");
+  eq(S.parseCloneList(["ok"]), [], "随便一行");
+  eq(S.parseCloneList(["  档1 门槛1 关数1 → 开"]), [], "没有配置头的档行丢弃");
+  eq(S.parseCloneList([]), []);
+  eq(S.parseCloneList(undefined), []);
+
   // loadRatios / setRatio：经 gmRaw 透传
   const calls = [];
   const ctx3 = installContext(appDir, {

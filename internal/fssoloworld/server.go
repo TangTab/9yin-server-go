@@ -111,6 +111,19 @@ type Server struct {
 	eventsMu sync.Mutex
 	eventBus *eventbus.Bus[*Server]
 	trigger  triggerHost
+
+	// cloneInsts 副本实例表（clonescene.go；cloneMu 保护）。零值可用，
+	// 不经 New 装配。
+	cloneMu    sync.Mutex
+	cloneInsts map[string]*cloneInstance
+	cloneNext  int
+
+	// offline 离线江湖簿（offlineavatar.go：化身表 / 查档待回 / 延时队列；
+	// 零值可用，只在事件循环上碰）。
+	offline offlineBook
+
+	// cloneFill 补位表运行时编辑层（cloneanchor.go；零值可用）。
+	cloneFill cloneFillOverlay
 }
 
 // New 创建 Server（ctor 缺省对齐 DefaultConfig）。
@@ -124,6 +137,7 @@ func New(opt Options) *Server {
 	s := &Server{
 		opt:           opt,
 		cfg:           opt.Config,
+		offline:       offlineBook{shadows: map[string]*Player{}, pending: map[uint32]*offlineAct{}},
 		players:       NewWorldPlayers(opt.Config.MaxPlayers),
 		scenes:        NewWorldScenes(),
 		names:         NewNameUid(),
@@ -240,6 +254,7 @@ func (s *Server) Start() error {
 // Stop 官方 SoloWorld::Stop + Shut。
 func (s *Server) Stop() {
 	s.stopOnce.Do(func() {
+		s.offlineFlushAll() // 离线化身全部存档下场（offlineavatar.go）
 		s.watchOnce.Do(func() {
 			if s.watchStop != nil {
 				close(s.watchStop)
@@ -331,6 +346,9 @@ func (s *Server) timerCheck() {
 
 	// 经脉修炼结算（jingmai.go：按 wuxuelevelinfo 速度逐秒累积真气、升层）。
 	s.jingMaiTick()
+
+	// 离线江湖（offlineavatar.go：延时激活队列 + 化身打工循环）。
+	s.offlineTick(time.Now())
 }
 
 // checkQueue CheckQueue/CheckVipQueue：排队者放行进 Logging。
@@ -598,10 +616,14 @@ func (s *Server) clearSceneBatch() {
 // playerLeave 官方离线链（Offline 态清理语义）。
 func (s *Server) playerLeave(p *Player) {
 	s.closeCorpseLootBox(p, false)
+	s.endFightSession(p, "下线") // 脱战计时随之作废；等首击的对手就地脱战（combatcore.go）
 	s.releasePlayerDummies(p)
 	s.releaseLuaObjects(p)    // Lua 宿主侧对象与会话态（luahost.go）
 	s.npcMaterializeDisarm(p) // 撤物化挂账：30s 兜底不能再给已移除的玩家物化（npcinteract.go）
 	s.presenceLeave(p)        // 看得到他的客户端拆除他的对象（presence.go；下线即离场）
+	s.offlineSchedule(p)      // 离线江湖：登记延时激活（offlineavatar.go）
+	s.offlineDropWatcher(p)   // 从化身的观看表摘掉（本人化身不受影响）
+	s.offlineReleaseCarry(p)  // 绑票：携带清空＋目标释放（绑匪掉线≠人质永远被绑）
 	s.players.RemovePlayer(p.Conn1, p.Conn2)
 }
 

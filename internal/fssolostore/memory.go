@@ -227,9 +227,10 @@ func (m *MemoryStore) QueryAccount(account string, serverID int) ([]RoleBrief, e
 	var out []RoleBrief
 	for _, name := range m.byAcct[acctKey(account, serverID)] {
 		if r := m.roles[name]; r != nil && !r.brief.Deleted {
-			// 实力点数从 meta.RoleStateJSON 现取（SaveRole 重建 brief 不带）
+			// 实力点数与存档原文从 meta.RoleStateJSON 现取（SaveRole 重建 brief 不带）
 			b := r.brief
 			b.Power = powerOfRoleState(r.meta.RoleStateJSON)
+			b.RoleStateJSON = r.meta.RoleStateJSON
 			out = append(out, b)
 		}
 	}

@@ -1180,7 +1180,9 @@ func TestParseCreateRoleBody(t *testing.T) {
 }
 
 // TestRolesFrameGolden 有角 0x04 golden：41B 基座 + [0x25]=count +
-// 6 值 TVarList（rolePara 36 字段官方口径：f1 门派恒 0）。
+// 6 值 TVarList（rolePara 36 字段官方口径：f1 门派恒 0）。没带档的角色按建号态
+// 算外观——官服 建号.pcapng 0x04 的新号形：帽位＝发型、001 族布衣三件、无武器、
+// 动作集空。
 func TestRolesFrameGolden(t *testing.T) {
 	now := time.Date(2026, 11, 21, 10, 0, 0, 0, time.Local)
 	f := rolesFrame(0, now, []roleEntry{{name: "赵六"}}, nil)
@@ -1196,7 +1198,9 @@ func TestRolesFrameGolden(t *testing.T) {
 	}
 	fields := strings.Split(vl.Values[3].Text, ",")
 	if len(fields) != 36 || fields[0] != "0" || fields[1] != "" ||
-		fields[9] != `obj\char\b_jianghu001\b_cloth001` || fields[10] != `obj\char\b_jianghu003\b_pants003` || fields[11] != `obj\char\b_jianghu003\b_shoes003` ||
+		fields[7] != `obj\char\b_hair\b_hair4` || fields[8] != "" ||
+		fields[9] != `obj\char\b_jianghu001\b_cloth001` || fields[10] != `obj\char\b_jianghu001\b_pants001` ||
+		fields[11] != `obj\char\b_jianghu001\b_shoes001` || fields[12] != "" || fields[21] != "" ||
 		fields[23] != "title001" || fields[24] != "ChushengCJ000002" || fields[32] != "book2" ||
 		fields[25] != "introduction_yyz01_title" || fields[6] != "0" {
 		t.Fatalf("rolePara %q", vl.Values[3].Text)

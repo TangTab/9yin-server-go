@@ -5,6 +5,7 @@
 // 挂在 S 上，供页面与 Node 单测（jstest/*.mjs）直接调用；方言对照服务端：
 //   world echo players / plist = internal/fssoloworld/echo.go
 //   gm state 应答行            = internal/fssoloworld/gmcmd.go
+//   gm clone list 应答行       = internal/fssoloworld/clonescene.go（gmCloneCommand list）
 //   日志行前缀 / 级别关键字     = internal/gmpanel/api.go（lineLevel）
 //   告警类型码                 = internal/fssolomonitor（nx_monitor.type）
 (function () {
@@ -234,6 +235,37 @@
     return null;
   }
 
+  // parseCloneList `gm clone <任意> list` 的应答行 → 副本配置清单 [{dir, desc,
+  // noEntry, levels:[{n, power, cols, open, why}]}]，按基名排序（world 的目录序
+  // 是 Go map 序，每次起服不同）。行方言（world clonescene.go gmCloneCommand 的
+  // list 分支；面板 echocli 已剥前导 >）：
+  //   `<基名>[ <名>][ [无入口门]]`            一行一个配置
+  //   `  档N 门槛P 关数C → 开 | 关:<原因>`     其后每个有关链的难度档一行
+  //   `（实例表：gm clone <who> insts）`      末行，只在有配置时发
+  // 以末行为界，界前的才算清单：world 的用法行 / 回执、面板的错误文本、表缺席
+  // 提示（`clone configs: (none…`）都没有末行，不会被当成配置。纯函数。
+  function parseCloneList(lines) {
+    const all = (lines || []).map((line) => String(line).replace(/^>/, "").replace(/\r+$/, ""));
+    const end = all.findIndex((line) => line.trim().startsWith("（实例表："));
+    const defs = [];
+    let cur = null;
+    for (const line of end < 0 ? [] : all.slice(0, end)) {
+      const lv = /^\s*档(\d) 门槛(-?\d+) 关数(\d+) → (.*)$/.exec(line);
+      if (lv) {
+        const mark = lv[4].trim();
+        if (cur) cur.levels.push({ n: +lv[1], power: +lv[2], cols: +lv[3], open: mark === "开", why: mark.startsWith("关:") ? mark.slice(2).trim() : "" });
+        continue;
+      }
+      const head = /^([A-Za-z0-9_-]+)(?: (.*))?$/.exec(line.trim());
+      if (!head) continue;
+      const rest = (head[2] || "").trim();
+      const noEntry = rest.endsWith("[无入口门]");
+      cur = { dir: head[1], desc: noEntry ? rest.slice(0, -" [无入口门]".length).trim() : rest, noEntry, levels: [] };
+      defs.push(cur);
+    }
+    return defs.sort((a, b) => (a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : 0));
+  }
+
   /* ================= 状态仓库 ================= */
   const S = {
     Bus,
@@ -268,7 +300,7 @@
     env: null, // /api/env
 
     // ---- 词表 / 纯函数（页面与单测共用） ----
-    parseCounts, worldShort, alertTypeLabel, groupScenes, parsePos, parseState, levelOf, parseLogLine, fmtLogDT, appendedSince, parseRatioLines, parseLootLine, parseTaoluLines, parseJingmaiInfo,
+    parseCounts, worldShort, alertTypeLabel, groupScenes, parsePos, parseState, levelOf, parseLogLine, fmtLogDT, appendedSince, parseRatioLines, parseLootLine, parseTaoluLines, parseJingmaiInfo, parseCloneList,
     SCENE_PRESETS, ALERT_TYPES,
 
     /* ---- 派生 ---- */

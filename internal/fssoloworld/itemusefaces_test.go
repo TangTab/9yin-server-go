@@ -499,6 +499,7 @@ func TestUseBuffItemInstant(t *testing.T) {
 	st := &pl.roleState
 	take := captureSents(t)
 	useFaceBag(pl, 4, "buff_instant", 213, 1)
+	useAt := combatNow() // 生命期锚：使用前一刻（挂上之后的帧解码耗时不吃余量）
 	s.dispatchCustom(pl, useMsg(2, 4, 1))
 	got := useFaceText(t, take())
 	if !strings.Contains(got, "m169(i:0,s:"+useFaceBuffWine) || !strings.HasSuffix(got, "bag- | bag-") {
@@ -508,7 +509,10 @@ func TestUseBuffItemInstant(t *testing.T) {
 	if len(live) != 1 || live[0].id != useFaceBuffWine {
 		t.Fatalf("身上应挂着 %s: %+v", useFaceBuffWine, live)
 	}
-	if life := live[0].expireAt.Sub(combatNow()); life <= useFaceWineMS*time.Millisecond-time.Second || life > useFaceWineMS*time.Millisecond {
+	// 锚在使用前一刻＋上界 2 秒余量：受理链（dispatch→addBuff）实测 10–110ms、
+	// 忙机更久；旧的「锚在断言时刻」写法被帧解码耗时吃余量——合并时那例
+	// 「偶发红未定位」就是它。错常数仍会被抓：40 / 50 秒档都在窗外。
+	if life := live[0].expireAt.Sub(useAt); life <= useFaceWineMS*time.Millisecond-time.Second || life > useFaceWineMS*time.Millisecond+2*time.Second {
 		t.Fatalf("生命期应约 45 秒: %v", life)
 	}
 	if live[0].slot == 0 || !strings.Contains(got, "BufferInfo") {

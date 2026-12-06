@@ -72,7 +72,7 @@ func (sp *ratioSpec) envDefault() int32 {
 // ratioScale base × 倍率（千分比整数运算，四舍五入；base ≤ 0 原样）。各结算点
 // 算出「倍率 1 时的量」后统一过这里，官服口径留在调用处一眼可见。base > 0 时
 // 结果保底 1：倍率取到 0.001 这种极小值若截成 0，下游会把它当成「修为耗尽」
-//（内修 facultyStop 停修落档；历练转化量为 0 却照样推帧落库），与 facultyGainOf
+// （内修 facultyStop 停修落档；历练转化量为 0 却照样推帧落库），与 facultyGainOf
 // 同口径。
 func ratioScale(base int64, v *atomic.Int32) int64 {
 	if base <= 0 {

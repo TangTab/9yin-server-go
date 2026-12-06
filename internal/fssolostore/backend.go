@@ -1,6 +1,10 @@
 package fssolostore
 
-import "github.com/lizhanyin/9yin-server-go/internal/rolestate"
+import (
+	"encoding/binary"
+
+	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+)
 
 // Backend 是官方 CAccess 线程面（IDBSystem 之下、96 个 Message* 处理器
 // 之上的语义收敛）——五通道 SQL 语义（docs §五）的 Go 投影。
@@ -132,6 +136,41 @@ type RoleBrief struct {
 	Index   int32
 	Para    string // save_para1 投影（外观逗号串；QueryAccount/建角链用）
 	Power   int32  // 实力点数（role_state_json jingMaiState.powerLevel 投影；0x0D PWL1 尾段源，选角界面实力称号档）
+	// RoleStateJSON 存档状态原文（nx_roles.role_state_json；空＝无档）。清单回执 0x0D 的
+	// RSL1 存档尾段源——world 端选角 0x04 按档里的装备 / 卡牌 / 显示档位算模型。
+	// 只在 QueryAccount 填（ResetOnline 的名册行不带）。
+	RoleStateJSON string
+}
+
+// roleStateTailBudget 清单回执 RSL1 存档尾段里第二个角色起的字节预算：整帧上限
+// 1MB（net.DefaultMaxFrameSize），首个角色的存档恒带（单份存档 0x02 回执本来就整帧
+// 带得下），其余角色预算内才带——超出就发空档（world 回落布衣默认），不让清单帧超限。
+const roleStateTailBudget = 512 << 10
+
+// RoleStateTailMagic 清单回执帧尾 RSL1 存档尾段标识（'RSL1'；Go 内网扩展，
+// 官方 0x0D 没有）。world 端 fssoloworld.rsL1Magic 与之对偶。
+const RoleStateTailMagic uint32 = 0x314C5352
+
+// appendRoleStateTail 清单回执 0x0D 追加 RSL1 存档尾段：{'RSL1', u32 n, n×(u32
+// 字节长, role_state_json 字节)}，n＝角色数。空档 / 预算用尽后装不下的角色长
+// 0。没有角色不追加（world 端按缺席回落）。
+func appendRoleStateTail(body []byte, briefs []RoleBrief) []byte {
+	if len(briefs) == 0 {
+		return body
+	}
+	body = binary.LittleEndian.AppendUint32(body, RoleStateTailMagic)
+	body = appendU32(body, uint32(len(briefs)))
+	room := roleStateTailBudget
+	for i, br := range briefs {
+		js := br.RoleStateJSON
+		if i > 0 && len(js) > room {
+			js = ""
+		}
+		room -= len(js)
+		body = appendU32(body, uint32(len(js)))
+		body = append(body, js...)
+	}
+	return body
 }
 
 // powerOfRoleState 实力点数投影：role_state_json jingMaiState.powerLevel。

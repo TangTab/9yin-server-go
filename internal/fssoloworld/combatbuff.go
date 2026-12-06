@@ -108,12 +108,16 @@ func (s *Server) addBuff(target script.Handle, buff combatBuff, life time.Durati
 }
 
 // expireBuff 到期摘除（到期时刻不符 = 已被刷新，丢弃）：钩子
-// buffer_deactive → 摘除簇（m169 摘、槽串清空、属性位重推）。
+// buffer_deactive → 摘除簇（m169 摘、槽串清空、属性位重推）。摘除簇按摘除那一刻
+// 列表里的那一行走——定时器手里的 buff 是挂载时的副本，槽此后可能被挪过
+// （buffpanel.go claimBuffSlot4）。
 func (s *Server) expireBuff(target script.Handle, buff combatBuff) {
 	removed := false
+	var taken combatBuff
 	s.withBuffs(target, func(list *[]combatBuff) {
 		for i := range *list {
 			if (*list)[i].id == buff.id && (*list)[i].expireAt.Equal(buff.expireAt) {
+				taken = (*list)[i]
 				*list = append((*list)[:i], (*list)[i+1:]...)
 				removed = true
 				return
@@ -127,7 +131,7 @@ func (s *Server) expireBuff(target script.Handle, buff combatBuff) {
 		fn.Call(script.Ref(target), script.Ref(script.Handle{Kind: script.KindHelper, Helper: script.HelperBuffer, ID: buff.handle}))
 	}
 	s.buffRemoveHook(target, buff) // on_buffer_remove（luabuff.go）
-	m169, own := s.buffDetachCluster(target, buff)
+	m169, own := s.buffDetachCluster(target, taken)
 	s.deliverBuffFrames(target, append([][]byte{m169}, own...)...)
 }
 

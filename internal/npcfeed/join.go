@@ -11,6 +11,7 @@ package npcfeed
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -50,6 +51,25 @@ type Spawn struct {
 	// 被打才还手。
 	Wake, Chase float32
 	Aggressive  bool
+	// CloneMode 摆放行的副本难度（1..4；0=没写=全档）。副本实例目录按它
+	// 过滤（clonescene.go §6.3）；世界场景不读。
+	CloneMode int
+	// NpcProgress 摆放行的副本阶段刻度（0=没写=常驻）。副本实例按值升序
+	// 分阶段揭示（clonescene.go §6.3）。
+	NpcProgress int
+}
+
+// attrInt 摆放行整数控（缺席 / 非数＝0）。
+func attrInt(attrs map[string]string, key string) int {
+	v := strings.TrimSpace(attrs[key])
+	if v == "" {
+		return 0
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return 0
+	}
+	return n
 }
 
 // Stats 目录装载统计（诊断/测试面）。
@@ -86,6 +106,8 @@ const (
 	sceneIdentSerialLag = 5
 	// sceneIdentNPCUnits 静态 NPC 占的序号单位数。
 	sceneIdentNPCUnits = 5
+	// SceneIdentNPCUnits 同上（导出面：副本补位 Boss 按静态口径取号）。
+	SceneIdentNPCUnits = sceneIdentNPCUnits
 	// sceneIndexLimit 序号 24 位上限（越界会溢进场景 ID 字节）。
 	sceneIndexLimit = 1 << 24
 )
@@ -114,6 +136,20 @@ func NewSceneIdent(sceneID int) *SceneIdent {
 		index:   sceneIdentIndexBase,
 		serial:  sceneIdentIndexBase + sceneIdentSerialLag,
 	}
+}
+
+// SceneIdentFrom 指定计数器起点建分配器（fssoloworld 副本实例目录克隆用：
+// 与原型静态目录装载完的续分起点相同，各实例独立推进）。
+func SceneIdentFrom(sceneID int, index, serial uint32) *SceneIdent {
+	return &SceneIdent{sceneID: sceneID, index: index, serial: serial}
+}
+
+// Base 分配器当前计数器快照（只读；nil 分配器返回 0,0）。
+func (a *SceneIdent) Base() (index, serial uint32) {
+	if a == nil {
+		return 0, 0
+	}
+	return a.index, a.serial
 }
 
 // Alloc 分配一个对象 ident：obj=场景 ID 低字节<<24|序号，own=序列号；两个
@@ -209,10 +245,12 @@ func BuildCatalogDirScene(root, dir string, sceneID int) ([]Spawn, Stats, *Scene
 			X: float32(p.X), Y: float32(p.Y), Z: float32(p.Z),
 			Orient:   float32(p.AY),
 			ConfigID: p.ID, File: p.File,
-			Script:     tpl.Script,
-			PathID:     strings.TrimSpace(p.Attrs["PathId"]),
-			BornAction: bornActionOf(p.Attrs, tpl.Attrs),
-			Template:   tpl.Attrs,
+			Script:      tpl.Script,
+			PathID:      strings.TrimSpace(p.Attrs["PathId"]),
+			BornAction:  bornActionOf(p.Attrs, tpl.Attrs),
+			Template:    tpl.Attrs,
+			CloneMode:   attrInt(p.Attrs, "CloneMode"),   // 副本难度过滤（0=没写=全档；clonescene.go）
+			NpcProgress: attrInt(p.Attrs, "NpcProgress"), // 副本阶段刻度（0=没写=常驻）
 		}
 		if monsterFiles[p.File] {
 			applyMonster(&spawn, p, tpl)

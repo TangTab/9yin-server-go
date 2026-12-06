@@ -502,12 +502,12 @@ func (s *Server) attireSaveNotice(pl *Player) {
 
 // ---- C2S 61 显示档位 ----
 
+// showSwitchSlots 切档时逐部位比对的槽，序同官服单值帧（帽 / 衣 / 裤 / 鞋）。
+var showSwitchSlots = []int{entergen.EquipSlotHat, entergen.EquipSlotCloth, entergen.EquipSlotPants, entergen.EquipSlotShoes}
+
 // handleShowEquipType C2S 61 [61, type]（form_rp_arm 门派装 / 时装 / 江湖装单选 →
-// custom_showequip_type）：0 江湖装 / 1 门派（身份）装 / 2 时装，落档并刷外观：外观整刷
-// （ShowEquipType 位；客户端单选状态读玩家对象的这个属性）+ 身体四槽模型单值帧（切档常让
-// 某一槽从「有装饰层」变成「没有」——外观组按旧口径跳过空帽，不推客户端就停在上一档的
-// 头模上）+ 面具 buff 对齐（面具跟档位）。显示怎么跟档位走见 card.go cosmeticLayersOf。
-// 越界 / 畸形忽略。
+// custom_showequip_type）：0 江湖装 / 1 门派（身份）装 / 2 时装，落档并按官服切档帧序刷外观
+// （pushShowEquipSwitch）。显示怎么跟档位走见 card.go cosmeticLayersOf。越界 / 畸形忽略。
 func (s *Server) handleShowEquipType(pl *Player, message entergen.CustomInbound) {
 	if len(message.Values) < 2 {
 		s.trace("attire: 61 畸形 values=%d client=%d", len(message.Values), pl.Conn1)
@@ -522,15 +522,49 @@ func (s *Server) handleShowEquipType(pl *Player, message entergen.CustomInbound)
 		s.trace("attire: 61 越界 type=%d client=%d", show, pl.Conn1)
 		return
 	}
-	if pl.roleState.ShowEquipType == show {
+	if entergen.ShowEquipMode(&pl.roleState) == show {
 		return
 	}
+	// 切档前客户端手里的四槽模型（登录 / 上一次外观变化时下发的就是它）。
+	var before [4]string
+	for i, slot := range showSwitchSlots {
+		before[i] = entergen.EquipSlotModel(&pl.roleState, slot)
+	}
 	pl.roleState.ShowEquipType = show
-	s.pushEquipAppearance(pl)
-	s.pushBodySlotModels(pl)
-	s.syncMaskBuff(pl)
+	s.pushShowEquipSwitch(pl, before)
 	s.sendRoleSave(pl)
 	s.trace("attire: 61 显示档位 → %d（%s）client=%d", show, showEquipTypeName(show), pl.Conn1)
+}
+
+// pushShowEquipSwitch 切档帧序（官服 大号 / 小号服装切换 抓包，C2S 61 之后 40～120ms）：
+//
+//	ShowEquipType 单值帧 → 生效卡牌技能表对齐（离开江湖装档 op=14 清表、回来 op=11 加行；
+//	  View40 技能行不动）→ 与切档前相比变了的身体部位各一帧模型单值帧，序 帽 / 衣 / 裤 / 鞋
+//	  （没变的不发：大号时装档 ↔ 江湖装档帽相同，官服不发 Hat）→ 装饰属性 / 发型收口（同帧）。
+//
+// 武器不动：官服切档从不发 Weapon / ActionSet（武器卡三档都在）；面具也不动（三档都戴）。
+// 整刷外观组（pushEquipAppearance）不走——那一组会把武器三属性和全部在穿的槽位重发一遍。
+func (s *Server) pushShowEquipSwitch(pl *Player, before [4]string) {
+	show := entergen.ShowEquipMode(&pl.roleState)
+	if frame, err := playerPropertyFrame(pl, entergen.NamedProperty("ShowEquipType", entergen.ByteValue(byte(show)))); err == nil {
+		s.sendToClient(pl, frame)
+	} else {
+		s.trace("attire: 61 ShowEquipType 帧编码失败 client=%d: %v", pl.Conn1, err)
+	}
+	s.pushCardSkills(pl)
+	for i, slot := range showSwitchSlots {
+		if entergen.EquipSlotModel(&pl.roleState, slot) != before[i] {
+			s.pushEquipSlotModel(pl, slot)
+		}
+	}
+	if props := s.cosmeticSwitchProps(pl); len(props) > 0 {
+		if frame, err := playerPropertyFrame(pl, props...); err == nil {
+			s.sendToClient(pl, frame)
+		} else {
+			s.trace("attire: 61 装饰属性帧编码失败 client=%d: %v", pl.Conn1, err)
+		}
+	}
+	s.presenceAppearance(pl) // 同场景看得到他的人收外观增量（0x2D；presence.go）
 }
 
 // showEquipTypeName 显示档位的名字（0 江湖装 / 1 身份装 / 2 时装；越界按江湖装）。

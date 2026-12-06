@@ -188,6 +188,26 @@ func (d *Definition) Logic() (LogicPack, bool) {
 	}, true
 }
 
+// PropModifyPack 属性修改包行（item_prop_modify_static）：使用后给目标的
+// PropName 加 PropValue——修为 Faculty（雪莲果 / 修为丹）、修炼度 CurFillValue
+// （易筋丹 / 凤血丹）、真气 AddZhenQi（汇气丹 / 真气丹）一族的效果面。
+type PropModifyPack struct {
+	ID        int
+	PropName  string
+	PropValue int
+}
+
+// PropModify 属性修改包联查（行不带该包或包表缺行 → false）。
+func (d *Definition) PropModify() (PropModifyPack, bool) {
+	row, ok := d.Pack(packPropModify)
+	if !ok {
+		return PropModifyPack{}, false
+	}
+	return PropModifyPack{
+		ID: d.Int(packPropModify), PropName: strings.TrimSpace(row["PropName"]), PropValue: atoiSafe(row["PropValue"]),
+	}, true
+}
+
 // splitList 逗号/分号混隔列表（过滤空段）。
 func splitList(value string) []string {
 	fields := strings.FieldsFunc(value, func(r rune) bool { return r == ',' || r == ';' })

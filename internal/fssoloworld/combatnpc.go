@@ -88,6 +88,7 @@ func (s *Server) npcWake(f *npcFighter, target uint64) {
 	f.logic = logicFighting
 	f.target = target
 	f.fightAt = combatNow()
+	f.wakeDue = false // 决策在这里就排上了，首击不必再排（lockEngageLocked 留的标记作废）
 	f.mu.Unlock()
 	s.npcReact(f)
 }
@@ -417,11 +418,24 @@ func (s *Server) npcCalm(f *npcFighter, reason string) {
 		return
 	}
 	f.logic, f.target, f.cast, f.fightAt = logicNormal, 0, nil, time.Time{}
+	f.wakeDue = false
 	f.mu.Unlock()
 	s.npcBroadcast(f, npcProperty(f, "LogicState", entergen.ByteValue(logicNormal)))
 	s.trace("combat: npc %s 脱战（%s）", f.spawn.ConfigID, reason)
 	if !passive(f.spawn) {
 		s.npcReturn(f) // 训练木桩不归位——也就不走出生点回满血
+	}
+}
+
+// npcCalmFor 关系行超时后的对手脱战（combatcore.go relationCalm）：还在追打
+// 该玩家、且 npcCalmDelay 内没有新交手（删行后又打上了的另起一轮，由那一轮的
+// 计时收尾）才归位；已转去追打别人的不动。
+func (s *Server) npcCalmFor(f *npcFighter, target uint64) {
+	f.mu.Lock()
+	mine := !f.dead && f.logic == logicFighting && f.target == target && combatNow().Sub(f.fightAt) >= npcCalmDelay
+	f.mu.Unlock()
+	if mine {
+		s.npcCalm(f, "relation timeout")
 	}
 }
 
@@ -514,30 +528,30 @@ func (s *Server) npcCorpseRemove(f *npcFighter, deathSeq int) {
 	if skip {
 		return
 	}
-		s.clearNpcLoot(f)
-		corpseKey := uint64(f.spawn.ObjectID) | uint64(f.spawn.OwnerID)<<32
-		frame := entergen.SceneRemoveObjectFrame(f.spawn.ObjectID, f.spawn.OwnerID)
-		for _, pl := range s.players.Snapshot() {
-			if pl.State != PlOnline {
-				continue
-			}
-			pl.npcMu.Lock()
-			ok := pl.npcScene == f.scene && pl.npcVisible != nil && pl.npcVisible[f.spawn.ObjectID]
-			if ok {
-				delete(pl.npcVisible, f.spawn.ObjectID)
-				delete(pl.npcMoveState, f.spawn.ObjectID)
-				delete(pl.taskMarks, f.spawn.ObjectID)
-			}
-			pl.npcMu.Unlock()
-			if ok {
-				pl.combat.mu.Lock()
-				if pl.combat.selected == corpseKey {
-					pl.combat.selected = 0
-				}
-				pl.combat.mu.Unlock()
-				s.sendToClient(pl, frame)
-			}
+	s.clearNpcLoot(f)
+	corpseKey := uint64(f.spawn.ObjectID) | uint64(f.spawn.OwnerID)<<32
+	frame := entergen.SceneRemoveObjectFrame(f.spawn.ObjectID, f.spawn.OwnerID)
+	for _, pl := range s.players.Snapshot() {
+		if pl.State != PlOnline {
+			continue
 		}
+		pl.npcMu.Lock()
+		ok := pl.npcScene == f.scene && pl.npcVisible != nil && pl.npcVisible[f.spawn.ObjectID]
+		if ok {
+			delete(pl.npcVisible, f.spawn.ObjectID)
+			delete(pl.npcMoveState, f.spawn.ObjectID)
+			delete(pl.taskMarks, f.spawn.ObjectID)
+		}
+		pl.npcMu.Unlock()
+		if ok {
+			pl.combat.mu.Lock()
+			if pl.combat.selected == corpseKey {
+				pl.combat.selected = 0
+			}
+			pl.combat.mu.Unlock()
+			s.sendToClient(pl, frame)
+		}
+	}
 }
 
 // npcRespawn 重生：回出生位满血，对同场景玩家重新物化。
@@ -632,6 +646,13 @@ func (f *npcFighter) logicState() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.logic
+}
+
+// fights 仍在战斗态、追打的就是该玩家。
+func (f *npcFighter) fights(target uint64) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return !f.dead && f.logic == logicFighting && f.target == target
 }
 
 const enterRUN = "run"

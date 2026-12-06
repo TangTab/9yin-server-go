@@ -191,7 +191,7 @@ func isCustomizingPush(f []byte) bool {
 }
 
 // TestSceneSwitchPushesCustomizing 切图 = 一次完整进场：705 随进场先发
-//（官服口径——登录段单发，0x0B 之前、先于客户端切图后的 107 转储），
+// （官服口径——登录段单发，0x0B 之前、先于客户端切图后的 107 转储），
 // 载荷逐字节等于存档；0x09 之后的重入簇不重发；0x0C 复位 entryReady，
 // 切图后的登录期转储不冲存档。
 func TestSceneSwitchPushesCustomizing(t *testing.T) {

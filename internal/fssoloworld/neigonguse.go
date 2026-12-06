@@ -55,6 +55,15 @@ func (s *Server) neiGongCatalogOf() *neigongdata.Catalog {
 	return neiGongCatalogCached
 }
 
+// neiGongCatalogLoaded 已装载的内功目录（不触发装载）。持 combatState.mu 的路径上用它
+// （清槽帧改写 buffpanel.go）：neiGongCatalogOf 每次都要探一遍数据根，没装载时还要读盘
+// ＋登记属性包取值面，这些不进那把锁。登录装载时就已就位；没装载＝没有运行书 buff 可写。
+func neiGongCatalogLoaded() *neigongdata.Catalog {
+	neiGongCatalogMu.Lock()
+	defer neiGongCatalogMu.Unlock()
+	return neiGongCatalogCached
+}
+
 // resetNeiGongCatalog 清目录缓存（测试缝）——连带撤销资源加成取值面。
 func resetNeiGongCatalog() {
 	neiGongCatalogMu.Lock()
@@ -268,10 +277,17 @@ func (s *Server) handleUseNeiGong(pl *Player, message entergen.CustomInbound) {
 	}
 
 	// 2. 资源批：CurNeiGong/五行/FacultyName + BufferInfo4 动态合成
-	//（旧书 buff 图标随批刷新消失，新书静态位就位）。
+	//（旧书 buff 图标随批刷新消失，新书静态位就位）。FacultyName＝主修炼位的
+	// 服务端真值（登录批同口径：没选修炼武学时回退运行书）——换运行内功不改主修炼位，
+	// 此前这里一律跟着新书发，主修炼位选的是别的书、或选的是招式（facultyskill.go）
+	// 时，客户端修炼面板显示的就不是内修结算 / 丹药灌注落的那个。
+	facultyName := st.FacultyName
+	if facultyName == "" {
+		facultyName = configID
+	}
 	props := []entergen.IndexedProperty{
 		entergen.NamedProperty("CurNeiGong", entergen.StringValue(configID)),
-		entergen.NamedProperty("FacultyName", entergen.StringValue(configID)),
+		entergen.NamedProperty("FacultyName", entergen.StringValue(facultyName)),
 		entergen.NamedProperty("CurNeiGongWuXing", entergen.Int32Value(catalog.WuXingOf(configID))),
 	}
 	buffInfo4 := equipBuffInfo4(catalog, id, book)
@@ -280,6 +296,13 @@ func (s *Server) handleUseNeiGong(pl *Player, message entergen.CustomInbound) {
 		s.sendToClient(pl, frame)
 	} else {
 		s.trace("neigong use: 资源批编码失败: %v", err)
+	}
+	// 运行内功有 buff 起槽 4 归它：换书前占在里面的通用 buff 挪到第一个空槽，
+	// 槽串帧跟在资源批后头（buffpanel.go claimBuffSlot4）。
+	if book.BuffID != "" {
+		if moved := s.claimBuffSlot4(pl); moved != nil {
+			s.sendToClient(pl, moved)
+		}
 	}
 
 	// 3. 战斗面板单属性逐帧：只推相对客户端认定面板变化的位（加成位段在前、

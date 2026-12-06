@@ -36,8 +36,8 @@ func (s *Server) applyDamage(attacker, defender script.Handle, result script.Hit
 		healed := amount < 0
 		dealt, killed := 0, false
 		var clearState, wasCasting bool
-			if healed {
-				f.hp = min(f.hp-amount, f.maxHPLocked())
+		if healed {
+			f.hp = min(f.hp-amount, f.maxHPLocked())
 		} else {
 			dealt = min(amount, f.hp)
 			f.hp -= dealt

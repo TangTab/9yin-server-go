@@ -213,16 +213,17 @@ func TestBystanderFrameShape(t *testing.T) {
 	if !slices.Contains(names, "ShowEquipType") {
 		t.Fatalf("档位 1 应带 ShowEquipType：%v", names)
 	}
-	// 自己的 0x0D 同样不带被盖住的裤 / 鞋：不渲染 ≠ 空槽基线（空槽基线是江湖装的默认装，
-	// 带上就是把默认装并进身份装档），运行期才显式推占位模型 NonePartModel。
+	// 自己的 0x0D 同样不带被盖住的帽 / 裤 / 鞋：不渲染 ≠ 空槽基线（空槽基线是江湖装的默认装，
+	// 带上就是把默认装并进身份装档；官服档位 1 整套建档 9 帧没有 Hat、Hair 照带），运行期
+	// 单值帧回空串（大号服装切换 t=26.944：切北原身份装，帽 / 裤 / 鞋三个单值帧都是空串）。
 	for _, p := range appearanceProps(ctx) {
-		if p.Name == "Pants" || p.Name == "Shoes" {
+		if p.Name == "Pants" || p.Name == "Shoes" || p.Name == "Hat" {
 			t.Fatalf("整体装盖住的 %s 不该进 0x0D：%q", p.Name, p.Value.Text)
 		}
 	}
-	for slot, name := range map[int]string{EquipSlotPants: "Pants", EquipSlotShoes: "Shoes"} {
-		if got := EquipSlotModel(&ctx.State, slot); got != NonePartModel {
-			t.Fatalf("整体装盖住的 %s 单值帧=%q want 占位模型 %q", name, got, NonePartModel)
+	for slot, name := range map[int]string{EquipSlotPants: "Pants", EquipSlotShoes: "Shoes", EquipSlotHat: "Hat"} {
+		if got := EquipSlotModel(&ctx.State, slot); got != "" {
+			t.Fatalf("整体装盖住的 %s 单值帧=%q want 空串", name, got)
 		}
 	}
 
@@ -257,15 +258,15 @@ func TestBystanderFrameShape(t *testing.T) {
 		}
 	}
 
-	// BystanderLook 只取会变的外观项（序同建档）；BystanderClear 给清空值——帽回空串（官服切
-	// 全身身份装 Hat=''）、被整体装盖住的裤 / 鞋回不渲染的占位模型（官服切整体套 Pants /
-	// Shoes='obj\char\none\none'，不是空槽的裸身 000 族）、面具回 0，Cloth 恒发没有。
+	// BystanderLook 只取会变的外观项（序同建档）；BystanderClear 给清空值——串一律回空串
+	// （官服切全身身份装时显式清帽；被整体装盖住的裤 / 鞋同样回空串，不是空槽的裸身 000 族）、
+	// 面具回 0，Cloth 恒发没有。
 	look := propNames(BystanderLook(ctx))
 	if !slices.Equal(look, []string{"Hat", "Cloth", "Pants", "Shoes", "Cloak", "Waist", "CardDecorates", "OldCardDecorates", "CurMaskCard"}) {
 		t.Fatalf("BystanderLook=%v", look)
 	}
 	for name, clear := range map[string]PropertyValue{
-		"Hat": StringValue(""), "Pants": StringValue(NonePartModel), "Shoes": StringValue(NonePartModel), "CurMaskCard": Int64Value(0),
+		"Hat": StringValue(""), "Pants": StringValue(""), "Shoes": StringValue(""), "CurMaskCard": Int64Value(0),
 	} {
 		p, ok := BystanderClear(name)
 		if !ok || PropWire(p) != PropWire(IndexedProperty{Index: playerIdx(name), Name: name, Value: clear}) {

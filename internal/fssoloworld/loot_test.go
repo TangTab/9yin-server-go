@@ -1066,12 +1066,14 @@ func TestGmLootAndDropRatioCommands(t *testing.T) {
 
 // TestLootCloseRestoresLogicState 关箱把客户端逻辑态还原成服务端当前值：非战斗回 0
 // （官服关箱簇），战斗中开箱的回 1——翻找态 104 只在线上下发，不动服务端战斗态。
+// 警戒态（脱战落到的状态、常驻）进翻找的，官服关箱同样回 0（技能4 130.853、
+// 挑战 493.312），服务端的警戒态一并收掉。
 func TestLootCloseRestoresLogicState(t *testing.T) {
 	resetLootTestGlobals(t)
 	f := newLootFixture(t, "5", map[string]string{}, true, false)
 	t.Setenv("NINEYIN_LOOT_MODE", "always")
 	killLootMonster(t, f)
-	for _, tc := range []struct{ logic, want int }{{logicNormal, 0}, {logicFighting, 1}} {
+	for _, tc := range []struct{ logic, want, after int }{{logicNormal, 0, logicNormal}, {logicFighting, 1, logicFighting}, {logicWarning, 0, logicNormal}} {
 		f.pl.combat.mu.Lock()
 		f.pl.combat.live.ready = true
 		f.pl.combat.live.logic = tc.logic
@@ -1091,6 +1093,46 @@ func TestLootCloseRestoresLogicState(t *testing.T) {
 		if !strings.Contains(closed, fmt.Sprintf("LogicState=%d", tc.want)) {
 			t.Fatalf("关箱后客户端逻辑态应为 %d:\n%s", tc.want, closed)
 		}
+		f.pl.combat.mu.Lock()
+		after := f.pl.combat.live.logic
+		f.pl.combat.mu.Unlock()
+		if after != tc.after {
+			t.Fatalf("关箱后服务端逻辑态应为 %d, got %d", tc.after, after)
+		}
+	}
+}
+
+// TestLootCloseAfterWarningDrawsAgainOnNextCast 击杀 → 脱战落警戒态 → 翻尸体，
+// 全链：官服关箱簇回常态（技能 858.814：击杀 3s 后进警戒态、2.7s 后开箱、关箱
+// LogicState=0；技能4 130.853 同形）；服务端的警戒态一并收掉——其后的常态出招
+// 簇尾照旧补拔刀帧（停在警戒态的话就不补，客户端手上没武器）。
+func TestLootCloseAfterWarningDrawsAgainOnNextCast(t *testing.T) {
+	resetLootTestGlobals(t)
+	f := newLootFixture(t, "5", map[string]string{}, true, false)
+	t.Setenv("NINEYIN_LOOT_MODE", "always")
+	killLootMonster(t, f)
+	if got := strings.Join(f.pump(3*time.Second), " | "); !strings.Contains(got, "me:LogicState=2") {
+		t.Fatalf("击杀 3s 后应落警戒态:\n got: %s", got)
+	}
+	if logic, _ := logicOf(f.pl); logic != logicWarning {
+		t.Fatalf("开箱前应是警戒态: logic=%d", logic)
+	}
+	f.s.handleNPCObjectRequest(f.pl, npcObjectRequest{ObjectID: f.monster.spawn.ObjectID, OwnerID: f.monster.spawn.OwnerID})
+	if open := wantText(combatText(f.s, f.pl, f.monster, f.take())); !strings.Contains(open, "me:LogicState=104") {
+		t.Fatalf("开箱应下发 LogicState=104:\n got: %s", open)
+	}
+	f.s.handleCloseDropBox(f.pl)
+	closed := wantText(combatText(f.s, f.pl, f.monster, f.take()))
+	if !strings.HasPrefix(closed, "me:LogicState=0 | me:State=") {
+		t.Fatalf("关箱簇应是 LogicState=0 → State=\"\"（官服 858.814）:\n got: %s", closed)
+	}
+	if logic, timing := logicOf(f.pl); logic != logicNormal || timing {
+		t.Fatalf("关箱后应回常态且不带脱战计时: logic=%d timing=%t", logic, timing)
+	}
+	// 常态出招（无目标的群攻）：簇尾补拔刀帧。
+	f.s.handleSkillCast(f.pl, castMessage(areaSkill, 100, 5, 200, 1.571, nil, 0, 0, 0))
+	if got := wantText(combatText(f.s, f.pl, f.monster, f.take())); !strings.HasSuffix(got, "me:LogicState=2") {
+		t.Fatalf("关箱后是常态，出招簇尾应补拔刀帧:\n got: %s", got)
 	}
 }
 

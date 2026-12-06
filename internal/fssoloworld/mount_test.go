@@ -419,7 +419,7 @@ func TestMountConfirmAfterExpiry(t *testing.T) {
 // ---- 上马 · 下马 ----
 
 // 闸门链：未学骑术零应答（官服 68.547）；无勾选坐骑 m1[condition003]＋m707[9032]
-//（403.584）；受理簇（CurSkillID → CanNoLimit → 冷却行 → m20，2074.809）；
+// （403.584）；受理簇（CurSkillID → CanNoLimit → 冷却行 → m20，2074.809）；
 // 1750ms 后上马帧组（457.464 的序：CurSkillID="" → CanNoLimit=0 → NewRideID →
 // Mount → 槽串 → m169 → 四速 → 三覆盖 → m239 → 首骑两格 0x13）；骑乘中再按
 // 9032（A7）。
@@ -863,4 +863,3 @@ func TestRideContextForZeroD(t *testing.T) {
 		t.Fatalf("0x0D 覆盖值异常：%+v", got)
 	}
 }
-

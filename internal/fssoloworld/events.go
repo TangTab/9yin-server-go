@@ -31,6 +31,14 @@ package fssoloworld
 //	                                                    江湖）。再战江湖整簇（任务接取→复活点→完成
 //	                                                    位→奖励→入江湖）由触发器 guide_skip 配置发放
 //	                                                    （triggerext.go；guide.go 只留流程）
+//	OnCloneEnter             { dir, level }             进本成功（切图已排队；clonelua.go 双路
+//	                                                    发射：总线＋clone/<目录> Lua 回调）
+//	OnCloneNpcKilled         { configID }               副本内 NPC 死亡（推进判定之前）
+//	OnCloneStageCleared      { stage }                  阶段组肃清（Lua 回调返回真值＝接管推进
+//	                                                    节奏，默认引擎不再自动揭示下一组）
+//	OnCloneColCleared        { colID, progress }        关通关（推进之后）
+//	OnClonePass              { dir, level }             通关（收尾不受接管抑制）
+//	OnCloneLeave             { dir, level }             离开／断线销毁之前
 //
 // 触发器管线挂在同一条总线上（trigger.go）。总线不分并发：注册在装配 / 首次
 // 触发时，分发在事件循环上（收包协程、store 回执、就绪处理）。
@@ -49,12 +57,20 @@ const (
 	eventOnNeiGongPointsChanged = "OnNeiGongPointsChanged"
 	eventOnLearnWuXue           = "OnLearnWuXue"
 	eventOnGuideChoice          = "OnGuideChoice"
+	eventOnCloneEnter           = "OnCloneEnter"
+	eventOnCloneNpcKilled       = "OnCloneNpcKilled"
+	eventOnCloneStageCleared    = "OnCloneStageCleared"
+	eventOnCloneColCleared      = "OnCloneColCleared"
+	eventOnClonePass            = "OnClonePass"
+	eventOnCloneLeave           = "OnCloneLeave"
 )
 
 // playerEvents player 类上九阴侧会发的全部事件（触发器的「<族>」泛源按这张表
 // 订阅；新增事件在这里登记一行）。
 var playerEvents = []string{eventOnEntry, eventOnReady, eventOnLearnNeiGong, eventOnNeiGongPointsChanged,
-	eventOnLearnWuXue, eventOnGuideChoice}
+	eventOnLearnWuXue, eventOnGuideChoice,
+	eventOnCloneEnter, eventOnCloneNpcKilled, eventOnCloneStageCleared,
+	eventOnCloneColCleared, eventOnClonePass, eventOnCloneLeave}
 
 // newEventBus 九阴侧总线。
 func newEventBus() *eventbus.Bus[*Server] {

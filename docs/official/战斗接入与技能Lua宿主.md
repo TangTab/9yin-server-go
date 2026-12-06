@@ -190,6 +190,7 @@ MaxHP。
 | **闪避**（220.371 / 226.276） | `m24[目标,7,1,攻击者,技能,目标名,攻击者名,100]`；锁定技另配 `m20[目标,"<技能>_dodge",攻击者]` + `m707[14]`；施放就此收束（`CurSkillID` 与 `CurSkillTarget` 同清），无 FP / SP |
 | **招架**（225.883） | `m24[玩家,8,1,npc,技能,玩家名,NPC名]` → 关系行 → 怒 +4 → `ParryRatio` / `ParryValue`（−5）→ `FP` +2 → `HPRatio` / `HP` → `m24 17`（穿透后伤害） |
 | **NPC 还手**（218.058 / 223.954） | 玩家 `SP` +1 → `HPRatio` → `HP` → 关系行 → `m24[玩家,17,…,"SkillNormal",玩家名,NPC名,0]` → `m205[npc,技能,玩家]` → NPC `CurSkillID=""` → `CurSkillTarget=None` → `m189[npc]` |
+| **脱战**（★2026-12-06 订正；十份官服包复核，下一行是旧说法） | 击杀：关系行当场删，尸体 2s 后 `NPC.LogicState=0`，玩家击杀 +3.0s `LogicState=2`（`FP` / `SP` 归零各一帧、晚 0.2～4s），**不自动回 0**；非击杀（技能1 包 641.855）：玩家保持战斗态，最后交手 5.04s 删关系行，再 2.0s `NPC.LogicState=0` 与 `LogicState=2` 同刻。官服发 0 的场合：Z 收刀、退出打坐、翻找掉落箱关箱。锁定技的首次交手三件套在受理簇里（m284 之后），首击只剩关系行刷新。详见 `docs/任务与进度.md` §110。 |
 | **脱战**（228.138 → 230.166 / 231.152 / 231.303） | 玩家最后一次战斗活动 3s 后 `LogicState=2`、`FP`/`SP` 清零；5s 后回 0、关系行删；NPC 2s 后 `LogicState=0` 归位 |
 | **buff 伤害**（挑战包 5.219 / 8.739） | `m24[目标,22,伤害,0,0,buffID,"Buffer",目标名,施法者名]`——到施法者名为止，**没有** 17 帧那样的末位暴击标记 |
 
@@ -287,7 +288,19 @@ Lua 侧的对象是 `Handle{Kind, ID, Helper}`（场景 1 / 玩家 2 / NPC 4 / �
 | 任务 | 脚本定位 | `task/task<id>` → `task/task_<id>` → `task/task_s_<id>` → `task/task_o_<id>`（脚本清单 `VM.HasScript`），都没有回落缺省模板 `task/task` | — |
 | 任务 | 玩家记录表（`task_define.lua` 列） | `Task_Accepted` / `Task_Record` / `Task_Completed` 镜像客户端三表（`luahost.go`；脚本写 `Task_Record` 的 curnum 落进度行并推 0x13，其余进会话覆盖表）；`Repute_Record` → `ReputeAdd`；临时数据五件；容器 `ToolBox` / `EquipBox` / `OtherSkillContainer`；任务流写入（`nx_accept_task` 等）经 `luaDefer` 推迟到钩子之后（taskMu 不可重入） | 已接 |
 | 物品 | `can_use(item, target)` → 0 拒用 / `on_use(item, target)` | 只在 Go 没有效果面时走（`itemclass.go` 类树预检优先）：`planItemUse` 回落 `planLuaItemUse`、`applyItemUse` 跑 `applyLuaItemUse`（帧进读条尾段、排在扣件前）；脚本自扣过的宿主不再扣；**带读条时 on_use 挪到读条结束才跑**（`itemUseFlow.luaUse`，自审修订③）；on_use 跑不起来或出错且没扣件 → 整次作废不扣件（`itemuselua.go`） | 已接 |
-| 物品 | 物品对象属性面 | `itemobject.go`：Amount / MaxAmount / ConfigID / ItemType / ViewID / Slot / CurrentUseNumber + 模板行属性 + 静态包列（`itemdata.ColumnOf`）；`nx_create_from_config` 对物品号建未放置对象，`nx_container_placeitem` / `nx_place` 入包 | 已接 |
+| 物品 | 物品对象属性面 | `itemobject.go`：Amount / MaxAmount / ConfigID / ItemType / ViewID / Slot / CurrentUseNumber + 模板行属性 + 静态包列（`itemdata.ColumnOf`——2026-12-06 起只看这一行引用到的包行）；`nx_create_from_config` 对物品号建未放置对象，`nx_container_placeitem` / `nx_place` 入包 | 已接 |
+
+### 3b. 丹药脚本与修炼族能力面（2026-12-06）
+
+| 项 | 内容 |
+|---|---|
+| 路由 | 属性修改包道具（行 `PropModifyPack` → `item_prop_modify_static` 的 `[PropName, PropValue]`；`itemdata.Definition.PropModify()`）在功能包 `LuaScript` 为空时按 PropName 取约定键 `item/propmodify/<propname 小写>`，脚本根里有这份才路由（`itempropmodify.go luaPropModifyKey`；`luaItemKey` 的第三条，条件开包箱与明写的 LuaScript 优先） |
+| 脚本 | `item/propmodify/faculty`（修为：雪莲果——本数据里是修为丹 `additem_00xx`，仓内目录 56 件）、`curfillvalue`（当前修炼武学的修炼度：混元易筋丹 / 凤血丹 / 修炼丹 / 演武丹 243 件）、`addzhenqi`（当前修炼经脉的真气：汇气丹 / 紫灵丹 / 紫宸丹 55 件——**占不占今日真气额度按物品行 `IsRelateValue`**：1＝关联真气上限、占额度（紫宸丹 / 紫灵丹 / 玄灵丹），0 / 缺＝不占（汇气丹「不消耗玩家真气上限」）；文案与这一位不一致的件写在脚本里按文案，desc 为准）；数值读 `nx_query_property(item, "PropValue")` 不写死；`on_use` 返回非 0＝没生效 → 作废不扣件（与 `item/box/*` 同约定） |
+| 门槛 | 受理前 `propModifyGate`：物品行 UseCondition（`itemUseGate` 既有口径）＋修炼度族另认「当前修炼武学类型＝Para2」（场景函数门 Func 106，经不带括号的 `&` / `\|` 公式组合；`condrule.SceneFunc / Formula` → `facultyKindRequired`），要求招式而主修炼位是内功书 → `m1 [1,"1223"]` 不扣件；求不了的不拦。带读条的（三族 74 件）在读条结束时按那一刻的状态把门槛与脚本 `can_use` 再过一遍（`propModifyRecheck`，`luaItemUseAtFinish`），不过＝作废不扣件、文案照发 |
+| 能力面 | `CultivationHost`（`api_cultivation.go`，**本仓口径**——官服接口参考里没有对应函数，官服的 PropModifyPack 道具是引擎直接给目标属性加值）：`nx_faculty_info(player)` → `kind, level, fill, total, maxLevel`（kind 0 没选 / 1 内功书 / 2 招式 / 3 轻功——2026-12-06 起主修炼位对三类武学是同一套读写面，进度 §107）；`nx_add_faculty(player, n)`、`nx_add_faculty_fill(player, n)`、`nx_add_zhenqi(player, n [, free])`（free 真值＝不占今日真气额度 → `jingmai.System.AccrueFree`；nil / false 占额度 → `Accrue`）→ 实入账。实现 `fssoloworld/luacultivation.go` |
+| 玩家属性查询 | `nx_query_property(player, …)` 新增静态面（`playerObject.facultyProp`，在战斗面板之前）：`Faculty` `FacultyName` `CurLevel` `CurFillValue` `TotalFillValue`（跟主修炼位——内功书 / 招式 / 轻功，与 `nx_faculty_info` 同一读写面 `facultyTargetOf`；此前只认书和招式）、`CurJingMai` |
+| 后手 | **状态与发帧分开**（`luaPostHook`）：脚本调用有 50ms 预算（`Options.CallTimeout`），超时的脚本被 VM 永久禁用；三个写接口把状态与轻帧当场落，面板重推 / 技能行参数差分 / 穴位实力联动 / 存档经 `pl.luaPostHook` 推迟到钩子跑完之后、同一批帧里（`luaSession.post / postOpen`，只在物品 `on_use` 钩子内开，`applyLuaItemUse` 用 `defer` 在 `Call` 一返回就关上并办掉——宿主函数 panic 展开也一样；别处调就地执行）。**钩子里不能依赖「登录预热过目录」**：同日审查把招式升层的行帧放回钩子里，按新层取行定义要首载目录，实测 0.75 秒，当场超时——升层通知簇整体走后手，簇内次序不变。以后在钩子里加「冷路径首次要装载目录」的宿主接口都走这一条 |
+| 连续使用 | 客户端批量使用只发一条 `31 [view, slot, N]`（N＝玩家输入的次数，后面的件不补发；本服线路抓取定），服务端替玩家逐件再受理一次（`itemusebatch.go`）：每件各跑一次门槛 → `can_use` → `on_use`，带读条的一件一条读条流；哪一件 `can_use` 拒 / `on_use` 回非 0（作废不扣件）就停，后面的不再跑。脚本不必为连用做任何事，也别用全局变量跨调用记状态（同一 VM 里连着调）；详见 `任务与进度.md` §105 |
 
 ### 4. `nx_*` 调用面（`api.go` 战斗子集 51 个入口；2026-12-01 起另有 `api_ext*.go` 扩展面：记录表 / 临时数据 / 任务流 / 容器 / 场景 / 界面 / 杂项约 80 个，显式桩见 `api_stubs.go`——小游戏、入门派、坐骑、配方等宿主没有模型的名字按名字登记、留痕一次、返回失败；Lua 5.0 的 `table.getn/setn` 由 `compat.go` 垫片）
 

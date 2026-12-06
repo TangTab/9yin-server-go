@@ -15,7 +15,7 @@ import (
 // gmPropWhiteList gm set 白名单：字段名 → roleState 落点 + 热发属性
 // （与 entergen.basePropertyFrames 同名同型；货币三币 money/official/
 // gold 对拍 2433 线 CapitalType1/2/0）。HP/MP 同时刷新 Max 语义
-//（0x10 两属性一帧）。
+// （0x10 两属性一帧）。
 type gmPropSpec struct {
 	apply func(pl *Player, v int64)
 	frame func(pl *Player) ([]byte, error)
@@ -99,7 +99,7 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		return
 	}
 	if len(fields) < 2 {
-		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|equiptmpl|treasure|mail|dummy|scene|guide|rage|move|livepoint|holdfaculty|livespeed|actratio|five|jingmai|title|origin|ngpoint|binglu|trigger|vip|save> <who> [args]\r>gm ratio [key [倍率|reset]] / gm loot [normal|always|off|reset] / gm items <query> [viewID] [limit] / gm taolu <type>：无目标玩家\r>end\r")
+		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|equiptmpl|treasure|mail|dummy|scene|guide|rage|move|livepoint|faculty|holdfaculty|livespeed|actratio|five|jingmai|title|origin|ngpoint|binglu|trigger|vip|save> <who> [args]\r>gm ratio [key [倍率|reset]] / gm loot [normal|always|off|reset] / gm items <query> [viewID] [limit] / gm taolu <type>：无目标玩家\r>end\r")
 		return
 	}
 	sub, who := fields[0], fields[1]
@@ -112,6 +112,20 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 	// equiptaolu.go）。
 	if sub == "taolu" {
 		s.gmTaoluList(nc, fields)
+		return
+	}
+	// gm clone 的无目标面（list / insts / anchor 族）：目标解析之前分流——
+	// 配置清单 / 实例表 / 补位表不需要在线玩家（anchor set 站位采样除外，
+	// 那里要求目标在场自己校验）。
+	if sub == "clone" && len(fields) >= 3 {
+		if action := fields[2]; action == "list" || action == "insts" || action == "anchor" {
+			s.gmCloneCommand(nc, nil, who, fields)
+			return
+		}
+	}
+	// gm offline：目标可以只查在场化身（玩家本人不在线），目标解析之前分流。
+	if sub == "offline" {
+		s.gmOfflineCommand(nc, nil, who, fields)
 		return
 	}
 	pl := s.players.FindByName(who)
@@ -377,6 +391,10 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		s.gmDummyCommand(nc, pl, who, fields)
 	case "scene":
 		s.gmSceneCommand(nc, pl, who, fields)
+	case "clone":
+		// gm clone <enter|leave|destroy|info|list> …：副本实例生命周期
+		//（clonescene.go）。
+		s.gmCloneCommand(nc, pl, who, fields)
 	case "guide":
 		// gm guide <who> <start|skip>：不等客户端黑幕窗，直接走初出茅庐 /
 		// 再战江湖（guide.go）。
@@ -393,6 +411,13 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		// gm livepoint <who> [points 1-999]：发 N 点历练／读五槽状态
 		//（faculty.go；2433 GM add_livepoint 对应物）。
 		s.gmLivepointCommand(nc, pl, who, fields)
+	case "faculty":
+		// gm faculty <who> [amount]：加 N 点修为／读修为与潜能（faculty.go）。
+		s.gmFacultyCommand(nc, pl, who, fields)
+	case "offline":
+		// gm offline [status | <who> info|settle|start|stop]：离线江湖运维面
+		//（gmoffline.go）。
+		s.gmOfflineCommand(nc, pl, who, fields)
 	case "holdfaculty":
 		// gm holdfaculty <who> <值>：潜能修为直设（faculty.go）。
 		s.gmHoldFacultyCommand(nc, pl, who, fields)

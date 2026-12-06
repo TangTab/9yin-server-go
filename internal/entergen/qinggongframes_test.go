@@ -79,6 +79,7 @@ func qingGongResetSources(t *testing.T) {
 		SetQingGongRowSource(nil)
 		SetQingGongHighLearned(nil)
 		SetQingGongActiveSource(nil)
+		SetQingGongTotalSource(nil)
 	})
 }
 
@@ -207,7 +208,7 @@ func TestQingGongRowFrameZeroOmission(t *testing.T) {
 func TestQingGongRowFrameLegacyShape(t *testing.T) {
 	qingGongResetSources(t)
 	// 0x18 视图行帧是 7B 短帧头（op + vid + slot + count）。
-	frame, err := QingGongRowFrame(2, "qinggong_gaojie", 0)
+	frame, err := QingGongRowFrame(2, rolestate.RoleState{}, "qinggong_gaojie")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,6 +217,164 @@ func TestQingGongRowFrameLegacyShape(t *testing.T) {
 	}
 	if bytes.Contains(frame[7:], playerIdxBytes("IsActive")) {
 		t.Fatal("IsActive 不在官服行里（激活态客户端读 ActiveQGSkillRec）")
+	}
+}
+
+// qgRowNames 0x18 视图行帧的属性名字序（行线型不带类型标签，宽度按官方表 TypeCode：
+// 1 字节 / 3 int32 / 7 窄串〔u32 长度含尾 NUL〕）。
+func qgRowNames(t *testing.T, frame []byte) []string {
+	t.Helper()
+	var out []string
+	for offset := 7; offset < len(frame); {
+		entry, ok := clientdata.PropertyByIndex(int(binary.LittleEndian.Uint16(frame[offset:])))
+		if !ok {
+			t.Fatalf("属性下标不在官方表：%x", frame[offset:offset+2])
+		}
+		offset += 2
+		out = append(out, entry.Name)
+		switch entry.TypeCode {
+		case 1:
+			offset++
+		case 3:
+			offset += 4
+		case 7:
+			offset += 4 + int(binary.LittleEndian.Uint32(frame[offset:]))
+		default:
+			t.Fatalf("%s 线型 %d 没覆盖", entry.Name, entry.TypeCode)
+		}
+	}
+	return out
+}
+
+// qgLevelRow 穿云纵按层取的行数据面（目录联查的等价物：层＝存档层权威化、没记过取
+// 初始层 1；段号＝600101＋层−1；Consumedec 1..5；上限 5）。别的实例不认。
+func qgLevelRow(id string, saved int32) (QingGongSkillRowInfo, bool) {
+	if id != "QG_JH_06_001" {
+		return QingGongSkillRowInfo{}, false
+	}
+	level := saved
+	if level < 1 || level > 5 {
+		level = 1
+	}
+	return QingGongSkillRowInfo{Level: level, MaxLevel: 5, VarPropNo: 600100 + level, StaticData: 6001,
+		ItemType: 1005, ConsumeDec: level, Quality: 2, WuXing: 5}, true
+}
+
+// qgCurve 穿云纵的层需求曲线（wuxuelevelinfo.ini [QG_JH_06_001] r=层,79600×层）：只有
+// 1..4 层的行，满层没有。
+func qgCurve(id string, level int32) (int32, bool) {
+	if id != "QG_JH_06_001" || level < 1 || level >= 5 {
+		return 0, false
+	}
+	return 79600 * level, true
+}
+
+// TestQingGongRowProgress View46 行带本层进度：层需求取面登记且非零才多出 CurFillValue /
+// TotalFillValue 两列（接在官服列之后——行是带属性号的列表，列序客户端不敏感）；满层 /
+// 没登记时与官服样本同形（官服满层的行逐字节不变——qgWireView1 / qgWireView4，哪怕层
+// 需求取面对满层也给值）。
+func TestQingGongRowProgress(t *testing.T) {
+	qingGongResetSources(t)
+	SetQingGongRowSource(qgWireRow)
+	SetQingGongTotalSource(func(id string, level int32) (int32, bool) {
+		return 79600 * level, true
+	})
+	// 官服大号的四个被动（全在满层）。
+	state := rolestate.RoleState{QingGongSkills: qgBigAccountPassives, QingGongLevel: map[string]int32{}}
+	for _, id := range qgBigAccountPassives {
+		state.QingGongLevel[id] = 5
+	}
+	frames, err := QingGongViewFrames(state)
+	if err != nil || len(frames) != 5 {
+		t.Fatalf("View46 行数 %d err=%v", len(frames), err)
+	}
+	qgAssertOfficial(t, "#2067", frames[1], qgWireView1)
+	qgAssertOfficial(t, "#2070", frames[4], qgWireView4)
+
+	// 穿云纵 2 层、本层积 30000：官服列之后接 CurFillValue / TotalFillValue。
+	SetQingGongRowSource(qgLevelRow)
+	state.QingGongLevel["QG_JH_06_001"] = 2
+	state.QingGongFill = map[string]int32{"QG_JH_06_001": 30000}
+	frame, err := QingGongRowFrame(1, state, "QG_JH_06_001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"ConfigID", "ItemType", "VarPropNo", "StaticData", "Level", "Consumedec", "MaxLevel",
+		"Quality", "WuXing", "CurFillValue", "TotalFillValue"}
+	if got := qgRowNames(t, frame); !equalStrings(got, want) {
+		t.Fatalf("带进度的行 = %v", got)
+	}
+	if props := decodeViewRowProps(t, frame); props["CurFillValue"] != "30000" || props["TotalFillValue"] != "159200" {
+		t.Fatalf("进度列值 = %v", props)
+	}
+	if p, ok := QingGongProgressOf(&state, "QG_JH_06_001"); !ok || p.Level != 2 || p.MaxLevel != 5 ||
+		p.Fill != 30000 || p.Total != 159200 {
+		t.Fatalf("QingGongProgressOf = %+v ok=%v", p, ok)
+	}
+	// 没登记层需求：修炼面里所需 0，行里不出 TotalFillValue。
+	SetQingGongTotalSource(nil)
+	frame, _ = QingGongRowFrame(1, state, "QG_JH_06_001")
+	if got := qgRowNames(t, frame); !equalStrings(got, []string{"ConfigID", "ItemType", "VarPropNo", "StaticData",
+		"Level", "Consumedec", "MaxLevel", "Quality", "WuXing", "CurFillValue"}) {
+		t.Fatalf("没登记层需求的行 = %v", got)
+	}
+	// 目录里没有的实例：给不出修炼面。
+	if _, ok := QingGongProgressOf(&state, "QG_x"); ok {
+		t.Fatal("目录里没有的实例不应给出修炼面")
+	}
+}
+
+// TestQingGongProgressFrames 轻功行的两个行级增量帧（0x10 isView=1 view=46，owner＝行号）：
+// 进度帧带 CurFillValue（所需 >0 时带 TotalFillValue）；升层帧带变了的列——Level（byte）/
+// VarPropNo / Consumedec / TotalFillValue，CurFillValue 归零显式推 0；满层时层需求曲线
+// 没有那一行，TotalFillValue 也显式推 0。
+func TestQingGongProgressFrames(t *testing.T) {
+	qingGongResetSources(t)
+	SetQingGongRowSource(qgLevelRow)
+	SetQingGongTotalSource(qgCurve)
+	decode := func(frame []byte, err error) (row uint32, props map[string]string) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if frame[0] != 0x10 || frame[1] != 1 || binary.LittleEndian.Uint32(frame[2:]) != ViewportQingGong {
+			t.Fatalf("不是 View46 视图行属性帧：%x", frame[:12])
+		}
+		return binary.LittleEndian.Uint32(frame[6:]), decodePlayerProps(t, frame)
+	}
+
+	row, got := decode(QingGongProgressUpdateFrame(3, 30000, 159200))
+	if row != 3 || got["CurFillValue"] != "30000" || got["TotalFillValue"] != "159200" {
+		t.Fatalf("进度帧 row=%d props=%v", row, got)
+	}
+	if _, err := QingGongProgressUpdateFrame(0, 1, 1); err == nil {
+		t.Fatal("行号 0 应越界")
+	}
+	if _, err := QingGongRowLevelUpFrame(rolestate.RoleState{}, rolestate.RoleState{}, 0, "x"); err == nil {
+		t.Fatal("升层帧行号 0 应越界")
+	}
+
+	// 穿云纵 2 层积满 → 3 层：层 / 段号 / Consumedec 跟新层走，进度归零，层需求换新层的。
+	before := rolestate.RoleState{QingGongLevel: map[string]int32{"QG_JH_06_001": 2},
+		QingGongFill: map[string]int32{"QG_JH_06_001": 159200}}
+	after := rolestate.RoleState{QingGongLevel: map[string]int32{"QG_JH_06_001": 3},
+		QingGongFill: map[string]int32{"QG_JH_06_001": 0}}
+	row, got = decode(QingGongRowLevelUpFrame(before, after, 1, "QG_JH_06_001"))
+	if row != 1 || len(got) != 5 || got["Level"] != "3" || got["VarPropNo"] != "600103" ||
+		got["Consumedec"] != "3" || got["CurFillValue"] != "0" || got["TotalFillValue"] != "238800" {
+		t.Fatalf("升层帧 row=%d props=%v", row, got)
+	}
+	// 4 层 → 5 层（满层）：曲线没有 5 层的行，TotalFillValue 显式推 0。
+	before = rolestate.RoleState{QingGongLevel: map[string]int32{"QG_JH_06_001": 4},
+		QingGongFill: map[string]int32{"QG_JH_06_001": 318400}}
+	after = rolestate.RoleState{QingGongLevel: map[string]int32{"QG_JH_06_001": 5}}
+	_, got = decode(QingGongRowLevelUpFrame(before, after, 1, "QG_JH_06_001"))
+	if len(got) != 5 || got["Level"] != "5" || got["TotalFillValue"] != "0" || got["CurFillValue"] != "0" {
+		t.Fatalf("满层升层帧 props=%v", got)
+	}
+	// 前后一样：零帧。
+	if frame, err := QingGongRowLevelUpFrame(after, after, 1, "QG_JH_06_001"); err != nil || frame != nil {
+		t.Fatalf("没变化应零帧：%x err=%v", frame, err)
 	}
 }
 

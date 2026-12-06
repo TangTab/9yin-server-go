@@ -402,19 +402,20 @@ func TestFacultyStopNotifications(t *testing.T) {
 	assertStopped((*frames)[0])
 }
 
-// TestLivepointTick 历练层 100s 步进：累积 +1000 毫 → 转化 10 毫
-// （70% 修为 / 30% 潜能）→ LiveGroove_1..5 单属性帧 + 资源批。
+// TestLivepointTick 历练层 100s 步进：累积 +1000 毫进五级槽（挂机给的历练是
+// 五级历练）→ 转化 200 毫（70% 修为 / 30% 潜能）→ LiveGroove_1..5 单属性帧 +
+// 资源批；五级满时累积顺延四级。
 func TestLivepointTick(t *testing.T) {
 	s, pl := newFacultyFixture(t)
 	st := &pl.roleState
 	st.LivepointLast = time.Now().Add(-livepointStepSeconds * time.Second)
 	frames := captureFrames(t)
 	s.livepointTick()
-	if st.LiveGrooves[1] != 990 {
-		t.Fatalf("槽 1 余量=%d, want 990（1000-10）", st.LiveGrooves[1])
+	if st.LiveGrooves[5] != 800 || st.LiveGrooves[4] != 0 || st.LiveGrooves[1] != 0 {
+		t.Fatalf("累积应进五级槽: grooves=%+v, want 五级 800（1000-200）、其余 0", st.LiveGrooves)
 	}
-	if st.Faculty != 7 || st.HoldFaculty != 3 {
-		t.Fatalf("转化落点 Faculty=%d Hold=%d, want 7/3", st.Faculty, st.HoldFaculty)
+	if st.Faculty != 140 || st.HoldFaculty != 60 {
+		t.Fatalf("转化落点 Faculty=%d Hold=%d, want 140/60", st.Faculty, st.HoldFaculty)
 	}
 	got := *frames
 	if len(got) != 5+1 { // 5 槽帧 + 资源批
@@ -424,6 +425,14 @@ func TestLivepointTick(t *testing.T) {
 		if got[i][0] != 0x10 {
 			t.Fatalf("槽帧 %d 非 0x10: % x", i, got[i])
 		}
+	}
+	// 五级已满：累积顺延四级（四级转化 100 毫 → 900）；五级这步只转化不累积。
+	st.LiveGrooves = [6]int32{5: rolestate.LiveGrooveCap}
+	st.LivepointLast = time.Now().Add(-livepointStepSeconds * time.Second)
+	captureFrames(t)
+	s.livepointTick()
+	if st.LiveGrooves[4] != 900 || st.LiveGrooves[5] != rolestate.LiveGrooveCap-200 {
+		t.Fatalf("五级满时累积应顺延四级: grooves=%+v", st.LiveGrooves)
 	}
 }
 
@@ -480,11 +489,21 @@ func TestGMLivepointCommands(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 		return sb.String()
 	}
-	if out := ask(s.gmLivepointCommand, "livepoint", "测试侠", "100"); !strings.Contains(out, "grooves=100000") {
+	// 五级槽起往下填：100 点全进五级；读数标了档位序（一 → 五级）与单位。
+	const label = "grooves(毫,一/二/三/四/五级)="
+	if out := ask(s.gmLivepointCommand, "livepoint", "测试侠", "100"); !strings.Contains(out, label+"0/0/0/0/100000") {
 		t.Fatalf("gm livepoint 100 落槽异常: %q", out)
 	}
-	if pl.roleState.LiveGrooves[1] != 100_000 {
-		t.Fatalf("槽 1 = %d, want 100000", pl.roleState.LiveGrooves[1])
+	if pl.roleState.LiveGrooves[5] != 100_000 || pl.roleState.LiveGrooves[1] != 0 {
+		t.Fatalf("槽 5 = %d（槽 1 = %d）, want 100000/0", pl.roleState.LiveGrooves[5], pl.roleState.LiveGrooves[1])
+	}
+	// 五级只差 5 点：再发 10 点 → 五级填满、余 5 点进四级。
+	pl.roleState.LiveGrooves[5] = rolestate.LiveGrooveCap - 5_000
+	if out := ask(s.gmLivepointCommand, "livepoint", "测试侠", "10"); !strings.Contains(out, label+"0/0/0/5000/999000") {
+		t.Fatalf("gm livepoint 五级满后应顺延四级: %q", out)
+	}
+	if out := ask(s.gmLivepointCommand, "livepoint", "测试侠"); !strings.Contains(out, label+"0/0/0/5000/999000") {
+		t.Fatalf("gm livepoint 无参读数异常: %q", out)
 	}
 	if out := ask(s.gmHoldFacultyCommand, "holdfaculty", "测试侠", "12345"); !strings.Contains(out, "holdFaculty=12345") {
 		t.Fatalf("gm holdfaculty 异常: %q", out)
@@ -501,7 +520,7 @@ func TestGMLivepointCommands(t *testing.T) {
 	// 越界：点数 0 拒收。
 	pl.roleState.LiveGrooves = [6]int32{}
 	ask(s.gmLivepointCommand, "livepoint", "测试侠", "0")
-	if pl.roleState.LiveGrooves[1] != 0 {
-		t.Fatalf("0 点不应入槽: %d", pl.roleState.LiveGrooves[1])
+	if pl.roleState.LiveGrooves[5] != 0 {
+		t.Fatalf("0 点不应入槽: %d", pl.roleState.LiveGrooves[5])
 	}
 }

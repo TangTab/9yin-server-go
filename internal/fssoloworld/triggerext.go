@@ -370,8 +370,9 @@ func (s *Server) triggerSkillLearn(pl *Player, text string, silent bool) bool {
 			s.trace("trigger skill learn: 技能 %s 不在目录 client=%d", configID, pl.Conn1)
 			continue
 		}
+		// 修炼上限＝可修炼满层（wuxuelevelinfo 行数＋1；没曲线节的目录逐级行数——skillmax.go）。
 		row := rolestate.StarterSkill{ConfigID: def.ID, StaticData: def.StaticData, ItemType: def.ItemType,
-			Level: 1, MaxLevel: max(def.Levels, 1), PauseTime: float64(def.PauseTimeMS)}
+			Level: 1, MaxLevel: s.skillTrainMaxOf(def.ID, def.Levels), PauseTime: float64(def.PauseTimeMS)}
 		index := len(st.Skills)
 		frame, err := entergen.SkillRowFrame(pl.roleState, index, row)
 		if err != nil {

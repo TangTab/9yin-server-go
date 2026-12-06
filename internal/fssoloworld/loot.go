@@ -1129,17 +1129,25 @@ func (s *Server) generateNpcLoot(f *npcFighter, killer *Player, deathSeq int, po
 	}
 	handle := s.registerLootBox(box)
 
+	// 副本关 Boss：boss_drop 首档给尸体箱上货（clonereward.go；与脚本钩子
+	// 叠加——脚本演出另有产物时两份都发）。
+	for _, grant := range s.cloneBossLootGrants(f) {
+		s.lootBoxAddItem(box, grant.ConfigID, grant.Amount)
+	}
+
 	hook := s.lootHook(f.spawn.ConfigID, "on_npc_drop")
-	if hook == nil {
+	if hook == nil && box.itemCount() == 0 {
 		s.unregisterLootBox(handle.ID)
 		return nil
 	}
-	killerVal := script.Nil()
-	if killer != nil {
-		killerVal = script.Ref(playerHandle(killer))
-	}
-	if _, err := hook.Call(script.Ref(npcHandle(f)), killerVal, script.Ref(handle)); err != nil {
-		s.trace("loot: on_npc_drop failed npc=%s: %v", f.spawn.ConfigID, err)
+	if hook != nil {
+		killerVal := script.Nil()
+		if killer != nil {
+			killerVal = script.Ref(playerHandle(killer))
+		}
+		if _, err := hook.Call(script.Ref(npcHandle(f)), killerVal, script.Ref(handle)); err != nil {
+			s.trace("loot: on_npc_drop failed npc=%s: %v", f.spawn.ConfigID, err)
+		}
 	}
 
 	if box.itemCount() == 0 {
@@ -1555,12 +1563,22 @@ func (s *Server) finishLootPickup(pl *Player, box *npcLootBox, slot int, item ro
 }
 
 // sendLootCloseProps 关箱属性帧：State 清空、LogicState 回服务端当前的战斗逻辑态。
-// 翻找态（104）只在线上下发、不动服务端战斗逻辑态——战斗中开箱的玩家关箱后回 1，
-// 不会被错置成 0；非战斗时就是官服关箱簇的 LogicState=0。
+// 翻找态（104）只在线上下发、不动服务端战斗逻辑态；非战斗时就是官服关箱簇的
+// LogicState=0（技能4 133.945、挑战 493.312 等）。
+//
+//	警戒态进翻找的，官服关箱同样回 0（技能4 130.853 / 技能 858.814）——警戒态
+//	本常驻、不自动回 0（combatcore.go playerCalm），翻完却回常态、不回落警戒态：
+//	所以关箱时把服务端的警戒态一并收掉。
+//	战斗中的玩家开箱关箱后仍回 1：官服样本里开箱前战斗都已结束（挑战 492.183
+//	是击杀后 2.5s 从战斗态进的翻找），「对手还在时关箱」没有样本，沿用回 1；
+//	脱战计时照旧走完。
 func (s *Server) sendLootCloseProps(pl *Player) {
 	logic := byte(logicNormal)
 	pl.combat.mu.Lock()
 	if pl.combat.live.ready {
+		if pl.combat.live.logic == logicWarning {
+			pl.combat.live.logic = logicNormal
+		}
 		logic = byte(pl.combat.live.logic)
 	}
 	pl.combat.mu.Unlock()

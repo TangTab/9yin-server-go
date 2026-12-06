@@ -30,9 +30,13 @@ package fssoloworld
 //	          簇（facultyact.go）→ 停修 State=0/Style=0 → m191 13/23/14
 //	          （客户端弹「继续修炼 / 更换武功」；满层 m191 14 的第二值＝1），
 //	          点继续才再发 11。修为耗尽自动停修：状态帧照发。
-//	历练层   livepointTick 100s 步进：+1000 毫进首空槽（5×999000 上限）
+//	历练层   livepointTick 100s 步进：+1000 毫进第一个未满槽（五级槽起往下找，
+//	         5×999000 上限；官服抓包里没有这一步累积，见 accrueLivepoint）
 //	         → 每槽转化 full=base×(100+LiveSpeedPower)/100，普通档 70%
 //	         进修为、30% 进潜能 HoldFaculty（黄金按 500/点赎回）
+//	         入槽口径：任务奖励按奖励串档位（1344→一级 … 1340→五级）、禁地
+//	         挑战奖励恒五级（官服 awardpack.ini 只有 LiveGroove_5）、顿悟
+//	         五 → 一 先补空槽（rolestate.AddLiveInsight）
 //	235      1 询价 → [235,1,500]；2 赎回 N 黄金×500 潜能转修为（越界
 //	         静默拒）；3 修为兑换受理不实现
 //
@@ -97,7 +101,7 @@ const (
 
 	livepointPriceDefault int32 = 500 // 潜能赎回价缺省：N 黄金 → N×500 潜能转修为
 	livepointStepSeconds        = 100
-	livepointAccrueMillis  int32 = 1_000
+	livepointAccrueMillis int32 = 1_000
 	grooveCount                 = 5
 )
 
@@ -105,7 +109,7 @@ const (
 const grooveCap = rolestate.LiveGrooveCap
 
 // livepointPriceOf 潜能赎回价（NINEYIN_LIVEPOINT_PRICE 覆盖，缺省 500
-//——2433 线 -livepoint-price 对应物）。
+// ——2433 线 -livepoint-price 对应物）。
 func livepointPriceOf() int32 {
 	if v := strings.TrimSpace(os.Getenv("NINEYIN_LIVEPOINT_PRICE")); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
@@ -144,8 +148,15 @@ func (s *Server) handleFaculty(pl *Player, message entergen.CustomInbound) {
 		configID := message.Values[2].Text
 		slot := facultySlotOf(st, configID)
 		if slot == 0 {
-			// View43 切换其它武学面板期间的选择流量：非内功 ConfigID
-			// 不是会话损坏，静默（2433 线同款不拆线）。
+			// 招式 / 轻功面板的「修炼」：主修炼位选招式或轻功实例（facultyskill.go /
+			// facultytarget.go）。带第 4 参的是团练位（1＝设 / 2＝清，未建模），不动主
+			// 修炼位；其余面板（阵法 / 暗器…）切换期间的选择流量静默——非内功 ConfigID
+			// 不是会话损坏（2433 线同款不拆线）。
+			if len(message.Values) < 4 {
+				if !s.facultySelectSkill(pl, configID) {
+					s.facultySelectQingGong(pl, configID)
+				}
+			}
 			return
 		}
 		// 选书即停修（官服 任务-入门 927.012：在修中重选先推 State=0/
@@ -162,10 +173,10 @@ func (s *Server) handleFaculty(pl *Player, message entergen.CustomInbound) {
 		s.sendFacultyBookUpdate(pl, slot)
 		s.sendFacultyState(pl)
 		s.sendFrames(pl, [][]byte{mustFacultyMessage(1, 0)})
-	case facultySubNormalBegin: // 11 普通内修开始
-		book := facultyBookOf(st, st.FacultyName)
-		if book == nil || book.Level >= book.MaxLevel {
-			s.trace("faculty: 无可修炼书拒收 begin client=%d", pl.Conn1)
+	case facultySubNormalBegin: // 11 普通内修开始（内功书 / 招式 / 轻功同一拍，facultytarget.go）
+		target, ok := s.facultyTargetOf(st)
+		if !ok || !target.cultivatable() {
+			s.trace("faculty: 无可修炼武学拒收 begin client=%d", pl.Conn1)
 			return
 		}
 		// 在修中（普通内修重开 / 从演武切回）先推停修帧与退出演武姿态。
@@ -181,7 +192,7 @@ func (s *Server) handleFaculty(pl *Player, message entergen.CustomInbound) {
 		s.facultyBegin(pl, facultyStyleNormal)
 		s.sendFacultyState(pl)
 		// 「开始修炼<武学>第 N 层」：N＝正在冲的层（官服 1 层书发 2）。
-		s.sendFacultyNotice(pl, "8044", entergen.CustomString(book.ConfigID), entergen.CustomInt(int32(book.Level)+1))
+		s.sendFacultyNotice(pl, "8044", entergen.CustomString(target.configID), entergen.CustomInt(int32(target.level)+1))
 		s.sendFrames(pl, [][]byte{mustFacultyMessage(12, 0)})
 	case facultySubNormalExit: // 12 停
 		wasAct := st.FacultyState == facultyStateConvert && st.FacultyStyle == facultyStyleAct
@@ -211,7 +222,6 @@ func (s *Server) handleFaculty(pl *Player, message entergen.CustomInbound) {
 		s.trace("faculty: 未支持子令 %d client=%d", message.Values[1].Int32, pl.Conn1)
 	}
 }
-
 
 // handleLivepoint C2S 235 潜能赎回。
 func (s *Server) handleLivepoint(pl *Player, message entergen.CustomInbound) {
@@ -277,7 +287,7 @@ func facultyStop(st *rolestate.RoleState) {
 	st.FacultyFillSpeed = 0
 }
 
-// facultyBegin 进入修炼态（调用方已校验书已学且未满层）：普通内修 FillSpeed
+// facultyBegin 进入修炼态（调用方已校验主修炼位上的东西可修且未满层）：普通内修 FillSpeed
 // ＝曲线表速度/分钟，演武 0——选卡后才结算；时钟从现在起算。
 func (s *Server) facultyBegin(pl *Player, style int32) {
 	st := &pl.roleState
@@ -296,7 +306,7 @@ func (s *Server) facultyExit(pl *Player) {
 	pl.roleState.FacultyLastAdvance = time.Now()
 }
 
-// facultyBookOf 修炼书（FacultyName 对应的书行；未选/未学 nil）。
+// facultyBookOf 修炼书（FacultyName 对应的书行；未选 / 未学 nil）。
 func facultyBookOf(st *rolestate.RoleState, configID string) *rolestate.NeiGongBook {
 	if configID == "" {
 		return nil
@@ -307,19 +317,6 @@ func facultyBookOf(st *rolestate.RoleState, configID string) *rolestate.NeiGongB
 		}
 	}
 	return nil
-}
-
-// facultySpeedOf 书在当前层的普通内修速度（修炼度/分钟）：wuxuelevelinfo.ini
-// 第三列（ng_* 172；江湖 86 层系等慢速书 43），曲线缺行/目录缺席回退
-// normalFacultyFillPerMinute。
-func (s *Server) facultySpeedOf(st *rolestate.RoleState, configID string) int32 {
-	catalog := s.neiGongCatalogOf()
-	if book := facultyBookOf(st, configID); book != nil {
-		if speed, ok := catalog.LevelSpeed(configID, int32(book.Level)); ok {
-			return speed
-		}
-	}
-	return normalFacultyFillPerMinute
 }
 
 // facultySyncSpeed 普通内修进行中而存档速度与曲线表不符（旧版写死 200、
@@ -343,29 +340,30 @@ func (s *Server) facultySyncSpeed(pl *Player) {
 
 // advanceFaculty 整分钟结算（tick 每秒调；余数留 FacultyLastAdvance——
 // 重连/重启不丢部分时间）。每分钟 fill=速度、修为等额扣（官服帧：坐忘功
-// 每分钟 CurFillValue +172、Faculty −172）。返回（行号、是否推进、是否到
-// 层顶）——到层顶只推进状态，升级与停修的帧由调用方按升级拍发。书已满层
-// 或修为耗尽就地停修。
-func (s *Server) advanceFaculty(pl *Player, now time.Time) (uint16, bool, bool) {
+// 每分钟 CurFillValue +172、Faculty −172）。主修炼位上的东西——内功书 / 招式 /
+// 轻功（facultytarget.go）——同一算法。返回（主修炼位、是否推进、是否到层顶）：
+// 到层顶只推进状态，升级与停修的帧由调用方按升级拍发（facultyCapped）。
+// 满层 / 层需求查不出 / 修为耗尽就地停修。
+func (s *Server) advanceFaculty(pl *Player, now time.Time) (facultyTarget, bool, bool) {
 	st := &pl.roleState
 	if st.FacultyState != facultyStateConvert || st.FacultyStyle != facultyStyleNormal || st.FacultyFillSpeed <= 0 {
 		st.FacultyLastAdvance = now
-		return 0, false, false
+		return facultyTarget{}, false, false
 	}
 	if st.FacultyLastAdvance.IsZero() || now.Before(st.FacultyLastAdvance) {
 		st.FacultyLastAdvance = now
-		return 0, false, false
+		return facultyTarget{}, false, false
 	}
 	minutes := int32(now.Sub(st.FacultyLastAdvance) / time.Minute)
 	if minutes <= 0 {
-		return 0, false, false
+		return facultyTarget{}, false, false
 	}
 	st.FacultyLastAdvance = st.FacultyLastAdvance.Add(time.Duration(minutes) * time.Minute)
-	book := facultyBookOf(st, st.FacultyName)
-	if book == nil || book.Level >= book.MaxLevel {
-		// 存量档里停在满层书上的内修：停修。
+	target, ok := s.facultyTargetOf(st)
+	if !ok || !target.cultivatable() {
+		// 存量档里停在满层（或已不在的东西）上的内修：停修。
 		facultyStop(st)
-		return 0, false, false
+		return target, false, false
 	}
 	// 表速 × 分钟数＝这一拍进修度的量（修为 1:1 等额扣）；全服「内修转化
 	// 倍率」（gm ratio faculty）整体放大。
@@ -376,20 +374,21 @@ func (s *Server) advanceFaculty(pl *Player, now time.Time) (uint16, bool, bool) 
 	if fill <= 0 {
 		// 修为耗尽：自动停修（时钟已对齐，防离线白攒）。
 		facultyStop(st)
-		return 0, false, false
+		return target, false, false
 	}
 	st.Faculty -= int32(fill)
-	book.Fill += int(fill)
-	return uint16(facultySlotOf(st, book.ConfigID)), true, book.Fill >= book.Total
+	facultyTargetAddFill(st, &target, int(fill))
+	return target, true, target.fill >= target.total
 }
 
-// facultyTick 修炼结算 tick（timerCheck 每秒）：普通内修整分钟结算。
+// facultyTick 修炼结算 tick（timerCheck 每秒）：普通内修整分钟结算（内功书 / 招式 /
+// 轻功同一拍，行帧各走各的视图——facultytarget.go）。
 //
-//	非升级拍（官服 607.391）：资源批（Faculty＋玩家进度面）→ [View43,行] 增量帧。
-//	升级拍（官服 847.442）：书行帧＋玩家进度面先推溢出值（860）→ 升一层、
-//	余量丢弃（CurFillValue→0）→ 新层书行帧 → 升级簇（sendFacultyLevelUp）
-//	→ 停修 State=0/Style=0 → m191 13/23/14（弹「继续修炼 / 更换武功」，点
-//	继续才再发 11；满层 m191 14 第二值＝1）。
+//	非升级拍（官服 607.391）：资源批（Faculty＋玩家进度面）→ [视图,行] 增量帧。
+//	升级拍（官服 847.442）：facultyCapped——行帧＋玩家进度面先推溢出值（860）→
+//	升一层、余量丢弃（CurFillValue→0）→ 新层行帧 → 升级通知簇 → 停修
+//	State=0/Style=0 → m191 13/23/14（弹「继续修炼 / 更换武功」，点继续才再发
+//	11；满层 m191 14 第二值＝1）。
 //
 // 修为耗尽自动停修（advanceFaculty 未推进）照发状态帧，否则客户端一直
 // 显示内修中而进度不动。
@@ -402,7 +401,7 @@ func (s *Server) facultyTick() {
 		s.facultyReconcileAct(pl)
 		s.facultySyncSpeed(pl)
 		wasConverting := pl.roleState.FacultyState == facultyStateConvert
-		slot, moved, capped := s.advanceFaculty(pl, now)
+		target, moved, capped := s.advanceFaculty(pl, now)
 		if !moved {
 			if wasConverting && pl.roleState.FacultyState != facultyStateConvert {
 				s.sendFacultyState(pl)
@@ -410,27 +409,13 @@ func (s *Server) facultyTick() {
 			}
 			continue
 		}
-		st := &pl.roleState
 		if !capped {
 			s.sendFacultyState(pl)
-			s.sendFacultyBookUpdate(pl, slot)
+			s.sendFacultyRowProgress(pl, target)
 			s.sendRoleSave(pl)
 			continue
 		}
-		book := facultyBookOf(st, st.FacultyName)
-		s.sendFacultyBookUpdate(pl, slot)
-		s.sendFacultyProgress(pl)
-		s.facultyLevelUp(st, book)
-		s.sendFacultyBookUpdate(pl, slot)
-		s.sendFacultyLevelUp(pl, slot)
-		facultyStop(st)
-		s.sendFacultyState(pl)
-		s.sendFacultyReset(pl)
-		maxLevel := book.Level >= book.MaxLevel
-		s.sendFrames(pl, [][]byte{mustFacultyMessage(14, boolToInt(maxLevel))})
-		s.sendRoleSave(pl)
-		s.trace("faculty: 内修升级 %s → L%d%s client=%d", book.ConfigID, book.Level,
-			map[bool]string{true: "（满层）", false: ""}[maxLevel], pl.Conn1)
+		s.facultyCapped(pl, target)
 	}
 }
 
@@ -472,9 +457,12 @@ func (s *Server) livepointTick() {
 	}
 }
 
-// accrueLivepoint 在线累积：+1000 毫进第一个未满槽（全满丢弃）。
+// accrueLivepoint 在线累积（挂机给的历练＝五级历练）：+1000 毫进第一个未满
+// 槽，五级槽起往下找（5 → 1；全满丢弃）。官服长抓包（任务-入门 38 分钟、大号
+// 登陆2 13 分钟）的 100 秒步进只见转化不见累积——这条是 2433 线资料口径
+// （在线每 100 秒 +1 点），保留。
 func accrueLivepoint(st *rolestate.RoleState) bool {
-	for i := 1; i <= grooveCount; i++ {
+	for i := grooveCount; i >= 1; i-- {
 		if st.LiveGrooves[i] < grooveCap {
 			st.LiveGrooves[i] = min(grooveCap, st.LiveGrooves[i]+livepointAccrueMillis)
 			return true
@@ -525,7 +513,7 @@ func (s *Server) sendFacultyState(pl *Player) {
 		entergen.NamedProperty("FacultyStyle", entergen.Int32Value(st.FacultyStyle)),
 		entergen.NamedProperty("HoldFaculty", entergen.Int32Value(st.HoldFaculty)),
 	}
-	props = append(props, facultyProgressProps(st)...)
+	props = append(props, s.facultyProgressProps(st)...)
 	frame, err := playerPropertyFrame(pl, props...)
 	if err != nil {
 		s.trace("faculty: 资源批编码失败: %v", err)
@@ -534,18 +522,19 @@ func (s *Server) sendFacultyState(pl *Player) {
 	s.sendToClient(pl, frame)
 }
 
-// facultyProgressProps 玩家进度面（官服帧同值）：CurLevel/CurFillValue/
-// TotalFillValue 取修炼书行、FillSpeed 取当前内修速度（进行中＝曲线表
-// 值，否则 0）。未选书/书未学不发（官服新号这几位保持默认 0）。
-func facultyProgressProps(st *rolestate.RoleState) []entergen.IndexedProperty {
-	book := facultyBookOf(st, st.FacultyName)
-	if book == nil {
+// facultyProgressProps 玩家进度面（官服帧同值）：CurLevel/CurFillValue/TotalFillValue
+// 取主修炼位（内功书行 / 招式技能行 / 轻功行——facultyTargetOf），FillSpeed 取当前
+// 内修速度（进行中＝曲线表值，否则 0）。没选 / 选的东西没学不发（官服新号这几位
+// 保持默认 0）。
+func (s *Server) facultyProgressProps(st *rolestate.RoleState) []entergen.IndexedProperty {
+	target, ok := s.facultyTargetOf(st)
+	if !ok {
 		return nil
 	}
 	return []entergen.IndexedProperty{
-		entergen.NamedProperty("CurLevel", entergen.Int32Value(int32(book.Level))),
-		entergen.NamedProperty("CurFillValue", entergen.Int32Value(int32(book.Fill))),
-		entergen.NamedProperty("TotalFillValue", entergen.Int32Value(int32(book.Total))),
+		entergen.NamedProperty("CurLevel", entergen.Int32Value(int32(target.level))),
+		entergen.NamedProperty("CurFillValue", entergen.Int32Value(int32(target.fill))),
+		entergen.NamedProperty("TotalFillValue", entergen.Int32Value(int32(target.total))),
 		entergen.NamedProperty("FillSpeed", entergen.Int32Value(st.FacultyFillSpeed)),
 	}
 }
@@ -601,13 +590,15 @@ func boolToInt(v bool) int32 {
 // ---- GM 动作（2433 线 livepoint-conversion.md：add_livepoint /
 // set_hold_faculty / set_live_speed_power）----
 
-// gmLivepointCommand gm livepoint <who> [points]：发 N 点历练（×1000 毫
-// 按序填槽，1..999，溢出丢弃）；无参读当前五槽/修为/潜能/转化加成。
+// gmLivepointCommand gm livepoint <who> [points]：发 N 点历练（×1000 毫，五级
+// 槽起往下填：5 → 1，1..999，全满溢出丢弃）；无参读当前五槽/修为/潜能/转化加成
+// （五槽读数按一 → 五级档位序、单位毫）。
 func (s *Server) gmLivepointCommand(nc net.Conn, pl *Player, who string, fields []string) {
 	const usage = ">usage: gm livepoint <who> [points 1-999]\r"
+	const groovesLabel = "grooves(毫,一/二/三/四/五级)=%d/%d/%d/%d/%d"
 	st := &pl.roleState
 	if len(fields) == 2 {
-		fmt.Fprintf(nc, ">gm livepoint %s: grooves=%d/%d/%d/%d/%d faculty=%d hold=%d speedPower=%d%% vip=%v price=%d\r",
+		fmt.Fprintf(nc, ">gm livepoint %s: "+groovesLabel+" faculty=%d hold=%d speedPower=%d%% vip=%v price=%d\r",
 			who, st.LiveGrooves[1], st.LiveGrooves[2], st.LiveGrooves[3], st.LiveGrooves[4], st.LiveGrooves[5],
 			st.Faculty, st.HoldFaculty, st.LiveSpeedPower, livepointVip(), livepointPriceOf())
 		return
@@ -626,8 +617,26 @@ func (s *Server) gmLivepointCommand(nc net.Conn, pl *Player, who string, fields 
 	}
 	s.sendFacultyState(pl)
 	s.sendRoleSave(pl)
-	fmt.Fprintf(nc, ">gm livepoint %s: +%d 点历练入槽（%d 毫），grooves=%d/%d/%d/%d/%d\r",
+	fmt.Fprintf(nc, ">gm livepoint %s: +%d 点历练入槽（%d 毫），"+groovesLabel+"\r",
 		who, added/1000, added, st.LiveGrooves[1], st.LiveGrooves[2], st.LiveGrooves[3], st.LiveGrooves[4], st.LiveGrooves[5])
+}
+
+// gmFacultyCommand gm faculty <who> [amount]：加 N 点修为（走 facultyAdd——潜能
+// 不动、夹 int32 上限防溢、推修炼资源批、落档）；无参读修为 / 潜能。
+func (s *Server) gmFacultyCommand(nc net.Conn, pl *Player, who string, fields []string) {
+	const usage = ">usage: gm faculty <who> [amount 1-2000000000]\r"
+	st := &pl.roleState
+	if len(fields) == 2 {
+		fmt.Fprintf(nc, ">gm faculty %s: faculty=%d hold=%d\r", who, st.Faculty, st.HoldFaculty)
+		return
+	}
+	amount, err := strconv.ParseInt(fields[2], 10, 64)
+	if err != nil || amount < 1 || amount > 2_000_000_000 {
+		fmt.Fprint(nc, usage)
+		return
+	}
+	added := s.facultyAdd(pl, amount, nil)
+	fmt.Fprintf(nc, ">gm faculty %s: +%d 修为 → faculty=%d hold=%d\r", who, added, st.Faculty, st.HoldFaculty)
 }
 
 // gmHoldFacultyCommand gm holdfaculty <who> <value>：潜能修为直设（≥0）。
@@ -649,7 +658,7 @@ func (s *Server) gmHoldFacultyCommand(nc net.Conn, pl *Player, who string, field
 }
 
 // gmLiveSpeedCommand gm livespeed <who> <value>：转化速度加成 %（0..1000
-//——卦象效果等价物；转化公式 full=base×(100+power)/100）。
+// ——卦象效果等价物；转化公式 full=base×(100+power)/100）。
 func (s *Server) gmLiveSpeedCommand(nc net.Conn, pl *Player, who string, fields []string) {
 	const usage = ">usage: gm livespeed <who> <value 0-1000>\r"
 	if len(fields) < 3 {

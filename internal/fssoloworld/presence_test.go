@@ -209,21 +209,23 @@ func TestPresenceEnterLeave(t *testing.T) {
 	toA = cardCapture(t, a, func() {
 		toB = cardCapture(t, b, func() { s.presenceEnter(b) })
 	})
-	// 乙看甲：江湖装档——真装备衣裤鞋帽 + 真剑；不带档位、不带卡牌 / 时装 / 身份装件。
+	// 乙看甲：江湖装档——卡衣帽顶在真装备上、裤鞋是真装备、剑卡 / 披风卡 / 面具卡都在（官服
+	// 2026-12-06 服装切换包：风物志跟江湖装档）；不带档位、不带时装 / 身份装件。
 	if len(toB) != 1 {
 		t.Fatalf("乙应只收甲的一份建档，得 %d 帧：%x", len(toB), opOf(toB))
 	}
 	got := presenceBuild(t, toB[0], presenceIDA, [4]float32{10, 0, 20, 1})
 	for name, want := range map[string]string{
-		"Name": "Alpha", "Type": "2", "BodyType": "2", "Cloth": equipCloth, "Pants": equipPants,
-		"Shoes": equipShoes, "Hat": attireHatModel, "Weapon": cardTestWeapon, "ActionSet": "2h",
-		"Hair": entergen.HairModel(&a.roleState), // Hair 恒发（帽位回落发型时客户端靠它）
+		"Name": "Alpha", "Type": "2", "BodyType": "2", "Cloth": cardTestCloth, "Pants": equipPants,
+		"Shoes": equipShoes, "Hat": cardTestHat, "Weapon": cardTestSword, "ActionSet": "2h",
+		"Cloak": cardTestCloak, "CurMaskCard": "310",
 	} {
 		if got[name] != want {
 			t.Fatalf("乙看甲 %s=%q want %q（%v）", name, got[name], want, got)
 		}
 	}
-	for _, name := range []string{"ShowEquipType", "WeaponMode", "WeaponName", "Mount", "CurRiderType", "Cloak", "CurMaskCard", "ShotWeapon"} {
+	// 卡帽自带发型 → Hair 清空（卡头模清发型）；WeaponMode 不进建档。
+	for _, name := range []string{"ShowEquipType", "WeaponMode", "WeaponName", "Mount", "CurRiderType", "ShotWeapon", "Hair"} {
 		if _, has := got[name]; has {
 			t.Fatalf("乙看甲不应带 %s：%v", name, got)
 		}
@@ -296,9 +298,9 @@ func TestPresenceEnterLeave(t *testing.T) {
 	}
 }
 
-// 外观增量：只带变化项、不带 ShowEquipType；整体装盖住的部位与撤掉的装饰显式清掉（帽回空串、
-// 被整体装盖住的裤 / 鞋回不渲染的占位模型——官服切整体套 Pants / Shoes='obj\char\none\none'）；
-// 没变不重发。
+// 外观增量：只带变化项、不带 ShowEquipType；整体装盖住的部位与撤掉的装饰显式清空串（官服
+// 服装切换包切整套：Pants / Shoes 推空串；披风卡只在江湖装档，切走时 Cloak 推空串）；武器卡 /
+// 面具卡三档都在，切档不带；没变不重发。
 func TestPresenceAppearanceDelta(t *testing.T) {
 	s, a, b := presencePair(t)
 	s.presenceEnter(a)
@@ -314,27 +316,26 @@ func TestPresenceAppearanceDelta(t *testing.T) {
 		}
 		return presenceDelta(t, frames[0], presenceIDA)
 	}
-	// 江湖装 → 身份装：衣帽换成整套的；suit_a 是整体装，裤 / 鞋显式推不渲染的占位模型（不是
-	// 空槽的裸身 000 族＝江湖装的默认装）；武器没变不带。
+	// 江湖装 → 身份装：衣帽换成整套的；suit_a 是整体装，被盖住的裤 / 鞋显式推空串（官服切整套
+	// Pants / Shoes=''，不是不渲染的占位模型，也不是空槽的裸身 000 族）；披风卡不在这一档 → 清；
+	// 武器卡 / 面具卡两档都在，没变不带。
 	got := switchTo(1)
 	if want := map[string]string{"Cloth": cardTestSuitACloth, "Hat": cardTestSuitAHat,
-		"Pants": entergen.NonePartModel, "Shoes": entergen.NonePartModel}; !presenceHas(got, want) {
+		"Pants": "", "Shoes": "", "Cloak": ""}; !presenceHas(got, want) {
 		t.Fatalf("切身份装旁观者收=%v want %v", got, want)
 	}
-	// 身份装 → 时装：卡衣帽、分件鞋；裤回真实装备；武器卡顶上；披风卡 / 面具卡出来。
+	// 身份装 → 时装：分件的衣帽鞋；卡衣帽不显示。外套 fashion_coat_a 声明裤不渲染、整套也盖着
+	// 裤 → 裤两档都是空串，没变不带。武器卡 / 面具卡没变不带。
 	got = switchTo(2)
 	if want := map[string]string{
-		"Cloth": cardTestCloth, "Hat": cardTestHat, "Pants": equipPants, "Shoes": fashionTestShoes,
-		"Weapon": cardTestSword, "Cloak": cardTestCloak, "CurMaskCard": "310",
+		"Cloth": fashionTestCoatCloth, "Hat": fashionTestHat, "Shoes": fashionTestShoes,
 	}; !presenceHas(got, want) {
 		t.Fatalf("切时装旁观者收=%v want %v", got, want)
 	}
-	// 时装 → 江湖装：帽衣鞋回真实装备；卡武器 / 披风 / 面具撤掉（显式回空）。裤在时装档就是
-	// 真实装备的（卡牌没声明裤），没变不带。
+	// 时装 → 江湖装：衣帽换成卡牌的、裤鞋回真实装备（外套不再盖着裤）；披风卡回到这一档。
 	got = switchTo(0)
 	if want := map[string]string{
-		"Cloth": equipCloth, "Hat": attireHatModel, "Shoes": equipShoes,
-		"Weapon": cardTestWeapon, "Cloak": "", "CurMaskCard": "0",
+		"Cloth": cardTestCloth, "Hat": cardTestHat, "Pants": equipPants, "Shoes": equipShoes, "Cloak": cardTestCloak,
 	}; !presenceHas(got, want) {
 		t.Fatalf("切回江湖装旁观者收=%v want %v", got, want)
 	}
@@ -366,13 +367,9 @@ func TestPresenceAppearanceDelta(t *testing.T) {
 }
 
 // presenceLookValue 外观属性的比较值：建档 / 物化里缺省的串按空串、CurMaskCard 按 0。被整体
-// 装盖住的裤 / 鞋两条通道说法不同但意思相同（这一部位不渲染）：建档不带，0x2D 推占位模型
-// entergen.NonePartModel——比较时归一成「不带」。
+// 装盖住的裤 / 鞋两条通道说法相同：建档不带，0x2D 推空串。
 func presenceLookValue(props map[string]string, name string) string {
 	if value, has := props[name]; has {
-		if (name == "Pants" || name == "Shoes") && value == entergen.NonePartModel {
-			return ""
-		}
 		return value
 	}
 	if name == "CurMaskCard" {

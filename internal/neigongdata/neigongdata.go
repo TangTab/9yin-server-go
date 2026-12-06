@@ -160,6 +160,17 @@ func (c *Catalog) LevelSpeed(configID string, level int32) (int32, bool) {
 	return speed, true
 }
 
+// LevelRows configId 在 wuxuelevelinfo.ini 里的行数。曲线只列「还能升的层」：可修炼
+// 满层＝行数＋1（内功 目录 36＝曲线 35＋1、轻功 静态 5＝曲线 4＋1、招式 书的最高
+// 上限＝曲线行数＋1；官服大号 View40 行 MaxLevel 最高 13＝曲线 12＋1）。多数招式
+// 12、其次 13；目录逐级行数（20）只是静态表预留行。没有节 0（NPC / 怪物招式）。
+func (c *Catalog) LevelRows(configID string) int {
+	if c == nil {
+		return 0
+	}
+	return len(c.levelTotals[configID])
+}
+
 // VarPropRow StaticData 的书在 level 级的 varprop 档行（区间内按 Level
 // 匹配；2433 线 varPropRow 同序）。
 func (c *Catalog) VarPropRow(staticData, level int32) (VarProp, bool) {

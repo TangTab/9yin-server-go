@@ -82,8 +82,9 @@ func (s *Server) assignPlayerIdent(pl *Player) {
 
 // allocSceneIdent 官服形态分配：计数器挂在场景目录缓存上（npcCatalog.ident，
 // 同场景玩家与 NPC 共用），持目录锁取号。每次进场占 1 个序号单位、序列号 +1。
+// 副本实例从实例目录自己的分配器取号（clonescene.go——实例键经 playerSceneKey）。
 func (s *Server) allocSceneIdent(pl *Player) (wireIdent, bool) {
-	dir := s.resolveSceneDir(pl.roleState.Scene, pl.roleState.Resource)
+	dir := s.playerSceneKey(pl, pl.roleState.Resource)
 	catalog := s.sceneNPCCatalog(dir)
 	npcCatalogMu.Lock()
 	objectID, ownerID, ok := catalog.ident.Alloc(1)

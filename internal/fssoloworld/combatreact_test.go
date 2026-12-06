@@ -60,19 +60,20 @@ func TestCombatStaggerBeatHitReaction(t *testing.T) {
 	cast()
 	hp := f.hp()
 	got := f.pump(1280 * time.Millisecond)
-		want := wantText([]string{"view41.1:CurTargetCount=1", "me:FP=2", "me:SP=2", f.aggro(),
-			f.hit17(areaSkill, "SkillNormal", hp-f.hp()), "m18(npc,s:hurt_half,i:0,me)", "me:MaxHits=1",
-			"m24(npc,i:40,s:body_hit_3_self,me)", "m205(me,s:" + areaSkill + ",npc)", "me:CurSkillID=",
-			"me:LastObject=npc", "me:AutoSelectObject=npc"})
+	want := wantText([]string{"view41.1:CurTargetCount=1", "me:FP=2", "me:SP=2", f.aggro(),
+		f.hit17(areaSkill, "SkillNormal", hp-f.hp()), "m18(npc,s:hurt_half,i:0,me)", "me:MaxHits=1",
+		"m24(npc,i:40,s:body_hit_3_self,me)", "m205(me,s:" + areaSkill + ",npc)", "me:CurSkillID=",
+		"me:LastObject=npc", "me:AutoSelectObject=npc"})
 	if wantText(got) != want {
 		t.Fatalf("首次交手的受击帧序不符:\n got: %s\nwant: %s", wantText(got), want)
 	}
-	// 冷却（3000ms）与连击窗（2000ms）都过去：脱战帧在这一次驱动里落地。
+	// 冷却（3000ms）与连击窗（2000ms）都过去。对手还在，玩家保持战斗态（官服
+	// 技能1 包 641.855 非击杀段）：战意 / 怒气接着涨，不再推 LogicState=1。
 	f.pump(3200 * time.Millisecond)
 	cast()
 	hp = f.hp()
 	got = f.pump(1280 * time.Millisecond)
-	want = wantText([]string{"view41.1:CurTargetCount=1", "me:FP=2", "me:SP=2", "me:rec114[0.1]=T", "me:LogicState=1",
+	want = wantText([]string{"view41.1:CurTargetCount=1", "me:FP=4", "me:SP=4", "me:rec114[0.1]=T",
 		f.hit17(areaSkill, "SkillNormal", hp-f.hp()), "m24(npc,i:40,s:body_hit_3_self,me)", "m205(me,s:" + areaSkill + ",npc)", "me:CurSkillID="})
 	if wantText(got) != want {
 		t.Fatalf("再次命中的受击帧序不符:\n got: %s\nwant: %s", wantText(got), want)
@@ -140,16 +141,16 @@ func TestCombatComboResetsAfterWindow(t *testing.T) {
 	}
 	cast()
 	f.pump(time.Second)
-	f.pump(3200 * time.Millisecond) // 冷却（1200ms）、连击窗（2000ms）、脱战（3000ms）都过去
+	f.pump(3200 * time.Millisecond) // 冷却（1200ms）、连击窗（2000ms）都过去；对手还在，玩家仍是战斗态
 	cast()
 	got := f.pump(467 * time.Millisecond)
-	want := wantText([]string{"view41.1:CurTargetCount=1", "me:FP=2", "me:SP=2", "me:rec114[0.1]=T", "me:LogicState=1",
+	want := wantText([]string{"view41.1:CurTargetCount=1", "me:FP=6", "me:SP=6", "me:rec114[0.1]=T",
 		hitNormal, "m205(me,s:zs_normal_00,npc)"})
 	if wantText(got) != want {
 		t.Fatalf("超窗后的首击帧序不符:\n got: %s\nwant: %s", wantText(got), want)
 	}
 	got = f.pump(533 * time.Millisecond)
-	want = wantText([]string{"me:FP=4", "me:SP=4", "me:rec114[0.1]=T", hitNormal,
+	want = wantText([]string{"me:FP=8", "me:SP=8", "me:rec114[0.1]=T", hitNormal,
 		"m24(me,i:10,i:2)", "m205(me,s:zs_normal_00,npc)", "me:CurSkillID="})
 	if wantText(got) != want {
 		t.Fatalf("超窗后的末击帧序不符:\n got: %s\nwant: %s", wantText(got), want)
@@ -284,9 +285,9 @@ func TestCombatMultiTargetRageAndComboPerTarget(t *testing.T) {
 		"me:FP=4", "me:SP=4", o + ":LogicState=1", "me:rec114+row1{c0=obj(234881281/4096),c1=T}",
 		"m24(" + o + ",i:37,s:npc_foundplayer)", "m24(" + o + ",i:17,i:33,i:0,i:0,s:" + areaSkill + ",s:SkillNormal,s:test_monster,s:,i:0)",
 		"m18(" + o + ",s:hurt_half,i:0,me)", "m24(me,i:10,i:2)", "me:MaxHits=2",
-			"m24(" + o + ",i:40,s:body_hit_3_self,me)",
-			"m205(me,s:" + areaSkill + ",npc," + o + ")", "me:CurSkillID=",
-			"me:LastObject=npc", "me:AutoSelectObject=npc"})
+		"m24(" + o + ",i:40,s:body_hit_3_self,me)",
+		"m205(me,s:" + areaSkill + ",npc," + o + ")", "me:CurSkillID=",
+		"me:LastObject=npc", "me:AutoSelectObject=npc"})
 	if wantText(got) != want {
 		t.Fatalf("多目标命中帧序不符:\n got: %s\nwant: %s", wantText(got), want)
 	}

@@ -44,6 +44,10 @@ type luaSession struct {
 	// objects 本会话登记过的宿主侧对象（容器 / 物品 / 新建物品），下线时整批注销
 	//（releaseLuaObjects；否则 luaObjs 只增不减）。
 	objects map[script.Handle]bool
+	// post / postOpen 物品 on_use 钩子里宿主接口登记的后手（发帧一类重活，钩子跑完
+	// 再办；luacultivation.go luaPostHook）。postOpen 只在物品 on_use 钩子内为真。
+	post     []func()
+	postOpen bool
 }
 
 func (pl *Player) luaState() *luaSession {

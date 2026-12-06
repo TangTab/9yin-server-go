@@ -117,12 +117,12 @@ var npcColumnBindings = map[string]npcBinding{
 	// ---- direct：NPC 出生状态列（姿态 NPC 是动作名，普通为 stand；另两种
 	// 同义列名 table@BornActionRec / table@BornAction 走 table@ 去前缀，
 	// 输出名 BornActionRec / BornAction）----
-		"BornAction": {Server: "BornAction"},
+	"BornAction": {Server: "BornAction"},
 
-		// ---- direct：NPC 属性修改实力包（proppack_fornpcinit 节名）----
-		"PropModifyPack": {Server: "PropModifyPack"},
+	// ---- direct：NPC 属性修改实力包（proppack_fornpcinit 节名）----
+	"PropModifyPack": {Server: "PropModifyPack"},
 
-		// ---- rename：改名映射 ----
+	// ---- rename：改名映射 ----
 	"PathID": {Server: "PathId", Kind: npcColumnRename, Note: "大小写对齐黑金档 PathId（巡逻路径 ID）"},
 	"FacultyExp": {Server: "Exp", Kind: npcColumnRename,
 		Note: "九阴修为经验 → 黑金经验列 Exp（VisibleNpc 无独立属性，common_npc.xml 真档用法）"},

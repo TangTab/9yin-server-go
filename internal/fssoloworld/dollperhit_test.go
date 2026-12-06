@@ -96,14 +96,14 @@ func TestDollAddFeedsSettlement(t *testing.T) {
 		ItemTraits: rolestate.ItemTraits{Props: []string{"99445"}}}}
 	hit := func(hurt int, reduce map[string]float64) float64 {
 		t.Helper()
-			f.monster.space.Set(attrspace.NewFuncSource(
-				attrspace.SourceID{Kind: attrspace.KindMisc, Key: "test_doll_reduce"},
-				func(out *attrspace.Mutations) {
-					for name, value := range reduce {
-						out.AddNamed(name, value)
-					}
-				},
-			))
+		f.monster.space.Set(attrspace.NewFuncSource(
+			attrspace.SourceID{Kind: attrspace.KindMisc, Key: "test_doll_reduce"},
+			func(out *attrspace.Mutations) {
+				for name, value := range reduce {
+					out.AddNamed(name, value)
+				}
+			},
+		))
 		def, cast, seq := f.hookCast(t, `skill\none`)
 		pl.panel = nil
 		s.resolveSkillHit(pl, def, cast, hitPlan{times: []time.Duration{0}, hurt: hurt}, 1, seq)

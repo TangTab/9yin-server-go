@@ -364,6 +364,9 @@ func inShape(def skilldata.Definition, origin, target [4]float64) bool {
 //	非致死  [受击动作 m18 hurt_half] → [m24 10 / MaxHits] → [m24 40 特效]
 //	击杀    摘 buff → 关系行删 → m24 29 → m18 hurt_half → [m24 10 / MaxHits]
 //	        → [m24 40] → [m24 13]
+//
+// 锁定技的首次交手三件套已在受理簇里发过（combatcore.go lockEngageLocked），
+// 首击只剩关系行刷新；m24 37 只跟真正的首次交手。
 func (s *Server) hitNPC(pl *Player, def skilldata.Definition, f *npcFighter, hurt, count int, skillObj uint64, stagger bool,
 	beat int, action string, sink *frameSink) (bool, bool) {
 	st := &pl.combat
@@ -377,6 +380,10 @@ func (s *Server) hitNPC(pl *Player, def skilldata.Definition, f *npcFighter, hur
 		return false, false
 	}
 	first := f.logic != logicFighting
+	// 锁定技受理时已登记交手（lockEngageLocked）：这是首次命中——还手决策与
+	// 只发首次的受击帧照常按首次交手算，交手三件套已在受理簇发过、这里不重发。
+	debut := first || f.wakeDue
+	f.wakeDue = false
 	if first {
 		f.logic = logicFighting
 		f.target = persistKey(pl.Conn1, pl.Conn2)
@@ -395,7 +402,7 @@ func (s *Server) hitNPC(pl *Player, def skilldata.Definition, f *npcFighter, hur
 	}
 	s.armCalmLocked(st, pl, now)
 	st.mu.Unlock()
-	if first {
+	if debut {
 		s.npcReact(f)
 	}
 
@@ -486,7 +493,7 @@ func (s *Server) hitNPC(pl *Player, def skilldata.Definition, f *npcFighter, hur
 		if !spec.hurtSent {
 			sink.pubCustom(18, sink.npcValue(f), entergen.CustomString("hurt_half"), entergen.CustomInt(0), sink.playerObject())
 		}
-	} else if stagger && !(spec.firstOnly && !first) {
+	} else if stagger && !(spec.firstOnly && !debut) {
 		// 受击动作：首次交手必发（把 NPC 从出生姿态里拉出来）；其余按技能
 		// 事件包——每击发，或只靠 m24 40 的受击特效。
 		sink.pubCustom(18, sink.npcValue(f), entergen.CustomString("hurt_half"), entergen.CustomInt(0), sink.playerObject())

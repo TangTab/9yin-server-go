@@ -15,8 +15,8 @@ package fssoloworld
 //     跳跃 / 滑翔标志位的物理记录（要服务端自己的地面高度与跳数），本仓不转。
 //   - 外观（pushEquipAppearance / 上下马之后，presenceAppearance）：与上次广播的快照逐属性
 //     diff，变化的经 0x2D 推给看得到我的人；撤掉 / 服装声明不渲染的部位显式清掉（官服切全身
-//     身份装时 Hat=''、下马 Mount=''；服装声明不渲染的裤 / 鞋推不渲染的占位模型 NonePartModel——
-//     官服切整体套 Pants / Shoes='obj\char\none\none'）。
+//     身份装时 Hat=''、下马 Mount=''；服装声明不渲染的帽 / 裤 / 鞋回空串，与本人那一侧的
+//     单值帧同一个值）。
 //
 // 不含：战斗动作 / 受击 / 血量、聊天、点击与选中别人。NINEYIN_PLAYER_PRESENCE=off 整体关停。
 // 簿记一律持 presenceMu；读 roleState 建帧（enterContext）与发帧都在锁外、事件循环上做。
@@ -135,6 +135,8 @@ func (s *Server) presenceEnter(pl *Player) {
 		s.trace("presence enter: client=%d scene=%s 互见 %d 人", pl.Conn1, scene, len(others))
 	}
 	s.presenceRemember(pl)
+	// 同场景离线化身的建档帧发给我（单向互见的另一半；offlineavatar.go）。
+	s.offlineShadowsEnter(pl)
 }
 
 // presenceLeave 离场：看得到我的客户端拆除我的对象（调用方保证此刻 ident 还是要拆的那个
@@ -333,7 +335,7 @@ func (s *Server) presenceAppearance(pl *Player) {
 			changes = append(changes, current)
 		} else if _, sent := prev[name]; sent {
 			if clear, ok := entergen.BystanderClear(name); ok {
-				changes = append(changes, clear) // 撤掉 / 服装盖住不渲染：显式清掉（帽空串、裤鞋占位模型）
+				changes = append(changes, clear) // 撤掉 / 服装盖住不渲染：显式清掉（帽 / 裤 / 鞋空串）
 			}
 		}
 	}

@@ -841,12 +841,10 @@ func (s *Server) stageCheck(pl *Player, b *eventbus.StageBehavior, plan *trigger
 		if b.Value <= 0 || b.Value > 999 {
 			return fmt.Errorf("历练 %d 点不在 1..999", b.Value)
 		}
-		for index := 1; index < len(st.LiveGrooves); index++ {
-			if st.LiveGrooves[index] < rolestate.LiveGrooveCap {
-				return nil
-			}
+		if !st.HasLiveSpace() {
+			return errors.New("历练槽已满")
 		}
-		return errors.New("历练槽已满")
+		return nil
 	}
 	return s.stageCheckExt(pl, b, plan)
 }
@@ -953,11 +951,12 @@ func (s *Server) stageExecute(pl *Player, triggerID string, b *eventbus.StageBeh
 		if b.Op == "groove" {
 			return s.stageExecuteExt(pl, triggerID, b)
 		}
-		// 按序填槽（AddLivePoints：GM 历练 / 历练药同一条），每个变了的槽推一帧
-		// LiveGroove_N，随后提示与特效（官服顿悟帧序：建号-05-轻功 +114.663：
-		// LiveGroove_4=1000 → m1[1,"30516",1] → m24[玩家,1,1] → m24[玩家,40,"huodelilian"]）。
+		// 顿悟按官服落槽（AddLiveInsight：五 → 一 先补空槽；全非空时五级积压不多
+		// 仍进五级，积压多了顺延四级），只改一个槽，推一帧 LiveGroove_N，随后
+		// 提示与特效（官服顿悟帧序：建号-05-轻功 +159.361：LiveGroove_4=1000 →
+		// m1[1,"30516",1] → m24[玩家,1,1] → m24[玩家,40,"huodelilian"]）。
 		before := pl.roleState.LiveGrooves // 数组：赋值即拷贝
-		if pl.roleState.AddLivePoints(b.Value) == 0 {
+		if _, added := pl.roleState.AddLiveInsight(b.Value); added == 0 {
 			return false, nil
 		}
 		id := pl.entergenIdentity()

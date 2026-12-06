@@ -21,6 +21,7 @@ package entergen
 // 未登记时 View46 保持旧行形（只 ConfigID）、记录块零帧。
 
 import (
+	"fmt"
 	"sync"
 
 	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
@@ -68,6 +69,61 @@ func qingGongRowInfoOf(id string, savedLevel int32) (QingGongSkillRowInfo, bool)
 		return QingGongSkillRowInfo{}, false
 	}
 	return source(id, savedLevel)
+}
+
+// QingGongTotalSource 轻功实例某层的本层修炼度需求（wuxuelevelinfo.ini 当前级一行——
+// 轻功的层需求只在这张表里，qgskillprop 没记）；false＝曲线缺这一层。View46 行的
+// CurFillValue / TotalFillValue 与主修炼位进度三值（cultivated.go）都从这里取所需。
+// SetQingGongTotalSource 由 fssoloworld 登记（帧层不认 wuxuelevelinfo）。
+type QingGongTotalSource func(id string, level int32) (total int32, ok bool)
+
+var qingGongTotalMu sync.Mutex
+var qingGongTotalSource QingGongTotalSource
+
+// SetQingGongTotalSource 登记轻功层需求取面（nil 撤销）。
+func SetQingGongTotalSource(source QingGongTotalSource) {
+	qingGongTotalMu.Lock()
+	qingGongTotalSource = source
+	qingGongTotalMu.Unlock()
+}
+
+// QingGongProgress 轻功实例的修炼面（QingGongProgressOf）：层 / 上限 / 本层已积 / 本层所需。
+type QingGongProgress struct {
+	Level, MaxLevel int32
+	Fill            int32 // 存档 QingGongFill
+	Total           int32 // wuxuelevelinfo 当前级一行；0＝曲线缺这一层（满层 / 没给）
+}
+
+// qingGongMaxOf 轻功实例这一行的修炼上限：存档记了（页书逐页抬，QingGongMaxLevel）取
+// 存档、夹到目录静态满层；没记＝静态满层（老档、GM / 非页书学会的）。
+func qingGongMaxOf(state *rolestate.RoleState, id string, static int32) int32 {
+	if stored := state.QingGongMaxLevel[id]; stored > 0 && stored < static {
+		return stored
+	}
+	return static
+}
+
+// QingGongProgressOf 轻功实例的修炼面：层取 View46 行数据面（存档层权威化）、上限同源
+// 再按存档的页书上限收（qingGongMaxOf）、本层已积取存档、本层所需取层需求取面（只在
+// 没满层时取——满层的行没有「本层所需」，与官服满层样本同形：行里不带进度列）。
+// 目录没登记（或目录里没有这个实例）→ ok=false（这一行不带进度，也进不了主修炼位）；
+// 层需求没登记 / 曲线缺这一层只让 Total＝0。
+func QingGongProgressOf(state *rolestate.RoleState, id string) (QingGongProgress, bool) {
+	info, known := qingGongRowInfoOf(id, state.QingGongLevel[id])
+	if !known {
+		return QingGongProgress{}, false
+	}
+	out := QingGongProgress{Level: info.Level, MaxLevel: qingGongMaxOf(state, id, info.MaxLevel), Fill: state.QingGongFill[id]}
+	if info.Level >= info.MaxLevel {
+		return out, true
+	}
+	qingGongTotalMu.Lock()
+	source := qingGongTotalSource
+	qingGongTotalMu.Unlock()
+	if source != nil {
+		out.Total, _ = source(id, info.Level)
+	}
+	return out, true
 }
 
 // QingGongHighLearnedFn 「已学任一高阶轻功（QingGongName == qinggong_gaojie）」
@@ -155,10 +211,87 @@ func qingGongViewProps(id string, savedLevel int32) []ViewProperty {
 	return props
 }
 
-// QingGongRowFrame View46 单行（index 1 基；savedLevel＝存档层，0＝没记过取目录初始层）。
-// 登录行族与学会追加行同形。
-func QingGongRowFrame(index int, id string, savedLevel int32) ([]byte, error) {
-	return ViewAddFrame(ViewportQingGong, uint16(index), qingGongViewProps(id, savedLevel))
+// QingGongRowFrame View46 单行（index 1 基）。行形＝qingGongViewProps（存档层 0＝没记过
+// 取目录初始层）＋本层已积 / 本层所需（qingGongRowProps）。登录行族与学会追加行同形。
+func QingGongRowFrame(index int, state rolestate.RoleState, id string) ([]byte, error) {
+	return ViewAddFrame(ViewportQingGong, uint16(index), qingGongRowProps(&state, id))
+}
+
+// qingGongRowProps 带进度的 View46 行属性集：qingGongViewProps 的列之后接 CurFillValue /
+// TotalFillValue（非零才带——官服满层样本的行里没有这两列；轻功面板 show_all_level_
+// faculty_progress 读的就是这两位）。目录或层需求没登记时只有 qingGongViewProps 的列。
+// 修炼上限跟存档走（页书逐页抬）：qingGongViewProps 给的是目录静态满层，存档记了
+// 较低上限的行改写成存档值。
+func qingGongRowProps(state *rolestate.RoleState, id string) []ViewProperty {
+	props := qingGongViewProps(id, state.QingGongLevel[id])
+	if info, ok := qingGongRowInfoOf(id, state.QingGongLevel[id]); ok {
+		if maxLevel := qingGongMaxOf(state, id, info.MaxLevel); maxLevel != info.MaxLevel {
+			for i := range props {
+				if props[i].Index == playerIdx("MaxLevel") {
+					props[i].Value = Int32Value(maxLevel)
+					break
+				}
+			}
+		}
+	}
+	if p, ok := QingGongProgressOf(state, id); ok {
+		if p.Fill > 0 {
+			props = append(props, ViewProperty{playerIdx("CurFillValue"), Int32Value(p.Fill)})
+		}
+		if p.Total > 0 {
+			props = append(props, ViewProperty{playerIdx("TotalFillValue"), Int32Value(p.Total)})
+		}
+	}
+	return props
+}
+
+// QingGongProgressUpdateFrame View46 轻功行的行级增量（0x10 isView=1 view=46，owner＝
+// 行号）：本层已积 CurFillValue（本层所需 >0 时一并带 TotalFillValue）。已存在行的进度
+// 变化必须走属性增量——裸 0x18 对已存在行号不触发客户端 databinder 的 updateitem
+// （BookUpdateFrame 注）。升层用 QingGongRowLevelUpFrame。
+func QingGongProgressUpdateFrame(row int, fill, total int32) ([]byte, error) {
+	if row < 1 || row > 0xFFFF {
+		return nil, fmt.Errorf("entergen: 轻功行号越界 %d", row)
+	}
+	props := []IndexedProperty{NamedProperty("CurFillValue", Int32Value(max(fill, 0)))}
+	if total > 0 {
+		props = append(props, NamedProperty("TotalFillValue", Int32Value(total)))
+	}
+	return ObjectPropertyFrame(uint32(ViewportQingGong), uint32(row), 1, props)
+}
+
+// QingGongMaxLevelFrame 轻功行修炼上限的行级增量（寻址同 QingGongProgressUpdateFrame）：
+// 页书抬上限后推 [View46,行] MaxLevel（登录行族与学会追加行按存档 QingGongMaxLevel 带
+// 同一个值）。没有官服样本，帧形同招式抬上限（skillMaxLevelFrame）。
+func QingGongMaxLevelFrame(row int, maxLevel int32) ([]byte, error) {
+	if row < 1 || row > 0xFFFF {
+		return nil, fmt.Errorf("entergen: 轻功行号越界 %d", row)
+	}
+	return ObjectPropertyFrame(uint32(ViewportQingGong), uint32(row), 1,
+		[]IndexedProperty{NamedProperty("MaxLevel", Int32Value(max(maxLevel, 1)))})
+}
+
+// QingGongRowLevelUpFrame 轻功行升层后的行级增量（寻址同 QingGongProgressUpdateFrame）：
+// 升层前后两份存档（层 / 本层进度）各算一套行属性，变了的列一帧带出——Level（byte）、
+// VarPropNo、Consumedec 跟新层走，CurFillValue 归零、TotalFillValue 换新层的层需求（满层
+// 显式推 0）。没有变化的列不出；一列都没变返回 (nil, nil)。升层不改修炼上限：before
+// 多半是调用方拼的只带层 / 进度的快照（不带存档上限），由此比出的 MaxLevel 差异不是
+// 升层带来的，剔掉——上限变化走 QingGongMaxLevelFrame。
+func QingGongRowLevelUpFrame(before, after rolestate.RoleState, row int, id string) ([]byte, error) {
+	if row < 1 || row > 0xFFFF {
+		return nil, fmt.Errorf("entergen: 轻功行号越界 %d", row)
+	}
+	all := viewRowDelta(qingGongRowProps(&before, id), qingGongRowProps(&after, id))
+	props := make([]IndexedProperty, 0, len(all))
+	for _, prop := range all {
+		if prop.Index != playerIdx("MaxLevel") {
+			props = append(props, prop)
+		}
+	}
+	if len(props) == 0 {
+		return nil, nil
+	}
+	return ObjectPropertyFrame(uint32(ViewportQingGong), uint32(row), 1, props)
 }
 
 // QingGongActiveRecFrames ActiveQGSkillRec 整块（一张 0x11 多行帧；行源缺席或行集为空

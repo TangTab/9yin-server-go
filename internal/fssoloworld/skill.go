@@ -101,9 +101,9 @@ type combatState struct {
 	castSkill string // 本次施放的技能号（命中引擎清了 curSkill 之后收招钩子还要它；luaskill.go）
 	curTarget uint64 // 最近一次下发的 CurSkillTarget（0 = None）
 	castSeq   int    // 施放序号（收招定时器防串）
-	locked   bool // CantMove/CantParry 置位中（锁定义簇 / 冲锋在途）
-	staged   *stagedRush
-	areaRush *time.Timer // 范围点地冲锋在途 ETA 定时器（防连按重入，取消/换技停表）
+	locked    bool   // CantMove/CantParry 置位中（锁定义簇 / 冲锋在途）
+	staged    *stagedRush
+	areaRush  *time.Timer // 范围点地冲锋在途 ETA 定时器（防连按重入，取消/换技停表）
 	// channel 进行中的闪击通道（skillflash.go；nil = 无）。
 	channel *channelState
 	// selected 最近一次选靶（msg431）；m211 不带目标时回落。
@@ -556,8 +556,12 @@ func resultText(code int) entergen.CustomValue {
 //	目标已死亡   m707[9016]
 //	受理帧序     普通技：CurSkillID → 冷却行 → MP/SP → [自身 buff] → m20
 //	             （没有 m211 的 0x1F 与 m337——消息不带坐标）
-//	             锁定技：… → 0x1F（服务端位置）→ LastWGAttackNpc=目标名 →
-//	             m24 40 → m19（技能名位是命中动作名）→ CantMove → CantParry
+//	             锁定技：CurSkillID → [CurSkillTarget] → m284 → [首次交手：
+//	             NPC.LogicState=1 → 关系行加行 → LogicState=1] → 冷却行 → MP
+//	             → 0x1F（服务端位置）→ LastWGAttackNpc=目标名 → m24 40 → m19
+//	             （技能名位是命中动作名）→ CantMove → CantParry
+//	受理簇尾     常态（LogicState=0）下受理的出招，簇尾再补一帧 LogicState=2
+//	             （拔刀；暂存冲锋的暂存簇同样带）——warning.go
 func (s *Server) planSkillCast(pl *Player, def skilldata.Definition, cast skillCast) ([][]byte, func()) {
 	st := &pl.combat
 	st.mu.Lock()
@@ -684,6 +688,7 @@ func (s *Server) planSkillCast(pl *Player, def skilldata.Definition, cast skillC
 				b.custom(25, entergen.CustomInt(int32(window)), entergen.CustomString("skill_pause"))
 				b.prop("PauseSkill", entergen.StringValue(def.ID))
 				b.custom(707, entergen.CustomInt(useSkillStateStaged))
+				drawWeaponOnCastLocked(b, st)
 				st.castSeq++
 				stage := &stagedRush{def: def, seq: st.castSeq, target: cast.targetKey(),
 					targetPos: target.pos, targetName: target.name, airborne: airborne}
@@ -724,10 +729,18 @@ func (s *Server) planSkillCast(pl *Player, def skilldata.Definition, cast skillC
 		s.trace("skill %s cooldown rows encode failed client=%d: %v", def.ID, pl.Conn1, err)
 		return nil, nil
 	}
+	// engage 锁定技受理簇里 NPC 进战斗态的公共帧：帧发给本人之后广播给旁人。
+	var engage []engageBroadcast
 	b.prop("CurSkillID", entergen.StringValue(def.ID))
 	b.skillTarget(cast.targetKey(), st)
 	if def.Script == skilldata.ScriptLock {
 		b.custom(284)
+		if !isChannel {
+			// 锁定技受理即交手（官服技能包 157.836）：三件套紧随 m284，首击只
+			// 刷新关系行（combatcore.go lockEngageLocked）。闪击通道技的受理簇
+			// 另按挑战包定版，不在此列。
+			engage = s.lockEngageLocked(pl, st, b, s.skillTargets(pl, def, cast), combatNow())
+		}
 	}
 	if isChannel {
 		// 锁态链紧跟 CurSkillTarget（挑战包受理簇）。
@@ -796,9 +809,11 @@ func (s *Server) planSkillCast(pl *Player, def skilldata.Definition, cast skillC
 		}
 		b.custom(20, b.selfValue(), entergen.CustomString(action), aim, entergen.CustomInt(0), entergen.CustomFloat32(0))
 	}
+	drawWeaponOnCastLocked(b, st)
 	locked := st.locked
 	s.trace("skill %s accepted dist=%.2f mp=%d client=%d", def.ID, distance, st.mp, pl.Conn1)
 	return b.frames, func() {
+		s.broadcastEngagement(pl, engage)
 		// 闪击通道技：波次由通道引擎驱动（逐波索敌 + c71），不走招式表判定帧。
 		// 技能脚本 prepare 钩子 + 600 SKILL_BEGIN 命令（luaskill.go）。
 		s.skillLuaPrepare(pl, def, cast)

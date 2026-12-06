@@ -1342,6 +1342,245 @@
       <Item item="book_CS_jh_ztj08_3rd" amount="1"/>
     </Fixed>
   </Box>
+  <Box id="box_jsdc_shp_001" note="招式族定稿｜刘云剑法礼包｜规格←desc｜第1页 7 招＋入门书 7 招（武学名别名）">
+    <Fixed>
+      <Item item="book_CS_jh_lyjf0101" amount="1"/>
+      <Item item="book_CS_jh_lyjf01_1st" amount="1"/>
+      <Item item="book_CS_jh_lyjf0201" amount="1"/>
+      <Item item="book_CS_jh_lyjf02_1st" amount="1"/>
+      <Item item="book_CS_jh_lyjf0301" amount="1"/>
+      <Item item="book_CS_jh_lyjf03_1st" amount="1"/>
+      <Item item="book_CS_jh_lyjf0401" amount="1"/>
+      <Item item="book_CS_jh_lyjf04_1st" amount="1"/>
+      <Item item="book_CS_jh_lyjf0501" amount="1"/>
+      <Item item="book_CS_jh_lyjf05_1st" amount="1"/>
+      <Item item="book_CS_jh_lyjf0601" amount="1"/>
+      <Item item="book_CS_jh_lyjf06_1st" amount="1"/>
+      <Item item="book_CS_jh_lyjf0701" amount="1"/>
+      <Item item="book_CS_jh_lyjf07_1st" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_jsdc_shp_002" note="招式族定稿｜刘云剑法礼包｜规格←desc｜第1页 7 招＋入门书 7 招＋进阶书 7 招（武学名别名）">
+    <Fixed>
+      <Item item="book_CS_jh_lyjf0101" amount="1"/>
+      <Item item="book_CS_jh_lyjf01_1st" amount="1"/>
+      <Item item="book_CS_jh_lyjf01_2nd" amount="1"/>
+      <Item item="book_CS_jh_lyjf0201" amount="1"/>
+      <Item item="book_CS_jh_lyjf02_1st" amount="1"/>
+      <Item item="book_CS_jh_lyjf02_2nd" amount="1"/>
+      <Item item="book_CS_jh_lyjf0301" amount="1"/>
+      <Item item="book_CS_jh_lyjf03_1st" amount="1"/>
+      <Item item="book_CS_jh_lyjf03_2nd" amount="1"/>
+      <Item item="book_CS_jh_lyjf0401" amount="1"/>
+      <Item item="book_CS_jh_lyjf04_1st" amount="1"/>
+      <Item item="book_CS_jh_lyjf04_2nd" amount="1"/>
+      <Item item="book_CS_jh_lyjf0501" amount="1"/>
+      <Item item="book_CS_jh_lyjf05_1st" amount="1"/>
+      <Item item="book_CS_jh_lyjf05_2nd" amount="1"/>
+      <Item item="book_CS_jh_lyjf0601" amount="1"/>
+      <Item item="book_CS_jh_lyjf06_1st" amount="1"/>
+      <Item item="book_CS_jh_lyjf06_2nd" amount="1"/>
+      <Item item="book_CS_jh_lyjf0701" amount="1"/>
+      <Item item="book_CS_jh_lyjf07_1st" amount="1"/>
+      <Item item="book_CS_jh_lyjf07_2nd" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_jsdc_shp_003" note="招式族定稿｜刘云剑法礼包｜规格←desc｜第1页 7 招＋入门书 7 招＋进阶书 7 招＋中阶书 7 招（武学名别名）">
+    <Fixed>
+      <Item item="book_CS_jh_lyjf0101" amount="1"/>
+      <Item item="book_CS_jh_lyjf01_1st" amount="1"/>
+      <Item item="book_CS_jh_lyjf01_2nd" amount="1"/>
+      <Item item="book_CS_jh_lyjf01_3rd" amount="1"/>
+      <Item item="book_CS_jh_lyjf0201" amount="1"/>
+      <Item item="book_CS_jh_lyjf02_1st" amount="1"/>
+      <Item item="book_CS_jh_lyjf02_2nd" amount="1"/>
+      <Item item="book_CS_jh_lyjf02_3rd" amount="1"/>
+      <Item item="book_CS_jh_lyjf0301" amount="1"/>
+      <Item item="book_CS_jh_lyjf03_1st" amount="1"/>
+      <Item item="book_CS_jh_lyjf03_2nd" amount="1"/>
+      <Item item="book_CS_jh_lyjf03_3rd" amount="1"/>
+      <Item item="book_CS_jh_lyjf0401" amount="1"/>
+      <Item item="book_CS_jh_lyjf04_1st" amount="1"/>
+      <Item item="book_CS_jh_lyjf04_2nd" amount="1"/>
+      <Item item="book_CS_jh_lyjf04_3rd" amount="1"/>
+      <Item item="book_CS_jh_lyjf0501" amount="1"/>
+      <Item item="book_CS_jh_lyjf05_1st" amount="1"/>
+      <Item item="book_CS_jh_lyjf05_2nd" amount="1"/>
+      <Item item="book_CS_jh_lyjf05_3rd" amount="1"/>
+      <Item item="book_CS_jh_lyjf0601" amount="1"/>
+      <Item item="book_CS_jh_lyjf06_1st" amount="1"/>
+      <Item item="book_CS_jh_lyjf06_2nd" amount="1"/>
+      <Item item="book_CS_jh_lyjf06_3rd" amount="1"/>
+      <Item item="book_CS_jh_lyjf0701" amount="1"/>
+      <Item item="book_CS_jh_lyjf07_1st" amount="1"/>
+      <Item item="book_CS_jh_lyjf07_2nd" amount="1"/>
+      <Item item="book_CS_jh_lyjf07_3rd" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_jsdc_shp_004" note="招式族定稿｜刘云剑法礼包｜规格←desc｜第1页 7 招＋入门书 7 招＋进阶书 7 招＋中阶书 7 招＋第9页 7 招＋第10页 7 招（武学名别名）">
+    <Fixed>
+      <Item item="book_CS_jh_lyjf0101" amount="1"/>
+      <Item item="book_CS_jh_lyjf0109" amount="1"/>
+      <Item item="book_CS_jh_lyjf0110" amount="1"/>
+      <Item item="book_CS_jh_lyjf01_1st" amount="1"/>
+      <Item item="book_CS_jh_lyjf01_2nd" amount="1"/>
+      <Item item="book_CS_jh_lyjf01_3rd" amount="1"/>
+      <Item item="book_CS_jh_lyjf0201" amount="1"/>
+      <Item item="book_CS_jh_lyjf0209" amount="1"/>
+      <Item item="book_CS_jh_lyjf0210" amount="1"/>
+      <Item item="book_CS_jh_lyjf02_1st" amount="1"/>
+      <Item item="book_CS_jh_lyjf02_2nd" amount="1"/>
+      <Item item="book_CS_jh_lyjf02_3rd" amount="1"/>
+      <Item item="book_CS_jh_lyjf0301" amount="1"/>
+      <Item item="book_CS_jh_lyjf0309" amount="1"/>
+      <Item item="book_CS_jh_lyjf0310" amount="1"/>
+      <Item item="book_CS_jh_lyjf03_1st" amount="1"/>
+      <Item item="book_CS_jh_lyjf03_2nd" amount="1"/>
+      <Item item="book_CS_jh_lyjf03_3rd" amount="1"/>
+      <Item item="book_CS_jh_lyjf0401" amount="1"/>
+      <Item item="book_CS_jh_lyjf0409" amount="1"/>
+      <Item item="book_CS_jh_lyjf0410" amount="1"/>
+      <Item item="book_CS_jh_lyjf04_1st" amount="1"/>
+      <Item item="book_CS_jh_lyjf04_2nd" amount="1"/>
+      <Item item="book_CS_jh_lyjf04_3rd" amount="1"/>
+      <Item item="book_CS_jh_lyjf0501" amount="1"/>
+      <Item item="book_CS_jh_lyjf0509" amount="1"/>
+      <Item item="book_CS_jh_lyjf0510" amount="1"/>
+      <Item item="book_CS_jh_lyjf05_1st" amount="1"/>
+      <Item item="book_CS_jh_lyjf05_2nd" amount="1"/>
+      <Item item="book_CS_jh_lyjf05_3rd" amount="1"/>
+      <Item item="book_CS_jh_lyjf0601" amount="1"/>
+      <Item item="book_CS_jh_lyjf0609" amount="1"/>
+      <Item item="book_CS_jh_lyjf0610" amount="1"/>
+      <Item item="book_CS_jh_lyjf06_1st" amount="1"/>
+      <Item item="book_CS_jh_lyjf06_2nd" amount="1"/>
+      <Item item="book_CS_jh_lyjf06_3rd" amount="1"/>
+      <Item item="book_CS_jh_lyjf0701" amount="1"/>
+      <Item item="book_CS_jh_lyjf0709" amount="1"/>
+      <Item item="book_CS_jh_lyjf0710" amount="1"/>
+      <Item item="book_CS_jh_lyjf07_1st" amount="1"/>
+      <Item item="book_CS_jh_lyjf07_2nd" amount="1"/>
+      <Item item="book_CS_jh_lyjf07_3rd" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_jsdc_shp_004_6" note="招式族定稿｜刘云剑法礼包｜规格←desc｜进阶书 7 招（武学名别名）">
+    <Fixed>
+      <Item item="book_CS_jh_lyjf01_2nd" amount="1"/>
+      <Item item="book_CS_jh_lyjf02_2nd" amount="1"/>
+      <Item item="book_CS_jh_lyjf03_2nd" amount="1"/>
+      <Item item="book_CS_jh_lyjf04_2nd" amount="1"/>
+      <Item item="book_CS_jh_lyjf05_2nd" amount="1"/>
+      <Item item="book_CS_jh_lyjf06_2nd" amount="1"/>
+      <Item item="book_CS_jh_lyjf07_2nd" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_jsdc_shp_005" note="招式族定稿｜刘云剑法礼包｜规格←desc｜第1页 7 招＋入门书 7 招＋进阶书 7 招＋中阶书 7 招＋第9页 7 招＋第10页 7 招＋第11页 7 招＋第12页 7 招（武学名别名）">
+    <Fixed>
+      <Item item="book_CS_jh_lyjf0101" amount="1"/>
+      <Item item="book_CS_jh_lyjf0109" amount="1"/>
+      <Item item="book_CS_jh_lyjf0110" amount="1"/>
+      <Item item="book_CS_jh_lyjf0111" amount="1"/>
+      <Item item="book_CS_jh_lyjf0112" amount="1"/>
+      <Item item="book_CS_jh_lyjf01_1st" amount="1"/>
+      <Item item="book_CS_jh_lyjf01_2nd" amount="1"/>
+      <Item item="book_CS_jh_lyjf01_3rd" amount="1"/>
+      <Item item="book_CS_jh_lyjf0201" amount="1"/>
+      <Item item="book_CS_jh_lyjf0209" amount="1"/>
+      <Item item="book_CS_jh_lyjf0210" amount="1"/>
+      <Item item="book_CS_jh_lyjf0211" amount="1"/>
+      <Item item="book_CS_jh_lyjf0212" amount="1"/>
+      <Item item="book_CS_jh_lyjf02_1st" amount="1"/>
+      <Item item="book_CS_jh_lyjf02_2nd" amount="1"/>
+      <Item item="book_CS_jh_lyjf02_3rd" amount="1"/>
+      <Item item="book_CS_jh_lyjf0301" amount="1"/>
+      <Item item="book_CS_jh_lyjf0309" amount="1"/>
+      <Item item="book_CS_jh_lyjf0310" amount="1"/>
+      <Item item="book_CS_jh_lyjf0311" amount="1"/>
+      <Item item="book_CS_jh_lyjf0312" amount="1"/>
+      <Item item="book_CS_jh_lyjf03_1st" amount="1"/>
+      <Item item="book_CS_jh_lyjf03_2nd" amount="1"/>
+      <Item item="book_CS_jh_lyjf03_3rd" amount="1"/>
+      <Item item="book_CS_jh_lyjf0401" amount="1"/>
+      <Item item="book_CS_jh_lyjf0409" amount="1"/>
+      <Item item="book_CS_jh_lyjf0410" amount="1"/>
+      <Item item="book_CS_jh_lyjf0411" amount="1"/>
+      <Item item="book_CS_jh_lyjf0412" amount="1"/>
+      <Item item="book_CS_jh_lyjf04_1st" amount="1"/>
+      <Item item="book_CS_jh_lyjf04_2nd" amount="1"/>
+      <Item item="book_CS_jh_lyjf04_3rd" amount="1"/>
+      <Item item="book_CS_jh_lyjf0501" amount="1"/>
+      <Item item="book_CS_jh_lyjf0509" amount="1"/>
+      <Item item="book_CS_jh_lyjf0510" amount="1"/>
+      <Item item="book_CS_jh_lyjf0511" amount="1"/>
+      <Item item="book_CS_jh_lyjf0512" amount="1"/>
+      <Item item="book_CS_jh_lyjf05_1st" amount="1"/>
+      <Item item="book_CS_jh_lyjf05_2nd" amount="1"/>
+      <Item item="book_CS_jh_lyjf05_3rd" amount="1"/>
+      <Item item="book_CS_jh_lyjf0601" amount="1"/>
+      <Item item="book_CS_jh_lyjf0609" amount="1"/>
+      <Item item="book_CS_jh_lyjf0610" amount="1"/>
+      <Item item="book_CS_jh_lyjf0611" amount="1"/>
+      <Item item="book_CS_jh_lyjf0612" amount="1"/>
+      <Item item="book_CS_jh_lyjf06_1st" amount="1"/>
+      <Item item="book_CS_jh_lyjf06_2nd" amount="1"/>
+      <Item item="book_CS_jh_lyjf06_3rd" amount="1"/>
+      <Item item="book_CS_jh_lyjf0701" amount="1"/>
+      <Item item="book_CS_jh_lyjf0709" amount="1"/>
+      <Item item="book_CS_jh_lyjf0710" amount="1"/>
+      <Item item="book_CS_jh_lyjf0711" amount="1"/>
+      <Item item="book_CS_jh_lyjf0712" amount="1"/>
+      <Item item="book_CS_jh_lyjf07_1st" amount="1"/>
+      <Item item="book_CS_jh_lyjf07_2nd" amount="1"/>
+      <Item item="book_CS_jh_lyjf07_3rd" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_jsdc_shp_007_8" note="招式族定稿｜刘云剑法礼包｜规格←desc｜中阶书 7 招（武学名别名）">
+    <Fixed>
+      <Item item="book_CS_jh_lyjf01_3rd" amount="1"/>
+      <Item item="book_CS_jh_lyjf02_3rd" amount="1"/>
+      <Item item="book_CS_jh_lyjf03_3rd" amount="1"/>
+      <Item item="book_CS_jh_lyjf04_3rd" amount="1"/>
+      <Item item="book_CS_jh_lyjf05_3rd" amount="1"/>
+      <Item item="book_CS_jh_lyjf06_3rd" amount="1"/>
+      <Item item="book_CS_jh_lyjf07_3rd" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_jsdc_shp_009_10" note="招式族定稿｜刘云剑法礼包｜规格←desc｜第9页 7 招＋第10页 7 招（武学名别名）">
+    <Fixed>
+      <Item item="book_CS_jh_lyjf0109" amount="1"/>
+      <Item item="book_CS_jh_lyjf0110" amount="1"/>
+      <Item item="book_CS_jh_lyjf0209" amount="1"/>
+      <Item item="book_CS_jh_lyjf0210" amount="1"/>
+      <Item item="book_CS_jh_lyjf0309" amount="1"/>
+      <Item item="book_CS_jh_lyjf0310" amount="1"/>
+      <Item item="book_CS_jh_lyjf0409" amount="1"/>
+      <Item item="book_CS_jh_lyjf0410" amount="1"/>
+      <Item item="book_CS_jh_lyjf0509" amount="1"/>
+      <Item item="book_CS_jh_lyjf0510" amount="1"/>
+      <Item item="book_CS_jh_lyjf0609" amount="1"/>
+      <Item item="book_CS_jh_lyjf0610" amount="1"/>
+      <Item item="book_CS_jh_lyjf0709" amount="1"/>
+      <Item item="book_CS_jh_lyjf0710" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="box_jsdc_shp_011_12" note="招式族定稿｜刘云剑法礼包｜规格←desc｜第11页 7 招＋第12页 7 招（武学名别名）">
+    <Fixed>
+      <Item item="book_CS_jh_lyjf0111" amount="1"/>
+      <Item item="book_CS_jh_lyjf0112" amount="1"/>
+      <Item item="book_CS_jh_lyjf0211" amount="1"/>
+      <Item item="book_CS_jh_lyjf0212" amount="1"/>
+      <Item item="book_CS_jh_lyjf0311" amount="1"/>
+      <Item item="book_CS_jh_lyjf0312" amount="1"/>
+      <Item item="book_CS_jh_lyjf0411" amount="1"/>
+      <Item item="book_CS_jh_lyjf0412" amount="1"/>
+      <Item item="book_CS_jh_lyjf0511" amount="1"/>
+      <Item item="book_CS_jh_lyjf0512" amount="1"/>
+      <Item item="book_CS_jh_lyjf0611" amount="1"/>
+      <Item item="book_CS_jh_lyjf0612" amount="1"/>
+      <Item item="book_CS_jh_lyjf0711" amount="1"/>
+      <Item item="book_CS_jh_lyjf0712" amount="1"/>
+    </Fixed>
+  </Box>
   <Box id="box_qyzf_jj" note="招式族定稿｜青云掌法礼盒（进阶）｜规格←箱名｜进阶篇书 7 招（节名缩写）">
     <Fixed>
       <Item item="book_CS_jh_qyzf01_jj" amount="1"/>
@@ -1543,6 +1782,80 @@
       <Item item="book_CS_jh_txd0812" amount="1"/>
     </Fixed>
   </Box>
+  <Box id="fudai15_88_box_035" note="招式族定稿｜15年88版本礼包（雪斋剑法3）｜规格←箱名单层＝报告名区间顶｜入门书 8 招（武学名别名）">
+    <Fixed>
+      <Item item="book_CS_jh_hyjf01_rm" amount="1"/>
+      <Item item="book_CS_jh_hyjf02_rm" amount="1"/>
+      <Item item="book_CS_jh_hyjf03_rm" amount="1"/>
+      <Item item="book_CS_jh_hyjf04_rm" amount="1"/>
+      <Item item="book_CS_jh_hyjf05_rm" amount="1"/>
+      <Item item="book_CS_jh_hyjf06_rm" amount="1"/>
+      <Item item="book_CS_jh_hyjf07_rm" amount="1"/>
+      <Item item="book_CS_jh_hyjf08_rm" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="fudai15_88_box_036" note="招式族定稿｜15年88版本礼包（雪斋剑法6）｜规格←箱名｜第6页 8 招（武学名别名）">
+    <Fixed>
+      <Item item="book_CS_jh_hyjf0106" amount="1"/>
+      <Item item="book_CS_jh_hyjf0206" amount="1"/>
+      <Item item="book_CS_jh_hyjf0306" amount="1"/>
+      <Item item="book_CS_jh_hyjf0406" amount="1"/>
+      <Item item="book_CS_jh_hyjf0506" amount="1"/>
+      <Item item="book_CS_jh_hyjf0606" amount="1"/>
+      <Item item="book_CS_jh_hyjf0706" amount="1"/>
+      <Item item="book_CS_jh_hyjf0806" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="fudai15_88_box_037" note="招式族定稿｜15年88版本礼包（雪斋剑法8）｜规格←箱名单层＝报告名区间顶｜第7页 7 招＋第8页 7 招（武学名别名）">
+    <Fixed>
+      <Item item="book_CS_jh_hyjf0107" amount="1"/>
+      <Item item="book_CS_jh_hyjf0108" amount="1"/>
+      <Item item="book_CS_jh_hyjf0207" amount="1"/>
+      <Item item="book_CS_jh_hyjf0208" amount="1"/>
+      <Item item="book_CS_jh_hyjf0307" amount="1"/>
+      <Item item="book_CS_jh_hyjf0308" amount="1"/>
+      <Item item="book_CS_jh_hyjf0407" amount="1"/>
+      <Item item="book_CS_jh_hyjf0408" amount="1"/>
+      <Item item="book_CS_jh_hyjf0507" amount="1"/>
+      <Item item="book_CS_jh_hyjf0508" amount="1"/>
+      <Item item="book_CS_jh_hyjf0707" amount="1"/>
+      <Item item="book_CS_jh_hyjf0708" amount="1"/>
+      <Item item="book_CS_jh_hyjf0807" amount="1"/>
+      <Item item="book_CS_jh_hyjf0808" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="fudai15_88_box_038" note="招式族定稿｜15年88版本礼包（雪斋剑法10）｜规格←箱名单层＝报告名区间顶｜第9页 6 招＋第10页 6 招（武学名别名）">
+    <Fixed>
+      <Item item="book_CS_jh_hyjf0109" amount="1"/>
+      <Item item="book_CS_jh_hyjf0110" amount="1"/>
+      <Item item="book_CS_jh_hyjf0209" amount="1"/>
+      <Item item="book_CS_jh_hyjf0210" amount="1"/>
+      <Item item="book_CS_jh_hyjf0309" amount="1"/>
+      <Item item="book_CS_jh_hyjf0310" amount="1"/>
+      <Item item="book_CS_jh_hyjf0509" amount="1"/>
+      <Item item="book_CS_jh_hyjf0510" amount="1"/>
+      <Item item="book_CS_jh_hyjf0709" amount="1"/>
+      <Item item="book_CS_jh_hyjf0710" amount="1"/>
+      <Item item="book_CS_jh_hyjf0809" amount="1"/>
+      <Item item="book_CS_jh_hyjf0810" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="fudai15_88_box_039" note="招式族定稿｜15年88版本礼包（雪斋剑法11-12）｜规格←箱名｜第11页 6 招＋第12页 6 招（武学名别名）">
+    <Fixed>
+      <Item item="book_CS_jh_hyjf0111" amount="1"/>
+      <Item item="book_CS_jh_hyjf0112" amount="1"/>
+      <Item item="book_CS_jh_hyjf0211" amount="1"/>
+      <Item item="book_CS_jh_hyjf0212" amount="1"/>
+      <Item item="book_CS_jh_hyjf0311" amount="1"/>
+      <Item item="book_CS_jh_hyjf0312" amount="1"/>
+      <Item item="book_CS_jh_hyjf0511" amount="1"/>
+      <Item item="book_CS_jh_hyjf0512" amount="1"/>
+      <Item item="book_CS_jh_hyjf0711" amount="1"/>
+      <Item item="book_CS_jh_hyjf0712" amount="1"/>
+      <Item item="book_CS_jh_hyjf0811" amount="1"/>
+      <Item item="book_CS_jh_hyjf0812" amount="1"/>
+    </Fixed>
+  </Box>
   <Box id="huodong_myjf_001" note="招式族定稿｜魅影剑法礼包（1-10层）｜规格←箱名｜入门书 8 招＋第4页 8 招＋第5页 8 招＋第6页 8 招＋第7页 8 招＋第8页 8 招＋第9页 7 招＋第10页 7 招（节名缩写）">
     <Fixed>
       <Item item="book_CS_jh_myjf0104" amount="1"/>
@@ -1607,6 +1920,306 @@
       <Item item="book_CS_jh_myjf0809" amount="1"/>
       <Item item="book_CS_jh_myjf0810" amount="1"/>
       <Item item="book_CS_jh_myjf08_1st" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="ruyifudai_box_029" note="招式族定稿｜如意福袋（雪斋剑法1到10）｜规格←箱名｜入门书 8 招＋第4页 8 招＋第5页 8 招＋第6页 8 招＋第7页 7 招＋第8页 7 招＋第9页 6 招＋第10页 6 招（武学名别名）">
+    <Fixed>
+      <Item item="book_CS_jh_hyjf0104" amount="1"/>
+      <Item item="book_CS_jh_hyjf0105" amount="1"/>
+      <Item item="book_CS_jh_hyjf0106" amount="1"/>
+      <Item item="book_CS_jh_hyjf0107" amount="1"/>
+      <Item item="book_CS_jh_hyjf0108" amount="1"/>
+      <Item item="book_CS_jh_hyjf0109" amount="1"/>
+      <Item item="book_CS_jh_hyjf0110" amount="1"/>
+      <Item item="book_CS_jh_hyjf01_rm" amount="1"/>
+      <Item item="book_CS_jh_hyjf0204" amount="1"/>
+      <Item item="book_CS_jh_hyjf0205" amount="1"/>
+      <Item item="book_CS_jh_hyjf0206" amount="1"/>
+      <Item item="book_CS_jh_hyjf0207" amount="1"/>
+      <Item item="book_CS_jh_hyjf0208" amount="1"/>
+      <Item item="book_CS_jh_hyjf0209" amount="1"/>
+      <Item item="book_CS_jh_hyjf0210" amount="1"/>
+      <Item item="book_CS_jh_hyjf02_rm" amount="1"/>
+      <Item item="book_CS_jh_hyjf0304" amount="1"/>
+      <Item item="book_CS_jh_hyjf0305" amount="1"/>
+      <Item item="book_CS_jh_hyjf0306" amount="1"/>
+      <Item item="book_CS_jh_hyjf0307" amount="1"/>
+      <Item item="book_CS_jh_hyjf0308" amount="1"/>
+      <Item item="book_CS_jh_hyjf0309" amount="1"/>
+      <Item item="book_CS_jh_hyjf0310" amount="1"/>
+      <Item item="book_CS_jh_hyjf03_rm" amount="1"/>
+      <Item item="book_CS_jh_hyjf0404" amount="1"/>
+      <Item item="book_CS_jh_hyjf0405" amount="1"/>
+      <Item item="book_CS_jh_hyjf0406" amount="1"/>
+      <Item item="book_CS_jh_hyjf0407" amount="1"/>
+      <Item item="book_CS_jh_hyjf0408" amount="1"/>
+      <Item item="book_CS_jh_hyjf04_rm" amount="1"/>
+      <Item item="book_CS_jh_hyjf0504" amount="1"/>
+      <Item item="book_CS_jh_hyjf0505" amount="1"/>
+      <Item item="book_CS_jh_hyjf0506" amount="1"/>
+      <Item item="book_CS_jh_hyjf0507" amount="1"/>
+      <Item item="book_CS_jh_hyjf0508" amount="1"/>
+      <Item item="book_CS_jh_hyjf0509" amount="1"/>
+      <Item item="book_CS_jh_hyjf0510" amount="1"/>
+      <Item item="book_CS_jh_hyjf05_rm" amount="1"/>
+      <Item item="book_CS_jh_hyjf0604" amount="1"/>
+      <Item item="book_CS_jh_hyjf0605" amount="1"/>
+      <Item item="book_CS_jh_hyjf0606" amount="1"/>
+      <Item item="book_CS_jh_hyjf06_rm" amount="1"/>
+      <Item item="book_CS_jh_hyjf0704" amount="1"/>
+      <Item item="book_CS_jh_hyjf0705" amount="1"/>
+      <Item item="book_CS_jh_hyjf0706" amount="1"/>
+      <Item item="book_CS_jh_hyjf0707" amount="1"/>
+      <Item item="book_CS_jh_hyjf0708" amount="1"/>
+      <Item item="book_CS_jh_hyjf0709" amount="1"/>
+      <Item item="book_CS_jh_hyjf0710" amount="1"/>
+      <Item item="book_CS_jh_hyjf07_rm" amount="1"/>
+      <Item item="book_CS_jh_hyjf0804" amount="1"/>
+      <Item item="book_CS_jh_hyjf0805" amount="1"/>
+      <Item item="book_CS_jh_hyjf0806" amount="1"/>
+      <Item item="book_CS_jh_hyjf0807" amount="1"/>
+      <Item item="book_CS_jh_hyjf0808" amount="1"/>
+      <Item item="book_CS_jh_hyjf0809" amount="1"/>
+      <Item item="book_CS_jh_hyjf0810" amount="1"/>
+      <Item item="book_CS_jh_hyjf08_rm" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="ruyifudai_box_029_fc" note="招式族定稿｜如意福袋（雪斋剑法1到12）｜规格←箱名｜入门书 8 招＋第4页 8 招＋第5页 8 招＋第6页 8 招＋第7页 7 招＋第8页 7 招＋第9页 6 招＋第10页 6 招＋第11页 6 招＋第12页 6 招（武学名别名）">
+    <Fixed>
+      <Item item="book_CS_jh_hyjf0104" amount="1"/>
+      <Item item="book_CS_jh_hyjf0105" amount="1"/>
+      <Item item="book_CS_jh_hyjf0106" amount="1"/>
+      <Item item="book_CS_jh_hyjf0107" amount="1"/>
+      <Item item="book_CS_jh_hyjf0108" amount="1"/>
+      <Item item="book_CS_jh_hyjf0109" amount="1"/>
+      <Item item="book_CS_jh_hyjf0110" amount="1"/>
+      <Item item="book_CS_jh_hyjf0111" amount="1"/>
+      <Item item="book_CS_jh_hyjf0112" amount="1"/>
+      <Item item="book_CS_jh_hyjf01_rm" amount="1"/>
+      <Item item="book_CS_jh_hyjf0204" amount="1"/>
+      <Item item="book_CS_jh_hyjf0205" amount="1"/>
+      <Item item="book_CS_jh_hyjf0206" amount="1"/>
+      <Item item="book_CS_jh_hyjf0207" amount="1"/>
+      <Item item="book_CS_jh_hyjf0208" amount="1"/>
+      <Item item="book_CS_jh_hyjf0209" amount="1"/>
+      <Item item="book_CS_jh_hyjf0210" amount="1"/>
+      <Item item="book_CS_jh_hyjf0211" amount="1"/>
+      <Item item="book_CS_jh_hyjf0212" amount="1"/>
+      <Item item="book_CS_jh_hyjf02_rm" amount="1"/>
+      <Item item="book_CS_jh_hyjf0304" amount="1"/>
+      <Item item="book_CS_jh_hyjf0305" amount="1"/>
+      <Item item="book_CS_jh_hyjf0306" amount="1"/>
+      <Item item="book_CS_jh_hyjf0307" amount="1"/>
+      <Item item="book_CS_jh_hyjf0308" amount="1"/>
+      <Item item="book_CS_jh_hyjf0309" amount="1"/>
+      <Item item="book_CS_jh_hyjf0310" amount="1"/>
+      <Item item="book_CS_jh_hyjf0311" amount="1"/>
+      <Item item="book_CS_jh_hyjf0312" amount="1"/>
+      <Item item="book_CS_jh_hyjf03_rm" amount="1"/>
+      <Item item="book_CS_jh_hyjf0404" amount="1"/>
+      <Item item="book_CS_jh_hyjf0405" amount="1"/>
+      <Item item="book_CS_jh_hyjf0406" amount="1"/>
+      <Item item="book_CS_jh_hyjf0407" amount="1"/>
+      <Item item="book_CS_jh_hyjf0408" amount="1"/>
+      <Item item="book_CS_jh_hyjf04_rm" amount="1"/>
+      <Item item="book_CS_jh_hyjf0504" amount="1"/>
+      <Item item="book_CS_jh_hyjf0505" amount="1"/>
+      <Item item="book_CS_jh_hyjf0506" amount="1"/>
+      <Item item="book_CS_jh_hyjf0507" amount="1"/>
+      <Item item="book_CS_jh_hyjf0508" amount="1"/>
+      <Item item="book_CS_jh_hyjf0509" amount="1"/>
+      <Item item="book_CS_jh_hyjf0510" amount="1"/>
+      <Item item="book_CS_jh_hyjf0511" amount="1"/>
+      <Item item="book_CS_jh_hyjf0512" amount="1"/>
+      <Item item="book_CS_jh_hyjf05_rm" amount="1"/>
+      <Item item="book_CS_jh_hyjf0604" amount="1"/>
+      <Item item="book_CS_jh_hyjf0605" amount="1"/>
+      <Item item="book_CS_jh_hyjf0606" amount="1"/>
+      <Item item="book_CS_jh_hyjf06_rm" amount="1"/>
+      <Item item="book_CS_jh_hyjf0704" amount="1"/>
+      <Item item="book_CS_jh_hyjf0705" amount="1"/>
+      <Item item="book_CS_jh_hyjf0706" amount="1"/>
+      <Item item="book_CS_jh_hyjf0707" amount="1"/>
+      <Item item="book_CS_jh_hyjf0708" amount="1"/>
+      <Item item="book_CS_jh_hyjf0709" amount="1"/>
+      <Item item="book_CS_jh_hyjf0710" amount="1"/>
+      <Item item="book_CS_jh_hyjf0711" amount="1"/>
+      <Item item="book_CS_jh_hyjf0712" amount="1"/>
+      <Item item="book_CS_jh_hyjf07_rm" amount="1"/>
+      <Item item="book_CS_jh_hyjf0804" amount="1"/>
+      <Item item="book_CS_jh_hyjf0805" amount="1"/>
+      <Item item="book_CS_jh_hyjf0806" amount="1"/>
+      <Item item="book_CS_jh_hyjf0807" amount="1"/>
+      <Item item="book_CS_jh_hyjf0808" amount="1"/>
+      <Item item="book_CS_jh_hyjf0809" amount="1"/>
+      <Item item="book_CS_jh_hyjf0810" amount="1"/>
+      <Item item="book_CS_jh_hyjf0811" amount="1"/>
+      <Item item="book_CS_jh_hyjf0812" amount="1"/>
+      <Item item="book_CS_jh_hyjf08_rm" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="ruyifudai_box_030" note="招式族定稿｜如意福袋（雪斋剑法3）｜规格←箱名单层＝报告名区间顶｜入门书 8 招（武学名别名）">
+    <Fixed>
+      <Item item="book_CS_jh_hyjf01_rm" amount="1"/>
+      <Item item="book_CS_jh_hyjf02_rm" amount="1"/>
+      <Item item="book_CS_jh_hyjf03_rm" amount="1"/>
+      <Item item="book_CS_jh_hyjf04_rm" amount="1"/>
+      <Item item="book_CS_jh_hyjf05_rm" amount="1"/>
+      <Item item="book_CS_jh_hyjf06_rm" amount="1"/>
+      <Item item="book_CS_jh_hyjf07_rm" amount="1"/>
+      <Item item="book_CS_jh_hyjf08_rm" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="ruyifudai_box_030_fc" note="招式族定稿｜如意福袋（雪斋剑法1-3）｜规格←箱名｜入门书 8 招（武学名别名）">
+    <Fixed>
+      <Item item="book_CS_jh_hyjf01_rm" amount="1"/>
+      <Item item="book_CS_jh_hyjf02_rm" amount="1"/>
+      <Item item="book_CS_jh_hyjf03_rm" amount="1"/>
+      <Item item="book_CS_jh_hyjf04_rm" amount="1"/>
+      <Item item="book_CS_jh_hyjf05_rm" amount="1"/>
+      <Item item="book_CS_jh_hyjf06_rm" amount="1"/>
+      <Item item="book_CS_jh_hyjf07_rm" amount="1"/>
+      <Item item="book_CS_jh_hyjf08_rm" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="ruyifudai_box_031" note="招式族定稿｜如意福袋（雪斋剑法6）｜规格←箱名单层＝报告名区间顶｜第4页 8 招＋第5页 8 招＋第6页 8 招（武学名别名）">
+    <Fixed>
+      <Item item="book_CS_jh_hyjf0104" amount="1"/>
+      <Item item="book_CS_jh_hyjf0105" amount="1"/>
+      <Item item="book_CS_jh_hyjf0106" amount="1"/>
+      <Item item="book_CS_jh_hyjf0204" amount="1"/>
+      <Item item="book_CS_jh_hyjf0205" amount="1"/>
+      <Item item="book_CS_jh_hyjf0206" amount="1"/>
+      <Item item="book_CS_jh_hyjf0304" amount="1"/>
+      <Item item="book_CS_jh_hyjf0305" amount="1"/>
+      <Item item="book_CS_jh_hyjf0306" amount="1"/>
+      <Item item="book_CS_jh_hyjf0404" amount="1"/>
+      <Item item="book_CS_jh_hyjf0405" amount="1"/>
+      <Item item="book_CS_jh_hyjf0406" amount="1"/>
+      <Item item="book_CS_jh_hyjf0504" amount="1"/>
+      <Item item="book_CS_jh_hyjf0505" amount="1"/>
+      <Item item="book_CS_jh_hyjf0506" amount="1"/>
+      <Item item="book_CS_jh_hyjf0604" amount="1"/>
+      <Item item="book_CS_jh_hyjf0605" amount="1"/>
+      <Item item="book_CS_jh_hyjf0606" amount="1"/>
+      <Item item="book_CS_jh_hyjf0704" amount="1"/>
+      <Item item="book_CS_jh_hyjf0705" amount="1"/>
+      <Item item="book_CS_jh_hyjf0706" amount="1"/>
+      <Item item="book_CS_jh_hyjf0804" amount="1"/>
+      <Item item="book_CS_jh_hyjf0805" amount="1"/>
+      <Item item="book_CS_jh_hyjf0806" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="ruyifudai_box_031_fc" note="招式族定稿｜如意福袋（雪斋剑法4-6）｜规格←箱名｜第4页 8 招＋第5页 8 招＋第6页 8 招（武学名别名）">
+    <Fixed>
+      <Item item="book_CS_jh_hyjf0104" amount="1"/>
+      <Item item="book_CS_jh_hyjf0105" amount="1"/>
+      <Item item="book_CS_jh_hyjf0106" amount="1"/>
+      <Item item="book_CS_jh_hyjf0204" amount="1"/>
+      <Item item="book_CS_jh_hyjf0205" amount="1"/>
+      <Item item="book_CS_jh_hyjf0206" amount="1"/>
+      <Item item="book_CS_jh_hyjf0304" amount="1"/>
+      <Item item="book_CS_jh_hyjf0305" amount="1"/>
+      <Item item="book_CS_jh_hyjf0306" amount="1"/>
+      <Item item="book_CS_jh_hyjf0404" amount="1"/>
+      <Item item="book_CS_jh_hyjf0405" amount="1"/>
+      <Item item="book_CS_jh_hyjf0406" amount="1"/>
+      <Item item="book_CS_jh_hyjf0504" amount="1"/>
+      <Item item="book_CS_jh_hyjf0505" amount="1"/>
+      <Item item="book_CS_jh_hyjf0506" amount="1"/>
+      <Item item="book_CS_jh_hyjf0604" amount="1"/>
+      <Item item="book_CS_jh_hyjf0605" amount="1"/>
+      <Item item="book_CS_jh_hyjf0606" amount="1"/>
+      <Item item="book_CS_jh_hyjf0704" amount="1"/>
+      <Item item="book_CS_jh_hyjf0705" amount="1"/>
+      <Item item="book_CS_jh_hyjf0706" amount="1"/>
+      <Item item="book_CS_jh_hyjf0804" amount="1"/>
+      <Item item="book_CS_jh_hyjf0805" amount="1"/>
+      <Item item="book_CS_jh_hyjf0806" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="ruyifudai_box_032" note="招式族定稿｜如意福袋（雪斋剑法8）｜规格←箱名单层＝报告名区间顶｜第7页 7 招＋第8页 7 招（武学名别名）">
+    <Fixed>
+      <Item item="book_CS_jh_hyjf0107" amount="1"/>
+      <Item item="book_CS_jh_hyjf0108" amount="1"/>
+      <Item item="book_CS_jh_hyjf0207" amount="1"/>
+      <Item item="book_CS_jh_hyjf0208" amount="1"/>
+      <Item item="book_CS_jh_hyjf0307" amount="1"/>
+      <Item item="book_CS_jh_hyjf0308" amount="1"/>
+      <Item item="book_CS_jh_hyjf0407" amount="1"/>
+      <Item item="book_CS_jh_hyjf0408" amount="1"/>
+      <Item item="book_CS_jh_hyjf0507" amount="1"/>
+      <Item item="book_CS_jh_hyjf0508" amount="1"/>
+      <Item item="book_CS_jh_hyjf0707" amount="1"/>
+      <Item item="book_CS_jh_hyjf0708" amount="1"/>
+      <Item item="book_CS_jh_hyjf0807" amount="1"/>
+      <Item item="book_CS_jh_hyjf0808" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="ruyifudai_box_032_fc" note="招式族定稿｜如意福袋（雪斋剑法7-8）｜规格←箱名｜第7页 7 招＋第8页 7 招（武学名别名）">
+    <Fixed>
+      <Item item="book_CS_jh_hyjf0107" amount="1"/>
+      <Item item="book_CS_jh_hyjf0108" amount="1"/>
+      <Item item="book_CS_jh_hyjf0207" amount="1"/>
+      <Item item="book_CS_jh_hyjf0208" amount="1"/>
+      <Item item="book_CS_jh_hyjf0307" amount="1"/>
+      <Item item="book_CS_jh_hyjf0308" amount="1"/>
+      <Item item="book_CS_jh_hyjf0407" amount="1"/>
+      <Item item="book_CS_jh_hyjf0408" amount="1"/>
+      <Item item="book_CS_jh_hyjf0507" amount="1"/>
+      <Item item="book_CS_jh_hyjf0508" amount="1"/>
+      <Item item="book_CS_jh_hyjf0707" amount="1"/>
+      <Item item="book_CS_jh_hyjf0708" amount="1"/>
+      <Item item="book_CS_jh_hyjf0807" amount="1"/>
+      <Item item="book_CS_jh_hyjf0808" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="ruyifudai_box_033" note="招式族定稿｜如意福袋（雪斋剑法10）｜规格←箱名单层＝报告名区间顶｜第9页 6 招＋第10页 6 招（武学名别名）">
+    <Fixed>
+      <Item item="book_CS_jh_hyjf0109" amount="1"/>
+      <Item item="book_CS_jh_hyjf0110" amount="1"/>
+      <Item item="book_CS_jh_hyjf0209" amount="1"/>
+      <Item item="book_CS_jh_hyjf0210" amount="1"/>
+      <Item item="book_CS_jh_hyjf0309" amount="1"/>
+      <Item item="book_CS_jh_hyjf0310" amount="1"/>
+      <Item item="book_CS_jh_hyjf0509" amount="1"/>
+      <Item item="book_CS_jh_hyjf0510" amount="1"/>
+      <Item item="book_CS_jh_hyjf0709" amount="1"/>
+      <Item item="book_CS_jh_hyjf0710" amount="1"/>
+      <Item item="book_CS_jh_hyjf0809" amount="1"/>
+      <Item item="book_CS_jh_hyjf0810" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="ruyifudai_box_033_fc" note="招式族定稿｜如意福袋（雪斋剑法9-10）｜规格←箱名｜第9页 6 招＋第10页 6 招（武学名别名）">
+    <Fixed>
+      <Item item="book_CS_jh_hyjf0109" amount="1"/>
+      <Item item="book_CS_jh_hyjf0110" amount="1"/>
+      <Item item="book_CS_jh_hyjf0209" amount="1"/>
+      <Item item="book_CS_jh_hyjf0210" amount="1"/>
+      <Item item="book_CS_jh_hyjf0309" amount="1"/>
+      <Item item="book_CS_jh_hyjf0310" amount="1"/>
+      <Item item="book_CS_jh_hyjf0509" amount="1"/>
+      <Item item="book_CS_jh_hyjf0510" amount="1"/>
+      <Item item="book_CS_jh_hyjf0709" amount="1"/>
+      <Item item="book_CS_jh_hyjf0710" amount="1"/>
+      <Item item="book_CS_jh_hyjf0809" amount="1"/>
+      <Item item="book_CS_jh_hyjf0810" amount="1"/>
+    </Fixed>
+  </Box>
+  <Box id="ruyifudai_box_fc_002" note="招式族定稿｜如意福袋（雪斋剑法11-12）｜规格←箱名｜第11页 6 招＋第12页 6 招（武学名别名）">
+    <Fixed>
+      <Item item="book_CS_jh_hyjf0111" amount="1"/>
+      <Item item="book_CS_jh_hyjf0112" amount="1"/>
+      <Item item="book_CS_jh_hyjf0211" amount="1"/>
+      <Item item="book_CS_jh_hyjf0212" amount="1"/>
+      <Item item="book_CS_jh_hyjf0311" amount="1"/>
+      <Item item="book_CS_jh_hyjf0312" amount="1"/>
+      <Item item="book_CS_jh_hyjf0511" amount="1"/>
+      <Item item="book_CS_jh_hyjf0512" amount="1"/>
+      <Item item="book_CS_jh_hyjf0711" amount="1"/>
+      <Item item="book_CS_jh_hyjf0712" amount="1"/>
+      <Item item="book_CS_jh_hyjf0811" amount="1"/>
+      <Item item="book_CS_jh_hyjf0812" amount="1"/>
     </Fixed>
   </Box>
 </Overrides>

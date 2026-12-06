@@ -38,7 +38,7 @@ const vals = (line, c = full) => {
 };
 
 /* ---- 1. 命令表 ---- */
-assert.equal(G.COMMANDS.length, 39, "命令条数（world gmcmd.go 的 case + ratio / loot / items / taolu 四个无目标分流）");
+assert.equal(G.COMMANDS.length, 42, "命令条数（world gmcmd.go 的 case + ratio / loot / items / taolu 四个无目标分流）");
 assert.equal(new Set(G.COMMANDS.map((c) => c.name)).size, G.COMMANDS.length, "命令名不重复");
 assert.equal(G.COMMANDS[0].name, "ratio", "补全列表按表的语义序（ratio / 读状态 / 改属性打头），不按字典序");
 for (const c of G.COMMANDS) {
@@ -86,6 +86,11 @@ let r = res("gm set 叶孤鸿 hp ");
 assert.equal(r.items.length, 0);
 assert.equal(r.hint, "数值 ≥ 0");
 assert.equal(r.usage, "gm set <who> <prop> <value>");
+r = res("gm faculty 叶孤鸿 ");
+assert.equal(r.items.length, 0, "faculty 数量位：自由参数");
+assert.equal(r.hint, "修为 1–2000000000");
+assert.equal(r.usage, "gm faculty <who> [amount]");
+eq(vals("gm fac"), ["faculty"], "fac 前缀：加修为命令在表里");
 r = res("gm msg 叶孤鸿 ");
 assert.equal(r.hint, "msgId 256–100000");
 r = res("gm tp 叶孤鸿 1 2 3 ");

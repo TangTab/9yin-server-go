@@ -27,6 +27,7 @@ const (
 	PlOffline
 	PlSaving
 	PlLeaving
+	PlShadow // 离线化身（offlineavatar.go）：没有连接的玩家对象
 )
 
 var playerStateNames = map[PlayerState]string{
@@ -34,7 +35,7 @@ var playerStateNames = map[PlayerState]string{
 	PlQueuing: "Queuing", PlGetting: "Getting", PlLogged: "Logged",
 	PlChoosing: "Choosing", PlCreating: "Creating", PlDeleting: "Deleting",
 	PlReviving: "Reviving", PlOnline: "Online", PlOffline: "Offline",
-	PlSaving: "Saving", PlLeaving: "Leaving",
+	PlSaving: "Saving", PlLeaving: "Leaving", PlShadow: "Shadow",
 }
 
 func (s PlayerState) String() string { return playerStateNames[s] }
@@ -151,6 +152,11 @@ type Player struct {
 	// 的 msg31 读条；读条期间再按静默（官服连点零应答）。
 	itemUseMu sync.Mutex
 	itemUse   *itemUseFlow
+	// roleSaveHeld / roleSaveMissed 连续使用期间压住存档（itemusebatch.go
+	// withHeldRoleSave）：Held>0 时 sendRoleSave 只记 Missed，压下的那次在批末补存
+	// 一次（单件受理每件都整档存一次，一批几百件就是几百次）。只在事件循环上读写。
+	roleSaveHeld   int
+	roleSaveMissed bool
 	// anchorDeadline 扩容锚点下一次属性更新（按天每分钟的 LeftTime／按小时的
 	// Hardness）的 unix 秒（bagtoolbox.go；0＝无排期）。combatTick（定时协程）
 	// 只读它、到点投回事件循环推更新帧；写入只在事件循环与到点清排期那一刻——
@@ -179,6 +185,19 @@ type Player struct {
 	// 对象上现挂的四张记录表行数、View40 预留段技能、面具 buff、被装饰层顶过的
 	// Hair / WeaponMode。
 	cosmetic cosmeticSession
+	// offlineSh 离线化身会话态（offlineavatar.go；nil＝普通玩家。只在
+	// 事件循环上读写，不落库——重启即失效，A2）。
+	offlineSh *offlineShadowState
+	// offlineOffer 打赏回礼待答复（offlinefee.go；117 发出后挂起，817 兑现
+	// 一次。会话态不落库——掉线即失效）。
+	offlineOffer *offlineOffer
+	// offlineCarry 绑票携带的目标化身名（offlineabduct.go；会话态不落库，
+	// 掉线＝放弃）。
+	offlineCarry string
+	// cloneInst 所在的副本实例（clonescene.go；nil＝世界场景）。只在事件
+	// 循环上读写（进本 / 离开 / 切图 / 断线清理同线程），不加锁。进本期间
+	// sendRoleSave 落库换成它身上的锚点（进本前位置）。
+	cloneInst *cloneInstance
 }
 
 // jingMaiSession 经脉每秒结算的会话态。

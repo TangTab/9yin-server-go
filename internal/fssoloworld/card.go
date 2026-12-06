@@ -8,7 +8,7 @@ package fssoloworld
 //   - 记录表（官方 0x0A 表按名取下标，entergen/cardframes.go）：CardRec 收集位图 /
 //     UseCardRec 穿戴 / CardSkillRec 生效技能 / FashionSuitRec 已激活服装——登录与
 //     切图重入往新建的玩家对象上整推（pushCardRecords），运行期变化按「倒序删旧行 →
-//     整表重加」重建（行数记在 Player.cosmetic）；
+//     整表重加」重建（行数记在 Player.cosmetic；CardSkillRec 清空是单张 0x14 挂载帧）；
 //   - C2S 180 [180, sub, …]（form_card_* → custom_card）：0 穿戴 [180,0,卡号] / 1 全脱 /
 //     11 保存形象 [180,11,flag,卡号…]（整表替换）/ 2 卡牌技能施放 [180,2,技能[,x,y,z]]；
 //     其余子令（3 兑换 / 5 替换 / 6 显示 / 7 收集 / 8 领奖 / 9 10 舞蹈 / 12 套装序 /
@@ -23,12 +23,12 @@ package fssoloworld
 //     时物化帧 0x0D 已按装饰层下发过，pushCardRecords 先按它记备忘；
 //   - GM card <who> list | grantall | equip <卡号> | unequip [卡号] | give <卡号> | push。
 //
-// 显示跟人物面板的档位走（ShowEquipType，C2S 61；用户 2026-12-04 裁决）：0 江湖装只显示
-// 真实装备、1 身份装显示栏位里的整套声明的部位、2 时装显示卡牌 + 时装分件声明的部位。
-// 回落线只有两条——身份装 > 装备、风物志 > 装备，互不回落：选中的那一层没声明的身体部位
-// 就是真实装备（帽 / 裤鞋这类小件和有衣的整套 / 时装一样，没有「在显示就显裸身」的特例）。
-// 穿卡 / 穿身份装不自动切档位；卡牌技能跟穿戴不跟档位；面具 buff 跟档位（只在时装档挂）。
-// 快照在 cosmeticLayersOf 按存档与目录算，槽位合成在 entergen/cosmetic.go。
+// 显示跟人物面板的档位走（ShowEquipType，C2S 61；用户 2026-12-05 晚口径＋官服 大号 / 小号服装切换
+// 抓包）：0 江湖装显示真实装备（含幻化 / 梳妆阁图纸）、在用的身体卡 / 装饰卡顶在装备上；1 身份装
+// 显示栏位里的整套；2 时装显示栏位里的分件。身份装 / 时装没设就回落装备外观——回落的是装备，
+// 不带卡。武器卡 / 面具卡不跟档位（官服切档从不发 Weapon）。穿卡 / 穿身份装不自动切档位；卡在
+// 当前档位不显示时用卡 / 撤卡不动外观。生效卡牌技能表 CardSkillRec 跟显示（displayedCardSkills），
+// View40 技能行跟穿戴。快照在 cosmeticLayersOf 按存档与目录算，槽位合成在 entergen/cosmetic.go。
 
 import (
 	"fmt"
@@ -64,8 +64,10 @@ type cosmeticSession struct {
 	rows struct {
 		cardRec, useCard, cardSkill, fashionSuit int
 	}
-	// skills View40 预留段（785 起）现挂的卡牌技能。
-	skills []string
+	// skills View40 预留段（785 起）现挂的卡牌技能（跟穿戴）；tableSkills 生效技能表 CardSkillRec
+	// 现挂的技能（跟显示）。
+	skills      []string
+	tableSkills []string
 	// maskBuff 客户端当前挂着的面具 buff 名（空＝没挂）。
 	maskBuff string
 	// hairCleared / weaponModeSet 客户端当前的 Hair / WeaponMode 是否被装饰层顶过；deco
@@ -208,32 +210,35 @@ func heldWeaponType(st *rolestate.RoleState) int32 {
 }
 
 // cosmeticLayersOf 装饰层快照（帧层钩子）。按存档的显示档位三选一，不是把穿在身上的全
-// 叠上去：
+// 叠上去（官服 大号 / 小号服装切换 抓包；用户 2026-12-05 晚）：
 //
-//	0 江湖装：只显示真实装备，卡牌 / 身份装 / 时装都不进快照。
-//	1 身份装：栏位里的整套声明的部位 → Suit；没穿（或整套不可用）回落装备外观。
-//	2 时装：卡牌 + 时装分件（fashion.go）声明的部位 → Cards / Pieces；两样都没声明身体
-//	  部位时身体回落装备外观（只有装饰卡 / 武器卡在身也算这种）。
+//	0 江湖装：真实装备（含图纸），在用的卡牌声明的部位顶在装备上 → Cards；披风 / 腰饰 /
+//	  背饰臂饰旗这类装饰卡也只在这一档。
+//	1 身份装：栏位里的整套声明的部位 → Suit；没穿（或整套不可用）回落装备外观，不带卡。
+//	2 时装：栏位里的时装分件声明的部位 → Pieces；没穿回落装备外观，不带卡。
 //
-// 回落线只有两条——身份装 > 装备、风物志 > 装备，互不回落（风物志档不退到身份装，身份装
-// 档不退到卡牌 / 分件）：选中那一层没声明的身体部位就是真实装备，帽 / 裤鞋这类小件和有衣
-// 的整套 / 时装一样（用户 2026-12-04，没有「在显示就显裸身」的特例）。
+// 选中的那一层没声明的身体部位就是真实装备（帽 / 裤鞋这类小件和有衣的整套 / 时装一样，
+// 用户 2026-12-04，没有「在显示就显裸身」的特例）。整体装盖住的部位不渲染（cosmetic.go）。
 //
 // 卡牌：身体四槽按穿戴序合并（同部位后穿者胜）；武器卡只在与手持武器种类（card.ini
-// ItemType）相同时顶上，取第一张匹配的，模型前缀推 WeaponMode；披风 → Cloak、腰饰 →
-// Waist、背饰 / 臂饰 / 擂台旗 → CardDecorates（"back:m;Arm:m;Flag:m"）；坐骑卡不进
-// 外观层（骑乘未接）。
+// ItemType）相同时顶上，取第一张匹配的，模型前缀推 WeaponMode——三档都在，不跟档位；
+// 披风 → Cloak、腰饰 → Waist、背饰 / 臂饰 / 擂台旗 → CardDecorates（"back:m;Arm:m;Flag:m"）；
+// 面具卡 → MaskCard（三档都在）；坐骑卡不进外观层（骑乘未接）。
 func cosmeticLayersOf(st *rolestate.RoleState) entergen.CosmeticLayers {
 	layers := entergen.CosmeticLayers{}
 	sex := carddata.Sex(st.Sex)
-	switch st.ShowEquipType {
+	switch entergen.ShowEquipMode(st) {
 	case 1:
 		fashion := fashionLayersOf(st, sex)
 		layers.Suit, layers.SuitHidden = fashion.suit, fashion.suitHidden
 	case 2:
-		layers = cardLayersOf(st, sex)
 		fashion := fashionLayersOf(st, sex)
 		layers.Pieces, layers.PiecesHidden = fashion.pieces, fashion.piecesHidden
+	}
+	cards := cardLayersOf(st, sex)
+	layers.Weapon, layers.WeaponMode, layers.MaskCard = cards.Weapon, cards.WeaponMode, cards.MaskCard
+	if entergen.ShowEquipMode(st) == 0 {
+		layers.Cards, layers.Cloak, layers.Waist, layers.Decorates = cards.Cards, cards.Cloak, cards.Waist, cards.Decorates
 	}
 	return layers
 }
@@ -287,9 +292,8 @@ func cardLayersOf(st *rolestate.RoleState, sex int) entergen.CosmeticLayers {
 
 // ---- 生效卡牌技能 ----
 
-// cardActiveSkillCards 此刻带技能生效的两张卡：武器卡＝第一张与手持武器种类匹配的，衣服卡
-// ＝最后一张声明 Cloth 的。技能跟穿戴不跟显示档位——卡牌被档位藏起来（江湖装 / 身份装档）
-// 时技能照常（用户 2026-12-04 裁决）。
+// cardActiveSkillCards 此刻带技能的两张卡：武器卡＝第一张与手持武器种类匹配的，衣服卡
+// ＝最后一张声明 Cloth 的。技能跟穿戴：View40 技能行不随显示档位变（官服切档不动技能行）。
 func cardActiveSkillCards(st *rolestate.RoleState) (weaponCard, clothCard int32) {
 	catalog := cardCatalogSnapshot()
 	if catalog == nil || len(st.Cards.Equipped) == 0 {
@@ -327,14 +331,30 @@ func cardSkillKnown(id string) bool {
 	return err == nil
 }
 
-// activeCardSkills 生效中的卡牌技能（去重、保持卡序；技能目录里没有的丢弃）——View40
-// 预留段与 CardSkillRec 共用这一份。
+// activeCardSkills 穿戴中卡牌带的技能（去重、保持卡序；技能目录里没有的丢弃）——View40
+// 预留段用这一份。
 func activeCardSkills(st *rolestate.RoleState) []string {
+	weaponCard, clothCard := cardActiveSkillCards(st)
+	return cardSkillsOf(st, weaponCard, clothCard)
+}
+
+// displayedCardSkills 此刻在显示的卡牌带的技能——生效技能表 CardSkillRec 跟显示走：武器卡三档
+// 都在，衣服卡只在江湖装档（官服 小号服装切换：穿衣卡 CardSkillRec 加行；切到身份装 / 时装档
+// op=14 清表，切回江湖装档再加行）。
+func displayedCardSkills(st *rolestate.RoleState) []string {
+	weaponCard, clothCard := cardActiveSkillCards(st)
+	if entergen.ShowEquipMode(st) != 0 {
+		clothCard = 0
+	}
+	return cardSkillsOf(st, weaponCard, clothCard)
+}
+
+// cardSkillsOf 这几张卡的技能（去重、保持卡序；技能目录里没有的丢弃）。
+func cardSkillsOf(st *rolestate.RoleState, weaponCard, clothCard int32) []string {
 	catalog := cardCatalogSnapshot()
 	if catalog == nil {
 		return nil
 	}
-	weaponCard, clothCard := cardActiveSkillCards(st)
 	seen := map[string]bool{}
 	var out []string
 	for _, id := range []int32{weaponCard, clothCard} {
@@ -518,10 +538,20 @@ func (s *Server) cardSkillRows(pl *Player, skills []string) [][]entergen.RecordC
 	return entergen.CardSkillRecRows(rows)
 }
 
-// pushCardSkillTable CardSkillRec 表重建（行数 memo 在表上）。
+// pushCardSkillTable CardSkillRec 表重建（行数 memo 在表上）。清空只发一张 0x14 挂载帧、后面
+// 不跟行——官服清这张表就是这个形态（小号服装切换 t=124.750 / 195.431：op=14 sub=0 rec=326）；
+// 别的情况仍是倒序删旧行再整加。
 func (s *Server) pushCardSkillTable(pl *Player, skills []string) {
+	if len(skills) == 0 && pl.cosmetic.rows.cardSkill > 0 {
+		id := pl.entergenIdentity()
+		s.sendToClient(pl, entergen.RecordMountFrame(0, id.ObjectID, id.OwnerID, cardRecord("CardSkillRec")))
+		pl.cosmetic.rows.cardSkill = 0
+		pl.cosmetic.tableSkills = nil
+		return
+	}
 	rows := s.cardSkillRows(pl, skills)
 	s.rebuildRecord(pl, cardRecord("CardSkillRec"), &pl.cosmetic.rows.cardSkill, rows)
+	pl.cosmetic.tableSkills = append(pl.cosmetic.tableSkills[:0], skills...)
 }
 
 // syncCardSkillViews View40 预留段与生效技能对齐：清掉上次挂的行，再按当前加。
@@ -546,16 +576,16 @@ func (s *Server) syncCardSkillViews(pl *Player, skills []string) {
 	s.sendFrames(pl, frames)
 }
 
-// pushCardSkills 生效卡牌技能变了（穿脱卡 / 换武器 / 性别道具变化）：CardSkillRec 表
-// 重建 + View40 预留段对齐。生效技能表没变零帧——所以可以挂在每次外观变化之后
-// （pushEquipAppearance）：哪张武器卡生效取决于手持武器种类，换 / 卸武器也会改表
-// （参考服 pushGearVisual 尾部同理）。
+// pushCardSkills 生效卡牌技能变了（穿脱卡 / 换武器 / 性别道具变化 / 切档）：CardSkillRec 表
+// 跟显示（displayedCardSkills）、View40 预留段跟穿戴（activeCardSkills），各自没变零帧——
+// 所以可以挂在每次外观变化之后（pushEquipAppearance）：哪张武器卡生效取决于手持武器种类，
+// 换 / 卸武器也会改表（参考服 pushGearVisual 尾部同理）。
 func (s *Server) pushCardSkills(pl *Player) {
 	skills := activeCardSkills(&pl.roleState)
-	if slices.Equal(pl.cosmetic.skills, skills) {
-		return
+	table := displayedCardSkills(&pl.roleState)
+	if !slices.Equal(pl.cosmetic.tableSkills, table) {
+		s.pushCardSkillTable(pl, table)
 	}
-	s.pushCardSkillTable(pl, skills)
 	s.syncCardSkillViews(pl, skills)
 }
 
@@ -568,14 +598,15 @@ func (s *Server) pushCardRecords(pl *Player) int {
 	s.pushCardRec(pl)
 	s.pushUseCardRec(pl)
 	pl.cosmetic.skills = append(pl.cosmetic.skills[:0], activeCardSkills(&pl.roleState)...)
-	skills := s.cardSkillRows(pl, pl.cosmetic.skills)
-	s.rebuildRecord(pl, cardRecord("CardSkillRec"), &pl.cosmetic.rows.cardSkill, skills)
+	s.pushCardSkillTable(pl, displayedCardSkills(&pl.roleState))
 	s.pushFashionSuitRec(pl)
 	s.syncMaskBuff(pl)
-	// 武器卡在位时登录 / 重入再整推一次外观组：物化帧 0x0D 不带 Weapon，客户端是按装备行
-	// 穿的真武器——卡模型 / 卡动作集要靠这一组压过纸娃娃（参考服登录在装备行之后
-	// pushCardVisual 同款）。没有武器卡时身体四槽 / 披风腰饰 0x0D 已带齐，不多发。
-	if cosmeticLayersOf(&pl.roleState).Weapon != "" {
+	// 有武器 / 暗器在显示（真件或武器卡）时登录 / 重入再整推一次外观组（参考服登录在装备行之后
+	// pushGearVisual / pushCardVisual 同款）：0x0D 建对象那一次带的 Weapon 客户端不挂模型——
+	// 2026-12-06 晚真机，只靠 0x0D 要等角色动一下才出来；武器卡在位时一直有这一组，进场就有。
+	// 0x0D 仍带武器三属性（appearanceProps，与重新物化 / 旁观者建档同源），这一组负责「对象建好
+	// 之后再收一次属性变化」。没有武器也没有暗器不多发。
+	if entergen.EquipWeaponShown(&pl.roleState) {
 		s.pushEquipAppearance(pl)
 	}
 	return pl.cosmetic.rows.cardRec + pl.cosmetic.rows.useCard + pl.cosmetic.rows.cardSkill + pl.cosmetic.rows.fashionSuit
@@ -598,10 +629,10 @@ func (s *Server) maskBuffFrame(pl *Player, name string, add bool) ([]byte, error
 }
 
 // maskBuffOf 此刻该挂的面具 buff：穿戴中的面具卡里最后一张（与 CurMaskCard 单值语义
-// 一致）；面具是风物志的外观，跟显示档位——不在时装档不挂。
+// 一致）；面具不跟显示档位——官服三档都戴（大号登陆包 40 人交叉：档位 1 / 2 的面具卡照挂）。
 func (s *Server) maskBuffOf(pl *Player) string {
 	catalog := s.cardCatalogOf()
-	if catalog == nil || pl.roleState.ShowEquipType != 2 {
+	if catalog == nil {
 		return ""
 	}
 	want := ""
@@ -665,6 +696,28 @@ func (s *Server) cosmeticRestoreProps(pl *Player) []entergen.IndexedProperty {
 	return props
 }
 
+// cosmeticSwitchProps 切档之后装饰属性 / 发型的收口（attire.go pushShowEquipSwitch 用）：装饰头模
+// 新在位带 Hair＝空串；装饰属性（Cloak / Waist / CardDecorates）与卡动作集只带此刻非空、且与
+// 客户端现值（上次下发的非空值）不同的——官服切档只发变化的属性；撤掉后的回推同帧
+// （cosmeticRestoreProps）。
+func (s *Server) cosmeticSwitchProps(pl *Player) []entergen.IndexedProperty {
+	layers, has := entergen.CosmeticOf(&pl.roleState)
+	var props []entergen.IndexedProperty
+	if has && entergen.CosmeticHead(layers) != "" && !pl.cosmetic.hairCleared {
+		props = append(props, entergen.NamedProperty("Hair", entergen.StringValue("")))
+	}
+	if has && layers.WeaponMode != "" && !pl.cosmetic.weaponModeSet {
+		props = append(props, entergen.NamedProperty("WeaponMode", entergen.StringValue(layers.WeaponMode)))
+	}
+	now := decoValues(layers, has)
+	for _, name := range cosmeticDecoNames {
+		if now[name] != "" && now[name] != pl.cosmetic.deco[name] {
+			props = append(props, entergen.NamedProperty(name, entergen.StringValue(now[name])))
+		}
+	}
+	return append(props, s.cosmeticRestoreProps(pl)...)
+}
+
 // ---- C2S 180 ----
 
 // cardIDOfValue 自定义值取卡号：整数各型直接取；串按十进制解析（客户端 OnUseCard 传串）。
@@ -720,8 +773,9 @@ func (s *Server) handleCard(pl *Player, message entergen.CustomInbound) {
 		if len(pl.roleState.Cards.Equipped) == 0 {
 			return
 		}
+		before := s.cardAppearanceWire(&pl.roleState)
 		pl.roleState.Cards.Equipped = nil
-		s.cardCommit(pl)
+		s.cardCommit(pl, before)
 		s.trace("card: 180 全脱 client=%d", pl.Conn1)
 	case clientCustomCardSave: // SAVE [180,11,flag,卡号…] 整表替换
 		var ids []int32
@@ -747,6 +801,7 @@ func (s *Server) cardEquip(pl *Player, ids []int32) bool {
 		return false
 	}
 	st := &pl.roleState
+	before := s.cardAppearanceWire(st)
 	changed := false
 	for _, id := range ids {
 		if _, known := catalog.Get(id); !known {
@@ -768,7 +823,7 @@ func (s *Server) cardEquip(pl *Player, ids []int32) bool {
 		changed = true
 	}
 	if changed {
-		s.cardCommit(pl)
+		s.cardCommit(pl, before)
 	}
 	return changed
 }
@@ -793,26 +848,49 @@ func (s *Server) cardSave(pl *Player, ids []int32) bool {
 	if slices.Equal(st.Cards.Equipped, kept) {
 		return false
 	}
+	before := s.cardAppearanceWire(st)
 	st.Cards.Equipped = kept
-	s.cardCommit(pl)
+	s.cardCommit(pl, before)
 	return true
 }
 
-// cardCommit 穿戴表变了之后：UseCardRec / 面具 buff / 外观整刷（生效技能 CardSkillRec +
-// View40 预留段随外观变化对齐；装饰层随之；身体四槽的模型显式回推——装饰层撤掉后槽下
-// 可能是空槽，外观组按旧口径跳过空槽，不推客户端就停在卡模型上）→ 落档。
-func (s *Server) cardCommit(pl *Player) {
+// cardAppearanceWire 外观下发面的线型快照（外观组＋身体四槽单值帧会发的那些）。cardCommit 拿
+// 穿戴表变化前后各一份比对：用卡 / 脱卡 / 调序不改变此刻显示的外观（身体卡、装饰卡在身份装 /
+// 时装档不显示）就不重推外观——官服时装档用卡只动 UseCardRec 行（小号服装切换 t=393.234 /
+// 396.423 / 397.314），表与技能照常对齐。
+func (s *Server) cardAppearanceWire(st *rolestate.RoleState) string {
+	var b strings.Builder
+	for _, p := range entergen.EquipAppearanceProps(st) {
+		b.WriteString(entergen.PropWire(p))
+	}
+	for _, slot := range showSwitchSlots {
+		b.WriteByte(0)
+		b.WriteString(entergen.EquipSlotModel(st, slot))
+	}
+	return b.String()
+}
+
+// cardCommit 穿戴表变了之后：UseCardRec / 面具 buff / 生效技能对齐（CardSkillRec 跟显示、View40
+// 预留段跟穿戴）/ 外观整刷（前后一致则跳过，只走旁观者增量——装饰层随之；身体四槽的模型显式
+// 回推——装饰层撤掉后槽下可能是空槽，外观组按旧口径跳过空槽，不推客户端就停在卡模型上）→
+// 落档。
+func (s *Server) cardCommit(pl *Player, before string) {
 	s.pushUseCardRec(pl)
 	s.syncMaskBuff(pl)
-	s.pushEquipAppearance(pl)
-	s.pushBodySlotModels(pl)
+	s.pushCardSkills(pl)
+	if s.cardAppearanceWire(&pl.roleState) != before {
+		s.pushEquipAppearance(pl)
+		s.pushBodySlotModels(pl)
+	} else {
+		s.presenceAppearance(pl)
+	}
 	s.sendRoleSave(pl)
 }
 
-// pushBodySlotModels 身体四槽的模型单值帧（官服脱装方言：空槽显式回推裸身 000 族；被
-// 服装盖住不渲染的裤 / 鞋推不渲染的占位模型 entergen.NonePartModel——官服切整体套
-// Pants / Shoes='obj\char\none\none'，裸身是江湖装的默认装，不能并进身份装 / 时装档）——
-// 装饰层（卡牌 / 身份装 / 时装）变化后调，保证每个部位都回到此刻该显示的模型。
+// pushBodySlotModels 身体四槽的模型单值帧（官服脱装方言：空槽显式回推裸身 000 族；被服装
+// 盖住不渲染的部位回空串——官服切整体身份装时帽 / 裤 / 鞋三个单值帧都是空串；裸身是江湖装
+// 的默认装，不能并进身份装 / 时装档）——装饰层（卡牌 / 身份装 / 时装）变化后调，保证每个
+// 部位都回到此刻该显示的模型。
 func (s *Server) pushBodySlotModels(pl *Player) {
 	for _, slot := range []int{entergen.EquipSlotCloth, entergen.EquipSlotPants, entergen.EquipSlotShoes, entergen.EquipSlotHat} {
 		s.pushEquipSlotModel(pl, slot)
@@ -822,8 +900,8 @@ func (s *Server) pushBodySlotModels(pl *Player) {
 // handleCardSkillCast C2S [180,2,技能[,x,y,z]]（form_card_skill.lua → custom_card）：
 // 技能必须由当前生效的卡牌授予（武器卡须与手持武器匹配，衣服卡取最后一件），再走技能
 // 施放受理链（m270 同款：消息不带目标，需目标的技能回落最近选靶；坐标取服务端的玩家
-// 位置，消息尾巴的坐标暂不参与）。武器卡的招式要拔刀态客户端才起播：常态下先把客户端
-// 切到警戒态（LogicState 0x10；已在战斗态不动），再发受理帧组。
+// 位置，消息尾巴的坐标暂不参与）。常态下的拔刀帧与 m211 同形，由受理链在簇尾
+// 补（warning.go drawWeaponOnCastLocked）。
 func (s *Server) handleCardSkillCast(pl *Player, message entergen.CustomInbound) {
 	if len(message.Values) < 3 || !customIsText(message.Values[2]) {
 		s.trace("card: 180 sub=2 畸形 values=%d client=%d", len(message.Values), pl.Conn1)
@@ -844,11 +922,6 @@ func (s *Server) handleCardSkillCast(pl *Player, message entergen.CustomInbound)
 	}
 	pos := pl.roleState.Position
 	cast := skillCast{skill: def.ID, item: true, x: float32(pos[0]), y: float32(pos[1]), z: float32(pos[2]), orient: float32(pos[3])}
-	if card.MainType == carddata.MainWeapon && s.cardNeedDraw(pl) {
-		if frame, err := playerPropertyFrame(pl, entergen.NamedProperty("LogicState", entergen.ByteValue(logicWarning))); err == nil {
-			s.sendToClient(pl, frame)
-		}
-	}
 	frames, followUp := s.planSkillCast(pl, def, cast)
 	if len(frames) > 0 {
 		s.sendFrames(pl, frames)
@@ -857,15 +930,6 @@ func (s *Server) handleCardSkillCast(pl *Player, message entergen.CustomInbound)
 		followUp()
 	}
 	s.trace("card: 卡牌技能 %s（卡 %d）受理 client=%d", skill, card.ID, pl.Conn1)
-}
-
-// cardNeedDraw 武器卡技能起播前要不要先把客户端切到拔刀（警戒）态：没进过战斗会话或
-// 还在常态才切；已在警戒 / 战斗态（或打坐等别的逻辑态）不动。
-func (s *Server) cardNeedDraw(pl *Player) bool {
-	st := &pl.combat
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	return !st.live.ready || st.live.logic == logicNormal
 }
 
 // ---- GM ----
@@ -934,6 +998,7 @@ func (s *Server) gmCard(pl *Player, nc net.Conn, fields []string) {
 			fmt.Fprint(nc, ">gm card unequip: 没有穿戴中的卡\r")
 			return
 		}
+		before := s.cardAppearanceWire(st)
 		if len(fields) >= 4 {
 			id, err := strconv.Atoi(fields[3])
 			if err != nil {
@@ -948,7 +1013,7 @@ func (s *Server) gmCard(pl *Player, nc net.Conn, fields []string) {
 		} else {
 			st.Cards.Equipped = nil
 		}
-		s.cardCommit(pl)
+		s.cardCommit(pl, before)
 		fmt.Fprintf(nc, ">gm card unequip: 已脱（穿戴 %v，记录表 / 外观已重推，saved）\r", st.Cards.Equipped)
 	case "give":
 		if len(fields) < 4 {
@@ -994,7 +1059,7 @@ func (s *Server) repushCardRecords(pl *Player) int {
 	s.pushCardRec(pl)
 	s.pushUseCardRec(pl)
 	skills := activeCardSkills(&pl.roleState)
-	s.pushCardSkillTable(pl, skills)
+	s.pushCardSkillTable(pl, displayedCardSkills(&pl.roleState))
 	s.syncCardSkillViews(pl, skills)
 	s.pushFashionSuitRec(pl)
 	s.syncMaskBuff(pl)

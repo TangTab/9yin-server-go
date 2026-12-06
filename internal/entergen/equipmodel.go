@@ -105,14 +105,6 @@ func bodySexChar(sex int) string {
 	return "b"
 }
 
-// NonePartModel 「这一部位不渲染」的占位模型（官服线型）：服装（身份装整套 / 时装外套）声明不渲染的
-// 裤 / 鞋运行期显式推这个值——群战包 t=2473.070 切整体套
-// b_s_festival_1_33：`Cloth Hat Pants='obj\char\none\none' Shoes='obj\char\none\none'`（帽是
-// 套装自带的）。不是空槽的裸身 000 族：那是江湖装的默认装，服装在显示时不能带它
-// （2026-12-05 订正，用户报「身份装档把江湖装的默认装并进来显示」）。0x0D / 旁观者建档里
-// 这些部位直接不带（官服整体装建档裤 / 鞋 0 帧）。
-const NonePartModel = `obj\char\none\none`
-
 // bareBodyModel 槽空时的裸身模型（jianghu000 族）。
 func bareBodyModel(sexChar, part string) string {
 	return fmt.Sprintf(`obj\char\%s_jianghu000\%s_%s000`, sexChar, sexChar, part)
@@ -159,9 +151,12 @@ func bodySeriesOfConfig(configID string) int {
 //
 //	装饰层（卡牌 > 身份装整套 > 时装分件，宿主登记取面才有；空槽也顶上；分件装它没声明
 //	的部位落到下面的真实装备，cosmetic.go）；
-//	服装（整套 / 时装外套）声明不渲染的部位不渲染（cosmetic.go CosmeticHidden）：帽位
-//	回填发型（＝没戴帽），裤 / 鞋是不渲染的占位模型 NonePartModel——运行期单值帧推它；
-//	0x0D / 旁观者建档不带这两个部位（appearanceProps / BystanderProps）；
+//	服装（整套 / 时装外套）声明不渲染的部位不渲染（cosmetic.go CosmeticHidden）：给空串
+//	——运行期单值帧回空串（官服切整体身份装 Hat / Pants / Shoes 三个单值帧都是空串），0x0D /
+//	旁观者建档不带（appearanceProps / BystanderProps）；不是空槽基线（裸身 000 族 / 发型是
+//	江湖装的默认装，服装在显示时不能带它）。另有一个长得像「不渲染」的值 obj\char\none\none：
+//	那是整体套装卡在 card.ini 里直接写成的裤 / 鞋模型（群战包 t=2473.070 切的就是这类卡），
+//	卡在显示时照表原样下发，走上面的装饰层；
 //	槽上的件绑了梳妆阁图纸（且有模型）→ 图纸模型（先于幻化 / 自身外观：图标与
 //	模型同源于图纸，ItemTraits.Blend）；
 //	有外观数据（宿主登记的 ArtPack → itemartstatic：模型按性别）→ 用它；
@@ -178,7 +173,7 @@ func EquipSlotModel(state *rolestate.RoleState, slot int) string {
 			return model
 		}
 		if CosmeticHidden(layers, slot) {
-			return hiddenSlotModel(state, slot)
+			return ""
 		}
 	}
 	sexChar := bodySexChar(state.Sex)
@@ -211,16 +206,6 @@ func bareSlotModel(state *rolestate.RoleState, slot int) string {
 		return HairModel(state)
 	}
 	return bareBodyModel(bodySexChar(state.Sex), bodyPartOfSlot(slot))
-}
-
-// hiddenSlotModel 服装声明不渲染的部位（cosmetic.go）：帽位回填发型（＝没戴帽，官服自己的
-// 客户端无帽方言），裤 / 鞋是不渲染的占位模型 NonePartModel（官服运行期显式推它）——不是
-// 空槽基线。
-func hiddenSlotModel(state *rolestate.RoleState, slot int) string {
-	if slot == EquipSlotHat {
-		return HairModel(state)
-	}
-	return NonePartModel
 }
 
 // lookModel 某件装备在本号性别下的外观模型（宿主登记的外观数据；没有登记或查不到
@@ -284,12 +269,20 @@ func EquipSlotPropName(slot int) string {
 	}
 }
 
+// ShowEquipMode 存档的显示档位（0 江湖装 / 1 身份装 / 2 时装）；越界按 0。
+func ShowEquipMode(state *rolestate.RoleState) int32 {
+	if state.ShowEquipType < 0 || state.ShowEquipType > 2 {
+		return 0
+	}
+	return state.ShowEquipType
+}
+
 // wornSlotModel 槽上已穿件的模型（空槽/无映射 → 空串——外观 0x10 的
 // 可选通道：空值跳过保持客户端当前值，2433 线 appearanceFrame 同款）。
 // 先看装饰层（卡牌 > 整套 > 分件，宿主登记取面才有；空槽也顶上），再看槽上的件
 // 绑的图纸（blendModel），再看外观数据（帽也在这里给出模型），没有再按 ConfigID
-// 系号推（帽没有旧口径）。服装声明不渲染的部位给空串：外观组跳过，由单值帧（EquipSlotModel：
-// 帽位回填发型、裤 / 鞋推不渲染的占位模型 NonePartModel）显式回推。
+// 系号推（帽没有旧口径）。服装声明不渲染的部位给空串：外观组跳过，由单值帧（EquipSlotModel）
+// 显式清。
 func wornSlotModel(state *rolestate.RoleState, slot int) string {
 	part := bodyPartOfSlot(slot)
 	if part == "" && slot != EquipSlotHat {
@@ -388,12 +381,38 @@ func EquipShotWeaponLook(state *rolestate.RoleState) (EquipLook, bool) {
 	return (*fn)(appearanceConfigOf(shot), state.Sex)
 }
 
+// weaponLooks 此刻显示的武器与暗器模型（自己的 0x0D、外观组、旁观者建档三处同源）：
+// Weapon＝武器槽的外观数据（幻化优先），武器卡生效（手持同类型武器）时换成卡模型；
+// ShotWeapon＝暗器槽的外观数据。没有给空串。ActionSet 不在这里——它跟手持的真武器
+// （weaponActionSet），卡模型的动作集写 WeaponMode。
+func weaponLooks(state *rolestate.RoleState, layers CosmeticLayers, hasLayers bool) (weapon, shotWeapon string) {
+	if look, ok := EquipWeaponLook(state); ok && look.Model != "" {
+		weapon = look.Model
+	}
+	if hasLayers && layers.Weapon != "" {
+		weapon = layers.Weapon // 武器卡：手持同类型武器时顶上
+	}
+	if look, ok := EquipShotWeaponLook(state); ok && look.Model != "" {
+		shotWeapon = look.Model
+	}
+	return weapon, shotWeapon
+}
+
+// EquipWeaponShown 此刻有没有显示中的武器或暗器（真件的外观数据，或生效的武器卡）：登录 / 切图
+// 重入的就绪簇要不要再整推一次外观组的判据——0x0D 建对象那一次带的 Weapon 客户端不挂模型
+// （2026-12-06 晚真机：要等角色动一下才出来；武器卡在位时一直有这一组，进场就有）。
+func EquipWeaponShown(state *rolestate.RoleState) bool {
+	layers, hasLayers := CosmeticOf(state)
+	weapon, shotWeapon := weaponLooks(state, layers, hasLayers)
+	return weapon != "" || shotWeapon != ""
+}
+
 // EquipAppearanceProps 穿/脱后的外观 0x10 属性组（2433 线 appearanceFrame
 // 方言）：ShowEquipType（存档的显示档位：0 江湖装 / 1 身份装 / 2 时装；越界回 0。装饰层
 // 显示什么由宿主按这个档位取，这里只回显）+ 已穿槽位模型（空槽跳过；帽只在有模型时
 // 才推——装饰层头模 / 槽上的件绑了图纸 / 外观数据给出模型，否则保持客户端的发型）
 // + 暗器模型 + 武器两属性（有武器且有外观数据：Weapon=模型；否则空串＝显式收武器；
-// ActionSet 见 weaponActionSet——没穿武器给空串）。
+// ActionSet 见 weaponActionSet——没穿武器给空串；模型取 weaponLooks，与 0x0D 同源）。
 // 武器 / 暗器三列排在组尾：调用方先把技能行 CanUse 推完再发本组（官服序：
 // View40 / View41 的 CanUse → ActionSet → Weapon）。
 //
@@ -407,13 +426,9 @@ func EquipShotWeaponLook(state *rolestate.RoleState) (EquipLook, bool) {
 //   - 头模 / 卡武器 / 装饰属性撤掉后的 Hair、WeaponMode、Cloak、Waist、CardDecorates
 //     回空由宿主发（官服戴帽只推 Hat、Hair 不动：没有装饰层时本组不带这几项）。
 func EquipAppearanceProps(state *rolestate.RoleState) []IndexedProperty {
-	show := state.ShowEquipType
-	if show < 0 || show > 2 {
-		show = 0
-	}
 	layers, hasLayers := CosmeticOf(state)
 	props := []IndexedProperty{
-		{Index: playerIdx("ShowEquipType"), Name: "ShowEquipType", Value: ByteValue(byte(show))},
+		{Index: playerIdx("ShowEquipType"), Name: "ShowEquipType", Value: ByteValue(byte(ShowEquipMode(state)))},
 	}
 	for _, slot := range []int{EquipSlotCloth, EquipSlotPants, EquipSlotShoes, EquipSlotHat} {
 		if model := wornSlotModel(state, slot); model != "" {
@@ -424,17 +439,7 @@ func EquipAppearanceProps(state *rolestate.RoleState) []IndexedProperty {
 	if hasLayers && CosmeticHead(layers) != "" {
 		props = append(props, IndexedProperty{Index: playerIdx("Hair"), Name: "Hair", Value: StringValue("")})
 	}
-	weapon := ""
-	if look, ok := EquipWeaponLook(state); ok && look.Model != "" {
-		weapon = look.Model
-	}
-	if hasLayers && layers.Weapon != "" {
-		weapon = layers.Weapon // 武器卡：手持同类型武器时顶上
-	}
-	shotWeapon := ""
-	if look, ok := EquipShotWeaponLook(state); ok && look.Model != "" {
-		shotWeapon = look.Model
-	}
+	weapon, shotWeapon := weaponLooks(state, layers, hasLayers)
 	props = append(props,
 		IndexedProperty{Index: playerIdx("ShotWeapon"), Name: "ShotWeapon", Value: StringValue(shotWeapon)},
 		IndexedProperty{Index: playerIdx("Weapon"), Name: "Weapon", Value: StringValue(weapon)},

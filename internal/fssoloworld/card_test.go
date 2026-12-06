@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -319,6 +320,18 @@ func cardDelRows(frames [][]byte, record uint16) []uint16 {
 	return out
 }
 
+// cardMountFrames 下行帧里 0x14 记录挂载帧涉及的记录表序（官服清 CardSkillRec 只发这一张、后面
+// 不跟行）。
+func cardMountFrames(frames [][]byte) []uint16 {
+	var out []uint16
+	for _, f := range frames {
+		if len(f) >= 12 && f[0] == 0x14 {
+			out = append(out, binary.LittleEndian.Uint16(f[10:]))
+		}
+	}
+	return out
+}
+
 // cardMaskFrames 下行帧里 m169 的 (挂/摘标志, buff 名) 序。
 func cardMaskFrames(frames [][]byte) [][2]string {
 	var out [][2]string
@@ -358,15 +371,7 @@ func TestCardCatalogAndLayers(t *testing.T) {
 	st := &pl.roleState
 	st.Cards.Collected = []int32{5, 6, 9, 40, 300, 301, 302, 303, 304, 1200}
 	st.Cards.Equipped = []int32{9, 5, 6, 300, 301, 302, 303, 304}
-	// 江湖装档（缺省）：穿了卡也不进装饰层，外观是真实装备。
-	if layers := cosmeticLayersOf(st); layers.Any() {
-		t.Fatalf("江湖装档不应有装饰层：%+v", layers)
-	}
-	if got := entergen.EquipSlotModel(st, entergen.EquipSlotCloth); got != `obj\char\b_jianghu001\b_cloth001` {
-		t.Fatalf("江湖装档的衣=%q", got)
-	}
-	// 时装档：卡牌身体层 / 武器卡 / 装饰卡都在。
-	st.ShowEquipType = 2
+	// 江湖装档（缺省）：卡牌身体层 / 装饰卡顶在真实装备上，武器卡也在。
 	layers := cosmeticLayersOf(st)
 	if layers.Cards["Cloth"] != cardTestCloth || layers.Cards["Hat"] != cardTestHat {
 		t.Fatalf("卡牌身体层=%+v", layers)
@@ -377,20 +382,36 @@ func TestCardCatalogAndLayers(t *testing.T) {
 	if layers.Cloak != cardTestCloak || layers.Waist != cardTestWaist || layers.Decorates != cardTestDecorates {
 		t.Fatalf("装饰卡=%q %q %q", layers.Cloak, layers.Waist, layers.Decorates)
 	}
-	// 帧层：外观组带卡模型、Hair 清空、ShowEquipType=2（回显档位）、WeaponMode=卡动作集；卡没声明的
+	// 帧层：外观组带卡模型、Hair 清空、ShowEquipType=0（回显档位）、WeaponMode=卡动作集；卡没声明的
 	// 部位落到真实装备（夹具没穿裤＝裸身）。
 	if got := entergen.EquipSlotModel(st, entergen.EquipSlotPants); got != `obj\char\b_jianghu000\b_pants000` {
 		t.Fatalf("卡没声明裤=%q", got)
 	}
 	props := displayProps(t, st)
 	if props["Cloth"] != cardTestCloth || props["Hat"] != cardTestHat || props["Hair"] != "" ||
-		props["ShowEquipType"] != "2" || props["Weapon"] != cardTestSword || props["WeaponMode"] != "sword1_1" {
+		props["ShowEquipType"] != "0" || props["Weapon"] != cardTestSword || props["WeaponMode"] != "sword1_1" {
 		t.Fatalf("外观组=%v", props)
 	}
 	if props["ActionSet"] != "2h" {
 		t.Fatalf("ActionSet 仍跟手持武器：%q", props["ActionSet"])
 	}
+	// 时装档：卡牌身体层 / 装饰卡不显示（没穿时装分件 → 回落装备外观、不带卡），武器卡照旧。
+	st.ShowEquipType = 2
+	if layers = cosmeticLayersOf(st); layers.Cards != nil || layers.Cloak != "" || layers.Waist != "" || layers.Decorates != "" {
+		t.Fatalf("时装档的卡牌层=%+v", layers)
+	}
+	if layers.Weapon != cardTestSword || layers.WeaponMode != "sword1_1" {
+		t.Fatalf("时装档的武器卡（不跟档位）=%q %q", layers.Weapon, layers.WeaponMode)
+	}
+	if props = displayProps(t, st); props["Cloth"] != `obj\char\b_jianghu001\b_cloth001` || props["ShowEquipType"] != "2" ||
+		props["Weapon"] != cardTestSword {
+		t.Fatalf("时装档外观组=%v", props)
+	}
+	if _, has := props["Hair"]; has {
+		t.Fatalf("装饰头模不在显示，Hair 不该进外观组：%v", props)
+	}
 	// 没穿武器 → 武器卡不生效；刀卡（种类 101）与手持剑不符也不生效。
+	st.ShowEquipType = 0
 	st.Equips = st.Equips[1:]
 	if layers := cosmeticLayersOf(st); layers.Weapon != "" || layers.WeaponMode != "" {
 		t.Fatalf("没穿武器不应出武器卡：%+v", layers)
@@ -400,7 +421,7 @@ func TestCardCatalogAndLayers(t *testing.T) {
 	if layers := cosmeticLayersOf(st); layers.Cards["Cloth"] != cardTestGCloth || layers.Cards["Hat"] != "" {
 		t.Fatalf("女号卡牌层=%+v", layers)
 	}
-	// 没有卡牌：时装档的装饰层是空的（回落装备外观）。
+	// 没有卡牌：江湖装档的装饰层是空的（回落装备外观）。
 	st.Cards.Equipped = nil
 	if layers := cosmeticLayersOf(st); layers.Any() {
 		t.Fatalf("没有卡牌的装饰层=%+v", layers)
@@ -423,7 +444,6 @@ func displayProps(t *testing.T, st *rolestate.RoleState) map[string]string {
 func TestCardEquip180(t *testing.T) {
 	s, pl := cardFixture(t)
 	st := &pl.roleState
-	st.ShowEquipType = 2 // 时装档才显示卡牌
 	st.Cards.Collected = []int32{5, 9}
 	// 未收集拒穿（按持有解锁）。
 	frames := cardCapture(t, pl, func() { s.handleCard(pl, cardMsg(cardInt(180), cardInt(0), cardText("6"))) })
@@ -454,7 +474,7 @@ func TestCardEquip180(t *testing.T) {
 		t.Fatalf("View40 预留段=%v", view40)
 	}
 	appearance, at := cardAppearanceOf(t, frames)
-	if appearance["ShowEquipType"] != "2" || appearance["Cloth"] != cardTestCloth || appearance["Hat"] != cardTestHat ||
+	if appearance["ShowEquipType"] != "0" || appearance["Cloth"] != cardTestCloth || appearance["Hat"] != cardTestHat ||
 		appearance["Hair"] != "" || appearance["Weapon"] != cardTestWeapon {
 		t.Fatalf("外观=%v", appearance)
 	}
@@ -511,7 +531,8 @@ func TestCardEquip180(t *testing.T) {
 	if !pl.cosmetic.hairCleared || !pl.cosmetic.weaponModeSet {
 		t.Fatal("顶过 Hair / WeaponMode 的 memo 应置位")
 	}
-	// 全脱：倒序删；外观回真实武器，同帧回推 Hair / WeaponMode。
+	// 全脱：UseCardRec 倒序删；CardSkillRec 清表只发一张 0x14 挂载帧、不跟行（官服形态）；外观回真实
+	// 武器，同帧回推 Hair / WeaponMode。
 	frames = cardCapture(t, pl, func() { s.handleCard(pl, cardMsg(cardInt(180), cardInt(1))) })
 	if len(st.Cards.Equipped) != 0 {
 		t.Fatalf("全脱后=%v", st.Cards.Equipped)
@@ -519,8 +540,8 @@ func TestCardEquip180(t *testing.T) {
 	if del := cardDelRows(frames, 324); len(del) != 2 || del[0] != 1 || del[1] != 0 {
 		t.Fatalf("UseCardRec 删行序=%v", del)
 	}
-	if del := cardDelRows(frames, 326); len(del) != 2 || del[0] != 1 || del[1] != 0 {
-		t.Fatalf("CardSkillRec 删行序=%v", del)
+	if del, mounts := cardDelRows(frames, 326), cardMountFrames(frames); len(del) != 0 || !slices.Equal(mounts, []uint16{326}) {
+		t.Fatalf("CardSkillRec 清表应只发一张 0x14：删 %v 挂载 %v", del, mounts)
 	}
 	if got := attireRecordRows(frames, 324); got != 0 {
 		t.Fatalf("空表不应再加：%d", got)
@@ -643,24 +664,26 @@ func TestCardOwnershipUnlock(t *testing.T) {
 	}
 }
 
-// 面具卡：m169 挂 / 摘（增量 diff：先摘旧名再挂新名），按性别取 buff 名。面具是风物志的
-// 外观，跟显示档位——不在时装档不挂，切档时对齐。
+// 面具卡：m169 挂 / 摘（增量 diff：先摘旧名再挂新名），按性别取 buff 名。面具不跟显示档位——
+// 官服三档都戴（大号登陆包 40 人交叉：档位 1 / 2 的面具卡照挂），切档不动它。
 func TestCardMaskBuff(t *testing.T) {
 	s, pl := cardFixture(t)
 	st := &pl.roleState
 	st.Cards.Collected = []int32{310, 311}
-	// 江湖装档（缺省）：穿面具卡不挂 buff。
+	// 江湖装档（缺省）穿面具卡：挂上。
 	frames := cardCapture(t, pl, func() { s.handleCard(pl, cardMsg(cardInt(180), cardInt(0), cardText("310"))) })
-	if got := cardMaskFrames(frames); len(got) != 0 || len(st.Cards.Equipped) != 1 {
-		t.Fatalf("江湖装档不应挂面具：%v", got)
-	}
-	// 切到时装档：外观整刷、四槽模型之后挂上面具。
-	frames = cardCapture(t, pl, func() { s.handleShowEquipType(pl, attireMsg(61, 2, "")) })
-	if got := cardMaskFrames(frames); len(got) != 1 || got[0] != [2]string{"add", "buf_fwz_b_face01"} {
-		t.Fatalf("时装档挂面具=%v", got)
+	if got := cardMaskFrames(frames); len(got) != 1 || got[0] != [2]string{"add", "buf_fwz_b_face01"} || len(st.Cards.Equipped) != 1 {
+		t.Fatalf("穿面具卡应挂面具：%v", got)
 	}
 	if idx := frameIndexOfCustom(frames, 169); idx < 0 || !bytes.Contains(frames[idx], []byte(pl.Name)) {
 		t.Fatalf("m169 应带玩家名：%x", frames)
+	}
+	// 切到时装档 / 身份装档 / 回江湖装档：都不动面具。
+	for _, show := range []int32{2, 1, 0} {
+		frames = cardCapture(t, pl, func() { s.handleShowEquipType(pl, attireMsg(61, show, "")) })
+		if got := cardMaskFrames(frames); len(got) != 0 {
+			t.Fatalf("切到 %d 不应动面具：%v", show, got)
+		}
 	}
 	frames = cardCapture(t, pl, func() { s.handleCard(pl, cardMsg(cardInt(180), cardInt(0), cardText("311"))) })
 	if got := cardMaskFrames(frames); len(got) != 2 || got[0] != [2]string{"remove", "buf_fwz_b_face01"} || got[1] != [2]string{"add", "buf_fwz_b_face02"} {
@@ -673,20 +696,6 @@ func TestCardMaskBuff(t *testing.T) {
 	if frames = cardCapture(t, pl, func() { s.syncMaskBuff(pl) }); len(frames) != 0 {
 		t.Fatalf("没面具时同步应零帧：%x", frames)
 	}
-	// 穿回面具后切回江湖装档：面具摘掉；卡还在穿戴表里，切回时装档再挂上。
-	s.handleCard(pl, cardMsg(cardInt(180), cardInt(0), cardText("310")))
-	frames = cardCapture(t, pl, func() { s.handleShowEquipType(pl, attireMsg(61, 0, "")) })
-	if got := cardMaskFrames(frames); len(got) != 1 || got[0] != [2]string{"remove", "buf_fwz_b_face01"} {
-		t.Fatalf("切回江湖装档应摘面具：%v", got)
-	}
-	frames = cardCapture(t, pl, func() { s.handleShowEquipType(pl, attireMsg(61, 1, "")) })
-	if got := cardMaskFrames(frames); len(got) != 0 {
-		t.Fatalf("身份装档也不挂面具：%v", got)
-	}
-	frames = cardCapture(t, pl, func() { s.handleShowEquipType(pl, attireMsg(61, 2, "")) })
-	if got := cardMaskFrames(frames); len(got) != 1 || got[0] != [2]string{"add", "buf_fwz_b_face01"} {
-		t.Fatalf("切回时装档应重挂：%v", got)
-	}
 	// 女号取女 buff；登录 / 重入整推时重挂（之后同步零帧）。
 	st.Sex = 2
 	st.Cards.Equipped = []int32{310}
@@ -697,11 +706,129 @@ func TestCardMaskBuff(t *testing.T) {
 	if frames = cardCapture(t, pl, func() { s.syncMaskBuff(pl) }); len(frames) != 0 {
 		t.Fatalf("重挂后同步应零帧：%x", frames)
 	}
-	// 不在时装档登录：新建的玩家对象上什么都不挂。
+	// 身份装档登录：同样挂。
 	st.ShowEquipType = 1
 	frames = cardCapture(t, pl, func() { s.pushCardRecords(pl) })
-	if got := cardMaskFrames(frames); len(got) != 0 {
-		t.Fatalf("身份装档登录不应挂面具：%v", got)
+	if got := cardMaskFrames(frames); len(got) != 1 || got[0] != [2]string{"add", "buf_fwz_g_face01"} {
+		t.Fatalf("身份装档登录也应挂面具：%v", got)
+	}
+}
+
+// 生效技能表 CardSkillRec 跟显示（官服 小号服装切换：穿衣卡加行；切到身份装 / 时装档 op=14 清表；
+// 切回江湖装档再加行），View40 技能行跟穿戴不动。武器卡三档都在 → 它的技能行一直留着。
+func TestCardSkillTableFollowsDisplay(t *testing.T) {
+	s, pl := cardFixture(t)
+	st := &pl.roleState
+	st.Cards.Collected = []int32{5, 9}
+	s.handleCard(pl, cardMsg(cardInt(180), cardInt(0), cardInt(5)))
+	s.handleCard(pl, cardMsg(cardInt(180), cardInt(0), cardInt(9)))
+	if skills := activeCardSkills(st); strings.Join(skills, ",") != "fwz_test_01,fwz_test_02" {
+		t.Fatalf("穿戴技能=%v", skills)
+	}
+	// 首帧 ShowEquipType 单值帧，然后才是技能表的帧。
+	switchTo := func(show int32) [][]byte {
+		t.Helper()
+		frames := cardCapture(t, pl, func() { s.handleShowEquipType(pl, attireMsg(61, show, "")) })
+		if len(frames) == 0 || frames[0][0] != 0x10 || cardFrameProps(t, frames[0])["ShowEquipType"] != strconv.Itoa(int(show)) {
+			t.Fatalf("切到 %d 首帧应是 ShowEquipType 单值帧：%x", show, frames)
+		}
+		return frames
+	}
+	// 江湖装 → 时装：衣服卡的技能行撤掉（表里只剩武器卡的），View40 不动。
+	frames := switchTo(2)
+	if got, del := attireRecordRows(frames, 326), cardDelRows(frames, 326); got != 1 || len(del) != 2 || del[0] != 1 || del[1] != 0 {
+		t.Fatalf("切到时装 CardSkillRec：加 %d 删 %v", got, del)
+	}
+	if frameContains(frames, []byte("fwz_test_02")) || !frameContains(frames, []byte("fwz_test_01")) {
+		t.Fatalf("切到时装技能表应只剩武器卡技能：%x", frames)
+	}
+	if ops := cardReservedViewOps(frames); len(ops) != 0 {
+		t.Fatalf("切档不应动 View40 技能行：%v", ops)
+	}
+	if skills := displayedCardSkills(st); strings.Join(skills, ",") != "fwz_test_01" {
+		t.Fatalf("时装档在显示的技能=%v", skills)
+	}
+	// 时装 → 江湖装：衣服卡的技能行回来。
+	frames = switchTo(0)
+	if got, del := attireRecordRows(frames, 326), cardDelRows(frames, 326); got != 2 || len(del) != 1 || del[0] != 0 {
+		t.Fatalf("切回江湖装 CardSkillRec：加 %d 删 %v", got, del)
+	}
+	if len(cardReservedViewOps(frames)) != 0 {
+		t.Fatalf("切档不应动 View40 技能行：%v", cardReservedViewOps(frames))
+	}
+	// 只剩衣服卡（没有武器卡）：切到身份装档 → 清表只发一张 0x14 挂载帧（官服 t=124.750）；切回
+	// 江湖装档只加一行（官服 t=128.128）。
+	s.handleCard(pl, cardMsg(cardInt(180), cardInt(11), cardInt(0), cardText("9")))
+	frames = switchTo(1)
+	if del, mounts, adds := cardDelRows(frames, 326), cardMountFrames(frames), attireRecordRows(frames, 326); len(del) != 0 || adds != 0 ||
+		!slices.Equal(mounts, []uint16{326}) {
+		t.Fatalf("切到身份装清 CardSkillRec：删 %v 挂载 %v 加 %d", del, mounts, adds)
+	}
+	if pl.cosmetic.rows.cardSkill != 0 {
+		t.Fatalf("清表后行数 memo=%d", pl.cosmetic.rows.cardSkill)
+	}
+	frames = switchTo(0)
+	if del, mounts, adds := cardDelRows(frames, 326), cardMountFrames(frames), attireRecordRows(frames, 326); len(del) != 0 || len(mounts) != 0 || adds != 1 {
+		t.Fatalf("切回江湖装加行：删 %v 挂载 %v 加 %d", del, mounts, adds)
+	}
+	if !frameContains(frames, []byte("fwz_test_02")) || len(pl.cosmetic.skills) != 1 {
+		t.Fatalf("加回的应是衣卡技能、View40 预留段一直是 1 行：%x %v", frames, pl.cosmetic.skills)
+	}
+	// 同值再切零帧。
+	if frames = cardCapture(t, pl, func() { s.handleShowEquipType(pl, attireMsg(61, 0, "")) }); len(frames) != 0 {
+		t.Fatalf("同值切档应零帧：%x", frames)
+	}
+}
+
+// 卡在身份装 / 时装档不显示：用卡 / 撤卡不重推外观——只有 UseCardRec 行帧（官服时装档用卡
+// 只动 UseCardRec 行，小号服装切换 t=393.234 / 396.423 / 397.314）；326 不加行（跟显示），View40
+// 预留段照加（跟穿戴）。武器卡三档都在：时装档用上照推 Weapon、326 加行。
+func TestCardHiddenByModeNoAppearance(t *testing.T) {
+	s, pl := cardFixture(t)
+	st := &pl.roleState
+	st.Cards.Collected = []int32{5, 9, 300}
+	st.ShowEquipType = 2
+	propFrames := func(frames [][]byte) int {
+		n := 0
+		for _, f := range frames {
+			if len(f) >= 12 && f[0] == 0x10 {
+				n++
+			}
+		}
+		return n
+	}
+	// 时装档用衣帽卡：UseCardRec 加 1 行、View40 预留段加 1 行；外观组 / 槽模型单值帧 / 326 都不发。
+	frames := cardCapture(t, pl, func() { s.handleCard(pl, cardMsg(cardInt(180), cardInt(0), cardInt(9))) })
+	if got, adds := attireRecordRows(frames, 324), attireRecordRows(frames, 326); got != 1 || adds != 0 || len(cardDelRows(frames, 326)) != 0 {
+		t.Fatalf("时装档用衣卡：UseCardRec 加 %d、CardSkillRec 加 %d", got, adds)
+	}
+	if got := cardReservedViewOps(frames); len(got) != 1 || got[0] != [2]uint16{0x18, 785} {
+		t.Fatalf("View40 预留段跟穿戴：%v", got)
+	}
+	if n := propFrames(frames); n != 0 {
+		t.Fatalf("时装档用衣卡不应发外观帧（0x10 %d 帧）：%x", n, frames)
+	}
+	// 再用披风卡：同样只有 UseCardRec 重建（倒序删旧行 + 整加）。
+	frames = cardCapture(t, pl, func() { s.handleCard(pl, cardMsg(cardInt(180), cardInt(0), cardInt(300))) })
+	if got, del := attireRecordRows(frames, 324), cardDelRows(frames, 324); got != 2 || len(del) != 1 || propFrames(frames) != 0 {
+		t.Fatalf("时装档用披风卡：UseCardRec 加 %d 删 %v，0x10 %d 帧：%x", got, del, propFrames(frames), frames)
+	}
+	// 用武器卡：三档都在——Weapon 推下去，326 加它的技能行。
+	frames = cardCapture(t, pl, func() { s.handleCard(pl, cardMsg(cardInt(180), cardInt(0), cardInt(5))) })
+	appearance, _ := cardAppearanceOf(t, frames)
+	if appearance["Weapon"] != cardTestSword || appearance["WeaponMode"] != "sword1_1" || attireRecordRows(frames, 326) != 1 {
+		t.Fatalf("时装档用武器卡应推 Weapon 与技能表行：%v %x", appearance, frames)
+	}
+	// View40 预留段照旧清旧行再加（剩武器卡技能一行）；外观没变不发。
+	frames = cardCapture(t, pl, func() { s.handleCard(pl, cardMsg(cardInt(180), cardInt(11), cardInt(1), cardInt(5))) })
+	if got, del := attireRecordRows(frames, 324), cardDelRows(frames, 324); got != 1 || len(del) != 3 {
+		t.Fatalf("保存形象：UseCardRec 加 %d 删 %v", got, del)
+	}
+	if ops, n := cardReservedViewOps(frames), propFrames(frames); !slices.Equal(ops, [][2]uint16{{0x19, 785}, {0x19, 786}, {0x18, 785}}) || n != 0 {
+		t.Fatalf("保存形象：View40 预留段=%v，外观帧 %d：%x", ops, n, frames)
+	}
+	if len(cardDelRows(frames, 326)) != 0 || attireRecordRows(frames, 326) != 0 {
+		t.Fatalf("保存形象：武器卡技能表行没变不应动 326：%x", frames)
 	}
 }
 
@@ -776,8 +903,8 @@ func TestCardRecordsLoginAndRebuild(t *testing.T) {
 	}
 }
 
-// 卡牌技能施放：技能须由生效卡授予（武器卡须与手持武器种类匹配）；受理前先把客户端切
-// 到警戒态（武器卡的招式要拔刀态才起播），再走施放受理链（m20）。
+// 卡牌技能施放：技能须由生效卡授予（武器卡须与手持武器种类匹配）；常态下受理簇尾
+// 补警戒态 LogicState=2（与 m211 同形，warning.go），m20 在它之前。
 func TestCardSkillCast(t *testing.T) {
 	s, pl := cardFixture(t)
 	st := &pl.roleState
@@ -795,11 +922,10 @@ func TestCardSkillCast(t *testing.T) {
 	}
 	s.handleCard(pl, cardMsg(cardInt(180), cardInt(0), cardInt(5)))
 	frames = cardCapture(t, pl, func() { s.handleCard(pl, cardMsg(cardInt(180), cardInt(2), cardText("fwz_test_01"))) })
-	if len(frames) == 0 || frames[0][0] != 0x10 || cardFrameProps(t, frames[0])["LogicState"] != "2" {
-		t.Fatalf("武器卡技能前应先推警戒态：%x", frames)
-	}
-	if idx := frameIndexOfCustom(frames, 20); idx < 1 {
-		t.Fatalf("应带 m20 技能动作帧：%x", frames)
+	// 常态受理：拔刀帧在受理簇尾（m20 之后、全簇最后一帧）。
+	idx := frameIndexOfCustom(frames, 20)
+	if idx < 0 || idx+2 != len(frames) || frames[idx+1][0] != 0x10 || cardFrameProps(t, frames[idx+1])["LogicState"] != "2" {
+		t.Fatalf("常态卡牌技能受理簇尾应补警戒态：%x", frames)
 	}
 	// 衣卡没穿 → 它的技能不生效；换了武器种类 → 武器卡技能不生效。
 	frames = cardCapture(t, pl, func() { s.handleCard(pl, cardMsg(cardInt(180), cardInt(2), cardText("fwz_test_02"))) })
@@ -899,11 +1025,11 @@ func cardReservedViewOps(frames [][]byte) [][2]uint16 {
 
 // 同日审查修订：哪张武器卡生效取决于手持武器种类——脱 / 换真武器走的是穿脱主链（不经
 // 180），生效卡牌技能表（CardSkillRec + View40 预留段）也要跟着对齐；没变零帧。登录 /
-// 重入时武器卡在位要补推一次外观组（物化帧 0x0D 不带 Weapon，客户端按装备行穿的是真武器）。
+// 重入时武器卡在位另整推一次外观组（2026-12-06 起 0x0D 自己带 Weapon，这一组是同值重申；
+// 见 TestLoginMaterializeCarriesWeapon）。
 func TestCardSkillsFollowWeapon(t *testing.T) {
 	s, pl := cardFixture(t)
 	st := &pl.roleState
-	st.ShowEquipType = 2 // 时装档才显示卡牌
 	st.Cards.Collected = []int32{5, 9}
 	s.handleCard(pl, cardMsg(cardInt(180), cardInt(0), cardInt(5)))
 	s.handleCard(pl, cardMsg(cardInt(180), cardInt(0), cardInt(9)))
@@ -954,19 +1080,27 @@ func TestCardSkillsFollowWeapon(t *testing.T) {
 	// 登录 / 重入整推：武器卡在位 → 记录表之后补一次外观组（卡武器 / 卡动作集）。
 	frames = cardCapture(t, pl, func() { s.pushCardRecords(pl) })
 	appearance = cardAppearanceFrames(t, frames)
-	if len(appearance) != 1 || appearance[0]["Weapon"] != cardTestSword || appearance[0]["WeaponMode"] != "sword1_1" || appearance[0]["ShowEquipType"] != "2" {
+	if len(appearance) != 1 || appearance[0]["Weapon"] != cardTestSword || appearance[0]["WeaponMode"] != "sword1_1" || appearance[0]["ShowEquipType"] != "0" {
 		t.Fatalf("登录整推应带卡武器外观：%d 组 %v", len(appearance), appearance)
 	}
 	if last := frames[len(frames)-1]; last[0] != 0x10 {
 		t.Fatalf("外观组应在记录表之后：%x", last)
 	}
-	// 没有武器卡（只穿衣卡）：0x0D 已带齐，登录整推不多发外观组。
+	// 没有武器卡（只穿衣卡）但真剑还在：登录整推照样补一次外观组，带的是真武器——0x0D 建对象那一次
+	// 带的 Weapon 客户端不挂模型，要对象建好之后再收一次（2026-12-06 晚真机：不动不显示）。
 	s.handleCard(pl, cardMsg(cardInt(180), cardInt(11), cardInt(0), cardText("9")))
 	if len(st.Cards.Equipped) != 1 || st.Cards.Equipped[0] != 9 {
 		t.Fatalf("保存形象=%v", st.Cards.Equipped)
 	}
 	frames = cardCapture(t, pl, func() { s.pushCardRecords(pl) })
+	appearance = cardAppearanceFrames(t, frames)
+	if len(appearance) != 1 || appearance[0]["Weapon"] != cardTestWeapon || appearance[0]["WeaponMode"] != "" || appearance[0]["ActionSet"] != "2h" {
+		t.Fatalf("真武器在位登录整推应带外观组：%d 组 %v", len(appearance), appearance)
+	}
+	// 真武器也脱了：没有武器可显示，不多发。
+	s.moveUnequip(pl, entergen.EquipSlotWeapon, wire, 0)
+	frames = cardCapture(t, pl, func() { s.pushCardRecords(pl) })
 	if appearance = cardAppearanceFrames(t, frames); len(appearance) != 0 {
-		t.Fatalf("没有武器卡不应补推外观组：%v", appearance)
+		t.Fatalf("空手不应补推外观组：%v", appearance)
 	}
 }

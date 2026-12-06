@@ -626,6 +626,14 @@ func TestFullLinkCreateRoleAndQuery(t *testing.T) {
 	if pw, ok := pwl1Tail(item); !ok || pw[0] != 0 {
 		t.Fatalf("fresh role PWL1 = %v ok=%v，要 [0]", pw, ok)
 	}
+	// RSL1 存档尾段（紧随 PWL1）：建号写入的 role_state_json（初始布衣已穿）。
+	states, ok := rsl1Tail(item[8+4:])
+	if !ok || len(states) != 1 {
+		t.Fatalf("fresh role RSL1 ok=%v n=%d", ok, len(states))
+	}
+	if st, err := rolestate.UnmarshalRoleState(string(states[0])); err != nil || !st.EquipsSeeded || len(st.Equips) != 3 {
+		t.Fatalf("fresh role RST1 err=%v seeded=%v equips=%d", err, st.EquipsSeeded, len(st.Equips))
+	}
 
 	// 存档带实力后清单随档：SaveRole（RST1 powerLevel=151）→ 再查 0x0D。
 	rst, err := rolestate.MarshalRoleState(rolestate.RoleState{
@@ -651,6 +659,57 @@ func TestFullLinkCreateRoleAndQuery(t *testing.T) {
 	wideNameOfNext(&item)
 	if pw, ok := pwl1Tail(item); !ok || len(pw) != 1 || pw[0] != 151 {
 		t.Fatalf("saved role PWL1 = %v ok=%v，要 [151]", pw, ok)
+	}
+	// 存档原文随 SaveRole 换成带实力的那份。
+	states, ok = rsl1Tail(item[8+4:])
+	if !ok || len(states) != 1 || string(states[0]) != rst {
+		t.Fatalf("saved role RSL1 ok=%v n=%d len=%d，要存档原文 %d 字节", ok, len(states), len(states[0]), len(rst))
+	}
+}
+
+// rsl1Tail 解 0x0D 回执帧尾的 RSL1 存档尾段（backend.go appendRoleStateTail）：
+// {'RSL1', u32 n, n×(u32 字节长, 字节)}。缺席 ok=false；长度越界给 ok=false。
+func rsl1Tail(tail []byte) ([][]byte, bool) {
+	if len(tail) < 8 || binary.LittleEndian.Uint32(tail[0:]) != RoleStateTailMagic {
+		return nil, false
+	}
+	n := int(binary.LittleEndian.Uint32(tail[4:]))
+	body := tail[8:]
+	out := make([][]byte, 0, n)
+	for i := 0; i < n; i++ {
+		if len(body) < 4 {
+			return nil, false
+		}
+		size := int(binary.LittleEndian.Uint32(body))
+		body = body[4:]
+		if size < 0 || size > len(body) {
+			return nil, false
+		}
+		out = append(out, body[:size])
+		body = body[size:]
+	}
+	return out, true
+}
+
+// TestAppendRoleStateTail RSL1 尾段编码：逐角色 {u32 字节长, 存档}；空档长 0；没有角色
+// 不追加；首个角色的存档恒带，其后超预算的角色的那一段发空。
+func TestAppendRoleStateTail(t *testing.T) {
+	if got := appendRoleStateTail([]byte{1}, nil); len(got) != 1 {
+		t.Fatalf("没有角色不应追加：%x", got)
+	}
+	briefs := []RoleBrief{{Name: "a", RoleStateJSON: `{"sex":1}`}, {Name: "b"}, {Name: "c", RoleStateJSON: `{"sex":2}`}}
+	states, ok := rsl1Tail(appendRoleStateTail(nil, briefs))
+	if !ok || len(states) != 3 || string(states[0]) != `{"sex":1}` || len(states[1]) != 0 || string(states[2]) != `{"sex":2}` {
+		t.Fatalf("RSL1 ok=%v states=%q", ok, states)
+	}
+	// 预算：首份超大存档仍带（单份 0x02 回执本来就整帧带得下），其后装不下的发空。
+	big := make([]byte, roleStateTailBudget+16)
+	briefs = []RoleBrief{{Name: "a", RoleStateJSON: string(big)}, {Name: "b", RoleStateJSON: `{"b":1}`},
+		{Name: "c", RoleStateJSON: ""}, {Name: "d"}}
+	body := appendRoleStateTail(nil, briefs)
+	if states, ok = rsl1Tail(body); !ok || len(states) != 4 || len(states[0]) != len(big) || len(states[1]) != 0 ||
+		len(states[2]) != 0 || len(states[3]) != 0 {
+		t.Fatalf("超预算 RSL1 ok=%v lens=%d/%d/%d/%d", ok, len(states[0]), len(states[1]), len(states[2]), len(states[3]))
 	}
 }
 

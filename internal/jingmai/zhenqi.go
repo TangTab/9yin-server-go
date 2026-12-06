@@ -126,6 +126,20 @@ type Accrual struct {
 // 配额、丹药追加、累积额度都原样留着（2026-11-29 用户裁决「满层不再吸纳」；
 // 此前是照扣——与函数注释矛盾）。
 func (s *System) Accrue(st *rolestate.RoleState, amount int64) Accrual {
+	return s.accrue(st, amount, false)
+}
+
+// AccrueFree 不占今日额度的真气入账（汇气丹「不消耗玩家真气上限」、紫宸丹（不关联
+// 真气上限）一类——物品行 IsRelateValue≠1，luacultivation.go）：进度照加、升层照走，
+// 今日已得 / 丹药追加 / 累积额度都不动；修到上限、被过关条件挡住的部分照文案
+// 「未能吸纳的部分将损失掉」丢弃（没扣额度，也就没有可退的）。没有修炼位、已修到
+// 上限时与 Accrue 同样零吸纳。
+func (s *System) AccrueFree(st *rolestate.RoleState, amount int64) Accrual {
+	return s.accrue(st, amount, true)
+}
+
+// accrue 入账的主体：free＝不占今日额度（AccrueFree），否则占（Accrue）。
+func (s *System) accrue(st *rolestate.RoleState, amount int64, free bool) Accrual {
 	s.ensureDay(st)
 	js := &st.JingMaiState
 	row := Row(st, js.Cur)
@@ -149,7 +163,7 @@ func (s *System) Accrue(st *rolestate.RoleState, amount int64) Accrual {
 		return out
 	}
 	use := amount
-	if !unlimited {
+	if !free && !unlimited {
 		avail := left
 		if avail < 0 {
 			avail = 0
@@ -164,12 +178,15 @@ func (s *System) Accrue(st *rolestate.RoleState, amount int64) Accrual {
 	if use <= 0 {
 		return Accrual{Meridian: js.Cur, Level: int32(row.Level), Fill: int32(row.Fill), QuotaLeft: max(left, 0)}
 	}
-	fromBank := use - min(use, max(left, 0))
-	js.ZhenQiGain += use - fromBank
-	js.ZhenQiBank -= fromBank
+	fromBank := int64(0)
+	if !free {
+		fromBank = use - min(use, max(left, 0))
+		js.ZhenQiGain += use - fromBank
+		js.ZhenQiBank -= fromBank
+	}
 
 	// 升层循环。进入进度的净增量＝(末进度−初进度)＋升层消耗的各层所需量；
-	// 没进进度的部分（被门挡住、满层）退回额度来源。
+	// 没进进度的部分（被门挡住、满层）：占额度的退回额度来源，不占的直接丢。
 	before := fill
 	fill += use
 	out := Accrual{Meridian: js.Cur, Applied: use, FromBank: fromBank}
@@ -196,7 +213,12 @@ func (s *System) Accrue(st *rolestate.RoleState, amount int64) Accrual {
 		level++
 		out.Leveled = true
 	}
-	s.refund(st, &out, use-((fill-before)+spent))
+	gained := (fill - before) + spent
+	if free {
+		out.Applied = max(gained, 0) // 没扣额度，也就没有可退的
+	} else {
+		s.refund(st, &out, use-gained)
+	}
 	row.Fill = int(fill)
 	s.ApplyLevelRow(row, m, level)
 	out.Level, out.Fill, out.Total = level, int32(fill), int32(row.Total)

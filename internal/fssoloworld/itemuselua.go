@@ -46,12 +46,17 @@ const boxScriptDir = "item/box/"
 // luaItemKey 物品走 Lua 的脚本键（空＝没有脚本）：
 //   - 条件开包脚本 item/box/<箱号> 优先——Box 族的固定清单 / 权重包表达不了
 //     「按门派 / 性别 / 阶段分支」，脚本根里有这份的箱，开包让给脚本；
-//   - 其次功能包 LuaScript 列。
+//   - 其次功能包 LuaScript 列（明写的优先于约定）；
+//   - 最后属性修改包的约定键 item/propmodify/<PropName>（修为丹 / 易筋丹 /
+//     凤血丹 / 汇气丹一族；itempropmodify.go）。
 func (s *Server) luaItemKey(def *itemdata.Definition) string {
 	if key := boxScriptDir + strings.ToLower(def.ID()); s.luaHasScript(key) {
 		return key
 	}
-	return itemLuaScript(def)
+	if key := itemLuaScript(def); key != "" {
+		return key
+	}
+	return s.luaPropModifyKey(def)
 }
 
 func (s *Server) luaHasScript(key string) bool {
@@ -68,6 +73,13 @@ func (s *Server) planLuaItemUse(pl *Player, item rolestate.BagItem, def *itemdat
 	lua := s.combatLua()
 	if lua == nil || lua.vm == nil || !lua.vm.HasScript(key) {
 		return itemUsePlan{}, false
+	}
+	if strings.HasPrefix(key, propModifyScriptDir) {
+		// 属性修改包一族（修为丹 / 易筋丹 / 凤血丹 / 汇气丹）：物品行使用条件与
+		// 「当前修炼武学类型」门槛先过，不过带着文案键拒收（itempropmodify.go）。
+		if pass, desc := s.propModifyGate(pl, def, key); !pass {
+			return itemUsePlan{deny: desc}, false
+		}
 	}
 	if fn := lua.vm.Function(key, "can_use"); fn != nil {
 		if ok := s.luaItemScriptAllow(fn, s.luaBagItemHandleBySeq(pl, item.Seq), pl); !ok {
@@ -102,14 +114,25 @@ func (s *Server) luaBagItemHandleBySeq(pl *Player, seq int64) script.Handle {
 
 // luaItemUseAtFinish 脚本物品带读条时的读条结束段：返回 nil＝不是这种情形（调用方
 // 照常在受理时落定）。非 nil 时受理处不跑效果、不扣件、不起冷却，读条结束
-// （finishItemUse）再跑：on_use 效果帧 → 冷却行 → 扣件（脚本自扣过的不再扣）；
-// on_use 跑不起来或出错且没扣件 → 整次作废（不发效果帧、不扣件、不起冷却）。
+// （finishItemUse）再跑：（属性修改包脚本先按此刻的状态复核，itempropmodify.go
+// propModifyRecheck——读条期间修炼位换了 / 灌满了的作废并回文案）on_use 效果帧 →
+// 冷却行 → 扣件（脚本自扣过的不再扣）；on_use 跑不起来或出错且没扣件 → 整次作废
+// （不发效果帧、不扣件、不起冷却）。连续使用（count > 1）时一件一条读条流，这里
+// 只管这一件——没扣件就不会接下一件（finishItemUse）。
 func (s *Server) luaItemUseAtFinish(pl *Player, item rolestate.BagItem, plan *itemUsePlan,
 	readBar bool, category, coolDownMS int, nowMS int64) func() [][]byte {
 	if plan.lua == "" || !readBar {
 		return nil
 	}
 	return func() [][]byte {
+		if strings.HasPrefix(plan.lua, propModifyScriptDir) {
+			// 读条期间状态可能变了：受理时的门槛与脚本 can_use 按读条结束时的状态再过
+			// 一遍，不过＝作废（不扣件、不起冷却），文案照发。
+			if pass, frames := s.propModifyRecheck(pl, item, plan.lua); !pass {
+				s.trace("item use: %s 读条结束时条件已不满足，本次使用作废（不扣件）client=%d", item.ConfigID, pl.Conn1)
+				return frames
+			}
+		}
 		b := newFrameBuilder(pl)
 		s.applyLuaItemUse(pl, item, plan, b)
 		if plan.skipUse {
@@ -142,8 +165,9 @@ func (s *Server) consumeItemBySeq(pl *Player, seq int64) [][]byte {
 // applyLuaItemUse 跑 on_use：帧收进本批（排在扣件帧之前）；脚本自己扣了件的
 // 记 plan.luaConsumed，宿主不再扣。钩子跑不起来（脚本在预检后被禁用）或跑出错
 // 且没扣件 → plan.skipUse：整次使用作废（不读条、不扣件——不能让玩家白吃一件）。
-// 条件开包脚本（item/box/*）由本仓生成，约定返回非 0＝发不出（读条期间背包满
-// 或无命中分支），同样作废不扣件——不能靠 error() 拒收，否则 VM 会把脚本永久禁用。
+// 本仓自写的两族脚本（条件开包 item/box/*、属性修改包 item/propmodify/*）约定
+// 返回非 0＝没生效（读条期间背包满 / 无命中分支 / 修炼位满了），同样作废不扣件
+// ——不能靠 error() 拒收，否则 VM 会把脚本永久禁用。
 func (s *Server) applyLuaItemUse(pl *Player, item rolestate.BagItem, plan *itemUsePlan, b *frameBuilder) {
 	lua := s.combatLua()
 	if lua == nil || lua.vm == nil {
@@ -163,13 +187,20 @@ func (s *Server) applyLuaItemUse(pl *Player, item rolestate.BagItem, plan *itemU
 		prev := s.luaObjs.context()
 		s.luaObjs.setContext(playerHandle(pl))
 		defer s.luaObjs.setContext(prev)
+		// 钩子里的宿主接口可以把发帧登记成后手（luacultivation.go luaPostHook）：登记口
+		// 只在这次脚本调用期间开着，调用一返回（出错、宿主函数 panic 展开也一样）就
+		// 关上并把登记的办掉——状态已经改了，帧照发，客户端不能停在旧状态；也不能让
+		// 登记口开着漏到别的钩子里去。
+		pl.luaState().postOpen = true
+		defer s.runLuaPostHooks(pl)
 		out, err := fn.Call(script.Ref(h), script.Ref(playerHandle(pl)))
 		if err != nil {
 			hookErr = err
 			s.trace("item use: %s 脚本 on_use 出错 client=%d: %v", item.ConfigID, pl.Conn1, err)
 			return
 		}
-		if strings.HasPrefix(plan.lua, boxScriptDir) && len(out) > 0 && out[0].IntValue() != 0 {
+		if (strings.HasPrefix(plan.lua, boxScriptDir) || strings.HasPrefix(plan.lua, propModifyScriptDir)) &&
+			len(out) > 0 && out[0].IntValue() != 0 {
 			boxRefused = true
 		}
 	})...)

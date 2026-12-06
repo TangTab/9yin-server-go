@@ -521,9 +521,16 @@ func setFightPose(s *Server, pl *Player, logic int) {
 	st.live.logic = logic
 }
 
+// setDrawn 警戒态（拔刀）：Z、常态出招、脱战落到的都是它，没有脱战计时。
+// 脱战进警戒态时 fightAt 即清，所以它等同于只置逻辑态。
+func setDrawn(s *Server, pl *Player) {
+	setFightPose(s, pl, logicWarning)
+}
+
 // TestFacultyActResidueAndFightGuard 演武窗与姿态是会话态：存档停在演武中
 // 而会话不在演武姿态（演武中掉线重登、战斗把姿态顶掉）→ 下一拍 tick 停
-// 演武并补发状态帧；在姿态中则不动。战斗/脱战过渡中拒收演武开始。
+// 演武并补发状态帧；在姿态中则不动。战斗态（含对手还在、脱战计时没到头的
+// 那段）拒收演武开始；警戒态（拔刀）不拦。
 func TestFacultyActResidueAndFightGuard(t *testing.T) {
 	s, pl, frames := newActFixture(t)
 	st := &pl.roleState
@@ -552,18 +559,13 @@ func TestFacultyActResidueAndFightGuard(t *testing.T) {
 	}
 	wantOutline(t, *frames, "P", "m191 13 0", "m191 23 0")
 
-	// 战斗 / 脱战过渡中拒收演武开始：零帧、不改状态。
+	// 战斗态拒收演武开始：零帧、不改状态。对手还在时脱战计时会把玩家留在
+	// 战斗态直到关系行超时（combatcore.go playerCalm），同样算战斗中。
 	*frames = nil
 	s.dispatchCustom(pl, customMsg(1006, customInt(21)))
 	wantOutline(t, *frames)
 	if st.FacultyState != facultyStateNone {
-		t.Fatalf("战斗中不应进入演武: state=%d", st.FacultyState)
-	}
-	setFightPose(s, pl, logicWarning)
-	s.dispatchCustom(pl, customMsg(1006, customInt(21)))
-	wantOutline(t, *frames)
-	if st.FacultyState != facultyStateNone {
-		t.Fatalf("脱战过渡中不应进入演武: state=%d", st.FacultyState)
+		t.Fatal("战斗中不应进入演武")
 	}
 
 	// 回常态后可正常开始。
@@ -573,5 +575,14 @@ func TestFacultyActResidueAndFightGuard(t *testing.T) {
 	wantOutline(t, *frames, "P", "m191 13 0", "m191 23 0", "P", "P", "m191 22 0", "P", "P", "P", "P", "P")
 	if !facultyInPose(pl) {
 		t.Fatal("常态开始演武应进入演武姿态")
+	}
+
+	// 警戒态（拔刀 / 脱战落到）不算战斗：拔着刀照常演武。
+	setDrawn(s, pl)
+	*frames = nil
+	s.dispatchCustom(pl, customMsg(1006, customInt(21)))
+	wantOutline(t, *frames, "P", "m191 13 0", "m191 23 0", "P", "P", "m191 22 0", "P", "P", "P", "P", "P")
+	if !facultyInPose(pl) {
+		t.Fatal("拔刀（警戒）态开始演武应进入演武姿态")
 	}
 }

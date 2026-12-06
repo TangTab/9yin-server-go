@@ -201,6 +201,9 @@ func (s *Server) npcMaterializeOnActivity(pl *Player) {
 		return
 	}
 	s.npcMaterializeSend(pl, "activity")
+	// stage_main 稳定拍：副本倒计时行的替换重推（cloneentry.go；就绪簇尾的
+	// 首推可能被客户端 UI 启动清掉，参考仓教训）。
+	s.cloneTimerReplay(pl)
 }
 
 func (s *Server) npcMaterializeSend(pl *Player, trigger string) {
@@ -246,6 +249,12 @@ func (s *Server) handleNPCObjectRequest(pl *Player, req npcObjectRequest) bool {
 	if combatClass(spawn.Script) {
 		s.trace("npc interact: %s (%s) 战斗类仅选中", spawn.ConfigID, spawn.Script)
 		return true
+	}
+	// 副本入口门（CloneDoor，模板 script 直通；M0 已核）：弹副本菜单
+	//（cloneentry.go 214），不走对话菜单。
+	if strings.EqualFold(spawn.Script, "CloneDoor") {
+		s.sendSelectTargetFrames(pl, spawn.ObjectID, spawn.OwnerID)
+		return s.cloneDoorMenu(pl, spawn)
 	}
 	// 先回选中双帧（npc.pcapng 点击时序定版：op07 首段应答=0x10
 	// LastObject+AutoSelectObject 双帧先行——C++ 对话流程依赖选中态，

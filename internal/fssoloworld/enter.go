@@ -200,7 +200,45 @@ func (s *Server) enterContext(pl *Player, materializeNPC bool) entergen.Context 
 		ctx.CurMP = st.mp
 	}
 	st.mu.Unlock()
+	// 离线化身（offlineavatar.go）：建档 / 0x0D 带打工面（LogicState 106/
+	// 110＋OfflineJobId＋工作服覆盖）。
+	if pl.State == PlShadow && pl.offlineSh != nil {
+		ctx.Shadow = s.shadowInfoOf(pl)
+	}
 	return ctx
+}
+
+// shadowInfoOf 化身的进场覆盖（LogicState / 打工号 / 工作服按性别选）。
+func (s *Server) shadowInfoOf(pl *Player) *entergen.ShadowInfo {
+	info := &entergen.ShadowInfo{JobStep: 2, OffLineState: 21, LogicState: 106}
+	off := pl.roleState.Offline
+	if off == nil {
+		return info
+	}
+	info.JobID = off.JobID
+	if off.Abducted {
+		info.IsAbducted = 1
+	}
+	if off.Trustee != nil {
+		info.LogicState, info.OffLineState = 110, 23
+		if remain := (off.Trustee.EndUnix - time.Now().Unix()) / 60; remain > 0 {
+			info.TrusteeTime = int32(remain)
+		}
+	}
+	catalog := s.offlineCatalogOf()
+	if catalog == nil {
+		return info
+	}
+	if job, ok := catalog.Job(off.JobID); ok {
+		if w, has := catalog.WorkClothOf(job); has {
+			cloth := w.Male
+			if pl.roleState.Sex == 1 {
+				cloth = w.Female
+			}
+			info.WorkCloth = cloth
+		}
+	}
+	return info
 }
 
 // sceneGlobalIndexOf 场景 resource → 客户端 scenes.ini 全局段号（npcdata
@@ -231,8 +269,12 @@ func (s *Server) storeLoadEnter(id1 uint32, p []byte) bool {
 	ok := binary.LittleEndian.Uint32(p[8:])
 	pl := s.players.FindByConnect(clientID, serial)
 	if pl == nil {
-		// GM 离线邮件合成 clientID 段回执（name-only 查档 → 补信 → 0x04）。
 		if clientID >= offlineSynthClientBase && len(p) > 12 {
+			// 合成段回执两用（离线邮件补信 / 离线化身建档）：先认化身，再回落邮件。
+			if _, pending := s.offline.pending[clientID]; pending {
+				s.offlineSpawn(clientID, p[12:])
+				return true
+			}
 			s.offlineMailReply(clientID, p[12:])
 		}
 		return true
@@ -255,6 +297,10 @@ func (s *Server) storeLoadEnter(id1 uint32, p []byte) bool {
 			// 在此对齐，登录 buff 串/BufferInfo4/面板加成即随运行书。
 			refreshNeiGongBooks(s.neiGongCatalogOf(), &state)
 			pl.roleState, pl.haveRoleState = state, true
+			// 存档守卫（clonescene.go §6.4）：存档里的场景是副本配置
+			//（锚点机制生效前的旧档 / 手改档）→ 回落出生点并留痕。
+			s.cloneLoginGuard(&state, clientID)
+			pl.roleState = state
 			// 按小时计时的扩容包从本次进场起算在线时长；属性更新排期。
 			rolestate.StartBagAnchorClocks(state.BagAnchors, time.Now().Unix())
 			s.scheduleAnchorTick(pl)
@@ -262,6 +308,10 @@ func (s *Server) storeLoadEnter(id1 uint32, p []byte) bool {
 			s.normalizeTaskTracks(pl) // 旧流程只记了任务号的已接任务补进度行（taskrecord.go）
 		}
 	}
+	// 进场段写的是 LogicState=0（entergen PreReadyFrames）：同一个玩家对象再走
+	// 一次进场（退到选角没断连又选角）时，上一次战斗留下的逻辑态、脱战计时与
+	// 关系行一并收束，免得服务端停在警戒态、此后常态出招不补拔刀帧。
+	s.endFightSession(pl, "重新进场")
 	// 经脉系统登记（internal/jingmai；连带登记五维模型的经脉分量来源与经脉档
 	// 目录）：进场帧里的经脉八件套、穴位行、珍宝记录与五维都经它，须在下面
 	// 生成进场帧之前。进程级装载一次；装载的同时按内功开穴规则补开穴位
@@ -290,6 +340,9 @@ func (s *Server) storeLoadEnter(id1 uint32, p []byte) bool {
 	// 大轻功登录自愈：旧档把技能实例记成了类别行的挪回已学实例、去重、清非法激活态
 	//（qinggong.go——进场帧的 QingGongRec / ActiveQGSkillRec / View46 都按 healed 后的档建）。
 	s.qingGongLoginPrepare(pl)
+	// 技能行修炼上限对齐配置：老档按目录逐级行数记的 20 夹到可修炼满层、没记的补上
+	//（skillmax.go——进场帧的 View40 行按夹后的档建）。
+	s.skillMaxLoginPrepare(pl)
 	// 新坐骑时效结算（mount.go A1）：按日切收 DaysLeft、过期行在记录海下发
 	// 前删掉（登录不上马，无需下马帧）。
 	rolestate.SettleMountDays(&pl.roleState, rolestate.OLEDayOf(time.Now()))
@@ -390,8 +443,13 @@ func (s *Server) clientReady(pl *Player) {
 		// 大轻功高阶池三帧（qinggong.go；ActiveQGSkillRec 整块在进场帧里紧跟 QingGongRec，
 		// 官服登录位，不在这里）。
 		qgRows := s.pushQingGongVitals(pl)
-		s.trace("ready native %d frames client=%d letters=%d titles=%d origins=%d cardRows=%d qgRows=%d",
-			len(frames), pl.Conn1, letters, titles, origins, cardRows, qgRows)
+		// 离线江湖：修炼收尾（重启丢了化身也没漏结算）→ 结算折算待领清单＋
+		// 三张记录表整推＋113 领奖窗（offlineprize.go；离线 ≥1 小时才有窗口）。
+		s.offlineTrusteeFinalize(&pl.roleState)
+		s.offlineSettle(pl, time.Now())
+		offRows := s.offlineLoginPush(pl, time.Now())
+		s.trace("ready native %d frames client=%d letters=%d titles=%d origins=%d cardRows=%d qgRows=%d offRows=%d",
+			len(frames), pl.Conn1, letters, titles, origins, cardRows, qgRows, offRows)
 		// player:OnReady（就绪簇尾；切图重入的 reentryReady 不发）：登录类
 		// 触发器在这里落——邮件 / 入包 / 开脉的帧都在整表重放之后直推。
 		s.firePlayerEvent(pl, eventOnReady, nil)

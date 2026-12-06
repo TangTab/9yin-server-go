@@ -45,6 +45,7 @@ func (s *Server) skillRowInfo(state rolestate.RoleState, skill rolestate.Starter
 	faculty := s.neiGongCatalogOf()
 	info := entergen.SkillRowInfo{Def: def, Quality: faculty.QualityOf(skill.ConfigID)}
 	info.WuXing = skillRowWuXing(faculty, skill.ConfigID)
+	info.CurFill = skill.Fill
 	if fill, ok := faculty.LevelFill(skill.ConfigID, int32(level)); ok {
 		info.TotalFill, info.HasTotalFill = int(fill), true
 	}

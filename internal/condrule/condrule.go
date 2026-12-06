@@ -52,6 +52,9 @@ type Evaluator struct {
 type row struct {
 	typ, name, not string
 	para           string
+	// para2 Type 19 场景函数门的第二参数（Func 106「当前修炼武学类型」＝类型号；
+	// 求值器自己不用，SceneFunc 原样给出去）。
+	para2          string
 	min, max       string
 	hasMin, hasMax bool
 	// desc 说明文案键（Desc 列，如 desc_condition_18800「非江湖名俊」）。
@@ -117,6 +120,8 @@ func Load(root string, direct []string) (*Evaluator, error) {
 			r.not = strings.TrimSpace(value)
 		case "Para1":
 			r.para = strings.TrimSpace(value)
+		case "Para2":
+			r.para2 = strings.TrimSpace(value)
 		case "min":
 			r.min, r.hasMin = strings.TrimSpace(value), true
 		case "max":

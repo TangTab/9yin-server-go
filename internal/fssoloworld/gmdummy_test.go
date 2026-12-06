@@ -242,21 +242,27 @@ func TestDummyTakesDamageNeverFightsBack(t *testing.T) {
 		t.Fatalf("末击后木桩 HP = %d, want 96", hp)
 	}
 
-	// 之后 12 秒：不起手、不追击、不位移，玩家不掉血；脱战只回常态——
-	// 不归位，也就不回血。
-	joined = strings.Join(f.pumpAs(12*time.Second, target), " | ")
-	for _, unwanted := range []string{"npc:CurSkillID", "npc:State=", "loc(npc", "m24(me,i:17"} {
-		if strings.Contains(joined, unwanted) {
-			t.Errorf("木桩不应还手 / 移动，却出现 %q:\n%s", unwanted, joined)
-		}
+	// 之后：不起手、不追击、不位移，玩家不掉血。脱战按官服时序（对手还在）：
+	// 活动停满 3s 玩家仍是战斗态 → 5s 删关系行 → 再 2s 木桩退战斗态、玩家同刻
+	// 进警戒态；木桩不归位，也就不回血；警戒态常驻不回常态。
+	if joined := strings.Join(f.pumpAs(5*time.Second, target), " | "); joined != "me:rec114-row0" {
+		t.Errorf("活动停满 5s 应只删关系行:\n%s", joined)
 	}
-	for _, want := range []string{"npc:LogicState=0", "me:rec114-row0"} {
-		if !strings.Contains(joined, want) {
-			t.Errorf("脱战缺 %q:\n%s", want, joined)
+	joined = strings.Join(f.pumpAs(2*time.Second, target), " | ")
+	if !strings.HasPrefix(joined, "npc:LogicState=0 | ") || !strings.HasSuffix(joined, "me:LogicState=2 | me:FP=0 | me:SP=0") {
+		t.Errorf("删行 2s 后木桩退战斗态、玩家同刻进警戒态:\n%s", joined)
+	}
+	joined = strings.Join(f.pumpAs(5*time.Second, target), " | ")
+	for _, unwanted := range []string{"npc:CurSkillID", "npc:State=", "loc(npc", "m24(me,i:17", "LogicState=0"} {
+		if strings.Contains(joined, unwanted) {
+			t.Errorf("木桩不应还手 / 移动、警戒态不回常态，却出现 %q:\n%s", unwanted, joined)
 		}
 	}
 	if hp := dummyHP(target); hp != 96 {
 		t.Errorf("脱战回血了: HP = %d, want 96", hp)
+	}
+	if logic, _ := logicOf(f.pl); logic != logicWarning {
+		t.Errorf("脱战后应停在警戒态: logic=%d", logic)
 	}
 	target.mu.Lock()
 	pos := target.pos

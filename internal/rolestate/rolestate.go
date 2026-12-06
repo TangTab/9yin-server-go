@@ -95,7 +95,7 @@ type RoleState struct {
 	// 100s 步进累积/转化也写这里，槽上限 999000 毫）。0＝无。
 	LiveGrooves [6]int32 `json:"liveGrooves"`
 	// ---- 修炼/内修域（C2S 1006/235 族；fssoloworld/faculty.go）----
-	FacultyName        string    `json:"facultyName,omitempty"`        // 所选修炼书
+	FacultyName        string    `json:"facultyName,omitempty"`        // 所选修炼武学（内修书或招式；招式见 fssoloworld/facultyskill.go）
 	FacultyState       int32     `json:"facultyState,omitempty"`       // 0 空闲 / 2 转换中
 	FacultyStyle       int32     `json:"facultyStyle,omitempty"`       // 0 未在修 / 1 普通内修 / 2 演武
 	FacultyFillSpeed   int32     `json:"facultyFillSpeed,omitempty"`   // 每分钟修炼度（普通内修进行中＝曲线表速度 ng_* 172；否则 0）
@@ -114,6 +114,14 @@ type RoleState struct {
 	// QingGongLevel 已学实例 → 当前层（缺行＝目录初始层；升级玩法未建，
 	// 只下发不升级）。
 	QingGongLevel map[string]int32 `json:"qinggongLevel,omitempty"`
+	// QingGongFill 已学轻功实例 → 本层已积修炼度（View46 行 CurFillValue；主修炼位
+	// 选了轻功时的普通内修 / 丹药灌注写，升层归零——fssoloworld/facultytarget.go）。
+	// 缺行 0；层需求按 wuxuelevelinfo 现算，不落档。
+	QingGongFill map[string]int32 `json:"qinggongFill,omitempty"`
+	// QingGongMaxLevel 已学轻功实例 → 修炼上限（View46 行 MaxLevel；轻功页书逐页抬：
+	// 通天步法 01 学会＝上限 1、02 抬到 2…——fssoloworld/itemuse.go）。缺行＝目录静态
+	// 满层（老档、GM / 非页书学会的）。
+	QingGongMaxLevel map[string]int32 `json:"qinggongMaxLevel,omitempty"`
 	// QingGongActive 当前激活的大轻功实例（ActiveQGSkillRec 行 2；空＝未激活）。
 	QingGongActive string `json:"qinggongActive,omitempty"`
 	// YufengValidUntil 御风神水的按天有效期绝对到期（ms 纪元；0＝未启动）。
@@ -181,6 +189,26 @@ type RoleState struct {
 	// RelivePositon 复活点串（"<场景>,<x>,<y>,<z>,<朝向>,<键>"；跳过引导
 	// 进江湖时落到鸡鸣驿）。空＝未设（档案取外服常量）。
 	RelivePositon string `json:"relivePositon,omitempty"`
+
+	// ---- 离线江湖域（offline.go；设计书 docs/combat/离线系统模型设计书）----
+
+	// Offline 离线江湖档（离线化身、打工累积、周期行、交互记录、离线修炼、
+	// 绑票）。nil＝没进过离线江湖（老档兼容）。
+	Offline *OfflineState `json:"offline,omitempty"`
+
+	// ---- 副本域（fssoloworld/clonerecord.go；设计书 §6.4）----
+
+	// CloneRecs 检查点行（clone_rec_save 记录行源；每个（配置, 难度）一行，
+	// 通关或 C2S 131 重置删行）。
+	CloneRecs []CloneRec `json:"cloneRecs,omitempty"`
+	// CloneDailyDay 每日次数的日键（yyyy-mm-dd，05:00 翻日＝cloneaward_reset
+	// [Base] ResetTime=5,0）；CloneDailyUsed「配置|难度」→ 当日新开次数
+	//（新开＝没有同配置同难度的检查点；上限缺省 3）。续打不扣。
+	CloneDailyDay  string         `json:"cloneDailyDay,omitempty"`
+	CloneDailyUsed map[string]int `json:"cloneDailyUsed,omitempty"`
+	// CloneResetCount 已用重置次数（玩家属性 ResetCount；客户端显示
+	// 7-它）。周清零的周界时刻未核——先不做自动清零，GM 可清。
+	CloneResetCount int `json:"cloneResetCount,omitempty"`
 
 	// ---- 建号剧本与出生地（2026-11-26 官服建号.pcapng 定版：建号首登一律
 	// 新手副本 GuideScene，引导完成/再战江湖后按剧本落出生地）----
@@ -308,10 +336,21 @@ type Letter struct {
 // Repute 一条声望记录（Repute_Record 行：名称、数值、标志）。
 type Repute struct {
 	Name  string `json:"name"`
-	Count int32 `json:"count"`
+	Count int32  `json:"count"`
 	// Flag 行的标志列：只对新加行有意义（任务完成奖励 1、再战江湖跳过引导
 	// 奖励 2）；累加已有行只写数值格，标志不动。旧档无此键＝0。
 	Flag int32 `json:"flag,omitempty"`
+}
+
+// CloneRec 一条副本检查点（clone_rec_save 一行；设计书 §6.4 七列的行源——
+// 场景号 / 进度 / 唯一号 / 进入时刻 / 0 / 「天,小时,分」剩余 / 难度；后三样
+// 推行时现算，不落档）。
+type CloneRec struct {
+	SceneID  int    `json:"sceneID"`  // scenes.ini 首节号（客户端反查配置串）
+	Config   string `json:"config"`   // ini\scene\cloneXXX（服务端权威键）
+	Level    int    `json:"level"`    // 难度 1..4
+	Progress int    `json:"progress"` // 已通关关数（续打初值）
+	EnterAt  int64  `json:"enterAt"`  // 进入时刻（Unix 秒；7 天过期＝A5）
 }
 
 // TitleRow 一条已拥有称号（official2433 title_rec 三列 [i32,u8,i64] 的服务端
@@ -566,6 +605,9 @@ type StarterSkill struct {
 	MaxLevel   int     `json:"maxLevel"`
 	Total      int     `json:"total,omitempty"`
 	PauseTime  float64 `json:"pauseTime,omitempty"`
+	// Fill 本层已积修炼度（View40 行 CurFillValue；易筋丹 / 凤血丹一类灌注写，
+	// 升层归零）。当前层的修炼度需求以 wuxuelevelinfo 现算，不靠上面的建号种子 Total。
+	Fill int `json:"fill,omitempty"`
 }
 
 // shortcutIndexMax 栏位索引上限（fssoloworld 快捷栏编辑链同口径）。

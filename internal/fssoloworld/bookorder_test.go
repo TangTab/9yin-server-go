@@ -13,7 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/itemdata"
+	"github.com/lizhanyin/9yin-server-go/internal/neigongdata"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 )
 
@@ -35,26 +37,60 @@ const bookOrderSkill = "CS_jh_cqgf04"
 // 武学 CS_jh_cqgf04（目录满层＝逐级行数）：
 //
 //	页   bo_wx_p1（1）/ p2（2）/ p3（3，官方门槛 8001＝[2,2]）/ p4（4，门槛 8004 缺节）
-//	篇   bo_wx_rm（2，没写条件）/ jj（4，门槛 8004 缺节）/ bo_wx_gate（6，官方门槛 8005＝[3,5]）；
-//	     bo_wx_tbl（1=5）/ bo_wx_roll（2 | 6）/ bo_wx_none
+//	     bo_wx_p5（5，没写条件）/ p6（6，门槛 8004 缺节）/ p7（7，官方门槛 8008＝[6,6]）
+//	篇   bo_wx_rm（2，没写条件）/ jj（4，门槛 8004 缺节）/ bo_wx_gate（6，官方门槛 8005＝[3,5]）
+//	     bo_wx_jj5（5，官方门槛 8009＝[4,4]——真实数据的进阶篇形态）；bo_wx_tbl（1=5）/
+//	     bo_wx_roll（2 | 6）/ bo_wx_none
+//	     bo_wx_six（6）/ bo_wx_seven（7）：script=SkillBook 的「某招 6 / 7」（条件号缺节、
+//	     按篇序兜底——真实数据「蜻蜓点水6 / 7」的形态）
+//
+// 页与篇混用（页 5~7 与 bo_wx_jj5 / six / seven 是给 TestBookOrderChapterThenPage 的）。
 //
 // 内功 ng_z（目录满层 3）：页 bo_z_p1（1）/ bo_z_p2（2）；篇 bo_z_tbl（概率表单行 1=2，
 // 没有别的篇垫它下面）/ bo_z_gj（3，门槛 8004 缺节）——高阶篇的下限只由表定篇提供。
 //
 // 内功 ng_x（目录满层 5）只有第 1、3 页（中间缺第 2 页）：bo_x_p1 / bo_x_p3——页序不许
 // 跳；bo_x_p2t（2）script 写成 SkillBook、物品类型 2017——按物品类型算页。
+//
+// 轻功实例 QG_JH_04_001（目录静态满层 5；类别 qinggong_4 玩家已学）的页书——ItemType 27、
+// script 写 SkillBook、SkillMaxLevel＝第几页（通天步法一类的形态）：
+//
+//	页   bo_qg_p1（1，官方门槛 8006＝Type 4 须已学 qinggong_4）/ p2（2，官方门槛 8007＝
+//	     QingGongContainer [1,1]）/ p3（3，门槛 8004 缺节）/ p5（5，没写条件）
+//	     bo_qg_tbl（没写上限，概率表单行 1=1——一遍学会的轻功书）
+//
+// 可修炼满层曲线 share/faculty/wuxuelevelinfo.ini：招式 7 行＝满层 8（目录逐级行数不止 8）、
+// 轻功实例 4 行＝满层 5。bo_wx_big（标称 12，没写条件）用来验「书的上限夹到可修炼满层」。
 func bookOrderFixture(t *testing.T) *skillFixture {
 	t.Helper()
 	f := withNeiGongPointHost(t)
 	root := jingMaiRoots()[0]
+	curve := ""
+	for level := 1; level <= 7; level++ {
+		curve += fmt.Sprintf("r=%d,%d,172\n", level, level*1000)
+	}
+	qgCurve := ""
+	for level := 1; level <= 4; level++ {
+		qgCurve += fmt.Sprintf("r=%d,%d,172\n", level, level*8000)
+	}
 	files := map[string]string{
 		"share/rule/condition.ini": "[8001]\nType=3\nName=SkillContainer\nPara1=" + bookOrderSkill + "\nPara2=MaxLevel\nmin=2\nmax=2\n" +
 			"[8002]\nType=3\nName=NeiGongContainer\nPara1=ng_jh_201\nPara2=MaxLevel\nmin=1\nmax=1\n" +
 			"[8003]\nType=1\nName=School\nmin=school_wd\n" +
-			"[8005]\nType=3\nName=SkillContainer\nPara1=" + bookOrderSkill + "\nPara2=MaxLevel\nmin=3\nmax=5\n",
+			"[8005]\nType=3\nName=SkillContainer\nPara1=" + bookOrderSkill + "\nPara2=MaxLevel\nmin=3\nmax=5\n" +
+			"[8008]\nType=3\nName=SkillContainer\nPara1=" + bookOrderSkill + "\nPara2=MaxLevel\nmin=6\nmax=6\n" +
+			"[8009]\nType=3\nName=SkillContainer\nPara1=" + bookOrderSkill + "\nPara2=MaxLevel\nmin=4\nmax=4\n" +
+			"[8006]\nType=4\nName=QingGongRec\nPara1=0\nPara2=qinggong_4\nmin=0\nDesc=desc_qg_cat\n" +
+			"[8007]\nType=3\nName=QingGongContainer\nPara1=QG_JH_04_001\nPara2=MaxLevel\nmin=1\nmax=1\nDesc=desc_qg_p2\n",
 		"share/skill/skill_maxlevel.ini": "//配置规则：\n[bo_ng_tbl]\n1=2,,,,,,,,,,\n[bo_ng_tbl_dup]\n0.5=2,,,,,,,,,,\n0.5=2,,,,,,,,,,\n" +
 			"[bo_ng_roll]\n0.5=1,,,,,,,,,,\n0.5=3,4,,,,,,,\n" +
-			"[bo_wx_tbl]\n1=5,,,,,,,,,,\n[bo_wx_roll]\n0.5=2,,,,,,,,,,\n0.5=6,,,,,,,,,,\n[bo_z_tbl]\n1=2,,,,,,,,,,\n",
+			"[bo_wx_tbl]\n1=5,,,,,,,,,,\n[bo_wx_roll]\n0.5=2,,,,,,,,,,\n0.5=6,,,,,,,,,,\n[bo_z_tbl]\n1=2,,,,,,,,,,\n[bo_qg_tbl]\n1=1,,,,,,,,,,\n",
+		"share/faculty/wuxuelevelinfo.ini":       "[" + bookOrderSkill + "]\n" + curve + "[QG_JH_04_001]\n" + qgCurve,
+		"share/skill/qinggong/qgdefine.ini":      "[qinggong_4]\nName=八步登空\nType=4\nConsume=10\n",
+		"share/skill/qinggong/qgskill.ini":       "[QG_JH_04_001]\nscript=QGSkill\nStaticData=4001\nItemType=1005\nQTypeID=5\nName=八步登空\n",
+		"share/skill/qinggong/qgskillstatic.ini": "[4001]\nMinVarPropNo=400101\nMaxVarPropNo=400105\nQingGongName=qinggong_4\nQingGongType=4\n",
+		"share/skill/qinggong/qgskillprop.ini":   "[400101]\nLevel=1\n[400102]\nLevel=2\n[400103]\nLevel=3\n[400104]\nLevel=4\n[400105]\nLevel=5\n",
+		"share/skill/qinggong/qgactiverule.ini":  "[ng_test]\nr=QG_JH_04_001\n",
 	}
 	for name, body := range files {
 		path := filepath.Join(root, filepath.FromSlash(name))
@@ -69,6 +105,18 @@ func bookOrderFixture(t *testing.T) *skillFixture {
 	t.Cleanup(resetBookGates)
 	resetBookOrder()
 	t.Cleanup(resetBookOrder)
+	// 曲线表是新写的：内功目录重装；轻功目录 / 技能目录是进程级缓存，换数据根要强制重装。
+	resetNeiGongCatalog()
+	qgResetCatalogs()
+	t.Cleanup(func() {
+		qgResetCatalogs()
+		entergen.SetQingGongRowSource(nil)
+		entergen.SetQingGongHighLearned(nil)
+		entergen.SetQingGongActiveSource(nil)
+		entergen.SetQingGongTotalSource(nil)
+		entergen.SetSkillRowSource(nil)
+		entergen.SetNormalAttackRowSource(nil)
+	})
 
 	dir := t.TempDir()
 	write := func(name, body string) {
@@ -104,12 +152,24 @@ func bookOrderFixture(t *testing.T) *skillFixture {
 		{"bo_wx_p2", "SkillPage", "2", ` SkillMaxLevel="2"`, 23},
 		{"bo_wx_p3", "SkillPage", "2", ` SkillMaxLevel="3" UseCondition="8001"`, 23},
 		{"bo_wx_p4", "SkillPage", "2", ` SkillMaxLevel="4" UseCondition="8004"`, 23},
+		{"bo_wx_p5", "SkillPage", "2", ` SkillMaxLevel="5"`, 23},
+		{"bo_wx_p6", "SkillPage", "2", ` SkillMaxLevel="6" UseCondition="8004"`, 23},
+		{"bo_wx_p7", "SkillPage", "2", ` SkillMaxLevel="7" UseCondition="8008"`, 23},
+		{"bo_wx_jj5", "SkillBook", "2", ` SkillMaxLevel="5" UseCondition="8009"`, 23},
+		{"bo_wx_six", "SkillBook", "2", ` SkillMaxLevel="6" UseCondition="8004"`, 23},
+		{"bo_wx_seven", "SkillBook", "2", ` SkillMaxLevel="7" UseCondition="8004"`, 23},
 		{"bo_wx_rm", "SkillBook", "2", ` SkillMaxLevel="2"`, 23},
 		{"bo_wx_jj", "SkillBook", "2", ` SkillMaxLevel="4" UseCondition="8004"`, 23},
 		{"bo_wx_tbl", "SkillBook", "2", "", 23},
 		{"bo_wx_gate", "SkillBook", "2", ` SkillMaxLevel="6" UseCondition="8005"`, 23},
 		{"bo_wx_roll", "SkillBook", "2", "", 23},
 		{"bo_wx_none", "SkillBook", "2", "", 23},
+		{"bo_wx_big", "SkillBook", "2", ` SkillMaxLevel="12"`, 23},
+		{"bo_qg_p1", "SkillBook", "5", ` SkillMaxLevel="1" UseCondition="8006"`, 27},
+		{"bo_qg_p2", "SkillBook", "5", ` SkillMaxLevel="2" UseCondition="8007"`, 27},
+		{"bo_qg_p3", "SkillBook", "5", ` SkillMaxLevel="3" UseCondition="8004"`, 27},
+		{"bo_qg_p5", "SkillBook", "5", ` SkillMaxLevel="5"`, 27},
+		{"bo_qg_tbl", "SkillBook", "5", "", 27},
 	} {
 		rows += fmt.Sprintf("\t<Property ID=%q script=%q ItemType=\"%d\" ViewID=\"1\" Name=%q FuncPack=\"1\" LearnSkillPack=%q%s/>\n",
 			b.id, b.script, b.itemType, b.id, b.pack, b.extra)
@@ -117,11 +177,12 @@ func bookOrderFixture(t *testing.T) *skillFixture {
 	write("path_config.xml", `<Object><Property ID="10" Type="SkillBook" Path="SkillBook.xml"/></Object>`)
 	write("SkillBook.xml", "<Object>\n"+rows+"</Object>")
 	write("item_learn_skill_static.xml", `<Object><Property ID="1" TragetID="ng_jh_201"/><Property ID="2" TragetID="`+bookOrderSkill+`"/>`+
-		`<Property ID="3" TragetID="ng_z"/><Property ID="4" TragetID="ng_x"/></Object>`)
+		`<Property ID="3" TragetID="ng_z"/><Property ID="4" TragetID="ng_x"/><Property ID="5" TragetID="QG_JH_04_001"/></Object>`)
 	write("item_func_static.xml", `<Object><Property ID="1"/></Object>`)
 	t.Setenv("NINEYIN_ITEM_XML", dir)
 	resetItemCatalog()
 	f.pl.roleState.NeiGong = []rolestate.NeiGongBook{{ConfigID: "ng_x", Level: 1, MaxLevel: 5}}
+	f.pl.roleState.QingGongCategories = []string{"qinggong_4"}
 	f.s.jingMaiLoginPrepare(f.pl)
 	f.take()
 	return f
@@ -415,7 +476,7 @@ func TestBookOrderSkillFrames(t *testing.T) {
 }
 
 // 武学篇序与概率表：写了条件号而条件表缺节的进阶篇须先到入门篇的档；没写条件的篇不限
-// 顺序；概率表单行＝固定档；整本摇值书只管新学；声明不了上限的书回落目录满层。
+// 顺序；概率表单行＝固定档；整本摇值书只管新学；声明不了上限的书回落可修炼满层。
 func TestBookOrderSkillChapters(t *testing.T) {
 	f := bookOrderFixture(t)
 	st := &f.pl.roleState
@@ -465,9 +526,10 @@ func TestBookOrderSkillChapters(t *testing.T) {
 	}
 	st.Skills = nil
 
+	// 声明不了上限的书回落可修炼满层（曲线 7 行＋1＝8），不再是目录逐级行数。
 	bagBooks(st, "bo_wx_none")
-	if !useBook(t, f, 5) || skillMaxOf(st, bookOrderSkill) != max(skill.Levels, 1) {
-		t.Fatalf("声明不了上限的书应回落目录满层 %d: max=%d", max(skill.Levels, 1), skillMaxOf(st, bookOrderSkill))
+	if !useBook(t, f, 5) || skillMaxOf(st, bookOrderSkill) != 8 {
+		t.Fatalf("声明不了上限的书应回落可修炼满层 8（目录逐级行数 %d）: max=%d", skill.Levels, skillMaxOf(st, bookOrderSkill))
 	}
 }
 
@@ -492,6 +554,197 @@ func TestBookOrderSkillContainerGate(t *testing.T) {
 	bagBooks(st, "bo_wx_gate")
 	if !useBook(t, f, 5) || skillMaxOf(st, bookOrderSkill) != 6 {
 		t.Fatalf("上限 4 在 [3,5] 应抬到 6: max=%d", skillMaxOf(st, bookOrderSkill))
+	}
+}
+
+// 页与篇混用（用户口径）：页只看当前上限、篇只看档位，谁先谁后都成立——
+//
+//	篇 → 页  没写条件的篇（表定 1=5）学会即上限 5；第 6 页抬到 6（层数不动）；第 7 页要等
+//	        上限 6（跳页拒，官方门槛 [6,6] 同口径）；用过的页（5、6）与同一本篇不再抬上限。
+//	页 → 篇  页学到 3 后没写条件的篇抬到 5；带官方门槛 [4,4] 的进阶篇要等上限 4（官方行
+//	        优先）；页 4 → 进阶篇 5 → 第 6 页 6。
+//	「某招 6 / 7」（条件号缺节、按篇序兜底）  篇 5 之后 6 可用、7 要等上限 6。
+func TestBookOrderChapterThenPage(t *testing.T) {
+	f := bookOrderFixture(t)
+	st := &f.pl.roleState
+	max := func() int { return skillMaxOf(st, bookOrderSkill) }
+
+	bagBooks(st, "bo_wx_p7", "bo_wx_tbl", "bo_wx_p6")
+	if useBook(t, f, 5) || len(st.Skills) != 0 {
+		t.Fatalf("未学时用第 7 页应拒: skills=%+v", st.Skills)
+	}
+	if !useBook(t, f, 6) || len(st.Skills) != 1 || max() != 5 {
+		t.Fatalf("没写条件的篇（表定 1=5）应学会、上限 5: %+v", st.Skills)
+	}
+	bagBooks(st, "bo_wx_p7", "bo_wx_p6", "bo_wx_tbl")
+	if useBook(t, f, 5) || max() != 5 {
+		t.Fatalf("篇抬到 5 后用第 7 页应拒（跳页）: max=%d", max())
+	}
+	if useBook(t, f, 7) || max() != 5 {
+		t.Fatalf("上限 5 时再用同一本篇应拒（不抬上限）: max=%d", max())
+	}
+	if !useBook(t, f, 6) || max() != 6 || st.Skills[0].Level != 1 || len(st.Skills) != 1 {
+		t.Fatalf("篇抬到 5 后第 6 页应抬到 6（层数不动、不追加行）: max=%d", max())
+	}
+	bagBooks(st, "bo_wx_p7", "bo_wx_p6", "bo_wx_p5")
+	if useBook(t, f, 6) || max() != 6 {
+		t.Fatalf("上限 6 时再用第 6 页应拒: max=%d", max())
+	}
+	if useBook(t, f, 7) || max() != 6 {
+		t.Fatalf("上限 6 时用第 5 页应拒（不抬上限）: max=%d", max())
+	}
+	if !useBook(t, f, 5) || max() != 7 {
+		t.Fatalf("第 7 页（官方门槛 [6,6]）应抬到 7: max=%d", max())
+	}
+	st.Skills = nil
+
+	bagBooks(st, "bo_wx_p1", "bo_wx_p2", "bo_wx_p3", "bo_wx_tbl")
+	for i, want := range []int{1, 2, 3} {
+		if !useBook(t, f, int32(5+i)) || max() != want {
+			t.Fatalf("第 %d 页应把上限抬到 %d: max=%d", i+1, want, max())
+		}
+	}
+	bagBooks(st, "bo_wx_jj5", "bo_wx_tbl")
+	if useBook(t, f, 5) || max() != 3 {
+		t.Fatalf("上限 3 时用带官方门槛 [4,4] 的进阶篇应拒: max=%d", max())
+	}
+	if !useBook(t, f, 6) || max() != 5 {
+		t.Fatalf("页学到 3 后没写条件的篇应抬到 5: max=%d", max())
+	}
+	st.Skills = nil
+
+	bagBooks(st, "bo_wx_p1", "bo_wx_p2", "bo_wx_p3", "bo_wx_p4", "bo_wx_jj5", "bo_wx_p6")
+	for i, want := range []int{1, 2, 3, 4} {
+		if !useBook(t, f, int32(5+i)) || max() != want {
+			t.Fatalf("第 %d 页应把上限抬到 %d: max=%d", i+1, want, max())
+		}
+	}
+	if !useBook(t, f, 9) || max() != 5 {
+		t.Fatalf("上限 4 时带官方门槛 [4,4] 的进阶篇应抬到 5: max=%d", max())
+	}
+	if !useBook(t, f, 10) || max() != 6 {
+		t.Fatalf("进阶篇 5 之后第 6 页应抬到 6: max=%d", max())
+	}
+	st.Skills = nil
+
+	bagBooks(st, "bo_wx_seven", "bo_wx_six", "bo_wx_tbl")
+	if useBook(t, f, 5) || len(st.Skills) != 0 {
+		t.Fatalf("未学时用「某招 7」应拒（篇序：上一篇档 6）: skills=%+v", st.Skills)
+	}
+	if useBook(t, f, 6) || len(st.Skills) != 0 {
+		t.Fatalf("未学时用「某招 6」应拒（篇序：上一篇档 5）: skills=%+v", st.Skills)
+	}
+	if !useBook(t, f, 7) || max() != 5 {
+		t.Fatalf("没写条件的篇应学会、上限 5: max=%d", max())
+	}
+	if useBook(t, f, 5) || max() != 5 {
+		t.Fatalf("上限 5 时用「某招 7」应拒（跳档）: max=%d", max())
+	}
+	if !useBook(t, f, 6) || max() != 6 {
+		t.Fatalf("上限 5 时用「某招 6」应抬到 6: max=%d", max())
+	}
+	if !useBook(t, f, 5) || max() != 7 {
+		t.Fatalf("上限 6 时用「某招 7」应抬到 7: max=%d", max())
+	}
+}
+
+// reject：不成立时给出原因（trace 用）——无生效目标 / 页跳页 / 篇没到上一篇档；成立空串。
+func TestBookOrderRejectReason(t *testing.T) {
+	order := &bookOrder{targets: map[string][]bookTier{"t": {{cap: 5}, {cap: 6}, {cap: 6, page: true}, {cap: 7}}}}
+	for _, c := range []struct {
+		page, tiered bool
+		cap, cur     int
+		want         string
+	}{
+		{cap: 5, cur: 5, want: "无生效目标"},
+		{cap: 5, cur: 13, want: "无生效目标"},
+		{page: true, cap: 6, cur: 13, want: "无生效目标"},
+		{page: true, cap: 6, cur: 5, want: ""},
+		{page: true, tiered: true, cap: 6, cur: 5, want: ""},
+		{page: true, cap: 6, cur: 4, want: "页不按序"},
+		{page: true, cap: 7, cur: 5, want: "页不按序"},
+		{cap: 7, tiered: true, cur: 5, want: "篇不按序"},
+		{cap: 7, tiered: true, cur: 6, want: ""},
+		{cap: 7, cur: 5, want: ""}, // 没写条件 / 有官方门槛行：这里不限顺序
+	} {
+		got := order.reject("t", c.page, c.tiered, c.cap, c.cap, c.cur)
+		if c.want == "" && got != "" || c.want != "" && !strings.Contains(got, c.want) {
+			t.Errorf("reject(page=%t tiered=%t cap=%d cur=%d) = %q want 含 %q", c.page, c.tiered, c.cap, c.cur, got, c.want)
+		}
+	}
+}
+
+// 真实数据根核对（页与篇混用，12-07 真机反馈的排查）：蜻蜓点水（CS_wd_tjj05，可修炼满层 13）
+// 按线路抓取里用户用过的书逐本过 bookTargetCap——页 1 / 2 → tbook（上限 5）→ 第 6 页抬到 6、
+// 第 7 页拒；缺节的「蜻蜓点水6 / 7」同理；页 3 后 tbook 抬到 5。燕子掠波（CS_wd_tjj04）登录
+// 上限 13（老档 20 被登录自愈夹下来）：tbook（5）与第 6 页都无生效目标。want＝落定的上限
+// （0＝不受理）。
+func TestBookOrderChapterThenPageRealRoot(t *testing.T) {
+	root := os.Getenv("NINEYIN_BOOK_ROOT")
+	if root == "" {
+		t.Skip("NINEYIN_BOOK_ROOT 未设（部署 Res 根）")
+	}
+	curve, err := neigongdata.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NINEYIN_DATA_ROOT", root)
+	resetBookGates()
+	t.Cleanup(resetBookGates)
+	resetBookOrder()
+	t.Cleanup(resetBookOrder)
+	s := &Server{opt: Options{Logf: func(string, ...any) {}}}
+	catalog := s.itemCatalogOf()
+	if catalog == nil {
+		t.Fatal("物品目录缺席")
+	}
+	use := func(id string, cur int) (int, bool) {
+		t.Helper()
+		def, ok := catalog.Definition(id)
+		if !ok {
+			t.Fatalf("%s 不在产物里", id)
+		}
+		targets := def.LearnTargets()
+		if len(targets) != 1 {
+			t.Fatalf("%s 的学习目标应只有 1 个: %v", id, targets)
+		}
+		pl := &Player{}
+		if cur > 0 {
+			pl.roleState.Skills = []rolestate.StarterSkill{{ConfigID: targets[0], Level: 1, MaxLevel: cur}}
+		}
+		cap, _, ok := s.bookTargetCap(pl, def, targets[0], curve.LevelRows(targets[0])+1, cur)
+		return cap, ok
+	}
+	for _, c := range []struct {
+		item      string
+		cur, want int
+	}{
+		{"book_CS_wd_gm_tjj0501", 0, 1},
+		{"book_CS_wd_gm_tjj0502", 1, 2},
+		{"book_CS_wd_tjj05_jj", 2, 0}, // 进阶篇官方门槛 [4,4]
+		{"tbook_CS_wd_tjj05", 2, 5},
+		{"tibook_CS_wd_tjj05", 5, 0},
+		{"tbook_CS_wd_tjj05", 3, 5},
+		{"book_CS_wd_tjj0505", 4, 5},
+		{"book_CS_wd_tjj05_jj", 4, 5},
+		{"book_CS_wd_gm_tjj0506", 5, 6},
+		{"book_CS_wd_tjj0506", 5, 6},
+		{"book_CS_wd_tjj0506_01", 5, 6},
+		{"book_CS_wd_gm_tjj0507", 5, 0},
+		{"book_CS_wd_tjj0507", 5, 0},
+		{"book_CS_wd_tjj0507_01", 5, 0},
+		{"book_CS_wd_gm_tjj0506", 6, 0},
+		{"book_CS_wd_tjj0506", 6, 0},
+		{"book_CS_wd_gm_tjj0507", 6, 7},
+		{"book_CS_wd_tjj0507", 6, 7},
+		{"tbook_CS_wd_tjj04", 13, 0},
+		{"book_CS_wd_gm_tjj0406", 13, 0},
+		{"book_CS_wd_gm_tjj0406", 5, 6},
+	} {
+		cap, ok := use(c.item, c.cur)
+		if cap != c.want || ok != (c.want > 0) {
+			t.Errorf("%s 当前上限 %d: cap=%d ok=%t want %d", c.item, c.cur, cap, ok, c.want)
+		}
 	}
 }
 
@@ -592,6 +845,9 @@ func TestBookOrderAllows(t *testing.T) {
 		{cap: 5, cur: 4, tiered: true, want: true},
 		{cap: 5, cur: 5, tiered: true, want: false}, // 不抬上限
 		{cap: 2, cur: 0, tiered: true, want: true},  // 首档：没有更低的篇
+		{page: true, cap: 6, cur: 5, want: true},    // 篇抬到 5 后第 6 页
+		{page: true, cap: 7, cur: 5, want: false},   // 篇之后跳页
+		{page: true, cap: 5, cur: 5, want: false},   // 篇已抬到 5：第 5 页不抬上限
 	} {
 		if got := order.allows("t", c.page, c.tiered, c.cap, c.cap, c.cur); got != c.want {
 			t.Errorf("allows(page=%t tiered=%t cap=%d cur=%d) = %t want %t", c.page, c.tiered, c.cap, c.cur, got, c.want)

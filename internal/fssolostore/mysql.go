@@ -688,6 +688,7 @@ func (s *MySQLStore) QueryAccount(account string, serverID int) ([]RoleBrief, er
 				return err
 			}
 			b.Power = powerOfRoleState(roleState.String)
+			b.RoleStateJSON = roleState.String
 			out = append(out, b)
 		}
 		return rows.Err()

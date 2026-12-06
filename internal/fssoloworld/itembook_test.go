@@ -289,10 +289,11 @@ func TestParseBookGates(t *testing.T) {
 		"[3]\r\nType=3\r\nName=NeiGongContainer\r\nPara1=ng_c\r\nPara2=Level\r\nmin=5\r\n" +
 		"[4]\r\nType=1\r\nName=School\r\nPara1==\r\nmin=school_wd\r\n" +
 		"[5]\r\nType=3\r\nName=NeiGongContainer\r\nPara1=ng_d\r\nPara2=MaxLevel\r\nmax=0\r\nNot=1\r\n" +
-		"[6]\r\nType=3\r\nName=SkillContainer\r\nPara1=CS_a\r\nPara2=MaxLevel\r\nmin=1\r\nmax=1\r\n")
+		"[6]\r\nType=3\r\nName=SkillContainer\r\nPara1=CS_a\r\nPara2=MaxLevel\r\nmin=1\r\nmax=1\r\n" +
+		"[7]\r\nType=3\r\nName=QingGongContainer\r\nPara1=QG_a\r\nPara2=MaxLevel\r\nmin=4\r\n")
 	gates := parseBookGates(raw)
-	if len(gates) != 6 {
-		t.Fatalf("表里 6 节都应登记: %+v", gates)
+	if len(gates) != 7 {
+		t.Fatalf("表里 7 节都应登记: %+v", gates)
 	}
 	if g := gates["1"]; g.kind != gateCap || g.target != "ng_a" || g.min != 64 || g.hasMax || g.not {
 		t.Errorf("门槛 1 异常: %+v", g)
@@ -306,6 +307,10 @@ func TestParseBookGates(t *testing.T) {
 	// 武学的 SkillContainer 与内功同收（上限区间取技能行 MaxLevel）。
 	if g := gates["6"]; g.kind != gateCap || g.target != "CS_a" || g.min != 1 || !g.hasMax || g.max != 1 || g.not {
 		t.Errorf("门槛 6 异常: %+v", g)
+	}
+	// 轻功实例的 QingGongContainer 同收（秘策四页的官方门槛不设上界）。
+	if g := gates["7"]; g.kind != gateCap || g.target != "QG_a" || g.min != 4 || g.hasMax || g.not {
+		t.Errorf("门槛 7 异常: %+v", g)
 	}
 	// Para2 不是 MaxLevel 的容器 / 门派类：记 gateOther（放行）。
 	if gates["3"].kind != gateOther || gates["4"].kind != gateOther {
@@ -321,6 +326,7 @@ func TestParseBookGates(t *testing.T) {
 		{"2", 9, true}, {"2", 18, true}, {"2", 19, false}, {"2", 8, false},
 		{"5", 1, true}, {"5", 0, false},
 		{"6", 1, true}, {"6", 0, false}, {"6", 2, false},
+		{"7", 4, true}, {"7", 9, true}, {"7", 3, false},
 	} {
 		if got := gates[c.id].allows(c.cap); got != c.want {
 			t.Errorf("门槛 %s.allows(%d) = %t want %t", c.id, c.cap, got, c.want)

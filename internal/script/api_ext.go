@@ -225,6 +225,35 @@ type LootHost interface {
 	LootHasScript(key string) bool
 }
 
+// CloneHost 副本玩法宿主能力面（nx_clone_* / nx_get_clone_* 原语的后端，
+// 见副本系统模型设计书 §十；实现 fssoloworld/luahost_world.go）。签名是本仓
+// 口径（官服原件签名未核，脚本也是本仓自写）。
+type CloneHost interface {
+	// CloneScene nx_clone_scene(self, config, level)：走客户端同一进本执行器
+	//（门槛 / 日次数 / 检查点续打全套）。
+	CloneScene(self Handle, config string, level int) bool
+	// CloneClose nx_close_clone(self)：离开回锚点。
+	CloneClose(self Handle) bool
+	// ClonePass nx_clone_pass(self)：强制通关收尾（不受接管抑制）。
+	ClonePass(self Handle) bool
+	// CloneMaxNum nx_get_clone_maxnum(config, level)：该档每日新开上限。
+	CloneMaxNum(config string, level int) int
+	// CloneMaxPlayers nx_get_clone_maxplayers(config, level)：菜单 cnt 口径
+	//（clonescenedesc MaxPlayers，人数）。
+	CloneMaxPlayers(config string, level int) int
+	// CloneProtoSceneID nx_get_proto_scene_id(config)：scenes.ini 首节号
+	//（-1＝未收录）。
+	CloneProtoSceneID(config string) int
+	// CloneSetEnterCount nx_set_clone_enter_count(self, n)：当日剩余新开次数
+	// 改成 n（口径未核：作用在该玩家当日全部副本档上）。
+	CloneSetEnterCount(self Handle, n int) bool
+	// CloneClearTimes nx_clear_clone_times(self)：清当日次数。
+	CloneClearTimes(self Handle) bool
+	// CloneReloadConfig nx_reload_clone_config()：副本数据层缓存清空重载
+	//（补位表落盘后不用重启）。
+	CloneReloadConfig()
+}
+
 // registerExt 登记扩展面（register 调用）。
 func (vm *VM) registerExt() {
 	L := vm.l
@@ -267,6 +296,11 @@ func (vm *VM) registerExt() {
 		"nx_hide_npc_to_self": vm.fnHideNpcToSelf, "nx_get_scene_player_count": vm.fnScenePlayerCount,
 		"nx_get_scene_players": vm.fnScenePlayers, "nx_find_player": vm.fnFindPlayer,
 		"nx_command_toscene": vm.fnCommandToScene, "nx_get_location": vm.fnGetLocation, "nx_moveto": vm.fnMoveTo,
+		// 副本（CloneHost；签名本仓口径）
+		"nx_clone_scene": vm.fnCloneScene, "nx_close_clone": vm.fnCloneClose, "nx_clone_pass": vm.fnClonePass,
+		"nx_get_clone_maxnum": vm.fnCloneMaxNum, "nx_get_clone_maxplayers": vm.fnCloneMaxPlayers,
+		"nx_get_proto_scene_id": vm.fnCloneProtoSceneID, "nx_set_clone_enter_count": vm.fnCloneSetEnterCount,
+		"nx_clear_clone_times": vm.fnCloneClearTimes, "nx_reload_clone_config": vm.fnCloneReloadConfig,
 		// 界面
 		"nx_begin_menu": vm.fnBeginMenu, "nx_add_menu": vm.fnAddMenuItem, "nx_add_title": vm.fnAddMenuTitle,
 		"nx_ex_add_title": vm.fnAddMenuTitle, "nx_end_menu": vm.fnEndMenu, "nx_close_menu": vm.fnCloseMenu,
@@ -292,6 +326,7 @@ func (vm *VM) registerExt() {
 	} {
 		L.SetGlobal(name, L.NewFunction(vm.wrap(fn)))
 	}
+	vm.registerCultivation() // 修炼族（丹药脚本；api_cultivation.go）
 	vm.registerStubs()
 }
 

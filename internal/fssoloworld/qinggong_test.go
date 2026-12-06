@@ -42,15 +42,15 @@ var qgShareTables = map[string]string{
 	"share/skill/qinggong/qgskill.ini": "" +
 		"[QG_JH_gj_001]\nscript=QGSkill\nStaticData=1073\nItemType=1005\nQTypeID=5\nName=百鸟凌云\n" +
 		"[QG_JH_gjskill_001]\nscript=QGSkill\nStaticData=7001\nItemType=1005\nQTypeID=5\nName=秘策\n" +
-			"[QG_JH_gj_002]\nscript=QGSkill\nStaticData=1074\nItemType=1005\nQTypeID=5\nName=蝶恋花\n" +
-			"[QG_JH_04_001]\nscript=QGSkill\nStaticData=4001\nItemType=1005\nQTypeID=5\nName=云龙折\n",
+		"[QG_JH_gj_002]\nscript=QGSkill\nStaticData=1074\nItemType=1005\nQTypeID=5\nName=蝶恋花\n" +
+		"[QG_JH_04_001]\nscript=QGSkill\nStaticData=4001\nItemType=1005\nQTypeID=5\nName=云龙折\n",
 	"share/skill/qinggong/qgskillstatic.ini": "" +
-			"[1073]\nMinVarPropNo=107301\nMaxVarPropNo=107301\nQingGongName=qinggong_gaojie\nQingGongType=21\n" +
-			"[1074]\nMinVarPropNo=107401\nMaxVarPropNo=107401\nQingGongName=qinggong_gaojie\nQingGongType=21\n" +
-			"[7001]\nMinVarPropNo=700101\nMaxVarPropNo=700105\nQingGongName=qinggong_gaojie\nQingGongType=20\n" +
-			"[4001]\nMinVarPropNo=400101\nMaxVarPropNo=400105\nQingGongName=qinggong_4\nQingGongType=4\n",
+		"[1073]\nMinVarPropNo=107301\nMaxVarPropNo=107301\nQingGongName=qinggong_gaojie\nQingGongType=21\n" +
+		"[1074]\nMinVarPropNo=107401\nMaxVarPropNo=107401\nQingGongName=qinggong_gaojie\nQingGongType=21\n" +
+		"[7001]\nMinVarPropNo=700101\nMaxVarPropNo=700105\nQingGongName=qinggong_gaojie\nQingGongType=20\n" +
+		"[4001]\nMinVarPropNo=400101\nMaxVarPropNo=400105\nQingGongName=qinggong_4\nQingGongType=4\n",
 	"share/skill/qinggong/qgskillprop.ini": "" +
-			"[107301]\nLevel=1\n[107401]\nLevel=1\n[700101]\nLevel=1\nUpgradeExp=100\n[700102]\nLevel=2\n[700103]\nLevel=3\n[700104]\nLevel=4\n[700105]\nLevel=5\n[400101]\nLevel=1\n",
+		"[107301]\nLevel=1\n[107401]\nLevel=1\n[700101]\nLevel=1\nUpgradeExp=100\n[700102]\nLevel=2\n[700103]\nLevel=3\n[700104]\nLevel=4\n[700105]\nLevel=5\n[400101]\nLevel=1\n",
 	"share/skill/qinggong/gj_qg_skill.ini": "" +
 		"[QG]\nQG_JH_gj_001=qgskill_gj_air_rush_1_typ1\n[QG_TYPE]\nQG_JH_gj_001=1\n[QG_SKILL]\nr=qgskill_gj_air_rush_1_typ1\n",
 	"share/skill/qinggong/qgactiverule.ini": "[ng_test]\nr=QG_JH_04_001\n",

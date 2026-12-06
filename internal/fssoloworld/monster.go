@@ -47,18 +47,27 @@ func (c *npcCatalog) isDead(objectID uint32) bool {
 	return dead
 }
 
-// aliveSpawns 滤掉死亡窗口内的摆放（没有死亡的零拷贝）。
+// aliveSpawns 滤掉死亡窗口内的摆放与未揭示的副本补位（两集都空＝零拷贝；
+// held 语义见 cloneprogress.go——物化 / 半径过滤 / 对账都按「不存在」处理）。
 func (c *npcCatalog) aliveSpawns(spawns []npcfeed.Spawn) []npcfeed.Spawn {
 	c.deadMu.RLock()
-	defer c.deadMu.RUnlock()
-	if len(c.dead) == 0 {
+	dead := c.dead
+	c.deadMu.RUnlock()
+	c.heldMu.RLock()
+	held := c.held
+	c.heldMu.RUnlock()
+	if len(dead) == 0 && len(held) == 0 {
 		return spawns
 	}
 	out := make([]npcfeed.Spawn, 0, len(spawns))
 	for _, spawn := range spawns {
-		if _, dead := c.dead[spawn.ObjectID]; !dead {
-			out = append(out, spawn)
+		if _, gone := dead[spawn.ObjectID]; gone {
+			continue
 		}
+		if _, hidden := held[spawn.ObjectID]; hidden {
+			continue
+		}
+		out = append(out, spawn)
 	}
 	return out
 }
@@ -96,13 +105,19 @@ func npcRespawnDelayOf(f *npcFighter) time.Duration {
 }
 
 // npcRespawnDelayWithKeep 指定有效尸体停留时长（含掉落时为 max(DestroyTime2, DestroyTime1)）
-// 计算重生延迟，保证重生恒 >= keep + 1s。
+// 计算重生延迟，保证重生恒 >= keep + 1s。副本实例目录：摆放没给刷新时间
+// （-1 / 0 / 缺席）的怪**不复活**（§6.3——否则怪打完又刷回来、关卡永远清
+// 不干净；世界场景维持「尸体停留＋15s」缺省）。返回 0＝不排重生。
 func npcRespawnDelayWithKeep(f *npcFighter, keep time.Duration) time.Duration {
 	if keep <= 0 {
 		keep = npcCorpseKeep(f)
 	}
 	base := f.spawn.Refresh
+	catalog := f.catalog
 	if base <= 0 {
+		if catalog != nil && catalog.instance {
+			return 0 // 副本内没给刷新时间的怪不复活
+		}
 		return keep + time.Duration(ratioScale(npcRespawnDelay.Milliseconds(), &respawnRatio))*time.Millisecond
 	}
 	scaled := time.Duration(ratioScale(base.Milliseconds(), &respawnRatio)) * time.Millisecond

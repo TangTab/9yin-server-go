@@ -131,10 +131,12 @@ func (f *combatFixture) selfSlot() string {
 }
 
 // 受理簇：CurSkillID → CurSkillTarget → 锁态链 → [冷却行] → 0x1F → m337 →
-// m20（动作名 = 招式首段 qzj_07_1）；怒气不预扣。
+// m20（动作名 = 招式首段 qzj_07_1）；怒气不预扣。挑战包受理时玩家已在战斗中
+// （LogicState=1/2），簇尾不带常态出招的拔刀帧（warning.go）。
 func TestFlashChannelAcceptFrames(t *testing.T) {
 	f := newCombatFixture(t, 3, map[string]string{"MaxLife": "1000000"})
 	f.setSP(78)
+	f.fighting()
 	f.s.handleSkillCast(f.pl, castMessage(flashSkill, 100, 5, 200, 1.571, f.target(), 103, 5, 200))
 	raw := f.take()
 	cd := fmt.Sprintf("me:rec%d", clientdata.MustRecordIndexByName("cooldown_rec"))

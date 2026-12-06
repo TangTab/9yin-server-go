@@ -13,10 +13,13 @@ package entergen
 //   - Cloth/Pants/Shoes 装备驱动（equipmodel.go）：槽空=jianghu000 裸身族
 //     （官服实证「无装备≠空模型」），穿 {part}_{b|g}NNNN=jianghu 系号族；服装（身份装整套 /
 //     时装外套）声明不渲染的部位不带（cosmetic.go，按外观包列逐部位判——
-//     不渲染，不是空槽；运行期才显式推占位模型 NonePartModel）；
-//   - Hat = Hair 同值（无帽回填发型）；
+//     不渲染，不是空槽；运行期显式回空串——官服切整体身份装 Hat / Pants / Shoes=''）；
+//   - Hat = Hair 同值（无帽回填发型）；被整体装盖住的帽也不带（官服档位 1 整套建档
+//     9 帧都没有 Hat、Hair 照带）；
 //   - Photo/Face/Hair 属建角自定义（存档 appearance 槽 [1]/[2]/[4]，
-//     捏脸二进制原样透传），档内缺席回退 captures/local 分支默认。
+//     捏脸二进制原样透传），档内缺席回退 captures/local 分支默认；
+//   - Weapon / ShotWeapon 非空才带、ActionSet 跟手持武器（2026-12-06，官服大号登陆 #302；
+//     客户端不从装备行穿武器——没武器的号官服两项都不带，本服没穿武器仍带 0h 基线）。
 //
 // 数值族：速度/物理常量取 #25 真机值；PhyDef 装备合计（官服 0 基线 +
 // 布衣每件 +6）；五维/资源/内功从 rolestate 运行书（CurNeiGong 匹配，
@@ -29,6 +32,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
@@ -175,9 +179,10 @@ func appearanceProps(ctx Context) []IndexedProperty {
 	if hasLayers && CosmeticHead(layers) != "" {
 		hair = ""
 	}
-	// 服装声明不渲染的裤 / 鞋不带（cosmetic.go）：它们不渲染，不是空槽——带了空槽基线（裸身 000 族）
-	// 就是把江湖装的默认装并进身份装 / 时装档里显示。官服整体装建档裤 / 鞋 0 帧（群战包
-	// §9.4）；运行期切档才显式推占位模型 NonePartModel（宿主单值帧）。
+	// 服装声明不渲染的帽 / 裤 / 鞋不带（cosmetic.go）：它们不渲染，不是空槽——带了空槽基线（裸身
+	// 000 族 / 发型）就是把江湖装的默认装并进身份装 / 时装档里显示。官服整体装建档裤 / 鞋 /
+	// 帽 0 帧（大号登陆包档位 1 整套 9 帧，群战包 §9.4）；运行期切档由宿主单值帧显式回空串。
+	hideHat := hasLayers && CosmeticHidden(layers, EquipSlotHat)
 	hidePants := hasLayers && CosmeticHidden(layers, EquipSlotPants)
 	hideShoes := hasLayers && CosmeticHidden(layers, EquipSlotShoes)
 	// 身体三槽（衣恒带；被服装盖住不渲染的裤 / 鞋不带）。
@@ -201,18 +206,13 @@ func appearanceProps(ctx Context) []IndexedProperty {
 	}
 	// 修炼书（官服引导女 t=545..916：FacultyName 选书后 CurLevel/TotalFillValue
 	// 跟修炼书，整分钟结算推 CurFillValue——修炼族进度四值跟修炼书而非运行
-	// 书；FacultyName 空档回退运行书）。
+	// 书；FacultyName 空档回退运行书）。FacultyName 指向招式时跟技能行
+	// （cultivated.go）。
 	facultyName := state.FacultyName
 	if facultyName == "" {
 		facultyName = curNeiGong
 	}
-	cultivated := book
-	for i := range state.NeiGong {
-		if state.NeiGong[i].ConfigID == facultyName {
-			cultivated = state.NeiGong[i]
-			break
-		}
-	}
+	curLevel, curFill, curTotal := CultivatedProgress(state, book)
 
 	// 五维发两位（裁决 Q9，官服口径）：本帧只发基础位 BaseFive（Str 等五个 X
 	// 位＝建号白板），加成位由 0x10 推。战斗面板两位一律取统一面板（panel.go）：
@@ -253,8 +253,25 @@ func appearanceProps(ctx Context) []IndexedProperty {
 		ap("Hair", StringValue(hair)),
 		ap("Face", StringValue(face)),
 	}, body...)
+	// 武器三属性与外观组 / 旁观者建档同源（weaponLooks；2026-12-06 用户报「新登录武器没有显示」）：
+	// 客户端场景里的武器只认玩家对象的 Weapon，不从装备行穿——官服有武器的号 0x0D 带 Weapon＋
+	// ActionSet（大号登陆 #302：Weapon=sword_card_004 / ActionSet=2h），没武器的号两项都不带。
+	// 此前这里写死 ActionSet=0h、不带 Weapon：真武器要等运行期穿 / 脱那一下才出现，只有武器卡在位
+	// 时靠登录补推的外观组顶上。Weapon / ShotWeapon 非空才带；ActionSet 跟手持武器，没穿武器沿用
+	// 0h 基线。
+	weapon, shotWeapon := weaponLooks(&state, layers, hasLayers)
+	if weapon != "" {
+		props = append(props, ap("Weapon", StringValue(weapon)))
+	}
+	if shotWeapon != "" {
+		props = append(props, ap("ShotWeapon", StringValue(shotWeapon)))
+	}
+	actionSet := weaponActionSet(&state)
+	if actionSet == "" {
+		actionSet = "0h"
+	}
 	props = append(props,
-		ap("ActionSet", StringValue("0h")),
+		ap("ActionSet", StringValue(actionSet)),
 		ap("State", StringValue("stand")),
 		ap("FloatingState", Int32Value(0)),
 		ap("LogicState", ByteValue(0)),
@@ -354,9 +371,9 @@ func appearanceProps(ctx Context) []IndexedProperty {
 		ap("FacultyState", Int32Value(state.FacultyState)),
 		ap("FacultyStyle", Int32Value(state.FacultyStyle)),
 		ap("FacultyName", StringValue(facultyName)),
-		ap("CurFillValue", Int32Value(int32(cultivated.Fill))),
-		ap("TotalFillValue", Int32Value(int32(cultivated.Total))),
-		ap("CurLevel", Int32Value(int32(cultivated.Level))),
+		ap("CurFillValue", Int32Value(int32(curFill))),
+		ap("TotalFillValue", Int32Value(int32(curTotal))),
+		ap("CurLevel", Int32Value(int32(curLevel))),
 		ap("FillSpeed", Int32Value(state.FacultyFillSpeed)),
 		ap("LiveGroove_1", Int32Value(state.LiveGrooves[1])),
 		ap("LiveGroove_2", Int32Value(state.LiveGrooves[2])),
@@ -453,18 +470,47 @@ func appearanceProps(ctx Context) []IndexedProperty {
 	// 显示档位（人物面板 江湖装 / 身份装 / 时装；C2S 61 选择、落档）：非 0 才带——
 	// 0 是客户端缺省，官服初始号 0x0D 没有这一项。装饰层显示什么由宿主按这个档位取
 	// （cosmetic.go），这里只回显存档值（越界回 0）。
-	show := state.ShowEquipType
-	if show != 0 {
-		if show < 0 || show > 2 {
-			show = 0
-		}
-		props = append(props, ap("ShowEquipType", ByteValue(byte(show))))
+	if state.ShowEquipType != 0 {
+		props = append(props, ap("ShowEquipType", ByteValue(byte(ShowEquipMode(&state)))))
+	}
+	// 被整体装盖住的帽不带：Hair 已带发型。
+	if hideHat {
+		props = slices.DeleteFunc(props, func(p IndexedProperty) bool { return p.Name == "Hat" })
 	}
 	// 名俊 / 精修在期位（VipStatus / SuperVipStatus；vipframes.go）：在期才带——客户端一键
 	// 换装栏、VIP 表情直接读这两位，场内属性只认 0x0D 属性区。
 	props = append(props, VipActiveProps(&state, time.Now().Unix())...)
 	// 装饰层的卡武器动作集 / 披风 / 腰饰 / 背饰臂饰旗：非空才带（没有装饰层的号不出现）。
 	props = append(props, CosmeticProps(layers, hasLayers)...)
+	// 离线化身覆盖（Shadow）：LogicState 换打工 / 修炼态、外观按工作服、
+	// 追加离线属性（客户端 offline_util.is_offline 的判据面）。LogicState
+	// 在序列中途按名改值（保持官服属性序）。
+	if shadow := ctx.Shadow; shadow != nil {
+		for i := range props {
+			if props[i].Name == "LogicState" {
+				props[i].Value = ByteValue(byte(shadow.LogicState))
+				break
+			}
+		}
+		props = append(props,
+			ap("OfflineJobStep", Int32Value(shadow.JobStep)),
+			ap("OfflineJobId", StringValue(shadow.JobID)),
+			ap("OffLineState", Int32Value(shadow.OffLineState)),
+		)
+		if shadow.TrusteeTime > 0 {
+			props = append(props, ap("TrusteeTime", Int32Value(shadow.TrusteeTime)))
+		}
+		if shadow.IsAbducted > 0 {
+			props = append(props, ap("IsAbducted", Int32Value(shadow.IsAbducted)))
+		}
+		if shadow.WorkCloth != nil {
+			for _, slot := range []string{"Cloth", "Hat", "Pants", "Shoes"} {
+				if model := shadow.WorkCloth[slot]; model != "" {
+					props = append(props, ap(slot, StringValue(model)))
+				}
+			}
+		}
+	}
 	return withKeybindArchiveProps(props, keybindArchiveProps(state))
 }
 

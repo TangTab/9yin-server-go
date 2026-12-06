@@ -648,11 +648,20 @@ func (s *Server) jingMaiAccrue(pl *Player, sys *jingmai.System, points int64) ji
 	st := &pl.roleState
 	before := jingmai.PropsOf(st)
 	res := sys.Accrue(st, points)
+	s.jingMaiAccrueFrames(pl, before, res)
+	return res
+}
+
+// jingMaiAccrueFrames 一次已入账的真气结果的帧（jingMaiAccrue 的后半）。丹药经
+// nx_add_zhenqi 入账时由宿主接口把它推迟到物品脚本钩子跑完之后再发
+// （luacultivation.go luaPostHook）——状态已落、帧按结果补。
+func (s *Server) jingMaiAccrueFrames(pl *Player, before jingmai.Props, res jingmai.Accrual) {
+	st := &pl.roleState
 	if res.Applied <= 0 {
 		// 零吸纳（配额用尽，或已修到当前上限——「满层不再吸纳」）不推进度帧；
 		// 但修到上限的提示仍要弹一次。
 		s.jingMaiNoteCapped(pl, res)
-		return res
+		return
 	}
 	rowIndex := jingmai.RowIndex(st, res.Meridian)
 	if res.Leveled {
@@ -673,7 +682,6 @@ func (s *Server) jingMaiAccrue(pl *Player, sys *jingmai.System, points int64) ji
 		s.jingMaiBonusChanged(pl, entergen.JingMaiBonusNames(*st))
 	}
 	s.jingMaiNoteCapped(pl, res)
-	return res
 }
 
 // jingMaiNoteCapped 修到当前上限（被过关条件挡住或数据满层）：m435 [3, 名,

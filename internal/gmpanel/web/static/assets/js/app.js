@@ -22,7 +22,7 @@
     { label: "监控", items: ["overview", "server", "alerts"] },
     { label: "运维", items: ["services", "ratio", "logs"] },
     { label: "玩家", items: ["players", "roles"] },
-    { label: "GM 工具", items: ["gm"] },
+    { label: "GM 工具", items: ["gm", "clone"] },
   ];
 
   function buildNav() {

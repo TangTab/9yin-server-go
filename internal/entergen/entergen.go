@@ -144,4 +144,20 @@ type Context struct {
 	// 就绪簇在视图行集之后、玩家对象属性帧之前逐参数发单属性帧（官服 A-登陆
 	// #1835..#1843）。nil＝没有加成零帧。
 	SkillParams []SkillParam
+	// Shadow 离线化身覆盖（offline_util.is_offline 判据：LogicState=106 打工 /
+	// 110 离线修炼＋OfflineJobStep=2＋OfflineJobId）。nil＝普通玩家（LogicState
+	// 恒 0）。WorkCloth＝工作服按性别选好的部位覆盖（Cloth/Hat/Pants/Shoes →
+	// 模型；空值不覆盖）。只影响 0x28/0x2D 外观与建档属性，不影响记录行。
+	Shadow *ShadowInfo
+}
+
+// ShadowInfo 离线化身的进场覆盖（bystander / 0x0D 同源）。
+type ShadowInfo struct {
+	LogicState   int32  // 106 打工 / 110 离线修炼
+	JobID        string // LX_001_001（空＝离线修炼态不发打工号）
+	JobStep      int32  // 恒 2
+	OffLineState int32  // 21 打工 / 23 修炼
+	TrusteeTime  int32  // 离线修炼剩余分钟（打工态 0）
+	IsAbducted   int32  // 被绑架 / 卖身（0＝常态不发）
+	WorkCloth    map[string]string
 }

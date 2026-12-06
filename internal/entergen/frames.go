@@ -423,9 +423,15 @@ func RecordGridFrame(objectID, ownerID uint32, recordIndex, row uint16, cells ..
 // 参与——客户端引擎侧无论怎样维护行号都不会错位（9yin_server1 真机
 // 抓包镜像方言）。
 func RecordDelRowFrame(objectID, ownerID uint32, recordIndex, row uint16) []byte {
+	return RecordDelRowTargetFrame(0, objectID, ownerID, recordIndex, row)
+}
+
+// RecordDelRowTargetFrame 0x12 行删除、带 target 位（帧 +1，语义同
+// RecordAddCellsTargetFrame；target=2 全局域记录——副本倒计时行的撤行）。
+func RecordDelRowTargetFrame(target byte, objectID, ownerID uint32, recordIndex, row uint16) []byte {
 	msg := make([]byte, 14)
 	msg[0] = 0x12
-	msg[1] = 0
+	msg[1] = target
 	binary.LittleEndian.PutUint32(msg[2:], objectID)
 	binary.LittleEndian.PutUint32(msg[6:], ownerID)
 	binary.LittleEndian.PutUint16(msg[10:], recordIndex)

@@ -125,6 +125,9 @@ var clientSendObserver func(pl *Player, frame []byte)
 // sendToClient 单客户端下行：entry id2=6（SoloForwSendClient），
 // 载荷 {ident, serial, 原始客户端帧}（BuildUpstreamData 布局）。
 func (s *Server) sendToClient(pl *Player, frame []byte) {
+	if pl.State == PlShadow {
+		return // 离线化身没有连接：任何下行都是编码错误的信号，直接丢。
+	}
 	if pl.outSink != nil {
 		// 下行暂存期（itemuse.go collectFrames）：帧并入调用方帧序，不落线路。
 		*pl.outSink = append(*pl.outSink, frame)

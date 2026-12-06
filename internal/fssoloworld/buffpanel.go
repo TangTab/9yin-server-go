@@ -101,6 +101,65 @@ func releaseBuffSlotLocked(st *combatState, slot int, id string) {
 	}
 }
 
+// clearedBuffSlotText 摘 buff 后 BufferInfoN 的清槽串：摘的是通用 buff / 状态机自身的
+// buff，照常清空。槽 4 例外——运行内功有常驻 buff 时槽 4 归它
+// （reservedBuffSlotsLocked），清空帧改写成运行书 buff 的槽串（登录档形态
+// "静态号,对象,own,等级,0,0"，appearance.go / 215 / 升层补推同一格式；ident 取
+// 所在帧的对象 / own），不让它把内功的槽串抹掉。被摘的这个是运行书拿到 buff 之前
+// 进去的（升层跨 buff 档 facultyact.go、215 换到带 buff 的书 neigonguse.go）：挪得走
+// 的已由 claimBuffSlot4 挪走，这里是格挡 buff 这类挪不了的。运行书没有 buff、或
+// 静态号查不到时 equipBuffInfo4 给空串——照常清空。
+//
+// 三处清槽发起点里有持 combatState.mu 调的（施放期自身 buff、闪击通道），所以只读
+// 已装载的目录（neiGongCatalogLoaded），不在锁里探数据根 / 装载。
+func (s *Server) clearedBuffSlotText(pl *Player, slot int, ident entergen.Identity) string {
+	if slot != 4 {
+		return ""
+	}
+	return equipBuffInfo4(neiGongCatalogLoaded(), ident, equipBookOf(&pl.roleState, pl.roleState.CurNeiGong))
+}
+
+// claimBuffSlot4 运行内功拿到常驻 buff：槽 4 从此归它。运行书没 buff 时进了槽 4 的
+// 通用 buff 挪到当时的第一个空槽，返回它新槽的槽串帧（排在运行书 buff 的 BufferInfo4
+// 之后下发；没被占返回 nil）。格挡 buff 这类只在 buffSlots 登记、不按 combatBuff.slot
+// 走的占位挪不了——它们松开时的清槽帧由 clearedBuffSlotText 改写成运行书 buff 的
+// 槽串。调用方已让运行书的 BuffID 就位（挪走时 4 已被保留，不会再分回去）。
+func (s *Server) claimBuffSlot4(pl *Player) []byte {
+	st := &pl.combat
+	st.mu.Lock()
+	id := st.buffSlots[4]
+	if id == "" {
+		st.mu.Unlock()
+		return nil
+	}
+	generic := false
+	for i := range st.live.buffs {
+		generic = generic || (st.live.buffs[i].id == id && st.live.buffs[i].slot == 4)
+	}
+	if !generic {
+		st.mu.Unlock()
+		return nil
+	}
+	delete(st.buffSlots, 4)
+	slot := allocBuffSlotLocked(st, pl, id) // 没有空槽＝0：这个 buff 此后不带槽串
+	var moved *combatBuff
+	for i := range st.live.buffs {
+		if st.live.buffs[i].id == id && st.live.buffs[i].slot == 4 {
+			st.live.buffs[i].slot = slot
+			if slot != 0 && moved == nil {
+				taken := st.live.buffs[i]
+				moved = &taken
+			}
+		}
+	}
+	st.mu.Unlock()
+	s.syncPanelBuffs(pl)
+	if moved == nil {
+		return nil
+	}
+	return s.buffSlotFrame(pl, slot, *moved, moved.staticData)
+}
+
 // isSelfBuff 这项 buff 是不是状态机自管的自身 buff（不走通用通路）。
 func (st *combatState) isSelfBuff(id string) bool {
 	return st.selfBuff != nil && st.selfBuff.buff.id == id

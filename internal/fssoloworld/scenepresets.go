@@ -27,11 +27,14 @@ var sceneAliases = map[string]string{
 	"塞北草原": "scene09", "星垂城": "scene35",
 }
 
-// sceneDestination 切换目的地（config 全路径 + resource 短名 + 落点）。
+// sceneDestination 切换目的地（config 全路径 + resource 短名 + 落点 +
+// 副本实例号）。Instance>0＝目的地是副本实例（场景键＝目录名#实例号，
+// clonescene.go；世界场景 0）。
 type sceneDestination struct {
 	Config   string
 	Resource string
 	Position [4]float64
+	Instance int
 }
 
 // extraSceneDestinations BornCJ 与场景表之外的补充目的地（手工锚点，先于

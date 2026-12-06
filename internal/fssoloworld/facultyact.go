@@ -29,6 +29,12 @@ package fssoloworld
 //（今日剩余碎银额度）、首张卡 AssistantValue——本服未照发：动作速度压到
 // 十分之一对本服移动/动画的影响没有验证过，漏一条恢复路径就会把人卡成慢
 // 动作；日碎银额度未建模（ActDayValue 按「不限制」占位下发）。
+//
+// 2026-12-06 起主修炼位上的内功书 / 招式 / 轻功同一套（facultytarget.go）：演武表
+// actfacultyinfo.ini 三族都有行（ng_ 181 / CS_ 1923 / QG_* 5 节，列同形），开始与
+// 选卡按主修炼位现取；行帧按类型走各自的视图（View43 / View40 / View46），升级簇
+// 与升层后补推走 sendFacultyLevelUpRow / facultyLevelUpExtras。招式 / 轻功的帧序是
+// 照内功书官服样本的同构推定（本服口径，真机待验）。每次选卡结算后存档。
 
 import (
 	"fmt"
@@ -138,12 +144,19 @@ func (s *Server) sendFacultyNotice(pl *Player, key string, args ...entergen.Cust
 	}
 }
 
-// facultyInFight 玩家是否在战斗 / 脱战过渡态。
+// facultyInFight 玩家是否在战斗态（LogicState=1）。警戒态（脱战落到的状态、
+// Z 拔刀 / 常态出招进的）不算——拔着刀照常能演武（warning.go）；对手还在时
+// 脱战计时会把玩家留在战斗态直到关系行超时（combatcore.go playerCalm）。
 func facultyInFight(pl *Player) bool {
 	st := &pl.combat
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	return st.live.ready && (st.live.logic == logicFighting || st.live.logic == logicWarning)
+	return facultyFightBusyLocked(st)
+}
+
+// facultyFightBusyLocked facultyInFight 的判定体（调用方持 combatState.mu）。
+func facultyFightBusyLocked(st *combatState) bool {
+	return st.live.ready && st.live.logic == logicFighting
 }
 
 // facultyInPose 玩家当前是否在演武姿态（会话态，不随档）。
@@ -172,14 +185,15 @@ func (s *Server) facultyReconcileAct(pl *Player) {
 
 // facultyPose 演武姿态开关：LogicState=108 / 0 单帧，并同步生存态的 logic
 // （与战斗状态机同一变量——受击、脱战照常把它顶成别的状态）。enter 在
-// 战斗态拒绝（返回 false）；退出时已不在演武姿态则空转。
+// 战斗 / 脱战过渡态拒绝（返回 false，同 facultyInFight）；退出时已不在演武
+// 姿态则空转。
 func (s *Server) facultyPose(pl *Player, enter bool) bool {
 	st := &pl.combat
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	s.ensureVitalsLocked(st, pl)
 	if enter {
-		if st.live.logic == logicFighting || st.live.logic == logicWarning {
+		if facultyFightBusyLocked(st) {
 			return false
 		}
 		st.live.logic = logicFaculty
@@ -195,13 +209,14 @@ func (s *Server) facultyPose(pl *Player, enter bool) bool {
 	return true
 }
 
-// handleFacultyActBegin 1006/21 演武开始（帧序见文件头）。战斗/脱战过渡中
-// 拒收（演武时不能做其他活动），不改任何状态。
+// handleFacultyActBegin 1006/21 演武开始（帧序见文件头）。主修炼位上的东西没满层
+// （内功书 / 招式 / 轻功同一拍，facultytarget.go）才受理；战斗/脱战过渡中拒收
+// （演武时不能做其他活动），不改任何状态。
 func (s *Server) handleFacultyActBegin(pl *Player) {
 	st := &pl.roleState
-	book := facultyBookOf(st, st.FacultyName)
-	if book == nil || book.Level >= book.MaxLevel {
-		s.trace("faculty: 无可修炼书拒收演武 begin client=%d", pl.Conn1)
+	target, ok := s.facultyTargetOf(st)
+	if !ok || !target.cultivatable() {
+		s.trace("faculty: 无可修炼武学拒收演武 begin client=%d", pl.Conn1)
 		return
 	}
 	if facultyInFight(pl) {
@@ -262,7 +277,8 @@ func (s *Server) ensureActCostDay(st *rolestate.RoleState) {
 }
 
 // handleFacultyActPay 1006/23 选卡：card 0..2、payment 1|2|4（现网客户端以
-// double 发枚举值，只接受精确整型）。规则与帧序见文件头。
+// double 发枚举值，只接受精确整型）。规则与帧序见文件头；主修炼位上的内功书 /
+// 招式 / 轻功同一拍。
 func (s *Server) handleFacultyActPay(pl *Player, message entergen.CustomInbound) {
 	st := &pl.roleState
 	if len(message.Values) < 4 {
@@ -278,13 +294,13 @@ func (s *Server) handleFacultyActPay(pl *Player, message entergen.CustomInbound)
 		// UI 队列里延迟到达的过期选卡：静默（2433 线同款不拆线）。
 		return
 	}
-	book := facultyBookOf(st, st.FacultyName)
-	if book == nil || book.Level >= book.MaxLevel {
+	target, ok := s.facultyTargetOf(st)
+	if !ok || !target.cultivatable() {
 		return
 	}
-	row, ok := s.neiGongCatalogOf().ActFacultyRow(book.ConfigID, int32(book.Level))
+	row, ok := s.neiGongCatalogOf().ActFacultyRow(target.configID, int32(target.level))
 	if !ok || row.Base[card] <= 0 {
-		s.trace("faculty: 演武表缺行 %s L%d（actfacultyinfo.ini）client=%d", book.ConfigID, book.Level, pl.Conn1)
+		s.trace("faculty: 演武表缺行 %s L%d（actfacultyinfo.ini）client=%d", target.configID, target.level, pl.Conn1)
 		return
 	}
 	fee := int64(row.PriceRatio) * int64(row.Base[card])
@@ -310,13 +326,13 @@ func (s *Server) handleFacultyActPay(pl *Player, message entergen.CustomInbound)
 		s.ensureActCostDay(st)
 		st.ActCostSuiYin = int32(min(int64(st.ActCostSuiYin)+fee, int64(actDayUnlimited)))
 	}
-	slot := uint16(facultySlotOf(st, book.ConfigID))
+	configID := target.configID
 
 	// 首段：收益先填到本层顶（存量档进度已 ≥ 本层总量时余量为 0，整张卡的
 	// 收益走升级拍的余量段）。
-	head := min(gain, max(int64(book.Total-book.Fill), 0))
+	head := min(gain, max(int64(target.total-target.fill), 0))
 	st.Faculty -= int32(head)
-	book.Fill += int(head)
+	facultyTargetAddFill(st, &target, int(head))
 	capitalProp := "CapitalType1"
 	if payment == actPaySilver {
 		capitalProp = "CapitalType2"
@@ -331,45 +347,48 @@ func (s *Server) handleFacultyActPay(pl *Player, message entergen.CustomInbound)
 			s.sendToClient(pl, frame)
 		}
 	}
-	// 修为余额单帧 → [View43,行] CurFillValue → 玩家进度面（官服 872.291 同序；
+	// 修为余额单帧 → [视图,行] CurFillValue → 玩家进度面（官服 872.291 同序；
 	// 资源批里的 Faculty 是幂等重发）。
 	if frame, err := playerPropertyFrame(pl,
 		entergen.NamedProperty("Faculty", entergen.Int32Value(st.Faculty))); err == nil {
 		s.sendToClient(pl, frame)
 	}
-	s.sendFacultyBookUpdate(pl, slot)
+	s.sendFacultyRowProgress(pl, target)
 	s.sendFacultyState(pl)
 
-	if book.Fill < book.Total {
-		s.sendFacultyCardResult(pl, book.ConfigID, gain, fee, payment)
+	if target.fill < target.total {
+		s.sendFacultyCardResult(pl, configID, gain, fee, payment)
+		s.sendRoleSave(pl)
 		return
 	}
-	// 升级拍：书已到层顶（层顶值帧刚发过）→ 升级簇 → 停演武 → 余量进新层。
+	// 升级拍：已到层顶（层顶值帧刚发过）→ 升级簇 → 停演武 → 余量进新层。
 	rest := gain - head
-	maxLevel := book.Level+1 >= book.MaxLevel
-	s.facultyLevelUp(st, book)
-	s.sendFacultyBookUpdate(pl, slot)
-	s.sendFacultyLevelUp(pl, slot)
+	before := facultySnapshotOf(st, target)
+	buffChanged := s.facultyTargetLevelUp(st, &target)
+	maxLevel := target.level >= target.maxLevel
+	s.sendFacultyLevelUpRow(pl, target, before, buffChanged)
 	facultyStop(st)
 	s.sendFacultyState(pl)
 	s.facultyPose(pl, false)
 	if rest > 0 && !maxLevel {
 		st.Faculty -= int32(rest)
-		book.Fill = int(rest)
+		facultyTargetAddFill(st, &target, int(rest))
 		if frame, err := playerPropertyFrame(pl,
 			entergen.NamedProperty("Faculty", entergen.Int32Value(st.Faculty))); err == nil {
 			s.sendToClient(pl, frame)
 		}
-		s.sendFacultyBookUpdate(pl, slot)
+		s.sendFacultyRowProgress(pl, target)
 		s.sendFacultyProgress(pl)
 	}
-	s.sendFacultyCardResult(pl, book.ConfigID, gain, fee, payment)
+	s.sendFacultyCardResult(pl, configID, gain, fee, payment)
 	s.sendFacultyReset(pl)
 	if maxLevel {
 		s.sendFrames(pl, [][]byte{mustFacultyMessage(14, 1)})
 	}
+	s.facultyLevelUpExtras(pl, target)
+	s.sendRoleSave(pl)
 	s.trace("faculty: 演武升级 %s → L%d（收益 %d＝%d 升层＋%d 进新层）client=%d",
-		book.ConfigID, book.Level, gain, head, rest, pl.Conn1)
+		configID, target.level, gain, head, rest, pl.Conn1)
 }
 
 // sendFacultyCardResult 选卡结果通知：m1 8043（收益）→ m1 8046/8045（碎银/银子
@@ -389,7 +408,7 @@ func (s *Server) sendFacultyCardResult(pl *Player, configID string, gain, fee in
 // sendFacultyProgress 玩家进度面单发（CurLevel/CurFillValue/TotalFillValue/
 // FillSpeed）——书已推进、资源批之外只要进度时用。
 func (s *Server) sendFacultyProgress(pl *Player) {
-	if frame, err := playerPropertyFrame(pl, facultyProgressProps(&pl.roleState)...); err == nil {
+	if frame, err := playerPropertyFrame(pl, s.facultyProgressProps(&pl.roleState)...); err == nil {
 		s.sendToClient(pl, frame)
 	}
 }
@@ -398,10 +417,12 @@ func (s *Server) sendFacultyProgress(pl *Player) {
 // +1、进度归零（官服普通内修升级拍 860→0，余量丢弃——演武的余量由调用方
 // 在之后填回）、Total 取 wuxuelevelinfo 曲线（缺行 +200 自然曲线）、
 // MaxPower+20、Power 顶满、varprop 档随层重取（neigonguse.go applyVarPropRow
-// ——登录刷新同口径；档缺保持原值）。
-func (s *Server) facultyLevelUp(st *rolestate.RoleState, book *rolestate.NeiGongBook) {
+// ——登录刷新同口径；档缺保持原值）。返回这一层是否让书的常驻 buff 变了
+// （档行 BufferID × BufferLevel 任一不同：首次出现 / 升级 / 换 buff）——发帧的
+// 调用方转给 sendFacultyLevelUp 补推 buff 数据。
+func (s *Server) facultyLevelUp(st *rolestate.RoleState, book *rolestate.NeiGongBook) bool {
 	if book.Level >= book.MaxLevel {
-		return
+		return false
 	}
 	book.Level++
 	book.Fill = 0
@@ -413,40 +434,87 @@ func (s *Server) facultyLevelUp(st *rolestate.RoleState, book *rolestate.NeiGong
 	}
 	book.MaxPower += 20
 	book.Power = book.MaxPower
+	prevBuffID, prevBuffLevel := book.BuffID, book.BuffLevel
 	if row, ok := catalog.VarPropRow(int32(book.StaticData), int32(book.Level)); ok {
 		applyVarPropRow(book, row, catalog)
 	}
+	return book.BuffID != prevBuffID || book.BuffLevel != prevBuffLevel
 }
 
-// sendFacultyLevelUp 升级通知簇（官服升级拍后半，普通内修与演武共用）：
-// 调用前书已升层、新层书行帧已发。运行书则怒气上限专帧 → [View43,行] 档位
-// 补充（VarPropNo＋五维 Add）→ 面板族（当前血蓝 / 加成位 / 推导位）→ m1 8006
-// 「<武学>成功修炼到 N 层」→ m98 861 → m24 [自己,40,"xl_level_up"]。
-func (s *Server) sendFacultyLevelUp(pl *Player, slot uint16) {
+// sendFacultyLevelUp 升级通知簇（官服升级拍后半，普通内修 / 演武 / 丹药灌注
+// 共用）：调用前书已升层、新层书行帧已发。运行书则怒气上限专帧 → [View43,行]
+// 档位补充（VarPropNo＋五维 Add；buff 变了带 BufferID/BufferLevel）→ 面板族
+// （当前血蓝 / 加成位 / 推导位）→ 运行书的常驻 buff 变了则 BufferInfo4 槽串 →
+// m169 → m1 8006「<武学>成功修炼到 N 层」→ m98 861 → m24
+// [自己,40,"xl_level_up"]。
+//
+// buffChanged＝facultyLevelUp 的返回值。运行内功的常驻 buff 随层走（档行
+// BufferID × BufferLevel：客户端树 382 本书带 buff，321 本从 6 层起，之后每
+// 10 层上下升一档）：属性包按当前层现算，面板族本来就跟着推；图标（m169）与
+// 等级（BufferInfo4 槽串）此前只在 215 换书 / 登录时发——升到 buff 档要切一下
+// 运行内功才出来。两帧与 215 同源（equipBuffInfo4 / EquipBuffFrame），次序照
+// 官服挂 buff 簇（属性位 → 槽串 → m169）；槽 4 里先占着的通用 buff 同时挪走
+// （buffpanel.go claimBuffSlot4）。同 buff 升档时 m169 照发：官服没有跨 buff 档的
+// 升级拍样本，会不会叠图标待真机。
+func (s *Server) sendFacultyLevelUp(pl *Player, slot uint16, buffChanged bool) {
 	st := &pl.roleState
 	book := facultyBookOf(st, st.FacultyName)
 	if book == nil {
 		return
 	}
-	if st.CurNeiGong == book.ConfigID {
+	running := st.CurNeiGong == book.ConfigID
+	if running {
 		if frame, err := playerPropertyFrame(pl, entergen.NamedProperty("MaxSP",
 			entergen.Int32Value(entergen.RageCapOf(st.CurNeiGong)))); err == nil {
 			s.sendToClient(pl, frame)
 		}
 	}
+	rowProps := []entergen.IndexedProperty{
+		entergen.NamedProperty("VarPropNo", entergen.Int32Value(int32(book.VarPropNo))),
+		entergen.NamedProperty("StrAdd", entergen.Int32Value(int32(book.StrAdd))),
+		entergen.NamedProperty("StaAdd", entergen.Int32Value(int32(book.StaAdd))),
+		entergen.NamedProperty("DexAdd", entergen.Int32Value(int32(book.DexAdd))),
+		entergen.NamedProperty("IngAdd", entergen.Int32Value(int32(book.IngAdd))),
+		entergen.NamedProperty("SpiAdd", entergen.Int32Value(int32(book.SpiAdd))),
+	}
+	if buffChanged && book.BuffID != "" {
+		rowProps = append(rowProps,
+			entergen.NamedProperty("BufferID", entergen.StringValue(book.BuffID)),
+			entergen.NamedProperty("BufferLevel", entergen.Int32Value(int32(book.BuffLevel))))
+	}
 	if frame, err := entergen.ObjectPropertyFrame(uint32(entergen.ViewportNeiGong), uint32(slot), 1,
-		[]entergen.IndexedProperty{
-			entergen.NamedProperty("VarPropNo", entergen.Int32Value(int32(book.VarPropNo))),
-			entergen.NamedProperty("StrAdd", entergen.Int32Value(int32(book.StrAdd))),
-			entergen.NamedProperty("StaAdd", entergen.Int32Value(int32(book.StaAdd))),
-			entergen.NamedProperty("DexAdd", entergen.Int32Value(int32(book.DexAdd))),
-			entergen.NamedProperty("IngAdd", entergen.Int32Value(int32(book.IngAdd))),
-			entergen.NamedProperty("SpiAdd", entergen.Int32Value(int32(book.SpiAdd))),
-		}); err == nil {
+		rowProps); err == nil {
 		s.sendToClient(pl, frame)
 	}
 	s.pushLevelUpPanel(pl)
-	s.sendFacultyNotice(pl, noticeLevelUp, entergen.CustomString(book.ConfigID), entergen.CustomInt(int32(book.Level)))
+	if running && buffChanged && book.BuffID != "" {
+		id := pl.entergenIdentity()
+		buffInfo4 := equipBuffInfo4(s.neiGongCatalogOf(), id, book)
+		if frame, err := playerPropertyFrame(pl,
+			entergen.NamedProperty("BufferInfo4", entergen.StringValue(buffInfo4))); err == nil {
+			s.sendToClient(pl, frame)
+		} else {
+			s.trace("faculty: BufferInfo4 帧编码失败: %v", err)
+		}
+		// 槽 4 归运行书 buff：它没 buff 时占在里面的通用 buff 挪走，槽串帧跟在后头
+		//（buffpanel.go claimBuffSlot4）。
+		if moved := s.claimBuffSlot4(pl); moved != nil {
+			s.sendToClient(pl, moved)
+		}
+		if frame, err := entergen.EquipBuffFrame(id, book.BuffID); err == nil {
+			s.sendToClient(pl, frame)
+		} else {
+			s.trace("faculty: m169 buff 帧编码失败 %s: %v", book.BuffID, err)
+		}
+	}
+	s.sendFacultyLevelUpNotice(pl, book.ConfigID, book.Level)
+}
+
+// sendFacultyLevelUpNotice 升层通知收尾三帧（内功书 / 招式 / 轻功的升级簇共用）：
+// m1 [1,"8006",武学,层]「<武学>成功修炼到 N 层」→ m98 861 → m24
+// [自己,40,"xl_level_up"]。
+func (s *Server) sendFacultyLevelUpNotice(pl *Player, configID string, level int) {
+	s.sendFacultyNotice(pl, noticeLevelUp, entergen.CustomString(configID), entergen.CustomInt(int32(level)))
 	if frame, err := entergen.FunctionOpenNoticeFrame(861); err == nil {
 		s.sendToClient(pl, frame)
 	}
