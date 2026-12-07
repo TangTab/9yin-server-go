@@ -379,8 +379,9 @@ const buttonIn = (root, label) => root.collect("BUTTON").find((b) => b.textConte
   const { document } = ctx;
   const view = document.getElementById("view");
   // 目标不在名单里（已下线）：打开下拉没有高亮项，Enter 只收起、保留原目标
+  //（状态快照在「角色状态」子页——2026-12-07 起「货币与物品」不再带快照）
   ctx.App.gmTarget = "已下线的人";
-  ctx.location.hash = "#/gm/item";
+  ctx.location.hash = "#/gm/role";
   ctx.dispatchEvent({ type: "hashchange" });
   const input = byPlaceholder(view, "选择目标角色");
   eq(input.value, "已下线的人", "带进来的目标");
@@ -407,14 +408,14 @@ const buttonIn = (root, label) => root.collect("BUTTON").find((b) => b.textConte
   const ctx2 = installContext(appDir, { shell: true, fetch: w.fetch, location: { hash: "#/gm/role" } });
   await settle(60);
   ctx2.App.gmTarget = "岳绮丝";
-  ctx2.location.hash = "#/gm/item";
+  ctx2.location.hash = "#/gm/role";
   ctx2.dispatchEvent({ type: "hashchange" });
   const view2 = ctx2.document.getElementById("view");
   const stateBox = () => view2.find((n) => n._class === "state-grid");
   await settle(30);
   ok(stateBox().textContent.includes("9,999"), "首读显示 A 的状态");
   w.holdNext = true;
-  buttonIn(view2, "读余额").fire("click"); // 「货币与物品」子页的读状态按钮
+  buttonIn(view2, "读状态").fire("click"); // 「角色状态」子页的读状态按钮
   await settle(20);
   eq(w.held.length, 1, "A 的第二次读数被挂起");
   w.stateError = "玩家不存在";

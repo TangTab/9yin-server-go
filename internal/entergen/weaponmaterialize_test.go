@@ -64,17 +64,8 @@ func TestMaterializeCarriesWeapon(t *testing.T) {
 		}
 	}
 
-	// shown 有没有显示中的武器 / 暗器（宿主就绪簇要不要再整推一次外观组的判据）。
-	shown := func(state *rolestate.RoleState, want bool) {
-		t.Helper()
-		if got := EquipWeaponShown(state); got != want {
-			t.Fatalf("EquipWeaponShown=%v, want %v", got, want)
-		}
-	}
-
 	// 没穿武器：Weapon / ShotWeapon 不带，ActionSet 仍是 0h 基线（原有行为）。
 	bare, _ := materialize(&rolestate.RoleState{Sex: 1})
-	shown(&rolestate.RoleState{Sex: 1}, false)
 	for _, name := range []string{"Weapon", "ShotWeapon"} {
 		if value, has := bare[name]; has {
 			t.Fatalf("没穿武器 0x0D 不应带 %s（=%q）", name, value)
@@ -87,7 +78,6 @@ func TestMaterializeCarriesWeapon(t *testing.T) {
 	// 真武器＋暗器：Weapon / ShotWeapon 带外观模型，ActionSet 跟外觧行；与外观组、旁观者建档同值。
 	props, names := materialize(armed)
 	wantWeapon("真武器＋暗器", props, swordModel, clawModel, "2h")
-	shown(armed, true)
 	group := byName(EquipAppearanceProps(armed))
 	if group["Weapon"] != swordModel || group["ShotWeapon"] != clawModel || group["ActionSet"] != "2h" {
 		t.Fatalf("外观组 Weapon/ShotWeapon/ActionSet=%q/%q/%q", group["Weapon"], group["ShotWeapon"], group["ActionSet"])
@@ -108,8 +98,6 @@ func TestMaterializeCarriesWeapon(t *testing.T) {
 	// 只穿武器：带 Weapon、不带 ShotWeapon。
 	swordOnly, _ := materialize(&rolestate.RoleState{Sex: 1, Equips: armed.Equips[:1]})
 	wantWeapon("只穿武器", swordOnly, swordModel, "", "2h")
-	shown(&rolestate.RoleState{Sex: 1, Equips: armed.Equips[:1]}, true)
-	shown(&rolestate.RoleState{Sex: 1, Equips: armed.Equips[1:]}, true) // 只穿暗器也算
 
 	// 武器卡生效：Weapon 换卡模型、WeaponMode 进组尾，ActionSet 仍跟手持武器（三处同值）。
 	cardLayers(t, func(*rolestate.RoleState) CosmeticLayers {
@@ -120,7 +108,6 @@ func TestMaterializeCarriesWeapon(t *testing.T) {
 	if props["WeaponMode"] != "sword1_1" {
 		t.Fatalf("武器卡生效 WeaponMode=%q, want sword1_1", props["WeaponMode"])
 	}
-	shown(armed, true)
 	group = byName(EquipAppearanceProps(armed))
 	if group["Weapon"] != cardSword || group["WeaponMode"] != "sword1_1" || group["ActionSet"] != "2h" {
 		t.Fatalf("武器卡生效 外观组=%v", group)
@@ -132,5 +119,4 @@ func TestMaterializeCarriesWeapon(t *testing.T) {
 	cardLayers(t, func(*rolestate.RoleState) CosmeticLayers { return CosmeticLayers{} })
 	props, _ = materialize(armed)
 	wantWeapon("没有外观数据", props, "", "", "2h")
-	shown(armed, false)
 }

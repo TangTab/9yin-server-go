@@ -749,6 +749,12 @@ func (s *Server) endFightSession(pl *Player, reason string) {
 	}
 	st.live.fightAt, st.calmAt = time.Time{}, time.Time{}
 	st.live.relations = nil
+	// 在途的冲锋一并作废（不发帧）：切图 / 重进后客户端对象重建，落地兜底不能再对旧目标释放。
+	if stage := st.staged; stage != nil {
+		stopStageTimers(stage)
+		dropRushSyncLocked(st)
+		st.staged, st.curSkill, st.locked, st.rushDash, st.castAir = nil, "", false, false, false
+	}
 	st.mu.Unlock()
 	if inFight {
 		s.releasePendingEngagements(pl)
@@ -800,12 +806,13 @@ func (s *Server) relationCalm(pl *Player, targets []uint64) {
 }
 
 // warnLocked 脱战 → 警戒态：LogicState=2 在前、战意 / 怒气归零在后（官服两帧
-// 各自晚于 LogicState=2，间隔无规律，这里同簇发）；翻找掉落箱时只改状态不发帧。
+// 各自晚于 LogicState=2，间隔无规律，这里同簇发）；翻找尸体掉落箱时只改状态不发帧
+// (客户端停在翻找态 104)。礼盒开出来的箱（itemboxopen.go）不进翻找态，照发。
 // 调用方持 combatState.mu。
 func warnLocked(pl *Player, st *combatState, b *frameBuilder) {
 	st.live.logic = logicWarning
 	st.live.fightAt, st.calmAt = time.Time{}, time.Time{}
-	if pl.openLoot == nil {
+	if pl.openLoot == nil || pl.openLoot.item != nil {
 		b.prop("LogicState", entergen.ByteValue(logicWarning))
 	}
 	if st.live.fp > 0 {

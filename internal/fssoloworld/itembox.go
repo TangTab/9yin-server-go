@@ -6,13 +6,20 @@ package fssoloworld
 // 模板行 DropID / CompensateItemRec 的 ref 各 roll 一次（包不在配置里 →
 // 兜底阶梯；兜底空表＝未配置的箱拒收）→ 同物品合并。
 //
-// 与 2433 的两处差异（本线「预检不成立不读条不扣件」纪律）：
-//   - 容量整单预检：放不下整单拒收，不「部分发放后照样消耗」；
-//   - 开出物不在物品目录的跳过不发，全部不在 → 拒收。
+// 给法（2026-12-07 官服抓包定版，itemboxopen.go）：道具行缺省走两段式——读到
+// 条结束出到掉落箱视图（80），玩家逐格拾取才入包（m1 8910）、拾空才扣箱；特殊行
+// 照旧直接落账（带读条的箱挪到读条结束，与开箱帧同拍——箱子不是受理时扣，受理时
+// 落账会让读条中断成了白拿）。NINEYIN_BOX_OPEN=direct 或只剩特殊行时走下面的整单
+// 直接入包。
 //
-// 不发获得提示（2433 同口径，帧即反馈）。不在本面：ChoiceBoxItem 自选箱
-// （view 155 + C2S 389）、GCBoxItem 的 DropItemID、DropID2 条件掉落、
-// UseCondition / ValidTime 过期门。
+// 与 2433 的差异（本线「预检不成立不读条不扣件」纪律）：
+//   - 容量整单预检（直接入包口径）：放不下整单拒收，不「部分发放后照样消耗」；
+//   - 开出物不在物品目录的跳过不发，全部不在 → 拒收；
+//   - 物品行 UseCondition 门槛：不过回 m1[1, Desc]（原先不看）。
+//
+// 直接入包口径不发获得提示（2433 同口径，帧即反馈）。不在本面：ChoiceBoxItem
+// 自选箱（view 155 + C2S 389）、GCBoxItem 的 DropItemID、DropID2 条件掉落、
+// ValidTime 过期门。
 //
 // 配置是数据根的 ini/Item/item_boxes.xml，没有内置回落：缺档 / 解不动时
 // 开包一律拒收——启动期 traceItemBoxes 记一笔，每次使用再留一笔痕。
@@ -98,6 +105,11 @@ func planBoxItems(s *Server, pl *Player, def *itemdata.Definition) (itemUsePlan,
 		s.trace("item use box: %s 开包拒收——礼盒内容物配置不可用: %v client=%d", def.ID(), err, pl.Conn1)
 		return itemUsePlan{}, false
 	}
+	// 使用条件（物品行 UseCondition：名俊才能开的红包 / 礼盒、九阴志阶段的武学箱）：
+	// 与 buff 物品 / 名俊卡同口径，不过回 m1[1, Desc]、不读条不扣件（求不了的条件放行）。
+	if pass, desc := s.itemUseGate(pl, def); !pass {
+		return itemUsePlan{deny: desc}, false
+	}
 	var grants []itembox.Grant
 	if fixed := table.Contents(def.ID()); len(fixed) > 0 {
 		grants = itembox.Fixed(fixed)
@@ -137,11 +149,20 @@ func planBoxItems(s *Server, pl *Player, def *itemdata.Definition) (itemUsePlan,
 	if len(plan.grants) == 0 {
 		return itemUsePlan{}, false
 	}
-	itemGrants := make([]itembox.Grant, 0, len(plan.grants))
+	var specials, itemGrants []itembox.Grant
 	for _, grant := range plan.grants {
 		if grant.Kind == "" {
 			itemGrants = append(itemGrants, grant)
+		} else {
+			specials = append(specials, grant)
 		}
+	}
+	if boxOpenDrop() && len(itemGrants) > 0 {
+		// 官服两段式（itemboxopen.go）：道具行出到掉落箱视图、逐格拾取才入包、拾空才
+		// 扣箱；特殊行不是物品，读条结束直接落账。背包容量在拾取时逐格判（放不下
+		// 的留在箱里回 m1 8909），这里不做整单预检。
+		plan.grants, plan.boxRows = specials, itemGrants
+		return plan, true
 	}
 	if !boxGrantsFit(&pl.roleState, catalog, itemGrants) {
 		s.trace("item use box: %s 开出 %d 件背包放不下（整单预检）client=%d", def.ID(), len(itemGrants), pl.Conn1)

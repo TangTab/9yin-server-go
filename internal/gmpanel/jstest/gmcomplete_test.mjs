@@ -38,7 +38,7 @@ const vals = (line, c = full) => {
 };
 
 /* ---- 1. 命令表 ---- */
-assert.equal(G.COMMANDS.length, 42, "命令条数（world gmcmd.go 的 case + ratio / loot / items / taolu 四个无目标分流）");
+assert.equal(G.COMMANDS.length, 43, "命令条数（world gmcmd.go 的 case + ratio / loot / items / taolu 四个无目标分流）");
 assert.equal(new Set(G.COMMANDS.map((c) => c.name)).size, G.COMMANDS.length, "命令名不重复");
 assert.equal(G.COMMANDS[0].name, "ratio", "补全列表按表的语义序（ratio / 读状态 / 改属性打头），不按字典序");
 for (const c of G.COMMANDS) {
@@ -57,7 +57,7 @@ assert.equal(res("hello").open, false);
 assert.equal(res("gm ").open, true, "命令列表");
 eq(vals("gm "), G.COMMANDS.map((c) => c.name), "裸 gm：列全部命令");
 eq(vals("gm st"), ["state"], "命令名前缀过滤");
-eq(vals("gm s"), ["state", "set", "scene", "save"], "s 前缀：按表序");
+eq(vals("gm s"), ["state", "set", "skill", "scene", "save"], "s 前缀：按表序");
 assert.ok(res("gm state ").items.length === 3 && res("gm state ").items.every((i) => i.desc === undefined), "who 位列 3 人（去重），不带命令说明");
 assert.equal(vals("gm zzz").length, 0, "没有这个前缀的命令：候选为空（弹层只剩用法行）");
 

@@ -18,6 +18,9 @@
 重跑幂等：自己上一版（overrides_distribution.xml）里的箱不因「box_contents 里已有」
 或「报告 fixed/override」被当成已配置——拼接进 box_contents 之后重跑仍产出同一份。
 
+让位（2026-12-07）：说明写明「某门武学第 N 层 / N 篇一套」的礼包由招式族定稿
+（skill_pack_fill.py）按说明给书页；它接管了的箱（overrides_skill.xml）这里不填。
+
 用法：
   python -I tools/boxgen/distribution_fill.py -root <Res> [-out tools/boxgen/overrides_distribution.xml]
 """
@@ -35,6 +38,7 @@ REPORT = os.path.join(REPO, "testdata", "share", "drop", "boxgen_report.tsv")
 CONTENTS = os.path.join(REPO, "testdata", "share", "drop", "box_contents.xml")
 OUTPUT = os.path.join(HERE, "overrides_distribution.xml")
 HUMAN = os.path.join(HERE, "overrides.xml")
+SKILL = os.path.join(HERE, "overrides_skill.xml")  # 招式族定稿（skill_pack_fill.py）：它接管的箱这里不填
 
 # 开包族 script——GCBoxItem/ChoiceBoxItem/TreasureChest/FurnitureBox 走别的界面链路，
 # 不进还原范围（写了也不会出现在产物里）。
@@ -168,13 +172,16 @@ def domain_tag(sec, name):
     return ""
 
 
-def collect(named, status, contents, own):
+def collect(named, status, contents, own, claimed=frozenset()):
     """→ (样本 [(节, 清单)], 待填 [节], 域专属 [(类, 节, 名)])。
 
     样本＝报告已解析（fixed/*、rule/*）且有清单的箱，不含 own（本生成器自己的产物：
     全量重建后它们在报告里也是 fixed/override，算样本就是自己学自己）。
     待填＝开包族、报告未解析、box_contents 无清单（own 不算「已有」——拼接后重跑
     否则会把自己的产物全判成已配置、把输出清空）、非域专属。
+    claimed＝招式族定稿（skill_pack_fill.py）接管了的箱（小写箱号）：说明写明「某门武学
+    第 N 层 / N 篇一套」的礼包按说明给书页，分布兜底让位——箱名不带招式域关键字的
+    （15年88版本礼包（断情七绝1-3））会被两边同时看上，拼接进 box_contents 之前就得互斥。
     """
     contents_low = {k.lower() for k in contents}
     samples, todo, skipped = [], [], []
@@ -189,7 +196,7 @@ def collect(named, status, contents, own):
             rows = contents.get(low) or contents.get(sec)
             if rows:
                 samples.append((sec, rows))
-        if script not in OPEN_SCRIPTS or resolved:
+        if script not in OPEN_SCRIPTS or resolved or low in claimed:
             continue
         if low in contents_low and not mine:
             continue
@@ -341,7 +348,7 @@ def main():
     status = load_status()
     contents = load_contents()
     own = load_box_ids(args.out)
-    samples, todo, skipped = collect(named, status, contents, own)
+    samples, todo, skipped = collect(named, status, contents, own, load_box_ids(SKILL))
 
     rowcount, cats = analyse(samples)
     order = [c for c in cats if c != "特殊-碎银"]

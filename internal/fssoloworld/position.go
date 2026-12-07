@@ -146,6 +146,8 @@ func (s *Server) handleMovementUpload(pl *Player, message entergen.CustomInbound
 	if !pl.haveRoleState || pl.roleState.Position != pos {
 		return // 位置没被收编（越界 / 切图在途 / 任务影像在播）：不转发给旁观的客户端
 	}
+	// 本人回显 + 位移镜像（moveecho.go）：官服对每条位移上报（静止心跳除外）都回一条 0x21 给上报者本人。
+	s.notePlayerMove(pl, values, pos)
 	// 玩家互见（presence.go）：只转两种上报——行走（state 7 长式：idx6/7 目的地、idx8 速度）转一条
 	// 行走记录，停步 / 原地转向（state 4）转一条停止记录。腾空各态（起跳 8 / 空中 6）官服另发带
 	// 跳跃 / 滑翔标志位的物理记录（群战包 §9.7），本仓不转；起跳上报带的（跳跃速度, 重力）只记

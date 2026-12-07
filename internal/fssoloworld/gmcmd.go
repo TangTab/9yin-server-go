@@ -301,6 +301,10 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 			pl.normalCanUseSynced = s.normalAttackCanUseRows(&pl.roleState) // 行里的 CanUse 即客户端认定值
 		}
 		fmt.Fprintf(nc, ">gm view %s: view %s rebuilt (%d frames)\r", who, fields[2], len(frames))
+	case "skill":
+		// gm skill <who> <list|cap <configID> <n>>：招式修炼上限读数与直设
+		//（页 / 篇书抬的同一个值；gmskill.go）。
+		s.gmSkillCommand(nc, pl, who, fields)
 	case "flush":
 		// 重放 ReadyFrames（登录信息簇+位置，0x0B 进场帧不含——对拍/
 		// 客户端卡死恢复用）。Sequence 自增防与原进场序撞号。
@@ -507,9 +511,12 @@ func parseGMMailLetter(fields []string) (letter rolestate.Letter, problem string
 // 1-300]——面板「货币与物品」子页的发放搜索共用（无目标玩家，分流在
 // gmCommand 目标解析之前）。行协议 `>configID|name|view|equipType|
 // maxAmount`（参考 2433 线 /api/items 行形态裁剪），末行回执命中数；
-// 空 query = 全量前 limit 行。
+// query `-` = 全量前 limit 行（echo 行 token 不能为空——面板初始装载用）。
 func (e *EchoConsole) gmItemsCommand(nc net.Conn, fields []string) {
 	query := fields[1]
+	if query == "-" {
+		query = ""
+	}
 	viewID, limit := 0, 50
 	if len(fields) >= 3 {
 		if v, err := strconv.Atoi(fields[2]); err == nil && v >= 0 && v <= 4 {

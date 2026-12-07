@@ -125,6 +125,7 @@ func TestUseItemSkillBookOfficialDialect(t *testing.T) {
 	st.BagItems = []rolestate.BagItem{
 		{Slot: 5, ConfigID: "book_CS_base_pgd01", ItemType: 23, ViewID: 1, Amount: 1, MaxAmount: 1, Seq: 1},
 	}
+	pinNoteClock(t)
 	f.s.dispatchCustom(f.pl, useMsg(2, 5, 1))
 	accept := f.take()
 	if len(accept) != 4 {
@@ -155,8 +156,8 @@ func TestUseItemSkillBookOfficialDialect(t *testing.T) {
 	}
 	f.finish(t)
 	tail := f.take()
-	if len(tail) != 10 {
-		t.Fatalf("尾段帧数 %d want 10: % x", len(tail), tail)
+	if len(tail) != 12 {
+		t.Fatalf("尾段帧数 %d want 12: % x", len(tail), tail)
 	}
 	if !bytes.Equal(tail[0], mustHex(t, officialFlowEnd)) {
 		t.Errorf("m26 不符官服: % x", tail[0])
@@ -201,12 +202,16 @@ func TestUseItemSkillBookOfficialDialect(t *testing.T) {
 	if !frameContains([][]byte{tail[7]}, []byte("9491")) || !frameContains([][]byte{tail[7]}, []byte("CS_base_pgd01")) {
 		t.Errorf("m1 系统提示异常: % x", tail[7])
 	}
-	if !bytes.Equal(tail[8], mustHex(t, officialConsume)) {
-		t.Errorf("扣件帧不符官服: % x", tail[8])
+	// 九阴志来历行 → m98 860（官服 初始账号登陆-任务-入门3 #8825..#8827 同位；wuxuenote.go）。
+	if !bytes.Equal(tail[8], wantNote(t, f.pl, 0, wuxueNoteSkill, "CS_base_pgd01")) || !bytes.Equal(tail[9], enterCustom98()) {
+		t.Errorf("学会后应跟九阴志笔记行 → m98 860: % x | % x", tail[8], tail[9])
+	}
+	if !bytes.Equal(tail[10], mustHex(t, officialConsume)) {
+		t.Errorf("扣件帧不符官服: % x", tail[10])
 	}
 	// 镜像页清位（ViewID 1 → 镜像页 174=0xAE 同槽位）。
-	if !bytes.Equal(tail[9], mustHex(t, "19ae000500")) {
-		t.Errorf("扣件镜像清位帧异常: % x", tail[9])
+	if !bytes.Equal(tail[11], mustHex(t, "19ae000500")) {
+		t.Errorf("扣件镜像清位帧异常: % x", tail[11])
 	}
 	if f.busy() {
 		t.Error("读条结束后应清读条态")

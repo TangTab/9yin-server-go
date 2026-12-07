@@ -71,7 +71,7 @@
         App.gmTarget = "";
       }
       const who = () => targetName;
-      const needsState = ["role", "item", "archive"].includes(sub); // 这些子页有角色状态快照
+      const needsState = ["role", "archive"].includes(sub); // 这些子页有角色状态快照
       let loadedWho = null; // 选定目标后自动读一次状态与坐标
       const onTargetChanged = () => {
         if (targetName === loadedWho) return;
@@ -336,6 +336,77 @@
       const title = (ic, text, ...extra) => h("div", { class: "section-title" }, [icon(ic, "sm"), text, ...extra]);
       const hint = (text) => h("span", { class: "hint" }, [text]);
 
+      /* ---- 物品检索分页表（「货币与物品」发放与「邮件」附件共用） ----
+       * 数据 = gm items <关键字|-> <页> 300（静默 S.gmRaw，不进应答输出——检索只是
+       * 挑物品的手段，发放 / 发信才进控制台；`-` = 全量首屏）。行协议
+       * configID|name|view|equipType|maxAmount；点一行选中（高亮）→ onPick(行)。
+       * 分页纯前端：一次最多取 300 行，再多的靠关键字收窄。 */
+      function itemPicker(onPick) {
+        const keyword = field("关键字（名称 / ID 子串，回车搜索；空 = 全量）", "", "w-lg");
+        const viewSel = h("select", { class: "sel" }, [["0", "全部页"], ["1", "道具 1"], ["2", "装备 2"], ["3", "材料 3"], ["4", "任务 4"]].map(([v, l]) => h("option", { value: v }, [l])));
+        const sizeSel = h("select", { class: "sel", style: "width:96px", title: "每页行数" }, [10, 20, 50].map((n) => h("option", { value: String(n) }, [n + " 行/页"])));
+        const t = UI.table([{ title: "名称" }, { title: "configID" }, { title: "页" }, { title: "类型" }, { title: "叠上限" }]);
+        const note = h("span", { class: "hint" }, ["加载中…"]);
+        const countLbl = h("span", { class: "dim mono", style: "font-size:11px" });
+        const pageLbl = h("span", { class: "dim mono", style: "font-size:11px" }, ["-"]);
+        const prevB = btn("‹ 上一页", { sm: true, cls: "btn-ghost", onClick: () => { if (page > 0) { page--; render(); } } });
+        const nextB = btn("下一页 ›", { sm: true, cls: "btn-ghost", onClick: () => { if (page < pages() - 1) { page++; render(); } } });
+        let rows = [], page = 0, picked = null, seq = 0; // seq：迟到的旧检索结果不作数
+        const pages = () => Math.max(1, Math.ceil(rows.length / Number(sizeSel.value || 10)));
+        keyword.addEventListener("keydown", (e) => { if (e.key === "Enter") search(); });
+        sizeSel.addEventListener("change", () => { page = 0; render(); });
+        async function search() {
+          const my = ++seq;
+          note.textContent = "检索中…";
+          let lines;
+          try {
+            lines = await S.gmRaw("gm items " + (keyword.value.trim() || "-") + " " + viewSel.value + " 300");
+          } catch (err) {
+            lines = [String((err && err.message) || err)];
+          }
+          if (my !== seq) return;
+          rows = lines.filter((l) => l.split("|").length >= 5).map((l) => {
+            const [id, name, view, equipType, maxAmount] = l.split("|");
+            return { id, name, view, equipType, maxAmount };
+          });
+          page = 0;
+          render();
+          countLbl.textContent = "命中 " + rows.length + (rows.length >= 300 ? "+（只取前 300，输关键字收窄）" : "");
+          note.textContent = rows.length ? "点一行选中。" : "没有匹配项。" + (lines[0] && !rows.length ? " " + lines[0] : "");
+        }
+        function render() {
+          const size = Number(sizeSel.value || 10);
+          const total = pages();
+          if (page >= total) page = total - 1;
+          const slice = rows.slice(page * size, page * size + size);
+          t.setRows(slice.length ? slice.map((r) => h("tr", {
+            class: "clickable" + (picked && picked.id === r.id ? " picked" : ""),
+            onClick: () => { picked = r; onPick(r); render(); },
+          }, [
+            h("td", {}, [h("b", {}, [r.name || r.id])]),
+            h("td", { class: "mono" }, [r.id]),
+            h("td", { class: "num" }, [String(r.view)]),
+            h("td", {}, [r.equipType || "-"]),
+            h("td", { class: "num" }, [r.maxAmount ? String(r.maxAmount) : "-"]),
+          ])) : [UI.emptyRow(5, rows.length ? "（本页空）" : "（先搜索）", "search")]);
+          pageLbl.textContent = "第 " + (page + 1) + " / " + total + " 页";
+          prevB.disabled = page <= 0;
+          nextB.disabled = page >= total - 1;
+        }
+        const el = h("div", {}, [
+          h("div", { class: "frow" }, [h("label", {}, ["检索"]), keyword, viewSel, act("搜索", search), h("span", { class: "grow" }), countLbl]),
+          t.el,
+          h("div", { class: "pager" }, [prevB, pageLbl, nextB, h("span", { class: "grow" }), sizeSel, note]),
+        ]);
+        render();
+        return {
+          el,
+          search,
+          picked: () => picked,
+          clearPick() { picked = null; render(); },
+        };
+      }
+
       /* ---- 子页 ---- */
       function subRole(box) {
         // 属性白名单与命令补全同一份词表（gmcomplete.js PROPS）
@@ -359,63 +430,63 @@
         const setMoney = (prop, inp) => async () => {
           if (!need() || !inp.value) return;
           await send(prop === "money" ? "gm money " + who() + " " + inp.value : "gm set " + who() + " " + prop + " " + inp.value);
-          refreshState();
         };
-        const keyword = field("关键字（名称 / ID 子串）", "", "w-lg");
-        const viewSel = h("select", { class: "sel" }, [["0", "全部页"], ["1", "道具 1"], ["2", "装备 2"], ["3", "材料 3"], ["4", "任务 4"]].map(([v, l]) => h("option", { value: v }, [l])));
-        const resultSel = h("select", { class: "sel", size: "5", style: "width:100%;height:150px;padding:4px" });
         const amount = field("数量", "1", "w-xs");
-        const note = h("div", { class: "hint" }, ["先搜索，选中一行后发放（gm items 行协议 configID|name|view|equipType|maxAmount）。"]);
+        const pickedLbl = h("span", { class: "dim" }, ["（未选——在下方表格点一行）"]);
+        const picker = itemPicker((r) => {
+          pickedLbl.textContent = (r.name || r.id) + "（" + r.id + "）· 页" + r.view;
+          pickedLbl.classList.remove("dim");
+        });
         box.append(
           title("coins", "货币"),
           h("div", { class: "frow" }, [h("label", {}, ["碎银 C1"]), money, act("设置", setMoney("money", money), "btn-primary")]),
           h("div", { class: "frow" }, [h("label", {}, ["官银 C2"]), official, act("设置", setMoney("official", official), "btn-primary")]),
           h("div", { class: "frow" }, [h("label", {}, ["黄金 C0"]), gold, act("设置", setMoney("gold", gold), "btn-primary"), hint("三币各一帧 0x10 Int64；设置后 gm save / 下线自动存。")]),
-          title("package", "发放物品"),
-          h("div", { class: "frow" }, [h("label", {}, ["检索"]), keyword, viewSel, act("搜索", async () => {
-            const q = keyword.value.trim();
-            if (!q) return UI.toast("关键字不能为空", "warn");
-            const lines = await send("gm items " + q + " " + viewSel.value + " 50");
-            // 结果行按 | 列数识别（configID|name|view|equipType|maxAmount）；
-            // 回执 / 用法行无 | 自然排除。
-            const rows = lines.filter((l) => l.split("|").length >= 5);
-            resultSel.replaceChildren(...rows.map((l) => {
-              const [id, name, view, equipType, maxAmount] = l.split("|");
-              return h("option", { value: id }, [(name || id) + " · " + id + " · 页" + view + (equipType ? " · " + equipType : "") + (maxAmount ? " · 叠" + maxAmount : "")]);
-            }));
-            note.textContent = rows.length ? "命中 " + rows.length + " 项，选中一行后发放。" : "没有找到匹配项。" + (lines[0] && !rows.length ? " " + lines[0] : "");
-          })]),
-          h("div", { class: "frow" }, [h("label", {}, ["结果"]), h("div", { style: "flex:1;min-width:240px" }, [resultSel, note]), amount, act("发放", async () => {
-            if (!need() || !resultSel.value) return;
-            await send("gm item " + who() + " " + resultSel.value + " " + (amount.value || "1"));
+          title("package", "发放物品", h("span", { class: "hint", style: "margin-left:8px" }, ["gm items 检索静默进行（不进下方控制台），发放才进"])),
+          h("div", { class: "frow" }, [h("label", {}, ["发放"]), h("span", { style: "flex:1;min-width:200px" }, [pickedLbl]), amount, act("发放", async () => {
+            if (!need()) return;
+            const r = picker.picked();
+            if (!r) return UI.toast("先在下方表格里点一行选中物品", "warn");
+            await send("gm item " + who() + " " + r.id + " " + (amount.value || "1"));
           }, "btn-primary")]),
-          title("user", "状态快照", h("span", { class: "grow" }), act("读余额", refreshState)),
-          stateBox,
+          picker.el,
         );
-        refreshState();
+        picker.search(); // 初始装载：全量首屏（gm items - 0 300）
       }
 
       function subMail(box) {
         const to = field("目标角色名（离线可投）", who());
         const title_ = field("标题（_ 转空格 ≤64）", "", "w-lg");
-        const content = field("正文（_ 转空格 ≤1024）", "", "w-lg");
-        const item = field("物品 config（可空）");
+        // 正文是文本域：world 按空白切字段、再把 _ 转回空格——换行同样折叠成 _
+        const content = h("textarea", { class: "inp mono", rows: "4", placeholder: "正文（_ 转空格 ≤1024；换行折叠成 _）", style: "width:100%;resize:vertical", "aria-label": "邮件正文" });
         const amount = field("数量", "1", "w-xs");
+        const attachLbl = h("span", { class: "dim" }, ["（无附件——在下方表格点一行选中）"]);
+        const picker = itemPicker((r) => {
+          attachLbl.textContent = (r.name || r.id) + "（" + r.id + "）";
+          attachLbl.classList.remove("dim");
+        });
         box.append(
           title("mail", "GM 系统邮件"),
           h("div", { class: "frow" }, [h("label", {}, ["收件人"]), to, hint("在线：单行 0x11 直推 + 存档；离线：store 往返（LoadRole → 补信 → SaveRole）。")]),
           h("div", { class: "frow" }, [h("label", {}, ["标题"]), title_]),
-          h("div", { class: "frow" }, [h("label", {}, ["正文"]), content]),
-          h("div", { class: "frow" }, [h("label", {}, ["附件"]), item, amount, hint("附件入包 0x19+0x18；邮箱容量 50；纯文本信物品留空即可。")]),
+          h("div", { class: "frow" }, [h("label", {}, ["正文"]), h("div", { style: "flex:1;min-width:280px" }, [content])]),
+          h("div", { class: "frow" }, [h("label", {}, ["附件"]), h("span", { style: "flex:1;min-width:200px" }, [attachLbl]), amount, act("清除附件", () => {
+            picker.clearPick();
+            attachLbl.textContent = "（无附件——在下方表格点一行选中）";
+            attachLbl.classList.add("dim");
+          }), hint("附件入包 0x19+0x18；邮箱容量 50；不选即纯文本信。")]),
           h("div", { class: "frow" }, [h("label"), act("发信", async () => {
             if (!to.value || !title_.value) return UI.toast("收件人与标题必填", "warn");
             // world 按空白切字段、再把 _ 转回空格：标题 / 正文里的空白先换成 _，否则带空格的标题会把正文挤到附件位
             const flat = (s) => s.trim().replace(/\s+/g, "_");
             const parts = ["gm mail", to.value.trim(), flat(title_.value), flat(content.value) || "-"];
-            if (item.value) parts.push(item.value.trim() + ":" + (amount.value || "1"));
+            const attach = picker.picked();
+            if (attach) parts.push(attach.id + ":" + (amount.value || "1"));
             await send(parts.join(" "));
           }, "btn-primary")]),
+          picker.el,
         );
+        picker.search(); // 初始装载：全量首屏（gm items - 0 300）
       }
 
       function subSkill(box) {

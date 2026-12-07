@@ -45,20 +45,29 @@ func boxProduct(t *testing.T) {
 	<Property ID="box_partial" script="BoxItem" ItemType="2102" ViewID="1" Name="部分未知箱" MaxAmount="1" FuncPack="1"/>
 	<Property ID="box_bulk" script="BoxItem" ItemType="2102" ViewID="1" Name="大额箱" MaxAmount="1" FuncPack="1"/>
 	<Property ID="box_special" script="BoxItem" ItemType="2102" ViewID="1" Name="混装箱" MaxAmount="1" FuncPack="2"/>
+	<Property ID="box_special_wait" script="BoxItem" ItemType="2102" ViewID="1" Name="带读条的混装箱" MaxAmount="1" FuncPack="1"/>
 	<Property ID="box_vip_only" script="BoxItem" ItemType="2102" ViewID="1" Name="纯特殊行箱" MaxAmount="1" FuncPack="2"/>
+	<Property ID="box_gate" script="BoxItem" ItemType="2102" ViewID="1" Name="非名俊箱" MaxAmount="1" FuncPack="1" UseCondition="18800"/>
 </Object>`)
 	write("item_func_static.xml", `<Object><Property ID="1" PrepareTime="1000"/><Property ID="2"/></Object>`)
 	t.Setenv("NINEYIN_ITEM_XML", dir)
+	// 本文件钉的是「整单直接入包」口径（NINEYIN_BOX_OPEN=direct）；缺省的官服两段式
+	//（掉落箱视图 + m380 逐格拾取）在 itemboxopen_test.go。
+	t.Setenv("NINEYIN_BOX_OPEN", "direct")
 	resetItemCatalog()
-	withLogicTree(t, `<logicclass>
+	withLogicTree(t, boxTestLogicTree)
+}
+
+// boxTestLogicTree 微型类树：物品使用预检按逻辑类挂载要的几个族齐全（缺族会整套
+// 回落数据形态判定）。
+const boxTestLogicTree = `<logicclass>
 	<class id="item" type="TYPE_ITEM">
 		<class id="LearnBook"><class id="SkillBook"/></class>
 		<class id="CapitalItem"/>
 		<class id="BagExpand"><class id="Bag"/></class>
 		<class id="Box"><class id="BoxItem"/><class id="CompensateItem"/></class>
 	</class>
-</logicclass>`)
-}
+</logicclass>`
 
 const boxTestTable = `<ItemBoxes>
   <Box id="box_fixed"><Item id="gift_a" amount="2"/><Item id="gift_b" amount="1"/></Box>
@@ -67,6 +76,7 @@ const boxTestTable = `<ItemBoxes>
   <Box id="box_partial"><Item id="gift_a" amount="2"/><Item id="ghost" amount="1"/></Box>
   <Box id="box_bulk"><Item id="gift_c" amount="150"/><Item id="gift_c" amount="100"/><Item id="gift_d" amount="5"/></Box>
   <Box id="box_special"><Item id="gift_a" amount="1"/><Special kind="vip" amount="30"/><Special kind="money" amount="500"/><Special kind="faculty" amount="2000000"/></Box>
+  <Box id="box_special_wait"><Item id="gift_a" amount="1"/><Special kind="vip" amount="30"/><Special kind="money" amount="500"/><Special kind="faculty" amount="2000000"/></Box>
   <Box id="box_vip_only"><Special kind="vip" amount="7"/></Box>
   <Package id="pack_a"><Item id="gift_a" min="1" max="1" weight="1"/><Item id="gift_b" min="2" max="3" weight="3"/></Package>
   <Package id="pack_b"><Item id="gift_a" min="1" max="1" weight="1"/><Item id="ghost" min="1" max="1" weight="1"/></Package>
@@ -495,12 +505,15 @@ func TestUseItemBoxRealCatalog(t *testing.T) {
 	}
 	f := newItemUseFixture(t)
 	st := &f.pl.roleState
+	// 惊鸿礼盒 UseCondition=17545「江湖名俊」：开包面过物品行使用条件（itembox.go），夹具给名俊在期。
+	st.Vip.End[rolestate.VipTypeNormal] = combatNow().Unix() + 86400
 	open := func(configID string) map[string]int {
 		st.BagItems = []rolestate.BagItem{{Slot: 3, ConfigID: configID, ItemType: 2102, ViewID: 1, Amount: 1, MaxAmount: 1, Seq: 1}}
 		f.s.dispatchCustom(f.pl, useMsg(2, 3, 1))
 		if f.busy() {
 			f.finish(t)
 		}
+		pickAllItemBox(t, f) // 缺省两段式：右键开的窗客户端自动全部拾取（倒序连发 m380）
 		f.take()
 		got := amounts(st)
 		delete(got, configID)

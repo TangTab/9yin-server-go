@@ -61,6 +61,8 @@ const bookOrderSkill = "CS_jh_cqgf04"
 //
 // 可修炼满层曲线 share/faculty/wuxuelevelinfo.ini：招式 7 行＝满层 8（目录逐级行数不止 8）、
 // 轻功实例 4 行＝满层 5。bo_wx_big（标称 12，没写条件）用来验「书的上限夹到可修炼满层」。
+// 页号超出满层的页 bo_wx_p9（9，没写条件）/ bo_qg_p7（轻功 7，没写条件）给
+// TestBookOrderPageBeyondFull：页序按页号判，不拿夹到满层后的上限判。
 func bookOrderFixture(t *testing.T) *skillFixture {
 	t.Helper()
 	f := withNeiGongPointHost(t)
@@ -165,6 +167,8 @@ func bookOrderFixture(t *testing.T) *skillFixture {
 		{"bo_wx_roll", "SkillBook", "2", "", 23},
 		{"bo_wx_none", "SkillBook", "2", "", 23},
 		{"bo_wx_big", "SkillBook", "2", ` SkillMaxLevel="12"`, 23},
+		{"bo_wx_p9", "SkillPage", "2", ` SkillMaxLevel="9"`, 23},
+		{"bo_qg_p7", "SkillBook", "5", ` SkillMaxLevel="7"`, 27},
 		{"bo_qg_p1", "SkillBook", "5", ` SkillMaxLevel="1" UseCondition="8006"`, 27},
 		{"bo_qg_p2", "SkillBook", "5", ` SkillMaxLevel="2" UseCondition="8007"`, 27},
 		{"bo_qg_p3", "SkillBook", "5", ` SkillMaxLevel="3" UseCondition="8004"`, 27},
@@ -648,11 +652,62 @@ func TestBookOrderChapterThenPage(t *testing.T) {
 	}
 }
 
+// 页号超出可修炼满层的页（真实数据：金蝉脱壳 05 / 06、浮香暗度第九~十二页等 5 个目标）：
+// 页序按页号判，不拿夹到满层后的上限判——满层前一格时夹后上限恰好是「当前 + 1」，不冒充
+// 缺的那一页被用掉；页号等于当前 + 1 时上限已到满层，同样不生效。招式与轻功实例同口径。
+func TestBookOrderPageBeyondFull(t *testing.T) {
+	f := bookOrderFixture(t)
+	st := &f.pl.roleState
+	max := func() int { return skillMaxOf(st, bookOrderSkill) }
+
+	bagBooks(st, "bo_wx_p9")
+	if useBook(t, f, 5) || len(st.Skills) != 0 {
+		t.Fatalf("未学时用第 9 页应拒（不是第 1 页）: skills=%+v", st.Skills)
+	}
+	bagBooks(st, "bo_wx_p1", "bo_wx_p2", "bo_wx_p3", "bo_wx_p4", "bo_wx_p5", "bo_wx_p6", "bo_wx_p7")
+	for i, want := range []int{1, 2, 3, 4, 5, 6} {
+		if !useBook(t, f, int32(5+i)) || max() != want {
+			t.Fatalf("第 %d 页应把上限抬到 %d: max=%d", i+1, want, max())
+		}
+	}
+	// 上限 6：第 9 页夹到满层 8、不是 7 → 跳页拒；第 7 页（官方门槛 [6,6]）→ 7。
+	bagBooks(st, "bo_wx_p9", "bo_wx_p7")
+	if useBook(t, f, 5) || max() != 6 {
+		t.Fatalf("上限 6 时用第 9 页应拒（跳页）: max=%d", max())
+	}
+	if !useBook(t, f, 6) || max() != 7 {
+		t.Fatalf("第 7 页（官方门槛 [6,6]）应抬到 7: max=%d", max())
+	}
+	// 上限 7＝满层 8 的前一格：夹后上限 8 恰好是当前 + 1，仍按页号拒——不冒充缺的第 8 页。
+	bagBooks(st, "bo_wx_p9", "bo_wx_big")
+	if useBook(t, f, 5) || max() != 7 {
+		t.Fatalf("上限 7 时用第 9 页应拒（不冒充第 8 页）: max=%d", max())
+	}
+	if !useBook(t, f, 6) || max() != 8 {
+		t.Fatalf("标称 12 的篇应把上限抬到可修炼满层 8: max=%d", max())
+	}
+	bagBooks(st, "bo_wx_p9")
+	if useBook(t, f, 5) || max() != 8 {
+		t.Fatalf("上限已是满层 8，第 9 页应无生效目标: max=%d", max())
+	}
+
+	// 轻功实例（静态满层 5）：上限 4 时第 7 页夹到 5，恰好是当前 + 1，同样拒。
+	const qg = bookOrderQingGong
+	st.QingGongSkills = []string{qg}
+	st.QingGongMaxLevel = map[string]int32{qg: 4}
+	bagBooks(st, "bo_qg_p7")
+	if useBook(t, f, 5) || st.QingGongMaxLevel[qg] != 4 {
+		t.Fatalf("轻功上限 4 时用第 7 页应拒（不冒充第 5 页）: max=%d", st.QingGongMaxLevel[qg])
+	}
+}
+
 // reject：不成立时给出原因（trace 用）——无生效目标 / 页跳页 / 篇没到上一篇档；成立空串。
+// 页序按页号（declared）判，不拿夹到满层后的上限（cap）判。
 func TestBookOrderRejectReason(t *testing.T) {
 	order := &bookOrder{targets: map[string][]bookTier{"t": {{cap: 5}, {cap: 6}, {cap: 6, page: true}, {cap: 7}}}}
 	for _, c := range []struct {
 		page, tiered bool
+		declared     int // 0＝与 cap 相同
 		cap, cur     int
 		want         string
 	}{
@@ -666,10 +721,18 @@ func TestBookOrderRejectReason(t *testing.T) {
 		{cap: 7, tiered: true, cur: 5, want: "篇不按序"},
 		{cap: 7, tiered: true, cur: 6, want: ""},
 		{cap: 7, cur: 5, want: ""}, // 没写条件 / 有官方门槛行：这里不限顺序
+		// 页号 9 超出满层、夹到 8：满层前一格（7）不冒充第 8 页；到满层无生效目标。
+		{page: true, declared: 9, cap: 8, cur: 7, want: "页不按序：第 9 页、当前上限 7"},
+		{page: true, declared: 9, cap: 8, cur: 8, want: "无生效目标"},
+		{page: true, declared: 9, cap: 8, cur: 0, want: "页不按序"},
 	} {
-		got := order.reject("t", c.page, c.tiered, c.cap, c.cap, c.cur)
+		declared := c.declared
+		if declared == 0 {
+			declared = c.cap
+		}
+		got := order.reject("t", c.page, c.tiered, declared, c.cap, c.cur)
 		if c.want == "" && got != "" || c.want != "" && !strings.Contains(got, c.want) {
-			t.Errorf("reject(page=%t tiered=%t cap=%d cur=%d) = %q want 含 %q", c.page, c.tiered, c.cap, c.cur, got, c.want)
+			t.Errorf("reject(page=%t tiered=%t declared=%d cap=%d cur=%d) = %q want 含 %q", c.page, c.tiered, declared, c.cap, c.cur, got, c.want)
 		}
 	}
 }
@@ -737,9 +800,28 @@ func TestBookOrderChapterThenPageRealRoot(t *testing.T) {
 		{"book_CS_wd_tjj0506", 6, 0},
 		{"book_CS_wd_gm_tjj0507", 6, 7},
 		{"book_CS_wd_tjj0507", 6, 7},
+		// 抓包里 tbook 新学的犀牛望月（CS_wd_tjj06，上限 5）：同样第 6 页接得上、第 7 页拒。
+		{"book_CS_wd_gm_tjj0606", 5, 6},
+		{"book_CS_wd_gm_tjj0607", 5, 0},
 		{"tbook_CS_wd_tjj04", 13, 0},
 		{"book_CS_wd_gm_tjj0406", 13, 0},
 		{"book_CS_wd_gm_tjj0406", 5, 6},
+		// 12-07 第二轮抓包（会话 52374 / 61368）包里的另几本：天马行空 5/5，可修炼满层 5（曲线
+		// 4 行、目录 5 行、页只出到第五页）——「天马行空6 / 7」夹到满层后无生效目标，第 5 页接在 4 后面。
+		{"book_CS_wd_gm_tjj0205", 4, 5},
+		{"book_CS_wd_tjj0206", 4, 0},
+		{"book_CS_wd_tjj0206", 5, 0},
+		{"book_CS_wd_tjj0206_bak_01", 5, 0},
+		{"book_CS_wd_tjj0207", 5, 0},
+		// 页号超出可修炼满层（金蝉脱壳满层 4、浮香暗度满层 8）：页序按页号判，满层前一格不
+		// 冒充缺的那一页；到满层无生效目标。官方门槛行同口径（金蝉脱壳04 [3,3]）。
+		{"book_CS_single_jctq04", 3, 4},
+		{"book_CS_single_jctq05", 3, 0},
+		{"book_CS_single_jctq05", 4, 0},
+		{"book_CS_single_jctq06", 3, 0},
+		{"book_CS_jh_jhsyd0506", 5, 6},
+		{"book_CS_jh_jhsyd0509", 7, 0},
+		{"book_CS_jh_jhsyd0509", 8, 0},
 	} {
 		cap, ok := use(c.item, c.cur)
 		if cap != c.want || ok != (c.want > 0) {

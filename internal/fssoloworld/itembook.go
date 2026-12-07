@@ -24,7 +24,8 @@ package fssoloworld
 // 传承心法（SkillScroll 的 AddLevel 直升层）未接：按 AddMaxLevel 只抬上限。
 //
 // 帧序（官服建号-04 再战江湖学坐忘功 #455..#459 同形，去掉引导专用的
-// m371）：View43 追加行 → m141 [内功,"NeiGong"] → m1 [2,"9491",内功]；抬
+// m371）：View43 追加行 → m141 [内功,"NeiGong"] → m1 [2,"9491",内功] → 九阴志
+// 来历行 → m98 [860]（2026-12-01 初始账号登陆-任务-入门3 #8263..#8268；wuxuenote.go）；抬
 // 上限走行级增量 0x10（已存在行号裸 0x18 不触发客户端 updateitem，
 // entergen.BookUpdateFrame 注）。新书的 varprop 点数会改三才等级/实力点数
 // （并可能满足开穴规则）——jingMaiOnNeiGongChanged + syncPowerLevel 在受理
@@ -173,6 +174,8 @@ func (s *Server) applyBookLearn(pl *Player, learn bookLearn, b *frameBuilder) {
 	}
 	b.custom(141, entergen.CustomString(learn.configID), entergen.CustomString("NeiGong"))
 	b.custom(1, entergen.CustomInt(2), entergen.CustomString(tipsLearnedSkill), entergen.CustomString(learn.configID))
+	// 九阴志来历行 → m98 860（官服学内功书 #8266..#8268 同位；wuxuenote.go）。
+	s.noteWuxueLearned(pl, wuxueNoteNeiGong, learn.configID, b)
 	s.trace("item use: 学会内功 %s（L1/%d）client=%d", learn.configID, learn.cap, pl.Conn1)
 }
 

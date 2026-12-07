@@ -18,6 +18,9 @@ package gmpanel
 //   - treasure_subpage.mjs「火浣台」：gm treasure give 发放、window 免格位开窗四键；
 //   - card_subpage.mjs「风物志 / 身份装」：gm card 收集 / 穿脱 / 发卡牌道具、gm fashion
 //     激活 / 穿脱（卸下拉的槽位属性名）；
+//   - item_mail_subpage.mjs「货币与物品」/「邮件」：物品检索分页表（gm items 静默
+//     全量首屏 / 翻页 / 每页行数 / 选中高亮）、发放行在表格上方（gm item）、邮件
+//     正文文本域与附件选行（gm mail config:数量）；
 //   - shell_test.mjs 启动壳（app.js）：导航 / 路由 / 轮询发 Bus tick（详情抽屉
 //     靠它刷）/ 自动刷新开关，详情抽屉的订阅摘除与叠开替换、未建角不出 "null"，
 //     目标下拉失败保留名单，日志「清屏」只显示新行，角色查询深链占位，补全
@@ -51,6 +54,7 @@ func TestCardSubpageJS(t *testing.T)     { runSubpageJS(t, "card_subpage.mjs") }
 func TestQingGongSubpageJS(t *testing.T) { runSubpageJS(t, "qinggong_subpage.mjs") }
 func TestMountSubpageJS(t *testing.T)    { runSubpageJS(t, "mount_subpage.mjs") }
 func TestCloneSubpageJS(t *testing.T)    { runSubpageJS(t, "clone_subpage.mjs") }
+func TestItemMailSubpageJS(t *testing.T) { runSubpageJS(t, "item_mail_subpage.mjs") }
 
 // jstestScripts 回归涉及的前端脚本（相对 web/static/assets/js；pages/ 整目录另行
 // 处理，index.html 的 script 清单由 TestIndexScriptTags 守）。app.js 启动壳只在

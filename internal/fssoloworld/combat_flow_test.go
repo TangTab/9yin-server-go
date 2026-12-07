@@ -542,7 +542,8 @@ func TestCombatLockEngagementReachesBystander(t *testing.T) {
 func TestCombatRushLandingEngages(t *testing.T) {
 	f := newCombatFixture(t, 6, map[string]string{"MaxLife": "9000"})
 	_, seen := f.bystander(t)
-	f.s.handleSkillCast(f.pl, castMessage(rushSkill, 100, 5, 200, 1.571, f.target(), 106, 5, 200))
+	// 9m 带外暂存 → 4.5m 的接近上报进带授予（落点 104.5）→ m212 落地。
+	f.s.handleSkillCast(f.pl, castMessage(rushSkill, 97, 5, 200, 1.571, f.target(), 106, 5, 200))
 	got := wantText(combatText(f.s, f.pl, f.monster, f.take()))
 	if !strings.HasSuffix(got, "m707(i:15) | me:LogicState=2") {
 		t.Fatalf("常态下暂存簇尾应补拔刀帧:\n got: %s", got)
@@ -550,7 +551,7 @@ func TestCombatRushLandingEngages(t *testing.T) {
 	if f.monster.logicState() != logicNormal || f.relations() != 0 {
 		t.Fatalf("暂存时还不该交手: npc logic=%d relations=%d", f.monster.logicState(), f.relations())
 	}
-	f.s.handleRushApproach(f.pl, moveMessage(220, 104.5, 5, 200, 0, nil))
+	f.s.handleRushApproach(f.pl, moveMessage(220, 101.5, 5, 200, 0, nil))
 	f.take()
 	f.take()
 	*seen = nil // 授予簇的 m24 c61 本来就广播（冲锋起手），只看落地簇

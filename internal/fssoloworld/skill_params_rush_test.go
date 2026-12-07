@@ -352,12 +352,12 @@ func TestSkillConsumeModifiersAndGates(t *testing.T) {
 	pl.combat.live.sp = 5
 	pl.combat.mu.Unlock()
 	f.advance(4 * time.Second)
-	s.handleSkillCast(pl, castMessage(rushSkill, 100, 5, 200, 1, &target, 106, 5, 200))
+	s.handleSkillCast(pl, castMessage(rushSkill, 97, 5, 200, 1, &target, 106, 5, 200))
 	f.take()
 	pl.combat.mu.Lock()
 	pl.combat.live.sp = 2 // 进带前战意不足 5
 	pl.combat.mu.Unlock()
-	s.handleRushApproach(pl, moveMessage(220, 104.5, 5, 200, 0, nil))
+	s.handleRushApproach(pl, moveMessage(220, 101.5, 5, 200, 0, nil))
 	f.assertFrames(t, f.take(), "CurSkillID= | m26() | PauseSkill= | m707(i:9022)")
 }
 
@@ -587,9 +587,12 @@ func TestSkillRushActionResolution(t *testing.T) {
 	}
 }
 
-// TestSkillRushAirTierHeightGateAndAOI 混层闸（近距高度差 >1m 不直收而暂存带 CurIsAirSkill=4）、
-// 空中档 3D 距离授予（flag=2 + 空中动作 + 低→高落点不抬升 + AOI 广播 + 落地 0x21 轻功终结符）。
-func TestSkillRushAirTierHeightGateAndAOI(t *testing.T) {
+// TestSkillRushAirborneCastTiersAndAOI 离地分流看位移镜像、不看高度差：
+// ① 地面走上报后打高 3m 的近距目标——地面档直收，不带 CurIsAirSkill；
+// ② 腾空上报后近距——离地直收：CurSkillID 后带 CurIsAirSkill=4，收招补 CurIsAirSkill=0；
+// ③ 离地带内按压——受理即授：flag=2 + 空中动作 + 低→高落点取目标平面 + AOI 裸广播 +
+// 落地首帧 0x21 轻功终结符。
+func TestSkillRushAirborneCastTiersAndAOI(t *testing.T) {
 	f := newSkillFixture(t)
 	s, pl := f.s, f.pl
 	// 同场景另一名在线观察者，验证 c61 AOI 广播。
@@ -610,40 +613,59 @@ func TestSkillRushAirTierHeightGateAndAOI(t *testing.T) {
 		prevObs(got, frame)
 	}
 	t.Cleanup(func() { clientSendObserver = prevObs })
-
-	target := testTarget
-	// 水平距离仅 2m（直收带 3.5m 内），但目标高出 3m（>1m 混层闸）：不直收，走暂存并发 CurIsAirSkill=4。
-	s.handleSkillCast(pl, castMessage(rushSkill, 100, 5, 200, 1, &target, 102, 8, 200))
-	stageText := strings.Join(describeFrames(t, f.take(), f.origin), " | ")
-	if !strings.Contains(stageText, "CurIsAirSkill=4") || !strings.Contains(stageText, "PauseSkill="+rushSkill) {
-		t.Fatalf("混层近距应暂存并带 CurIsAirSkill=4: %s", stageText)
+	finish := func(want string) {
+		t.Helper()
+		f.pl.combat.mu.Lock()
+		seq, locked := f.pl.combat.castSeq, f.pl.combat.locked
+		f.pl.combat.mu.Unlock()
+		f.s.finishCast(f.pl, seq, locked)
+		f.assertFrames(t, f.take(), want)
 	}
 
-	// 低→高空中档上报（y=5 → 目标 y=8，3D 距离 √(10^2+3^2)≈10.44m ≤ 14.5m）：
-	// flag=2，动作 qg_fastruning_s_0h_01，低→高落点 y=8.000（不抬升 +1.0），并向观察者裸广播 c61。
-	s.handleRushApproach(pl, moveMessage(220, 92, 5, 200, 0, nil))
-	grantText := strings.Join(describeFrames(t, f.take(), f.origin), " | ")
-	if !strings.Contains(grantText, "m24(o:1/1,i:61,f:100.500,f:8.000,f:200.000,i:2,s:qg_fastruning_s_0h_01)") {
-		t.Fatalf("低→高空中授予帧不符: %s", grantText)
+	target := testTarget
+	// ① 地面走（坡地上打着高处的目标）：2m 外、高 3m → 地面档直收。
+	s.handleMovementUpload(pl, rushWalkUpload(0x00000F01, 100, 5, 200, 101, 200, 4.5, 1.0))
+	f.take() // 本人回显
+	s.handleSkillCast(pl, castMessage(rushSkill, 100, 5, 200, 1, &target, 102, 8, 200))
+	text := strings.Join(describeFrames(t, f.take(), f.origin), " | ")
+	if strings.Contains(text, "CurIsAirSkill") || strings.Contains(text, "i:61,") || !strings.Contains(text, "m284()") {
+		t.Fatalf("地面走上报后近距应按地面档直收: %s", text)
+	}
+	finish("CantMove=0 | CantParry=0 | CurSkillID=")
+	f.advance(7 * time.Second)
+
+	// ② 腾空上报 → 离地；目标同高、水平 2m（≤ 出招距离 3 + 2）：离地直收。
+	s.handleMovementUpload(pl, rushAirUpload(0x00002402, 100, 5, 200, 101, 200, 3, 5.5, 9.8))
+	f.take()
+	s.handleSkillCast(pl, castMessage(rushSkill, 100, 5, 200, 1, &target, 102, 5, 200))
+	text = strings.Join(describeFrames(t, f.take(), f.origin), " | ")
+	assertSequence(t, text, "CurSkillID="+rushSkill+" | CurIsAirSkill=4", "m284()")
+	finish("CantMove=0 | CantParry=0 | CurSkillID= | CurIsAirSkill=0")
+	f.advance(7 * time.Second)
+
+	// ③ 仍在空中，8m 外按压（3D 8.54 ∈ (直收带 3.5, 14.5]）：受理即授，没有 m25。
+	s.handleSkillCast(pl, castMessage(rushSkill, 92, 5, 200, 1, &target, 100, 8, 200))
+	text = strings.Join(describeFrames(t, f.take(), f.origin), " | ")
+	assertSequence(t, text, "CurSkillID="+rushSkill,
+		"m24(o:1/1,i:61,f:98.500,f:8.000,f:200.000,i:2,s:qg_fastruning_s_0h_01)",
+		"CantMove=1 | CantParry=1", "MP=46", "QingGongPoint=120", "m707(i:15)")
+	if strings.Contains(text, "m25(") || strings.Contains(text, "PauseSkill=") {
+		t.Fatalf("受理即授不应带 m25 / PauseSkill: %s", text)
 	}
 	if len(watcherFrames) != 1 {
 		t.Fatalf("同场景观察者应收到 1 条裸 c61 广播，got %d", len(watcherFrames))
 	}
-
 	// 空中落地 m212：首帧补 0x21 轻功终结符，后跟 CantMove=0。
 	tail := int32(1)
-	s.handleDashLanding(pl, moveMessage(212, 100.5, 8, 200, 0, &tail))
+	s.handleDashLanding(pl, moveMessage(212, 98.5, 8, 200, 0, &tail))
 	landFrames := f.take()
-	if len(landFrames) == 0 || landFrames[0][0] != 0x21 {
-		t.Fatalf("空中落地首帧应为 0x21 轻功终结符，got %d 帧 op=%#x", len(landFrames), func() byte {
-			if len(landFrames) > 0 {
-				return landFrames[0][0]
-			}
-			return 0
-		}())
+	if len(landFrames) < 2 || landFrames[0][0] != 0x21 {
+		t.Fatalf("空中落地首帧应为 0x21 轻功终结符，got %d 帧", len(landFrames))
 	}
+	// 收招：CurSkillID="" 之后补 CurIsAirSkill=0（官服 技能4 146）。
+	finish("CantMove=0 | CantParry=0 | CurSkillID= | CurIsAirSkill=0")
 
-	// 直收带分族验证：3m 族 = CastRange+0.5，6m 族 = CastRange+1.0。
+	// 直收带分族：3m 族 = CastRange+0.5，6m 族 = CastRange+1.0。
 	if got := rushDirectBand(skilldata.Definition{CastRange: 3}); got != 3.5 {
 		t.Errorf("3m 族直收带 = %.2f, want 3.5", got)
 	}
@@ -652,8 +674,29 @@ func TestSkillRushAirTierHeightGateAndAOI(t *testing.T) {
 	}
 }
 
-// TestSkillAreaGroundRush 范围点地冲锋技（CanRush + !NeedsTarget + 地面点）：
-// ≤3.5m 直接施放；(3.5m, RushRange] 发 c61 + AOI 广播；>RushRange 拒 9041。
+// TestSkillRushAirStageRearm 离地暂存（受理簇带 CurIsAirSkill=4）被新按键覆盖：三清里补
+// CurIsAirSkill=0（官服再武装同序：CurSkillID="" → CurIsAirSkill=0 → m26 → PauseSkill=""）。
+func TestSkillRushAirStageRearm(t *testing.T) {
+	f := newSkillFixture(t)
+	s, pl := f.s, f.pl
+	target := testTarget
+	s.handleMovementUpload(pl, rushAirUpload(0x00002402, 100, 5, 200, 101, 200, 3, 5.5, 9.8))
+	f.take()
+	s.handleSkillCast(pl, castMessage(rushSkill, 100, 5, 200, 1, &target, 140, 5, 200))
+	text := strings.Join(describeFrames(t, f.take(), f.origin), " | ")
+	assertSequence(t, text, "CurSkillID="+rushSkill+" | CurIsAirSkill=4", "m25(i:30000,s:skill_pause)")
+	s.handleSkillCast(pl, castMessage(areaSkill, 100, 5, 200, 1, nil, 0, 0, 0))
+	f.assertFrames(t, f.take(),
+		"CurSkillID= | CurIsAirSkill=0 | m26() | PauseSkill= | CurSkillID="+areaSkill+" | CurSkillTarget=o:0/0 | "+
+			cdInsert("0", "5830", "+0ms", "+3000ms", teamNone)+" | "+
+			cdInsert("1", catWindow, "+0ms", "+1000ms", teamNone)+" | "+
+			cdInsert("2", "50000", "+0ms", "+7000ms", "50124")+" | MPRatio=94 | MP=52 | "+
+			casterLoc+" | "+casterSync+" | m20(o:1/1,s:"+areaSkill+",o:0/0,i:0,f:0.000)")
+}
+
+// TestSkillAreaGroundRush 范围点地冲锋技（CanRush + 无锁定目标 + 地面点，官服 CS_jh_hyjf07）：
+// ≤3.5 直接收（领头一对朝地面点、m20 尾带地面点）；(3.5, CastRange+1.5] 受理即授（c61 冲向
+// 地面点身前 1.5m、y+1）；更远拒 m1[2,"9041"]；在途再按被冷却闸门吞掉、冲锋不取消；m212 落地簇。
 func TestSkillAreaGroundRush(t *testing.T) {
 	f := newSkillFixture(t)
 	s, pl := f.s, f.pl
@@ -662,67 +705,100 @@ func TestSkillAreaGroundRush(t *testing.T) {
 		t.Fatal("定义缺席")
 	}
 	def.CanRush = true
-	def.RushRange = 20
+	def.CastRange = 15 // 同 CS_jh_hyjf07：出招距离 15 → 最远点距 16.5（官服 16.02 受理、16.99 起拒）
+	def.RushRange = 30
 	def.Flow.GRushAction = "qg_fastrun_2h_01"
+	plan := func(gx float32) [][]byte {
+		cast, _ := parseSkillCast(castGroundMessage(areaSkill, 100, 5, 200, 0, gx, 5, 200).Values)
+		frames, _ := s.planSkillCast(pl, def, cast)
+		return frames
+	}
+	lead := "loc(100.000,5.000,200.000,1.571) | m337(o:1/1,f:100.000,f:5.000,f:200.000,f:1.571)"
+	rows := cdInsert("0", "5830", "+0ms", "+3000ms", teamNone) + " | " +
+		cdInsert("1", catWindow, "+0ms", "+1000ms", teamNone) + " | " +
+		cdInsert("2", "50000", "+0ms", "+7000ms", "50124")
 
-	// 1. 距离 25m > RushRange 20m → 拒 9041。
-	castFar, _ := parseSkillCast(castGroundMessage(areaSkill, 100, 5, 200, 0, 125, 5, 200).Values)
-	frames, _ := s.planSkillCast(pl, def, castFar)
-	f.assertFrames(t, frames, "m707(i:9041)")
+	// 1. 17m > 16.5：拒 m1[2,"9041"]（官服 技能4 271.5），没有领头位置对。
+	f.assertFrames(t, plan(117), "m1(i:2,s:9041)")
 
-	// 2. 距离 10m ∈ (3.5, 20] → 发 c61 冲向地面点 (110, 6.0, 200)，在途重按拒 9033。
-	castMid, _ := parseSkillCast(castGroundMessage(areaSkill, 100, 5, 200, 0, 110, 5, 200).Values)
-	frames, _ = s.planSkillCast(pl, def, castMid)
-	f.assertFrames(t, frames, "m24(o:1/1,i:61,f:110.000,f:6.000,f:200.000,i:1,s:qg_fastrun_2h_01)")
-	dupFrames, _ := s.planSkillCast(pl, def, castMid)
-	f.assertFrames(t, dupFrames, "m707(i:9033)")
+	// 2. 10m：受理即授（官服 技能4 241.024）。
+	f.assertFrames(t, plan(110), lead+" | CurSkillID="+areaSkill+" | "+
+		"m24(o:1/1,i:61,f:108.500,f:6.000,f:200.000,i:1,s:qg_fastrun_2h_01) | CantMove=1 | CantParry=1 | "+
+		rows+" | MPRatio=94 | MP=52 | m707(i:15) | LogicState=2")
 
-	// 清在途点地状态后测试近距直收。
+	// 3. 在途再按同一技：冷却闸门零应答，冲锋不取消。
+	if got := plan(110); len(got) != 0 {
+		t.Fatalf("冷却中的再按应零应答: %v", describeFrames(t, got, f.origin))
+	}
 	pl.combat.mu.Lock()
-	if pl.combat.areaRush != nil {
-		pl.combat.areaRush.Stop()
-		pl.combat.areaRush = nil
-	}
-	pl.combat.curSkill, pl.combat.locked = "", false
+	staged := pl.combat.staged != nil && pl.combat.staged.granted
 	pl.combat.mu.Unlock()
-
-	// 3. 距离 2m ≤ 3.5m → 直接执行，不发 c61。
-	castNear, _ := parseSkillCast(castGroundMessage(areaSkill, 100, 5, 200, 0, 102, 5, 200).Values)
-	frames, _ = s.planSkillCast(pl, def, castNear)
-	text := strings.Join(describeFrames(t, frames, f.origin), " | ")
-	if strings.Contains(text, "i:61,") || !strings.Contains(text, "CurSkillID="+areaSkill) {
-		t.Fatalf("≤3.5m 应直接施放而非冲锋: %s", text)
+	if !staged {
+		t.Fatal("在途的范围点地冲锋应保持")
 	}
+
+	// 4. m212 到位：落地簇（官服 技能4 241.024 / 230.265，16 例里 10 例的形）：首条 0x1F 取
+	// m212 自报朝向（归一到 [0,2π)：−0.5 → 5.783），随后朝地面点的一对（无尾参）与 m20。
+	tail := int32(1)
+	s.handleDashLanding(pl, moveMessage(212, 108.5, 5, 200, -0.5, &tail))
+	at := "loc(108.500,5.000,200.000,1.571)"
+	f.assertFrames(t, f.take(),
+		"CantMove=0 | CantParry=0 | loc(108.500,5.000,200.000,5.783) | m26() | "+at+" | "+
+			"m337(o:1/1,f:108.500,f:5.000,f:200.000,f:1.571) | "+
+			"m20(o:1/1,s:"+areaSkill+",o:0/0,i:0,f:0.000,f:110.000,f:5.000,f:200.000)")
+	pl.combat.mu.Lock()
+	seq, locked := pl.combat.castSeq, pl.combat.locked
+	pl.combat.mu.Unlock()
+	s.finishCast(pl, seq, locked)
+	f.take()
+
+	// 5. ≤3.5m 直接收（官服 技能 55.586）：领头一对朝地面点 + 出招对（朝向取按压自报）+
+	// m20 尾带地面点，没有 c61。
+	f2 := newSkillFixture(t)
+	cast, _ := parseSkillCast(castGroundMessage(areaSkill, 100, 5, 200, 0, 102, 5, 200).Values)
+	frames, _ := f2.s.planSkillCast(f2.pl, def, cast)
+	f2.assertFrames(t, frames, lead+" | CurSkillID="+areaSkill+" | "+rows+" | MPRatio=94 | MP=52 | "+
+		"loc(100.000,5.000,200.000,0.000) | m337(o:1/1,f:100.000,f:5.000,f:200.000,f:0.000,i:0) | "+
+		"m20(o:1/1,s:"+areaSkill+",o:0/0,i:0,f:0.000,f:102.000,f:5.000,f:200.000) | LogicState=2")
 }
 
-// TestSkillRushSixMeterFamilyNoDefaultGroundBand 6m 族（CastRange >= 5）无静态 RushRange / 加成时
-// 地面不授予 c61（直收带 7m 已大于默认 6.5m）；加成把冲锋距离扩过直收带后才授予。
-func TestSkillRushSixMeterFamilyNoDefaultGroundBand(t *testing.T) {
+// TestSkillRushSixMeterFamilyGroundBand 6m 族（CastRange >= 5）地面带＝(直收带 7, 8.5]
+// （官服 hyjf02 在 8.11 授予、从不在 ≤6.5 授予）：9m 不授予、8m 授予；加成把上限抬到 13.5 后
+// 12m 也授予。
+func TestSkillRushSixMeterFamilyGroundBand(t *testing.T) {
 	f := newSkillFixture(t)
 	s, pl := f.s, f.pl
-	def, ok := s.skillDefinition(pl, rushSkill)
-	if !ok {
-		t.Fatal("定义缺席")
-	}
-	def.CastRange = 6
-	def.TargetShape.Para2 = 6
+	def := rushTestDef(t, s, pl, 6)
 	def.RushRange = 0
-	target := testTarget
-
-	// 距 10m 暂存。
-	cast, _ := parseSkillCast(castMessage(rushSkill, 100, 5, 200, 1, &target, 110, 5, 200).Values)
-	s.planSkillCast(pl, def, cast)
-	f.take()
-	// 走到 6m（<= 6.5m 默认地面冲锋，但 6m 族直收带 7m）：地面不授予 c61。
-	s.handleRushApproach(pl, moveMessage(220, 104, 5, 200, 0, nil))
-	if got := f.take(); len(got) != 0 {
-		t.Fatalf("6m 族默认地面无冲锋带，不应授予 c61: %v", describeFrames(t, got, f.origin))
+	if lo, hi := s.rushBand(pl, def, rushTierGround); lo != 7 || hi != 8.5 {
+		t.Fatalf("6m 族地面带 = [%.2f, %.2f], want (7, 8.5]", lo, hi)
 	}
-	// 面板 GRushRangeAdd +5m（6.5 → 11.5 > 7.0）后：8m 处授予 c61。
-	pl.panel = map[string]float64{"GRushRangeAdd": 6.5}
-	s.handleRushApproach(pl, moveMessage(220, 102, 5, 200, 0, nil))
+	target := testTarget
+	cast, _ := parseSkillCast(castMessage(rushSkill, 100, 5, 200, 1, &target, 110, 5, 200).Values)
+	s.planSkillCast(pl, def, cast) // 10m：带外暂存
+	f.take()
+	s.handleRushApproach(pl, moveMessage(220, 101, 5, 200, 0, nil)) // 9m
+	if got := f.take(); len(got) != 0 {
+		t.Fatalf("9m 在 6m 族地面带外，不应授予 c61: %v", describeFrames(t, got, f.origin))
+	}
+	s.handleRushApproach(pl, moveMessage(220, 102, 5, 200, 0, nil)) // 8m
 	text := strings.Join(describeFrames(t, f.take(), f.origin), " | ")
-	if !strings.Contains(text, "m24(o:1/1,i:61,") {
-		t.Fatalf("加成扩过 7m 直收带后 8m 应授予 c61: %s", text)
+	if !strings.Contains(text, "m24(o:1/1,i:61,f:108.500,f:6.000,f:200.000,i:1,") {
+		t.Fatalf("8m 在 6m 族地面带内应授予 c61: %s", text)
+	}
+
+	// 面板 GRushRangeAdd +5m（1.5 → 6.5）：上限 13.5，12m 授予。
+	f2 := newSkillFixture(t)
+	f2.pl.panel = map[string]float64{"GRushRangeAdd": 6.5}
+	if _, hi := f2.s.rushBand(f2.pl, def, rushTierGround); hi != 13.5 {
+		t.Fatalf("加成后 6m 族地面带上限 = %.2f, want 13.5", hi)
+	}
+	cast, _ = parseSkillCast(castMessage(rushSkill, 100, 5, 200, 1, &target, 116, 5, 200).Values)
+	f2.s.planSkillCast(f2.pl, def, cast) // 16m：带外暂存
+	f2.take()
+	f2.s.handleRushApproach(f2.pl, moveMessage(220, 104, 5, 200, 0, nil)) // 12m
+	text = strings.Join(describeFrames(t, f2.take(), f2.origin), " | ")
+	if !strings.Contains(text, "m24(o:1/1,i:61,f:114.500,f:6.000,f:200.000,i:1,") {
+		t.Fatalf("加成后 12m 应授予 c61: %s", text)
 	}
 }

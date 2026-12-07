@@ -135,6 +135,11 @@ func (s *Server) castEndFrames(pl *Player, def skilldata.Definition, sink *frame
 	}
 	st.curSkill = ""
 	sink.priv("CurSkillID", entergen.StringValue(""))
+	if st.castAir {
+		// 空中形态的施放收束补 CurIsAirSkill=0（finishCast 同序：紧跟 CurSkillID=""）。
+		st.castAir = false
+		sink.priv("CurIsAirSkill", entergen.ByteValue(0))
+	}
 	if alsoTarget {
 		sink.priv("CurSkillTarget", entergen.ObjectValue(0, 0))
 	}

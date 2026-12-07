@@ -22,13 +22,14 @@ func repoTable(t *testing.T) *Table {
 
 // 仓内表：规模与生成器统计对齐（tools/boxgen 按客户端描述还原的 box_contents.xml
 // 6,933 箱 / 18,307 条；2026-12-05 网搜公告定稿＋11 箱 / 55 条（47 道具行＋8 特殊行）；
-// 同日分布兜底（tools/boxgen/overrides_distribution.xml，周年顶格版）＋893 箱 /
-// 2,978 条；同日招式族定稿（tools/boxgen/overrides_skill.xml）＋152 箱 / 1,609 条
-// ＝ 7,989 箱 / 22,949 条，剔除 8 条箱子互含成环的条目后 7,983 箱 / 22,941 条；
-// drops_mvp.json 里被箱类行引用到的 40 包 / 330 条；兜底阶梯 4 条）。
+// 分布兜底（tools/boxgen/overrides_distribution.xml，周年顶格版）786 箱 / 2,611 条
+// （12-07 让位给招式族 107 箱）；招式族定稿（tools/boxgen/overrides_skill.xml，12-07 按说明
+// 扩到全部开包族箱）＋1,069 箱 / 10,491 条＝ 8,799 箱 / 31,464 条，剔除 8 条箱子互含成环的
+// 条目后 8,793 箱 / 31,456 条；drops_mvp.json 里被箱类行引用到的 40 包 / 330 条；
+// 兜底阶梯 4 条）。
 func TestRepoTable(t *testing.T) {
 	table := repoTable(t)
-	if got, want := table.Size(), (Size{Boxes: 7983, Rewards: 22941, Specials: 8, Packages: 40, Entries: 330, FallbackLen: 4}); got != want {
+	if got, want := table.Size(), (Size{Boxes: 8793, Rewards: 31456, Specials: 8, Packages: 40, Entries: 330, FallbackLen: 4}); got != want {
 		t.Fatalf("仓内表规模异常: %+v", got)
 	}
 	if src := table.Source(); !strings.HasPrefix(src, "item_boxes:") || !strings.Contains(src, "item_boxes.xml") {

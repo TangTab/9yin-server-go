@@ -105,6 +105,11 @@ type Player struct {
 	// presence 玩家互见簿记（presence.go；presenceMu 保护）：对他人可见的场景、我客户端
 	// 上已建档的别的玩家、客户端上有我的对象的别的玩家、上次广播给旁观者的外观快照。
 	presence presenceState
+	// move 位移上报镜像（moveecho.go：离地状态 / 朝向 / 跳跃参数，本人回显取值）。
+	// 只在事件循环上读写，不加锁。
+	move moveEchoState
+	// rushHold 到位申报（m212）处理中：这次位置收编不触发冲锋进带授予（skillrush.go；事件循环上读写）。
+	rushHold bool
 	// 手动格挡会话态（parry.go；连接生命周期，不落库）：parryBaseline=
 	// 官服族 m54 状态上报的基调值（0=未采集；首条上报即基调=未格挡）；
 	// parrying=当前格挡权威位。双方言：0/1 直判（0=按下）与令牌上报

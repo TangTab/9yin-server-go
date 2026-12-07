@@ -42,6 +42,7 @@ func TestUseItemQingGongBookLearns(t *testing.T) {
 	}
 	f := newItemUseFixture(t)
 	st := &f.pl.roleState
+	pinNoteClock(t) // 九阴志笔记在受理时落定
 	useQingGongBook(t, f, 6)
 	accept := f.take()
 	// 受理＝读条流四帧（与武学书同形）：m25 → 行上锁 → State stand → State life_ss_01。
@@ -64,9 +65,9 @@ func TestUseItemQingGongBookLearns(t *testing.T) {
 	f.finish(t)
 	tail := f.take()
 
-	// 尾段帧序（官服 +114.533..+114.663）：m26 → State="" → 行解锁 → QingGongRec 行
-	// → m98 → m141 → m1 → 扣件删行。（官服在 m98 前后另有 note_wuxue_rec /
-	// new_note_rec 两条九阴志笔记行，未接。）
+	// 尾段帧序（官服 +114.533..+114.663；2026-12-01 初始账号登陆-任务-入门3 #3010..#3020
+	// 同形）：m26 → State="" → 行解锁 → QingGongRec 行 → note_wuxue_rec 行 → m98 → m141
+	// → m1 → 扣件删行。（官服 m98 之后另有 Cooldown_Kapai 行，未接。）
 	ident := f.pl.wireIdent()
 	recRow, err := entergen.RecordAddCellsFrame(ident.objectID, ident.ownerID,
 		clientdata.MustRecordIndexByName("QingGongRec"),
@@ -85,7 +86,7 @@ func TestUseItemQingGongBookLearns(t *testing.T) {
 		mustHex(t, officialFlowEnd),
 		playerPropFrame(t, "State", entergen.StringValue("")),
 		unlock,
-		recRow, m98, m141, m1,
+		recRow, wantNote(t, f.pl, 0, wuxueNoteQingGong, "qinggong_18"), m98, m141, m1,
 	}
 	if len(tail) < len(want) {
 		t.Fatalf("尾段至少 %d 帧，实得 %d: % x", len(want), len(tail), tail)

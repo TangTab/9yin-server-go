@@ -210,6 +210,12 @@ type RoleState struct {
 	// 7-它）。周清零的周界时刻未核——先不做自动清零，GM 可清。
 	CloneResetCount int `json:"cloneResetCount,omitempty"`
 
+	// ---- 九阴志·武学来历（fssoloworld/wuxuenote.go；note_wuxue_rec 记录行的行源）----
+
+	// WuxueNotes 学会武学时记的来历行，行序＝学会序（客户端行号即下标：登录整块
+	// 下发、学会时追加）。官服 2026-12-01 初始账号登陆-任务-入门3 抓包定版。
+	WuxueNotes []WuxueNote `json:"wuxueNotes,omitempty"`
+
 	// ---- 建号剧本与出生地（2026-11-26 官服建号.pcapng 定版：建号首登一律
 	// 新手副本 GuideScene，引导完成/再战江湖后按剧本落出生地）----
 
@@ -351,6 +357,18 @@ type CloneRec struct {
 	Level    int    `json:"level"`    // 难度 1..4
 	Progress int    `json:"progress"` // 已通关关数（续打初值）
 	EnterAt  int64  `json:"enterAt"`  // 进入时刻（Unix 秒；7 天过期＝A5）
+}
+
+// WuxueNote 九阴志「武学来历」一行（note_wuxue_rec，官方表头六列 [i32,i32,串,串,i32,串]）：
+// 日期 yyyymmdd、当日秒、场景路径（ini\scene\…）、区域名（官服按玩家所在区域给，
+// 可为空；本服未取区域数据，恒空）、类别（1 内功 / 2 招式 / 3 轻功）、武学 ConfigID。
+type WuxueNote struct {
+	Day   int32  `json:"day"`
+	Time  int32  `json:"time"`
+	Scene string `json:"scene,omitempty"`
+	Area  string `json:"area,omitempty"`
+	Kind  int32  `json:"kind"`
+	Name  string `json:"name"`
 }
 
 // TitleRow 一条已拥有称号（official2433 title_rec 三列 [i32,u8,i64] 的服务端

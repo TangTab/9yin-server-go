@@ -265,8 +265,9 @@ func TestQingGongLearnSkillFrames(t *testing.T) {
 	}
 }
 
-// TestApplyQingGongLearnFrameOrder 道具书路径的帧序：实例 → View46 行 → m98 → m141 → m1，
-// QingGongRec 不记实例；类别 → QingGongRec 行（插在类别行末尾）→ m98 → m141 → m1。
+// TestApplyQingGongLearnFrameOrder 道具书路径的帧序：实例 → View46 行 → 九阴志笔记行 →
+// m98 → m141 → m1，QingGongRec 不记实例；类别 → QingGongRec 行（插在类别行末尾）→ 九阴志
+// 笔记行 → m98 → m141 → m1（官服 初始账号登陆-任务-入门3 #3013..#3019）。
 func TestApplyQingGongLearnFrameOrder(t *testing.T) {
 	s, pl := qgFixture(t)
 	st := &pl.roleState
@@ -278,23 +279,27 @@ func TestApplyQingGongLearnFrameOrder(t *testing.T) {
 	if b.err != nil {
 		t.Fatal(b.err)
 	}
-	// 六行补推 + View46 行 + m98 + m141 + m1。
-	if len(b.frames) != 10 {
-		t.Fatalf("实例书帧数 = %d, want 10（六行补推 + View46 行 + m98/m141/m1）: %s", len(b.frames), qgFrameOps(b.frames))
+	// 六行补推 + View46 行 + 九阴志笔记行 + m98 + m141 + m1。
+	if len(b.frames) != 11 {
+		t.Fatalf("实例书帧数 = %d, want 11（六行补推 + View46 行 + 笔记行 + m98/m141/m1）: %s", len(b.frames), qgFrameOps(b.frames))
 	}
 	if view, _ := qgDevViewIndexOf(b.frames[6]); b.frames[6][0] != 0x18 || view != entergen.ViewportQingGong {
 		t.Fatalf("第 7 帧应是 View46 行: %x", b.frames[6][:7])
 	}
+	if note := b.frames[7]; note[0] != 0x11 || !bytes.Contains(note, []byte("QG_JH_gj_001")) ||
+		qgRecordRowOf(note) != len(st.WuxueNotes)-1 {
+		t.Fatalf("第 8 帧应是九阴志笔记行: %x", note)
+	}
 	for i, id := range []int32{98, 141, 1} {
-		if qgCustomID(b.frames[7+i]) != id {
-			t.Fatalf("第 %d 帧应是 m%d: %s", 8+i, id, qgFrameOps(b.frames))
+		if qgCustomID(b.frames[8+i]) != id {
+			t.Fatalf("第 %d 帧应是 m%d: %s", 9+i, id, qgFrameOps(b.frames))
 		}
 	}
 	if len(st.QingGongCategories) != 2 || len(st.QingGongSkills) != 1 || st.QingGongSkills[0] != "QG_JH_gj_001" {
 		t.Fatalf("实例只落已学实例集: cats=%v skills=%v", st.QingGongCategories, st.QingGongSkills)
 	}
-	if !bytes.Contains(b.frames[8], []byte("QG_JH_gj_001")) {
-		t.Fatalf("m141 应带实例名: %x", b.frames[8])
+	if !bytes.Contains(b.frames[9], []byte("QG_JH_gj_001")) {
+		t.Fatalf("m141 应带实例名: %x", b.frames[9])
 	}
 
 	// 类别书：行号＝已有类别数（插在类别行末尾、高阶六行之前）。
@@ -304,9 +309,9 @@ func TestApplyQingGongLearnFrameOrder(t *testing.T) {
 		t.Fatal(b.err)
 	}
 	recQingGong := clientdata.MustRecordIndexByName("QingGongRec")
-	if len(b.frames) != 4 || b.frames[0][0] != 0x11 ||
+	if len(b.frames) != 5 || b.frames[0][0] != 0x11 ||
 		binary.LittleEndian.Uint16(b.frames[0][10:12]) != recQingGong || qgRecordRowOf(b.frames[0]) != 2 {
-		t.Fatalf("类别书应为 QingGongRec 行 2 + m98/m141/m1: %s", qgFrameOps(b.frames))
+		t.Fatalf("类别书应为 QingGongRec 行 2 + 笔记行 + m98/m141/m1: %s", qgFrameOps(b.frames))
 	}
 	if len(st.QingGongCategories) != 3 || st.QingGongCategories[2] != "qinggong_5" || len(st.QingGongSkills) != 1 {
 		t.Fatalf("类别书只落类别集: cats=%v skills=%v", st.QingGongCategories, st.QingGongSkills)
@@ -337,8 +342,8 @@ func TestQingGongHighRecordFramesDedupe(t *testing.T) {
 	// 学会本体走同一条：类别里六行已齐 → 本体只带 View46 行。
 	b := newFrameBuilder(pl)
 	s.applyQingGongLearn(pl, "QG_JH_gj_001", b)
-	if len(b.frames) != 4 || b.frames[0][0] != 0x18 {
-		t.Fatalf("六行已齐时学本体应只有 View46 行 + m98/m141/m1: %s", qgFrameOps(b.frames))
+	if len(b.frames) != 5 || b.frames[0][0] != 0x18 || b.frames[1][0] != 0x11 {
+		t.Fatalf("六行已齐时学本体应只有 View46 行 + 笔记行 + m98/m141/m1: %s", qgFrameOps(b.frames))
 	}
 }
 
@@ -352,8 +357,8 @@ func TestApplyQingGongPageBookAfterInstance(t *testing.T) {
 	st.QingGongCategories = []string{"qinggong_9"}
 	b := newFrameBuilder(pl)
 	s.applyQingGongLearn(pl, "QG_JH_gj_001", b)
-	if b.err != nil || len(b.frames) != 10 {
-		t.Fatalf("学本体应 六行补推 + View46 行 + m98/m141/m1: %d err=%v %s", len(b.frames), b.err, qgFrameOps(b.frames))
+	if b.err != nil || len(b.frames) != 11 {
+		t.Fatalf("学本体应 六行补推 + View46 行 + 笔记行 + m98/m141/m1: %d err=%v %s", len(b.frames), b.err, qgFrameOps(b.frames))
 	}
 	// 此刻客户端 QingGongRec 的行序：类别行 + 追加到表尾的六行。
 	client := append([]string{"qinggong_9"}, qinggong.HighRecordIDs...)
@@ -363,12 +368,12 @@ func TestApplyQingGongPageBookAfterInstance(t *testing.T) {
 	if b.err != nil {
 		t.Fatal(b.err)
 	}
-	if len(b.frames) != 3 {
-		t.Fatalf("页书只剩 m98/m141/m1，六行不应再插: %s", qgFrameOps(b.frames))
+	if len(b.frames) != 4 || b.frames[0][0] != 0x11 || !bytes.Contains(b.frames[0], []byte("qinggong_gaojie")) {
+		t.Fatalf("页书只剩 笔记行 + m98/m141/m1，六行不应再插: %s", qgFrameOps(b.frames))
 	}
 	for i, id := range []int32{98, 141, 1} {
-		if qgCustomID(b.frames[i]) != id {
-			t.Fatalf("第 %d 帧应是 m%d: %s", i+1, id, qgFrameOps(b.frames))
+		if qgCustomID(b.frames[1+i]) != id {
+			t.Fatalf("第 %d 帧应是 m%d: %s", i+2, id, qgFrameOps(b.frames))
 		}
 	}
 	if got := entergen.QingGongCategoryIDs(*st); strings.Join(got, ",") != strings.Join(client, ",") {
@@ -377,8 +382,8 @@ func TestApplyQingGongPageBookAfterInstance(t *testing.T) {
 	// 再学一个普通类别：行号＝已有类别数（7），接在表尾——仍与登录整块同序。
 	b = newFrameBuilder(pl)
 	s.applyQingGongLearn(pl, "qinggong_5", b)
-	if len(b.frames) != 4 || b.frames[0][0] != 0x11 || qgRecordRowOf(b.frames[0]) != 7 {
-		t.Fatalf("普通类别书应 QingGongRec 行 7 + m98/m141/m1: %s", qgFrameOps(b.frames))
+	if len(b.frames) != 5 || b.frames[0][0] != 0x11 || qgRecordRowOf(b.frames[0]) != 7 {
+		t.Fatalf("普通类别书应 QingGongRec 行 7 + 笔记行 + m98/m141/m1: %s", qgFrameOps(b.frames))
 	}
 	client = append(client, "qinggong_5")
 	if got := entergen.QingGongCategoryIDs(*st); strings.Join(got, ",") != strings.Join(client, ",") {

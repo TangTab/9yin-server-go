@@ -70,8 +70,8 @@ func TestUseHintedItemAdvancesHelper(t *testing.T) {
 	}
 	f.finish(t)
 	tail := f.take()
-	if len(tail) != 11 {
-		t.Fatalf("尾段帧数 %d want 11（官服 10 帧＋推进帧）: % x", len(tail), tail)
+	if len(tail) != 13 {
+		t.Fatalf("尾段帧数 %d want 13（官服 10 帧＋推进帧＋九阴志笔记行＋m98 860）: % x", len(tail), tail)
 	}
 	if n, first := helperNextCount(t, tail); n != 1 || first != 0 {
 		t.Fatalf("尾段应恰在最前带一帧 m435 [9]（先于同批的学会提示起跑）: n=%d first=%d", n, first)

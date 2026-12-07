@@ -77,6 +77,10 @@ func TestGMItemsCommand(t *testing.T) {
 	if got := echoGMItems(t, s, "铁矿石"); !strings.Contains(got, "gm items: 0 行") {
 		t.Fatalf("空命中回执: %q", got)
 	}
+	// `-` = 全量（echo 行 token 不能为空——面板初始装载用）。
+	if got := echoGMItems(t, s, "-"); !strings.Contains(got, ">additem_0011|") || !strings.Contains(got, ">wuqi_dao_01|") || !strings.Contains(got, "gm items: 2 行") {
+		t.Fatalf("全量回执: %q", got)
+	}
 }
 
 // echoGMItems 直调 echo 分发器跑 gm items，回收全部应答行。

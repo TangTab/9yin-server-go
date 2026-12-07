@@ -7,7 +7,8 @@ package fssoloworld
 // SkillScroll）：
 //
 //	页   script=SkillPage、SkillMaxLevel=N＝第 N 页。未学只能用第 1 页（学会、上限
-//	     1 层）；已学须「当前上限 == N-1」才抬到 N——每页 +1 层上限，不能跳页。
+//	     1 层）；已学须「当前上限 == N-1」才抬到 N——每页 +1 层上限，不能跳页。页号
+//	     超出目标可修炼满层的页（金蝉脱壳 05 / 06、浮香暗度第九~十二页）恒不生效。
 //	     轻功页书（ItemType 27 且写了 SkillMaxLevel：「通天步法01…05」等 5 个可修炼
 //	     轻功各 5 页）script 写的是 SkillBook，同按页序。
 //	篇   script=SkillBook：入门篇 / 进阶篇 / 中阶篇 / 高阶篇…（内功 9/18/30/36…、
@@ -245,8 +246,10 @@ func isSkillPageItem(def *itemdata.Definition) bool {
 // cap）用在当前上限 current（未学 0）的目标上。
 //
 //	cap <= current   无生效目标（不抬上限）。
-//	页               cap == current+1：未学只认第 1 页，已学恰好下一页（恒判）；篇抬过
-//	                 上限也照接（篇 5 → 第 6 页 → 6，第 7 页要等上限 6）。
+//	页               declared == current+1：按页号判（未学只认第 1 页，已学恰好下一页，恒判）；
+//	                 篇抬过上限也照接（篇 5 → 第 6 页 → 6，第 7 页要等上限 6）。页号超出可修炼
+//	                 满层的（金蝉脱壳 05 / 06、浮香暗度第九~十二页一类 5 个目标）不拿夹后的
+//	                 上限判：满层前一格时它恰好等于「当前 + 1」，会冒充缺的那一页被用掉。
 //	非页、tiered     须先到上一篇档（floor）——只给「写了条件号但条件表缺节」的书
 //	                 （itembook.go bookTiered）。
 //	其余非页         官方门槛行已判过（以它为准），或官方没写条件（不限顺序）。
@@ -257,8 +260,8 @@ func (o *bookOrder) reject(target string, page, tiered bool, declared, cap, curr
 	switch {
 	case cap <= current:
 		return fmt.Sprintf("无生效目标：书上限 %d 不高于当前上限 %d", cap, current)
-	case page && cap != current+1:
-		return fmt.Sprintf("页不按序：书上限 %d、当前上限 %d（页只能用在恰好下一页）", cap, current)
+	case page && declared != current+1:
+		return fmt.Sprintf("页不按序：第 %d 页、当前上限 %d（页只能用在恰好下一页）", declared, current)
 	case !page && tiered:
 		if floor := o.floor(target, declared); floor > current {
 			return fmt.Sprintf("篇不按序：须先到上一篇档上限 %d，当前上限 %d", floor, current)

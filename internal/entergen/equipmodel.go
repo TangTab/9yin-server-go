@@ -398,15 +398,6 @@ func weaponLooks(state *rolestate.RoleState, layers CosmeticLayers, hasLayers bo
 	return weapon, shotWeapon
 }
 
-// EquipWeaponShown 此刻有没有显示中的武器或暗器（真件的外观数据，或生效的武器卡）：登录 / 切图
-// 重入的就绪簇要不要再整推一次外观组的判据——0x0D 建对象那一次带的 Weapon 客户端不挂模型
-// （2026-12-06 晚真机：要等角色动一下才出来；武器卡在位时一直有这一组，进场就有）。
-func EquipWeaponShown(state *rolestate.RoleState) bool {
-	layers, hasLayers := CosmeticOf(state)
-	weapon, shotWeapon := weaponLooks(state, layers, hasLayers)
-	return weapon != "" || shotWeapon != ""
-}
-
 // EquipAppearanceProps 穿/脱后的外观 0x10 属性组（2433 线 appearanceFrame
 // 方言）：ShowEquipType（存档的显示档位：0 江湖装 / 1 身份装 / 2 时装；越界回 0。装饰层
 // 显示什么由宿主按这个档位取，这里只回显）+ 已穿槽位模型（空槽跳过；帽只在有模型时

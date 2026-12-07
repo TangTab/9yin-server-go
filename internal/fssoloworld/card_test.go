@@ -1086,21 +1086,13 @@ func TestCardSkillsFollowWeapon(t *testing.T) {
 	if last := frames[len(frames)-1]; last[0] != 0x10 {
 		t.Fatalf("外观组应在记录表之后：%x", last)
 	}
-	// 没有武器卡（只穿衣卡）但真剑还在：登录整推照样补一次外观组，带的是真武器——0x0D 建对象那一次
-	// 带的 Weapon 客户端不挂模型，要对象建好之后再收一次（2026-12-06 晚真机：不动不显示）。
+	// 没有武器卡（只穿衣卡）：0x0D 已带齐，登录整推不多发外观组。
 	s.handleCard(pl, cardMsg(cardInt(180), cardInt(11), cardInt(0), cardText("9")))
 	if len(st.Cards.Equipped) != 1 || st.Cards.Equipped[0] != 9 {
 		t.Fatalf("保存形象=%v", st.Cards.Equipped)
 	}
 	frames = cardCapture(t, pl, func() { s.pushCardRecords(pl) })
-	appearance = cardAppearanceFrames(t, frames)
-	if len(appearance) != 1 || appearance[0]["Weapon"] != cardTestWeapon || appearance[0]["WeaponMode"] != "" || appearance[0]["ActionSet"] != "2h" {
-		t.Fatalf("真武器在位登录整推应带外观组：%d 组 %v", len(appearance), appearance)
-	}
-	// 真武器也脱了：没有武器可显示，不多发。
-	s.moveUnequip(pl, entergen.EquipSlotWeapon, wire, 0)
-	frames = cardCapture(t, pl, func() { s.pushCardRecords(pl) })
 	if appearance = cardAppearanceFrames(t, frames); len(appearance) != 0 {
-		t.Fatalf("空手不应补推外观组：%v", appearance)
+		t.Fatalf("没有武器卡不应补推外观组：%v", appearance)
 	}
 }

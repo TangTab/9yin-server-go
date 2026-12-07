@@ -81,12 +81,13 @@ func TestUseItemQingGongBookGate(t *testing.T) {
 	if len(st2.BagItems) != 1 || f2.busy() {
 		t.Fatalf("门槛不过不扣件: bag=%+v busy=%t", st2.BagItems, f2.busy())
 	}
-	// 过了门槛：实例目标落「已学实例」——尾段 View46 追加行 → m98 → m141[QG_WD_005,
-	// "QingGong"] → m1 → 扣件；**QingGongRec 不记实例**（官服大号登录态 #428 / #2067..#2071：
-	// 类别表只有类别行，实例只在 View46——此前「照类别书接入」把实例记成类别行，客户端
-	// 轻功页找不到 View46 行）。这个夹具没有大轻功目录，行只有 ConfigID 列。再学同一种是
-	// 零应答。
+	// 过了门槛：实例目标落「已学实例」——尾段 View46 追加行 → 九阴志笔记行 → m98 →
+	// m141[QG_WD_005,"QingGong"] → m1 → 扣件；**QingGongRec 不记实例**（官服大号登录态
+	// #428 / #2067..#2071：类别表只有类别行，实例只在 View46——此前「照类别书接入」把
+	// 实例记成类别行，客户端轻功页找不到 View46 行）。这个夹具没有大轻功目录，行只有
+	// ConfigID 列。再学同一种是零应答。
 	st2.QingGongCategories = []string{"qinggong_5"}
+	pinNoteClock(t)
 	f2.s.dispatchCustom(f2.pl, useMsg(2, 6, 1))
 	if accept := f2.take(); len(accept) != 4 || !f2.busy() {
 		t.Fatalf("实例书过门槛应受理（读条流四帧）: % x", accept)
@@ -99,13 +100,13 @@ func TestUseItemQingGongBookGate(t *testing.T) {
 	}
 	m141, _ := entergen.CustomMessageFrame(141, entergen.CustomString("QG_WD_005"), entergen.CustomString("QingGong"))
 	m1, _ := entergen.CustomMessageFrame(1, entergen.CustomInt(2), entergen.CustomString(tipsLearnedSkill), entergen.CustomString("QG_WD_005"))
-	if len(tail) < 7 || !bytes.Equal(tail[3], viewRow) || !bytes.Equal(tail[4], enterCustom98()) ||
-		!bytes.Equal(tail[5], m141) || !bytes.Equal(tail[6], m1) {
-		t.Fatalf("实例书尾段效果帧应为 View46 行→m98→m141→m1: % x", tail)
+	if len(tail) < 8 || !bytes.Equal(tail[3], viewRow) || !bytes.Equal(tail[4], wantNote(t, f2.pl, 0, wuxueNoteQingGong, "QG_WD_005")) ||
+		!bytes.Equal(tail[5], enterCustom98()) || !bytes.Equal(tail[6], m141) || !bytes.Equal(tail[7], m1) {
+		t.Fatalf("实例书尾段效果帧应为 View46 行→笔记行→m98→m141→m1: % x", tail)
 	}
-	for _, frame := range tail[7:] {
+	for _, frame := range tail[8:] {
 		if frame[0] != 0x19 {
-			t.Fatalf("学会提示之后应只剩扣件删行: % x", tail[7:])
+			t.Fatalf("学会提示之后应只剩扣件删行: % x", tail[8:])
 		}
 	}
 	if !qingGongKnown(st2, "QG_WD_005") || len(st2.QingGongSkills) != 1 || st2.QingGongSkills[0] != "QG_WD_005" {

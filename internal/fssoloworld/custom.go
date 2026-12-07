@@ -110,9 +110,14 @@ func (s *Server) clientActivity(pl *Player, frame []byte) bool {
 		pos := [4]float64{float64(x), float64(y), float64(z), float64(orient)}
 		s.absorbPlayerPosition(pl, pos)
 		// 67B 位移包＝停步 / 原地转向上报（state 4）：看得到我的人收一条停止记录（presence.go）；
-		// 别的态不转（腾空各态官服另有记录方言）。
-		if motionPacketState(frame) == 4 {
+		// 别的态不转（腾空各态官服另有记录方言）。位移镜像照记（档位判落地；心跳与 m15 同样
+		// 不改空中态）；本人回显只对 m15 上报发（技能包里没有 67B 包，无样本）。
+		switch state := motionPacketState(frame); state {
+		case moveStateStop:
+			s.notePlayerStop(pl, pos)
 			s.relayPlayerStop(pl, pos)
+		case moveStateTakeoff, moveStateAir, moveStateMove, moveStateIdle:
+			s.notePlayerMotion(pl, state)
 		}
 		// 绑票：携带被绑者走到买家身边自动成交（offlineabduct.go）。
 		s.offlineAbductSaleCheck(pl)

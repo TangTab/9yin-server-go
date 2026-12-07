@@ -731,8 +731,8 @@ func TestUsePartialFaceFallsBack(t *testing.T) {
 }
 
 // 礼盒开包另送 buff（红包 / 鸿运当头礼盒这一类，BoxItem 行上带 BufferID）：类树下开包面先
-// 成立，显式 buff 列叠加进去——开包发物、挂 buff、扣件的状态都在受理时落定（不是纯 buff
-// 面，不等到读条结束；流断了也不是白拿），效果帧在读条结束段。
+// 成立，显式 buff 列叠加进去，不是纯 buff 面。给法是官服两段式（itemboxopen.go）：箱子拾空
+// 才扣，开包行 / 挂 buff 都在读条结束随开箱帧落定；拾取入包、拾空扣件。
 func TestUseBoxItemMergesBuffColumns(t *testing.T) {
 	s, pl, _ := useFaceFixture(t)
 	useFaceLogicTree(t)
@@ -744,23 +744,27 @@ func TestUseBoxItemMergesBuffColumns(t *testing.T) {
 		t.Fatalf("受理只起读条: %s", got)
 	}
 	st := &pl.roleState
-	var boxes, grants int
-	for _, row := range st.BagItems {
-		if row.ConfigID == "box_buff" {
-			boxes += row.Amount
-		}
-		if row.ConfigID == "buff_instant" {
-			grants += row.Amount
-		}
+	if bagCountOf(pl, "box_buff") != 1 || bagCountOf(pl, "buff_instant") != 0 || len(s.buffsOf(playerHandle(pl))) != 0 {
+		t.Fatalf("受理时不落账（箱子拾空才扣，buff 读条结束才挂）: bag=%+v live=%+v", st.BagItems, s.buffsOf(playerHandle(pl)))
 	}
-	if boxes != 0 || grants != 1 || len(s.buffsOf(playerHandle(pl))) != 1 {
-		t.Fatalf("受理即落定——礼盒已扣、开出一件、buff 已挂: bag=%+v live=%+v", st.BagItems, s.buffsOf(playerHandle(pl)))
-	}
-	// 读条结束段：开出入包行 → 槽串 → m169 挂 → 扣件帧。
+	// 读条结束段：m169 挂 → 开箱（行 OpenBox=1 → 建视图 80 → 开出件在视图里）。
 	useFaceFinish(t, s, pl)
 	rest := useFaceText(t, take())
-	if !strings.Contains(rest, "m169(i:0,s:"+useFaceBuffWine) || !strings.HasSuffix(rest, "bag- | bag-") {
-		t.Fatalf("读条结束段应带开包行、挂 buff 与扣件: %s", rest)
+	if !strings.Contains(rest, "m169(i:0,s:"+useFaceBuffWine) || strings.Contains(rest, "bag-") {
+		t.Fatalf("读条结束段应挂 buff 并开箱、不扣件: %s", rest)
+	}
+	box := pl.openLoot
+	if box == nil || box.item == nil || len(box.slots) != 1 || box.slots[1].ConfigID != "buff_instant" {
+		t.Fatalf("读条结束应把开出的件出到掉落箱: %+v", box)
+	}
+	if len(s.buffsOf(playerHandle(pl))) != 1 || bagCountOf(pl, "box_buff") != 1 {
+		t.Fatal("读条结束：buff 已挂、箱子还在（拾空才扣）")
+	}
+	// 拾取：入包 → m1 8910 → 扣件。
+	s.dispatchCustom(pl, pickMsg(1))
+	take()
+	if bagCountOf(pl, "buff_instant") != 1 || bagCountOf(pl, "box_buff") != 0 || pl.openLoot != nil {
+		t.Fatalf("拾空后开出的件入包、箱子扣掉: bag=%+v", st.BagItems)
 	}
 }
 

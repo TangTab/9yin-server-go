@@ -49,6 +49,7 @@ var rowGenerators = map[string]mountRowGenerator{
 	"NewRideRec":         newRideRows,
 	"vip_info_rec":       vipRows,
 	"clone_rec_save":     cloneRecRows,
+	"note_wuxue_rec":     wuxueNoteRows,
 }
 
 // cloneRecRows 副本检查点行（clone_rec_save；切片序＝行号，运行期增删帧

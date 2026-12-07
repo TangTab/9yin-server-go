@@ -1,6 +1,6 @@
 1、你的研究和发散时间控制在10分钟内（基于任务的难度，实在过于困难需要更多的时间请通知我来决定）
 2、简单的已确认的需求就不用再研究和发散以高效完成任务为主
-
+3、开发功能的测试，只测试当前功能即可及其关联功能，不要全量测试
 
 慕白剑鞘 · card_item_10186
 沉浮之主 · card_item_10216
@@ -21,7 +21,9 @@
 
 内功：无妄神功
 
-
+GM 控制台  内功点数 是一个单独的功能 （武学与修炼）非GM控制台功能
+通过设置所有的内功的层数，来计算出内功点数
+按照门派/势力等列出所有内功， 后面跟一个文本框， 后续根据文本框的值来计算出内功点数
 
 没做的
 条件行：BuffInParry 里 ParryUpSpeedAdd,-100,1 带条件，现在不计入（等 M4 的条件求值器）；格挡仍走 parry.go 手推同值。
@@ -364,3 +366,34 @@ S2C 命中 3 个目标：CurTargetCount=3 → 每目标 [FP/SP → m24 17 伤害
 大号登陆抓包（7071 明文线；tmp/wholebody/dahao_full.py 全量转储 → cardsrc.py / maskchk.py 按档位交叉 40 人）：武器卡与面具三个档位都显示（0 档 22/25、8/8；1 档 10/10、4/5；2 档 2/2、2/2）；身体卡与装饰卡只在 0 档显示（0 档 25/25、21/21；1 档 0/9、0/9；2 档 0/1、0/1）；1 档身体＝身份装、2 档身体＝时装分件。大号本人 ShowEquipType 缺席（＝0）、衣裤鞋是卡 [435] 墨染玉尘衫、帽是装备帽图纸、武器是卡 [13]、没戴面具、身份装不在显示。
 待裁决（没改）：与本服现行规则相悖——① 官服 0 档＝装备＋风物志卡牌叠着显示，本服 0 档只有装备；② 官服 1 档保留武器卡与面具，本服不带；③ 官服 2 档身体是时装分件、身体卡与装饰卡不显示（样本 2 人），本服是卡牌 > 分件、装饰卡照挂；④ 官服面具走 CurMaskCard 属性，本服自己客户端走 m169 buff；⑤ 官服登录不推 CardSkillRec。另报用户：Suit ItemType 181（帮会套装 5 件，整身模型）按 try_put_on 缺列＝保留装备件，另一处预览 form_model_preview 对 181 是裤鞋不挂，两处不一致、无官服样本。
 没做的：未提交、未部署、未真机。真机清单（三态）：① 时装档穿天涯型外套裤不渲染、帽 / 鞋是装备件；② 三列都没写的时装外套帽裤鞋都是装备件；③ 整套 180 帽裤鞋不渲染不变；④ 旁观者同样。
+
+
+
+
+
+2026-12-07 01:28:49.391 public role protect base = 0
+panic: runtime error: index out of range [-15]
+
+goroutine 68 [running]:
+github.com/lizhanyin/9yin-server-go/internal/fssoloworld.(*Server).shadowArmJob(0x334cee1c2108, 0x334cf50f4008)
+        github.com/lizhanyin/9yin-server-go/internal/fssoloworld/offlineavatar.go:308 +0x890
+github.com/lizhanyin/9yin-server-go/internal/fssoloworld.(*Server).offlineSpawn(0x334cee1c2108, 0x7e000001, {0x334cfe9b800c, 0xee3f, 0xee3f})
+        github.com/lizhanyin/9yin-server-go/internal/fssoloworld/offlineavatar.go:220 +0x5c5
+github.com/lizhanyin/9yin-server-go/internal/fssoloworld.(*Server).storeLoadEnter(0x334cee1c2108, 0x411225e0?, {0x334cfe9b8000, 0xee4b, 0xee4b})
+        github.com/lizhanyin/9yin-server-go/internal/fssoloworld/enter.go:275 +0x23f
+github.com/lizhanyin/9yin-server-go/internal/fssoloworld.(*Server).ProcessStoreMsg(0x334d02233d38?, 0xfe9c8000?, 0x334c?, {0x334cfe9b8000?, 0x334d02233d90?, 0x7ff6401ed72a?})
+        github.com/lizhanyin/9yin-server-go/internal/fssoloworld/msg.go:363 +0x65
+github.com/lizhanyin/9yin-server-go/internal/fssoloworld.(*Server).onInnerMessage(0x2a17d369248?, 0x76c198a8?, 0x2a1?, 0x10000?, {0x334cfe9b8000?, 0x334cfe9b8000?, 0x334cee62c808?})
+        github.com/lizhanyin/9yin-server-go/internal/fssoloworld/server.go:504 +0x107
+github.com/lizhanyin/9yin-server-go/internal/fssoloworld.(*InnerLink).onInput.func2(0xcc85267?, 0x334d?, 0x408776b0?, {0x334cfe9b8000?, 0x2?, 0x334cf69a4e60?})
+        github.com/lizhanyin/9yin-server-go/internal/fssoloworld/inner.go:241 +0x1eb
+github.com/lizhanyin/9yin-server-go/internal/fssoloworld.(*frameAcc).feed(0x334cee35a0d8, {0x334cfe998000?, 0xee5b?, 0x0?}, 0x334d02233ea0)
+        github.com/lizhanyin/9yin-server-go/internal/fssoloworld/wire.go:96 +0x103
+github.com/lizhanyin/9yin-server-go/internal/fssoloworld.(*InnerLink).onInput(0x334ceff6a880, 0x3, {0x334cfe998000, 0xee5b, 0x10000})
+        github.com/lizhanyin/9yin-server-go/internal/fssoloworld/inner.go:228 +0x6f
+github.com/lizhanyin/9yin-server-go/internal/reactor.(*rconn).readLoop.func1()
+        github.com/lizhanyin/9yin-server-go/internal/reactor/reactor.go:373 +0x33
+github.com/lizhanyin/9yin-server-go/internal/reactor.(*Reactor).eventLoop(0x334cee432150)
+        github.com/lizhanyin/9yin-server-go/internal/reactor/reactor.go:166 +0x66
+created by github.com/lizhanyin/9yin-server-go/internal/reactor.(*Reactor).Start in goroutine 1
+        github.com/lizhanyin/9yin-server-go/internal/reactor/reactor.go:120 +0x85

@@ -2,7 +2,7 @@ package fssoloworld
 
 // treasurebox_test.go 「未辨识的宝物」箱 → 开出成品链：兑换给的 treasure_hht_N 是
 // BoxItem（ItemType 2102），入包不掷词条；C2S 31 开箱走 itembox 配置包，开出的
-// treasure_31xxx 经 grantItemUnits 入包即掷词条（与 grantBagItem 同口径）。
+// treasure_31xxx 入箱即烙词条（拾取入包时带着走，与 grantBagItem 同口径）。
 
 import (
 	"os"
@@ -72,11 +72,17 @@ func TestTreasureBoxOpensIntoStampedTreasure(t *testing.T) {
 	if box.ItemType != treasure.ItemTypeGivenBoxItem || box.ViewID != 1 {
 		t.Fatalf("箱行形态异常: %+v", box)
 	}
-	// 右键开箱（C2S 31，视图取线视图号）。
+	// 右键开箱（C2S 31，视图取线视图号）。给法是官服两段式（itemboxopen.go）：开出的成品
+	// 先在掉落箱视图里、入箱即烙好词条，拾取才入包、拾空才扣箱。
 	f.s.dispatchCustom(pl, useMsg(int32(entergen.BagViewOf(box.ViewID)), int32(box.Slot), 1))
 	f.take()
-	if bagCountOf(pl, "treasure_hht_4") != 0 {
-		t.Fatal("开箱后箱应已消耗")
+	if bagCountOf(pl, "treasure_hht_4") != 1 || pl.openLoot == nil {
+		t.Fatalf("开箱后箱子应还在（拾空才扣）、成品应在掉落箱里: bag=%+v open=%v", pl.roleState.BagItems, pl.openLoot)
+	}
+	f.s.dispatchCustom(pl, pickMsg(1))
+	f.take()
+	if bagCountOf(pl, "treasure_hht_4") != 0 || pl.openLoot != nil {
+		t.Fatalf("拾空后箱应已消耗: bag=%+v", pl.roleState.BagItems)
 	}
 	got := treasureRowOf(pl, "treasure_31111")
 	if got == nil {

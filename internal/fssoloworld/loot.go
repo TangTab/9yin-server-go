@@ -834,6 +834,7 @@ func (p *medicineLootPool) pick(kind string, tier int, rnd func() float64) (stri
 type npcLootBox struct {
 	mu          sync.Mutex
 	corpse      *npcFighter
+	item        *itemBoxSession // 非空＝礼盒开出来的箱（corpse 为空；itemboxopen.go）
 	deathSeq    int
 	pos         [4]float64
 	pickMembers []string
@@ -1349,6 +1350,10 @@ func (s *Server) handlePickupDropItem(pl *Player, message entergen.CustomInbound
 	if box == nil {
 		return
 	}
+	if box.item != nil {
+		s.pickItemBox(pl, box, slot) // 礼盒开出来的箱：不看尸体与距离（itemboxopen.go）
+		return
+	}
 	// 基础状态检查（设计书 §3.4）：尸体还在、还挂着这只箱、玩家在交互距离内。移动
 	// 打断靠位移上报关箱，这里再按服务端权威位核一次距离——不上报位移的客户端拾不到。
 	corpse := box.corpse
@@ -1603,6 +1608,10 @@ func (s *Server) handleCloseDropBox(pl *Player) {
 // closeCorpseLootBox 关闭玩家当前打开的掉落箱（notify=true 下发 LogicState=0、State=""、0x16(80)）。
 func (s *Server) closeCorpseLootBox(pl *Player, notify bool) {
 	if pl == nil || pl.openLoot == nil {
+		return
+	}
+	if pl.openLoot.item != nil {
+		s.closeItemBox(pl, notify) // 礼盒箱：没拾的直接入包 / 转邮件，箱子照扣（itemboxopen.go）
 		return
 	}
 	box := pl.openLoot

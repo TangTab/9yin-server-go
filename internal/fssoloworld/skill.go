@@ -12,8 +12,13 @@ package fssoloworld
 //	锁定技（SkillLock）直收带内 [清扫] → CurSkillID → CurSkillTarget → m284 →
 //	                          冷却行 → MPRatio/MP → 0x1F → LastWGHit →
 //	                          m24 目标 40 → m19 → CantMove/CantParry=1
-//	锁定冲锋技超直收带         暂存簇（skillrush.go）：CurSkillID →
-//	                          CurSkillTarget → m25 → PauseSkill → m707[15]
+//	锁定冲锋技带外             暂存簇（skillrush.go）：CurSkillID → [CurIsAirSkill=4] →
+//	                          CurSkillTarget → m25 → PauseSkill → m707[15]；进带上报再发
+//	                          c61 授予簇，m212 到位发落地簇
+//	锁定冲锋技离地带内         受理即授：CurSkillID → CurSkillTarget → c61 → CantMove/
+//	                          CantParry=1 → 冷却行 → MPRatio/MP → m707[15]
+//	范围点地冲锋技（带地面点） 领头 0x1F/m337 朝地面点 → CurSkillID → [c61 授予簇 →
+//	                          m707[15]]，或直收簇（m20 尾带地面点）
 //	闪击通道技（skillflash.go） [清扫] → CurSkillID → CurSkillTarget → 锁态链 →
 //	                          冷却行 → 0x1F → m337 → m20（怒气不预扣，逐波扣）
 //	超距（非冲锋）             [清扫] → m24 目标 80 [目标位 + 朝向]
@@ -103,7 +108,14 @@ type combatState struct {
 	castSeq   int    // 施放序号（收招定时器防串）
 	locked    bool   // CantMove/CantParry 置位中（锁定义簇 / 冲锋在途）
 	staged    *stagedRush
-	areaRush  *time.Timer // 范围点地冲锋在途 ETA 定时器（防连按重入，取消/换技停表）
+	// rushDash 冲锋在途（c61 已发、未落地）：期间的行进上报不回显（moveecho.go）。
+	rushDash bool
+	// rushSync 待发的冲刺同步条目（与下一条本人回显同帧下发）及其兜底单发定时器
+	//（夹具时钟下定时器句柄为 nil）。
+	rushSync   *entergen.AllDestEntry
+	rushSyncAt *time.Timer
+	// castAir 本次施放过空中形态（受理簇带过 CurIsAirSkill=4）：收招清 CurSkillID 后补 CurIsAirSkill=0。
+	castAir bool
 	// channel 进行中的闪击通道（skillflash.go；nil = 无）。
 	channel *channelState
 	// selected 最近一次选靶（msg431）；m211 不带目标时回落。
@@ -569,11 +581,11 @@ func (s *Server) planSkillCast(pl *Player, def skilldata.Definition, cast skillC
 	b := newFrameBuilder(pl)
 	nowMS := filetimeMS(combatNow())
 
-	// 暂存中的冲锋技被新按键覆盖：三清（CurSkillID="" → m26 → PauseSkill=""）
-	// 后按新技能重新分流（2433 参考 rearm 同序）。
-	if st.staged != nil {
-		b.frames = append(b.frames, s.clearStagedLocked(b.ident, st)...)
-	}
+	// 暂存中的冲锋技被新按键覆盖：三清（CurSkillID="" → m26 → PauseSkill=""）后按
+	// 新技能重新分流（2433 参考 rearm 同序）。三清放在闸门全过之后——被冷却 / 消耗
+	// 闸门拒掉的按键不能把在途的冲锋取消掉（蓝与冷却已结、落地簇却没了）；暂存技
+	// 也不算「出招进行中」。
+	rearm := st.staged != nil
 	// 进行中的闪击通道被新按键覆盖（只在通道被脚本打断、出招态已清后才会
 	// 走到）：先收束它的锁态链，再按新技能分流。
 	if st.channel != nil {
@@ -589,8 +601,8 @@ func (s *Server) planSkillCast(pl *Player, def skilldata.Definition, cast skillC
 			return b.done()
 		}
 	}
-	// 出招进行中：其他技能正在使用中。
-	if st.curSkill != "" {
+	// 出招进行中：其他技能正在使用中（暂存中的冲锋技让位给新按键）。
+	if st.curSkill != "" && !rearm {
 		b.custom(707, entergen.CustomInt(useSkillResultBase+useSkillResultOtherSkillHitting))
 		return b.done()
 	}
@@ -670,34 +682,21 @@ func (s *Server) planSkillCast(pl *Player, def skilldata.Definition, cast skillC
 			return b.done()
 		}
 	}
+	// 闸门全过：旧暂存此刻才三清（帧排在本按键的清扫帧之前，官服再武装同序）。
+	if rearm {
+		b.frames = append(s.clearStagedLocked(b.ident, st), b.frames...)
+	}
+	// 冲锋技（skillrush.go）先于射程闸门分流：地面直收带内直收；带外暂存；离地近距直收
+	//（受理簇带 CurIsAirSkill=4）；离地带内受理即授；范围点地（带地面点）领头一对朝地面点。
+	areaGround := def.CanRush && !needsTarget && cast.hasGround
+	airCast := false
 	if cast.hasTarget && needsTarget {
 		if def.CanRush {
-			heightGap := math.Abs(target.pos[1] - float64(cast.y))
-			if distance > rushDirectBand(def) || heightGap > rushHeightLayerGate {
-				// 冲锋暂存：冷却/消耗在授予（c61）时结算，此处只发暂存簇。
-				window := def.PauseTimeMS
-				if window <= 0 {
-					window = 30000
-				}
-				airborne := rushIsAirborne(float64(cast.y), target.pos[1])
-				b.prop("CurSkillID", entergen.StringValue(def.ID))
-				b.skillTarget(cast.targetKey(), st)
-				if airborne {
-					b.prop("CurIsAirSkill", entergen.ByteValue(4))
-				}
-				b.custom(25, entergen.CustomInt(int32(window)), entergen.CustomString("skill_pause"))
-				b.prop("PauseSkill", entergen.StringValue(def.ID))
-				b.custom(707, entergen.CustomInt(useSkillStateStaged))
-				drawWeaponOnCastLocked(b, st)
-				st.castSeq++
-				stage := &stagedRush{def: def, seq: st.castSeq, target: cast.targetKey(),
-					targetPos: target.pos, targetName: target.name, airborne: airborne}
-				stage.expiry = time.AfterFunc(time.Duration(window)*time.Millisecond,
-					func() { s.expireStaged(pl, stage.seq) })
-				st.staged, st.curSkill, st.curTarget = stage, def.ID, cast.targetKey()
-				s.trace("skill %s staged rush dist=%.2f air=%t client=%d", def.ID, distance, airborne, pl.Conn1)
-				return b.done()
+			frames, follow, handled, air := s.planLockRushLocked(pl, st, b, def, cast, target, distance, nowMS)
+			if handled {
+				return frames, follow
 			}
+			airCast = air
 		} else {
 			if def.TargetShape.Kind == 1 && def.TargetShape.Para1 > 0 && distance < def.TargetShape.Para1 {
 				b.custom(707, entergen.CustomInt(useSkillResultBase+useSkillResultTooNear))
@@ -717,10 +716,14 @@ func (s *Server) planSkillCast(pl *Player, def skilldata.Definition, cast skillC
 				return b.done()
 			}
 		}
-	} else if def.CanRush && !needsTarget && cast.hasGround {
-		if frames, follow, handled := s.tryPlanAreaGroundRushLocked(pl, st, b, def, cast); handled {
+	} else if areaGround {
+		if frames, follow, handled := s.planAreaRushLocked(pl, st, b, def, cast, nowMS); handled {
 			return frames, follow
 		}
+	}
+	if areaGround {
+		// 直收的领头一对（官服 技能 55.586）：位置对朝地面点，在 CurSkillID 之前。
+		s.areaLeadLocked(pl, b, cast)
 	}
 
 	// ---- 受理：冷却行在写入成功后才落会话 ----
@@ -732,6 +735,11 @@ func (s *Server) planSkillCast(pl *Player, def skilldata.Definition, cast skillC
 	// engage 锁定技受理簇里 NPC 进战斗态的公共帧：帧发给本人之后广播给旁人。
 	var engage []engageBroadcast
 	b.prop("CurSkillID", entergen.StringValue(def.ID))
+	if airCast {
+		// 离地直收（官服 技能4 166.968）：CurSkillID 之后带 CurIsAirSkill=4，收招清。
+		b.prop("CurIsAirSkill", entergen.ByteValue(4))
+	}
+	st.castAir = airCast
 	b.skillTarget(cast.targetKey(), st)
 	if def.Script == skilldata.ScriptLock {
 		b.custom(284)
@@ -807,7 +815,13 @@ func (s *Server) planSkillCast(pl *Player, def skilldata.Definition, cast skillC
 		if cast.hasTarget {
 			aim = targetValue(cast.targetKey())
 		}
-		b.custom(20, b.selfValue(), entergen.CustomString(action), aim, entergen.CustomInt(0), entergen.CustomFloat32(0))
+		m20 := []entergen.CustomValue{b.selfValue(), entergen.CustomString(action), aim, entergen.CustomInt(0), entergen.CustomFloat32(0)}
+		if areaGround {
+			// 范围点地技的 m20 尾带点选地面点（官服 技能4 241.024）。
+			m20 = append(m20, entergen.CustomFloat32(cast.groundX), entergen.CustomFloat32(cast.groundY),
+				entergen.CustomFloat32(cast.groundZ))
+		}
+		b.custom(20, m20...)
 	}
 	drawWeaponOnCastLocked(b, st)
 	locked := st.locked
@@ -909,6 +923,11 @@ func (s *Server) finishCast(pl *Player, seq int, locked bool) {
 	// 尚未清的，出招锁位照常释放。
 	if st.curSkill != "" {
 		b.prop("CurSkillID", entergen.StringValue(""))
+	}
+	if st.castAir {
+		// 空中形态的施放收招补 CurIsAirSkill=0（官服 技能4 146 / 技能1 684：CurSkillID="" 之后）。
+		st.castAir = false
+		b.prop("CurIsAirSkill", entergen.ByteValue(0))
 	}
 	// 施放期间的自身 buff 随收招摘掉（CurSkillID 之后；命中链若已摘过则空）。
 	b.frames = append(b.frames, s.releaseSelfBuffLocked(pl, st)...)

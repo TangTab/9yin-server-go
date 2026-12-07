@@ -374,33 +374,51 @@ func (s *Server) triggerSkillLearn(pl *Player, text string, silent bool) bool {
 		row := rolestate.StarterSkill{ConfigID: def.ID, StaticData: def.StaticData, ItemType: def.ItemType,
 			Level: 1, MaxLevel: s.skillTrainMaxOf(def.ID, def.Levels), PauseTime: float64(def.PauseTimeMS)}
 		index := len(st.Skills)
-		frame, err := entergen.SkillRowFrame(pl.roleState, index, row)
-		if err != nil {
+		// 行帧编不出来（下标越界一类）的不落档。
+		if _, err := entergen.SkillRowFrame(pl.roleState, index, row); err != nil {
 			s.trace("trigger skill learn: 技能行帧编码失败 %s: %v", configID, err)
 			continue
 		}
 		st.Skills = append(st.Skills, row)
 		learned = true
 		if silent {
+			grantHidePartner(st, catalog, configID, row.MaxLevel)
 			continue
 		}
-		s.sendToClient(pl, frame)
-		// MaxLevel → CanUse（可用才发；applyItemUse 同位，skillrows.go）。
-		s.sendFrames(pl, s.learnedSkillRowFrames(pl, index, row, row.MaxLevel))
-		// 这一行有招式加成时跟参数帧（skillparam.go；applyItemUse 同位）。
-		s.sendFrames(pl, s.learnedSkillParamFrames(pl, index))
-		if frame, err := entergen.CustomMessageFrame(141, entergen.CustomString(configID), entergen.CustomString("Skill")); err == nil {
-			s.sendToClient(pl, frame)
-		}
-		if frame, err := entergen.CustomMessageFrame(1, entergen.CustomInt(2), entergen.CustomString(tipsLearnedSkill),
-			entergen.CustomString(configID)); err == nil {
-			s.sendToClient(pl, frame)
+		s.sendSkillLearned(pl, index, row)
+		// 伴生隐藏招式（技能目录有 <招式>_hide 的；与学书同规则，skillhide.go）。
+		if hide := grantHidePartner(st, catalog, configID, row.MaxLevel); hide >= 0 {
+			s.sendSkillLearned(pl, hide, st.Skills[hide])
 		}
 	}
 	if learned {
 		s.trace("trigger: 授予技能 %s client=%d", text, pl.Conn1)
 	}
 	return learned
+}
+
+// sendSkillLearned 学会一招的下发簇（triggerSkillLearn 的非静默路径；applyItemUse 同形）：
+// View40 行 → MaxLevel → CanUse → 参数帧 → m141 → m1 → 九阴志来历行 → m98 860（官服
+// 引导授予 #18..#21 同序，wuxuenote.go）。
+func (s *Server) sendSkillLearned(pl *Player, index int, row rolestate.StarterSkill) {
+	frame, err := entergen.SkillRowFrame(pl.roleState, index, row)
+	if err != nil {
+		s.trace("trigger skill learn: 技能行帧编码失败 %s: %v", row.ConfigID, err)
+		return
+	}
+	s.sendToClient(pl, frame)
+	// MaxLevel → CanUse（可用才发；applyItemUse 同位，skillrows.go）。
+	s.sendFrames(pl, s.learnedSkillRowFrames(pl, index, row, row.MaxLevel))
+	// 这一行有招式加成时跟参数帧（skillparam.go；applyItemUse 同位）。
+	s.sendFrames(pl, s.learnedSkillParamFrames(pl, index))
+	if frame, err := entergen.CustomMessageFrame(141, entergen.CustomString(row.ConfigID), entergen.CustomString("Skill")); err == nil {
+		s.sendToClient(pl, frame)
+	}
+	if frame, err := entergen.CustomMessageFrame(1, entergen.CustomInt(2), entergen.CustomString(tipsLearnedSkill),
+		entergen.CustomString(row.ConfigID)); err == nil {
+		s.sendToClient(pl, frame)
+	}
+	s.sendWuxueNote(pl, wuxueNoteSkill, row.ConfigID)
 }
 
 // triggerGuideEnterWorld 入江湖（官服 #1946..#1948）：帮助链切到出生地对应

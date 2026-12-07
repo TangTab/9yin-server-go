@@ -601,12 +601,10 @@ func (s *Server) pushCardRecords(pl *Player) int {
 	s.pushCardSkillTable(pl, displayedCardSkills(&pl.roleState))
 	s.pushFashionSuitRec(pl)
 	s.syncMaskBuff(pl)
-	// 有武器 / 暗器在显示（真件或武器卡）时登录 / 重入再整推一次外观组（参考服登录在装备行之后
-	// pushGearVisual / pushCardVisual 同款）：0x0D 建对象那一次带的 Weapon 客户端不挂模型——
-	// 2026-12-06 晚真机，只靠 0x0D 要等角色动一下才出来；武器卡在位时一直有这一组，进场就有。
-	// 0x0D 仍带武器三属性（appearanceProps，与重新物化 / 旁观者建档同源），这一组负责「对象建好
-	// 之后再收一次属性变化」。没有武器也没有暗器不多发。
-	if entergen.EquipWeaponShown(&pl.roleState) {
+	// 武器卡在位时登录 / 重入再整推一次外观组（参考服登录在装备行之后 pushCardVisual 同款）。
+	// 2026-12-06 起 0x0D 自己带 Weapon（卡模型）/ WeaponMode / ActionSet（appearanceProps），这一组
+	// 成了同值重申——登录帧簇不改（真机过的形）；没有武器卡不多发。
+	if cosmeticLayersOf(&pl.roleState).Weapon != "" {
 		s.pushEquipAppearance(pl)
 	}
 	return pl.cosmetic.rows.cardRec + pl.cosmetic.rows.useCard + pl.cosmetic.rows.cardSkill + pl.cosmetic.rows.fashionSuit

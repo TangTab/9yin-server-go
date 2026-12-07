@@ -40,8 +40,9 @@ package fssoloworld
 //	武学书   LearnSkillPack → item_learn_skill_static.TragetID → 招式
 //	         （SkillNormal/SkillLock）：未学 → View40 追加行 + MaxLevel（书的生效
 //	         上限：页 SkillMaxLevel / 概率表，夹到目录满层；声明不了才发满层）
-//	         + CanUse + m141[技能,"Skill"] + m1[2,"9491",技能]（官服 #1~#4/#7
-//	         同形；note_wuxue_rec 来历行 / m98 / m371 帮助窗未接）；已学 → 页 /
+//	         + CanUse + m141[技能,"Skill"] + m1[2,"9491",技能] + note_wuxue_rec
+//	         行 + m98[860]（九阴志来历，wuxuenote.go；技能目录里有 <技能>_hide 的
+//	         随之学会，skillhide.go）；已学 → 页 /
 //	         篇抬修炼上限（行级增量 MaxLevel；官服新学给 3＝tbook 表值 1=3）。
 //	         顺序＝SkillContainer 门槛 / 页序 / 篇序（itembook.go、bookorder.go）。
 //	内功书   同一学习包的目标落在内功目录（neigong.ini QName）：未学 → 建书
@@ -124,6 +125,9 @@ type itemUseFlow struct {
 	// chain 连续使用（C2S 31 的 count > 1；itemusebatch.go）：这一件之后还要连用几件、
 	// 受理时行的 Seq 与件数。读条结束这一件扣了件就接着用下一件（finishItemUse）。
 	chain useChain
+	// itemBox 礼盒两段式开出来的掉落箱（itemboxopen.go）：读条结束把开箱帧发出去
+	// 的同时挂到玩家身上；nil＝这次使用不是开箱。
+	itemBox *npcLootBox
 }
 
 // itemUsePlan 一次使用的效果预检产物。
@@ -135,7 +139,8 @@ type itemUsePlan struct {
 	qgTicks    []skillRaise             // 已学轻功实例抬修炼上限（页书；View46 行级增量；index＝已学实例下标）
 	bagExpand  int                      // 扩容包落的背包页（锚点行；0=无）
 	capital    int64                    // 入账碎银（钱袋）
-	grants     []itembox.Grant          // 开包发放（Box 族礼盒 / 补偿包；itembox.go）
+	grants     []itembox.Grant          // 开包直接落账的行（特殊行；Box 族礼盒 / 补偿包，itembox.go）
+	boxRows    []itembox.Grant          // 两段式开箱的道具行（出到掉落箱视图、逐格拾取；itemboxopen.go）
 	deny       string                   // 门槛不过时的文案键（官服 m1[1, Desc]；空＝零应答）
 	denyArgs   []entergen.CustomValue   // deny 文案键后面的参数（带穴位名 / 重数的提示）
 	skipUse    bool                     // 落锚失败：效果没落定，整次使用作废（不读条、不扣件）
@@ -293,6 +298,9 @@ func (s *Server) useItemOnce(pl *Player, message entergen.CustomInbound, chain *
 	}
 
 	// ---- 受理：效果/冷却/扣件同步落定，尾段帧备好 ----
+	if len(plan.boxRows) > 0 {
+		chain = nil // 礼盒两段式开箱只认 1 件：箱子在拾空 / 关箱才扣，连不上下一件（itemboxopen.go）
+	}
 	if chain != nil {
 		*chain = useChain{seq: item.Seq, remain: uses - 1, amount: item.Amount, accepted: true}
 	}
@@ -305,13 +313,17 @@ func (s *Server) useItemOnce(pl *Player, message entergen.CustomInbound, chain *
 	// 45 秒，受理即挂会白掉读条那一段时长；itembuff.go）。另有别的效果面的（礼盒开包另送
 	// buff）照常在受理时落定，buff 跟着在受理时挂——那些效果受理即落定，扣件不能等到
 	// 读条结束（流断了就成了白拿）。
+	// 礼盒两段式带读条（itemboxopen.go）：箱子是拾空 / 关箱才扣，特殊行 / buff 列就不能在
+	// 受理时落账——读条中途下线成了「东西白拿、箱子没扣」。整段挪到读条结束，和开箱帧
+	// 同一拍落账；读条中断＝整次没开。瞬时箱（无读条）照旧当场落账。
+	boxDeferred := deferred == nil && len(plan.boxRows) > 0 && hasPack && funcPack.PrepareTimeMS > 0
 	buffsDeferred := deferred == nil && hasPack && funcPack.PrepareTimeMS > 0 && plan.buffOnly()
 	buffCount := len(plan.buffs)
 	var deferredBuffs []itemBuff
 	if buffsDeferred {
 		deferredBuffs, plan.buffs = plan.buffs, nil
 	}
-	if deferred == nil {
+	if deferred == nil && !boxDeferred {
 		s.applyItemUse(pl, item, def, &plan, tail)
 	}
 	if plan.skipUse {
@@ -319,6 +331,14 @@ func (s *Server) useItemOnce(pl *Player, message entergen.CustomInbound, chain *
 	}
 	if chain != nil {
 		chain.done = true // 这一件办成了：效果落定、会扣件（带读条的扣在读条结束）
+	}
+	// 礼盒两段式：道具行出成掉落箱，开箱帧（行 OpenBox=1 → 建视图 80 → 行）接在特殊行
+	// 之后；箱子在拾空 / 关箱才扣（itemboxopen.go）。带读条的箱在读条结束段里出。
+	var flow *itemUseFlow
+	var boxOpen *npcLootBox
+	if !boxDeferred && len(plan.boxRows) > 0 {
+		boxOpen = s.newItemBoxSession(pl, item, view, plan.boxRows)
+		tail.frames = append(tail.frames, s.itemBoxOpenFrames(boxOpen)...)
 	}
 	// 使用绑定（逻辑包 BindType=3，itembind.go）：效果落定即绑。余量行的扣件帧自带
 	// BindStatus=1；行同步帧补在扣件帧之前（脚本自扣过件的余量行是在置位前发出的，
@@ -347,11 +367,38 @@ func (s *Server) useItemOnce(pl *Player, message entergen.CustomInbound, chain *
 			s.sendRoleSave(pl)
 			return out
 		}
+	case boxDeferred:
+		if category > 0 && coolDownMS > 0 {
+			tail.frames = append(tail.frames, s.startItemCooldown(pl, category, coolDownMS, nowMS)...)
+		}
+		deferred = func() [][]byte {
+			// 读条结束按 Seq 重定位行（读条期间行下标可能变了；开箱帧要落在箱子现在的格上）；
+			// 行已不在＝作废（不落账、不开箱）。
+			cur := bagRowBySeq(&pl.roleState, item.Seq)
+			if cur < 0 {
+				s.trace("item use: %s 读条结束开箱时行（seq=%d）已不在，本次使用作废 client=%d",
+					item.ConfigID, item.Seq, pl.Conn1)
+				return nil
+			}
+			row := pl.roleState.BagItems[cur]
+			b := newFrameBuilder(pl)
+			// 修为 / 真气面是直发帧（sendFacultyState / jingMaiAccrue）：收进这一批，排在
+			// 读条收尾帧（m26 → 清态 → 解锁）之后。
+			frames := s.collectFrames(pl, func() { s.applyItemUse(pl, row, def, &plan, b) })
+			frames = append(frames, b.frames...)
+			if len(plan.boxRows) > 0 {
+				box := s.newItemBoxSession(pl, row, view, plan.boxRows)
+				frames = append(frames, s.itemBoxOpenFrames(box)...)
+				flow.itemBox = box // finishItemUse 发帧前据此挂箱
+			}
+			s.sendRoleSave(pl)
+			return frames
+		}
 	case deferred == nil:
 		if category > 0 && coolDownMS > 0 {
 			tail.frames = append(tail.frames, s.startItemCooldown(pl, category, coolDownMS, nowMS)...)
 		}
-		if !plan.luaConsumed { // 物品脚本自己扣了件的不再扣（itemuselua.go）
+		if !plan.luaConsumed && boxOpen == nil { // 物品脚本自己扣了件的不再扣（itemuselua.go）；开箱的扣在拾空 / 关箱
 			tail.frames = append(tail.frames, s.consumeItemFrame(pl, index, view, slot)...)
 		}
 	}
@@ -369,7 +416,7 @@ func (s *Server) useItemOnce(pl *Player, message entergen.CustomInbound, chain *
 		prepareMS = funcPack.PrepareTimeMS
 	}
 	s.trace("item use: %s（%s）读条 %dms 学会 %d 件/招式抬上限 %d 行/内功 %d 本/轻功 %d 项/轻功抬上限 %d 行/入账 %d/开包 %d 件/穴位 %v/风物志卡 %d/名俊 %d 天/buff %d 个/连用申报 %d client=%d", item.ConfigID, def.Str("Name"),
-		prepareMS, len(plan.learn), len(plan.skillTicks), len(plan.books), len(plan.qinggong), len(plan.qgTicks), plan.capital, len(plan.grants), xueWeiSummary(plan.xueWei),
+		prepareMS, len(plan.learn), len(plan.skillTicks), len(plan.books), len(plan.qinggong), len(plan.qgTicks), plan.capital, len(plan.grants)+len(plan.boxRows), xueWeiSummary(plan.xueWei),
 		plan.cardCollect, plan.vip.days, buffCount, count, pl.Conn1)
 
 	// 帮助窗正指向这件物品（玩家照着「右键点击…」的提示用了它）：推进一格
@@ -391,6 +438,9 @@ func (s *Server) useItemOnce(pl *Player, message entergen.CustomInbound, chain *
 		// 最前——要先于同批的学会提示起跑，才推进的是旧帮助窗。
 		if advance != nil {
 			tail.frames = append([][]byte{advance}, tail.frames...)
+		}
+		if boxOpen != nil {
+			s.attachItemBox(pl, boxOpen) // 箱先挂上，客户端的 m380 到时已经在
 		}
 		s.sendFrames(pl, tail.frames)
 		return
@@ -414,7 +464,7 @@ func (s *Server) useItemOnce(pl *Player, message entergen.CustomInbound, chain *
 	}
 	s.sendFrames(pl, b.frames)
 
-	flow := &itemUseFlow{configID: item.ConfigID, view: view, slot: slot, hintSeq: flowHintSeq, atFinish: deferred}
+	flow = &itemUseFlow{configID: item.ConfigID, view: view, slot: slot, hintSeq: flowHintSeq, atFinish: deferred, itemBox: boxOpen}
 	if chain != nil {
 		// 带读条：后面的件等这一条读条结束再接（finishItemUse）。
 		chain.readBar = true
@@ -475,6 +525,11 @@ func (s *Server) finishItemUse(pl *Player, flow *itemUseFlow) {
 		// 冷却 → 扣件，itemuselua.go；带读条的 buff 物品：挂 buff → 冷却 → 扣件）。
 		frames = append(frames, flow.atFinish()...)
 	}
+	if flow.itemBox != nil {
+		// 礼盒两段式：箱先挂上（之前开着掉的箱先关、帧在前），开箱帧在 frames 的尾段里
+		//（itemboxopen.go）。
+		s.attachItemBox(pl, flow.itemBox)
+	}
 	s.sendFrames(pl, frames)
 	// 连续使用：这一件扣了件、后面还有 → 紧接着用下一件（itemusebatch.go）。没扣件的
 	// （读条期间复核不过 / on_use 没生效）就停，和玩家手动再点一次被拦下一样。
@@ -503,7 +558,7 @@ func (p *itemUsePlan) learnedWuXue() (kind, id string, ok bool) {
 func (p *itemUsePlan) buffOnly() bool {
 	return p.lua == "" && len(p.buffs) > 0 && len(p.learn) == 0 && len(p.skillTicks) == 0 && len(p.qgTicks) == 0 &&
 		len(p.books) == 0 && len(p.qinggong) == 0 && p.bagExpand == 0 && p.capital == 0 &&
-		len(p.grants) == 0 && p.xueWei == nil && p.cardCollect == 0 && p.vip.days == 0
+		len(p.grants) == 0 && len(p.boxRows) == 0 && p.xueWei == nil && p.cardCollect == 0 && p.vip.days == 0
 }
 
 // bagRowBySeq 背包里 Seq 为 seq 的行下标（没有 -1）。读条结束段按 Seq 重定位行用：
@@ -627,9 +682,11 @@ func (s *Server) planLearnSkill(pl *Player, def *itemdata.Definition, targets []
 			continue
 		}
 		if known >= 0 {
-			// 已学：页 / 篇抬修炼上限（声明不了上限的书无生效目标）。
+			// 已学：页 / 篇抬修炼上限（声明不了上限的书无生效目标）；已学的隐藏
+			// 变体抬到同一上限（skillhide.go）。
 			if cap > 0 {
 				plan.skillTicks = append(plan.skillTicks, skillRaise{index: known, configID: id, cap: cap})
+				planHideRaise(&pl.roleState, catalog, &plan, id, cap)
 			}
 			continue
 		}
@@ -644,6 +701,8 @@ func (s *Server) planLearnSkill(pl *Player, def *itemdata.Definition, targets []
 			MaxLevel:   cap,
 			PauseTime:  float64(skill.PauseTimeMS),
 		})
+		// 技能目录里有 <招式>_hide 的随之学会（官服学书帧序，skillhide.go）。
+		s.planHideLearn(pl, catalog, &plan, id, cap)
 	}
 	return plan, len(plan.learn) > 0 || len(plan.skillTicks) > 0 || len(plan.books) > 0 || len(plan.qinggong) > 0 || len(plan.qgTicks) > 0
 }
@@ -711,8 +770,9 @@ func (s *Server) applyItemUse(pl *Player, item rolestate.BagItem, def *itemdata.
 		b.frames = append(b.frames, s.learnedSkillParamFrames(pl, index)...)
 		b.custom(141, entergen.CustomString(skill.ConfigID), entergen.CustomString("Skill"))
 		b.custom(1, entergen.CustomInt(2), entergen.CustomString(tipsLearnedSkill), entergen.CustomString(skill.ConfigID))
+		// 九阴志来历行 → m98 860（每次学会都有；wuxuenote.go）。
+		s.noteWuxueLearned(pl, wuxueNoteSkill, skill.ConfigID, b)
 		if hinted && !before {
-			b.custom(98, entergen.CustomInt(860))
 			b.add(hint.frame())
 			s.trace("npc task hint: 学会 %s 提示 %s（%s）client=%d", skill.ConfigID, hint.helper, hint.param, pl.Conn1)
 		}
@@ -813,7 +873,7 @@ func (s *Server) applyItemUse(pl *Player, item rolestate.BagItem, def *itemdata.
 //	0x11 QingGongRec 行 [c0]="qinggong_7"    ← 只记类别号；插在类别行末尾（行号＝
 //	                                        已有类别数——官服 建号-05-轻功2 依次插在
 //	                                        行 1 / 2 / 3，0x11 的行号是插入位）
-//	（note_wuxue_rec 行——九阴志笔记，未接）
+//	（note_wuxue_rec 行——九阴志来历行，wuxuenote.go）
 //	m98 [860]
 //	（new_note_rec 行——未接）
 //	m141 [id, "QingGong"]                   ← 类别是 QingGong（技能书是 "Skill"）
@@ -843,7 +903,7 @@ func (s *Server) applyQingGongLearn(pl *Player, id string, b *frameBuilder) {
 		}
 		b.frames = append(b.frames, s.qgLearnSkill(pl, id, skill, known)...)
 		s.trace("item use: 轻功实例习得 %s（已学 %d 项，目录=%t）client=%d", id, len(st.QingGongSkills), known, pl.Conn1)
-		s.qingGongLearnNotify(id, b)
+		s.qingGongLearnNotify(pl, id, b)
 		return
 	}
 	// 类别：qinggong_gaojie 是页名不是动作（qgdefine 里是空节），学会它＝补 qinggong_20..25。
@@ -869,7 +929,7 @@ func (s *Server) applyQingGongLearn(pl *Player, id string, b *frameBuilder) {
 		st.QingGongCategories = append(st.QingGongCategories, category)
 	}
 	s.trace("item use: 轻功习得 %s（类别 %d 项）client=%d", id, len(st.QingGongCategories), pl.Conn1)
-	s.qingGongLearnNotify(id, b)
+	s.qingGongLearnNotify(pl, id, b)
 }
 
 // qingGongIsHighRecordID 是不是高阶六行 qinggong_20..25 之一。
@@ -882,10 +942,11 @@ func qingGongIsHighRecordID(id string) bool {
 	return false
 }
 
-// qingGongLearnNotify 学会轻功的通知帧（m98 → m141["QingGong"] → m1，类别书官服帧序；
-// qinggong_4 另有帮助窗 m371——官服在 m1 之后、扣件之前）。
-func (s *Server) qingGongLearnNotify(id string, b *frameBuilder) {
-	b.custom(98, entergen.CustomInt(860))
+// qingGongLearnNotify 学会轻功的通知帧（note_wuxue_rec 行 → m98 → m141["QingGong"] →
+// m1，类别书官服帧序；qinggong_4 另有帮助窗 m371——官服在 m1 之后、扣件之前）。
+func (s *Server) qingGongLearnNotify(pl *Player, id string, b *frameBuilder) {
+	// 九阴志来历行 → m98 860（官服轻功簇里排在 m141 之前；wuxuenote.go）。
+	s.noteWuxueLearned(pl, wuxueNoteQingGong, id, b)
 	b.custom(141, entergen.CustomString(id), entergen.CustomString("QingGong"))
 	b.custom(1, entergen.CustomInt(2), entergen.CustomString(tipsLearnedSkill), entergen.CustomString(id))
 	if helper := qingGongHelper[id]; helper != "" {

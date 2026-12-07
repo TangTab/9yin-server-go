@@ -867,6 +867,21 @@ body.collapsed .conn {
   font-size: 12px;
 }
 
+/* GM 物品检索表：选中行（发放 / 附件当前指向的行） */
+.tbl tbody tr.picked td {
+  background: rgba(var(--accent-rgb), 0.12);
+}
+
+/* 分页条（GM 物品检索表下沿：翻页 + 每页行数 + 命中读数） */
+.pager {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+}
+
 /* 按钮 */
 .btn {
   display: inline-flex;

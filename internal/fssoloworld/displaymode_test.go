@@ -552,16 +552,16 @@ func TestDisplayClientMatchesMaterialize(t *testing.T) {
 	act("时装档分件换整体", func() { s.handleFashionSuit(pl, cardMsg(cardInt(19), cardInt(1), cardText("fashion_coat_a"))) })
 }
 
-// 登录 / 重入时武器怎么到客户端（2026-12-06 用户报「新登录武器没有显示」，同日晚真机二轮「角色动了
-// 才显示」）：两条通道——① 0x0D 带武器三属性（官服大号登陆 #302；与重新物化 / 旁观者建档同源）；
-// ② 就绪簇在记录表之后再整推一次外观组（参考服登录在装备行之后 pushGearVisual）：客户端建对象那
-// 一次带的 Weapon 不挂模型，要对象建好之后再收一次属性变化。此前 0x0D 写死 ActionSet=0h、不带
-// Weapon，这一组又只有武器卡在位才有——所以真武器进场不显示。运行期脱掉真武器仍回空串（官服线型）。
+// 登录物化帧带武器（2026-12-06 用户报「新登录武器没有显示」）：客户端场景里的武器只认玩家对象的
+// Weapon，不从装备行穿；官服有武器的号 0x0D 带 Weapon＋ActionSet（大号登陆 #302）。此前本服 0x0D
+// 写死 ActionSet=0h、不带 Weapon——真武器要等运行期穿 / 脱那一下才出现，只有武器卡在位时靠登录
+// 就绪簇补推的外观组顶上。现在 0x0D 自己带：没卡＝真武器的外观模型，武器卡在用＝卡模型（三档
+// 都在；就绪簇照旧整刷一次，值相同）；运行期脱掉真武器仍回空串（官服线型）。
 func TestLoginMaterializeCarriesWeapon(t *testing.T) {
 	s, pl := displayFixture(t)
 	st := &pl.roleState
 
-	// 只穿真武器：0x0D 带 Weapon / ActionSet，不带 ShotWeapon / WeaponMode。
+	// 只穿真武器：0x0D 带 Weapon / ActionSet，不带 ShotWeapon / WeaponMode；就绪簇不再改武器。
 	st.Cards.Equipped = nil
 	client := materializeProps(t, s, pl)
 	if client["Weapon"] != cardTestWeapon || client["ActionSet"] != "2h" {
@@ -572,21 +572,16 @@ func TestLoginMaterializeCarriesWeapon(t *testing.T) {
 			t.Fatalf("登录 0x0D 不应带 %s（=%q）", name, value)
 		}
 	}
-	// 就绪簇：记录表之后一组外观整刷，带的就是真武器（客户端这一下才把模型挂上）；落完与 0x0D 同值。
-	frames := cardCapture(t, pl, func() { s.pushCardRecords(pl) })
-	groups := cardAppearanceFrames(t, frames)
-	if len(groups) != 1 || groups[0]["Weapon"] != cardTestWeapon || groups[0]["ActionSet"] != "2h" || groups[0]["WeaponMode"] != "" {
-		t.Fatalf("真武器在位的就绪簇应有一组带真武器的外观：%d 组 %v", len(groups), groups)
+	after := map[string]string{}
+	for name, value := range client {
+		after[name] = value
 	}
-	if last := frames[len(frames)-1]; last[0] != 0x10 {
-		t.Fatalf("外观组应在记录表之后：%x", last)
-	}
-	applyPropFrames(t, client, frames)
-	if client["Weapon"] != cardTestWeapon || client["ActionSet"] != "2h" {
-		t.Fatalf("就绪簇之后 Weapon/ActionSet=%q/%q", client["Weapon"], client["ActionSet"])
+	applyPropFrames(t, after, cardCapture(t, pl, func() { s.pushCardRecords(pl) }))
+	if after["Weapon"] != cardTestWeapon || after["ActionSet"] != "2h" {
+		t.Fatalf("就绪簇之后 Weapon/ActionSet=%q/%q", after["Weapon"], after["ActionSet"])
 	}
 
-	// 武器卡在用：三档的 0x0D 都是卡模型＋WeaponMode，ActionSet 仍跟手持武器；就绪簇照样一组。
+	// 武器卡在用：三档的 0x0D 都是卡模型＋WeaponMode，ActionSet 仍跟手持武器。
 	st.Cards.Equipped = []int32{5}
 	for _, mode := range []int32{0, 1, 2} {
 		st.ShowEquipType = mode
@@ -595,14 +590,9 @@ func TestLoginMaterializeCarriesWeapon(t *testing.T) {
 			t.Fatalf("档位 %d 登录 0x0D Weapon/WeaponMode/ActionSet=%q/%q/%q", mode, props["Weapon"], props["WeaponMode"], props["ActionSet"])
 		}
 	}
-	st.ShowEquipType = 0
-	if groups = cardAppearanceFrames(t, cardCapture(t, pl, func() { s.pushCardRecords(pl) })); len(groups) != 1 ||
-		groups[0]["Weapon"] != cardTestSword || groups[0]["WeaponMode"] != "sword1_1" {
-		t.Fatalf("武器卡在位的就绪簇应有一组带卡武器的外观：%d 组 %v", len(groups), groups)
-	}
 
-	// 运行期脱掉真武器（卡随之不生效）：Weapon / ActionSet 回空串；重新物化不带 Weapon、ActionSet 回 0h
-	// 基线（都是空手）；空手的就绪簇不多发外观组。
+	// 运行期脱掉真武器：Weapon / ActionSet 回空串；重新物化不带 Weapon、ActionSet 回 0h 基线（都是空手）。
+	st.ShowEquipType = 0
 	client = materializeProps(t, s, pl)
 	applyPropFrames(t, client, cardCapture(t, pl, func() {
 		s.moveUnequip(pl, entergen.EquipSlotWeapon, int32(entergen.BagWireViewOf(2)), 0)
@@ -613,9 +603,6 @@ func TestLoginMaterializeCarriesWeapon(t *testing.T) {
 	refreshed := materializeProps(t, s, pl)
 	if _, has := refreshed["Weapon"]; has || refreshed["ActionSet"] != "0h" {
 		t.Fatalf("空手重新物化 Weapon（有=%v）/ActionSet=%q", has, refreshed["ActionSet"])
-	}
-	if groups = cardAppearanceFrames(t, cardCapture(t, pl, func() { s.pushCardRecords(pl) })); len(groups) != 0 {
-		t.Fatalf("空手的就绪簇不应发外观组：%v", groups)
 	}
 }
 

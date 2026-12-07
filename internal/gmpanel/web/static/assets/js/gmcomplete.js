@@ -42,9 +42,13 @@
     { name: "tp", usage: "gm tp <who> <x> <y> <z> [orient]", desc: "场景内瞬移（0x1F LocationFrame）", args: [WHO, NUM("x"), NUM("y"), NUM("z"), OPT(NUM("朝向 弧度，缺省 1"))] },
     { name: "msg", usage: "gm msg <who> <msgId> [intArgs…]", desc: "自定义帧探针（数值寻址 mXXX）", args: [WHO, NUM("msgId 256–100000", 256, 100000), REST("int 参数，空格分隔")] },
     { name: "view", usage: "gm view <who> <40|41|43|46>", desc: "重发视图", args: [WHO, ENUM([["40", "武学"], ["41", "普攻"], ["43", "内功"], ["46", "轻功"]])] },
+    { name: "skill", usage: "gm skill <who> list | cap <configID> <n>", desc: "招式修炼上限：读数（行号 / 层 / 上限）/ 设成任意值（页 / 篇书逐页抬的同一个值，不夹曲线满层）", args: [WHO, SUB({
+      list: { label: "读数：已学招式的层与上限（行号 = View40 行）", args: [] },
+      cap: { label: "设修炼上限（1–999 任意值，不能低于当前层）", args: [TEXT("已学招式 configID"), NUM("上限 1–999", 1, 999)] },
+    })] },
     { name: "flush", usage: "gm flush <who>", desc: "重放 ReadyFrames（帧对拍 / 客户端卡死恢复）", args: [WHO] },
     { name: "item", usage: "gm item <who> <configID> [amount] [viewID]", desc: "发放物品入包（0x19+0x18 成对推送，落档）", args: [WHO, ITEM, OPT(NUM("数量 1–9999", 1, 9999)), OPT(NUM("页 1–4", 1, 4))] },
-    { name: "items", target: false, usage: "gm items <query> [viewID] [limit]", desc: "物品目录检索（行协议 configID|name|view|equipType|maxAmount）", args: [TEXT("关键字（空 = 全量）"), OPT(NUM("页 0–4", 0, 4)), NUM("条数 1–300", 1, 300)] },
+    { name: "items", target: false, usage: "gm items <query> [viewID] [limit]", desc: "物品目录检索（行协议 configID|name|view|equipType|maxAmount）", args: [TEXT("关键字（- = 全量）"), OPT(NUM("页 0–4", 0, 4)), NUM("条数 1–300", 1, 300)] },
     { name: "taolu", target: false, usage: "gm taolu <type>", desc: "定制武器招式词条的套路清单（按键|名|实 虚 怒 条数；键填 gm equiptmpl … weapon 的套路位）", args: [ENUM(WEAPONS)] },
     { name: "equiptmpl", usage: "gm equiptmpl <who> weapon <type> [cook|smith] [taolu] | armor <slot> | wrist", desc: "定制装备：60501 家族金装入装备背包并落档（铁匠带实 / 虚 / 怒三条招式词条）", args: [WHO, SUB({
       weapon: { label: "武器（带招式词条）", args: [ENUM(WEAPONS), OPT(ENUM(CRAFTERS)), OPT(TEXT("套路键（gm taolu <type> 列出）；省略＝按武器随机套路，后两条 40% / 20% 同套路"))] },

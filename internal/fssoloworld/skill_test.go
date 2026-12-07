@@ -61,21 +61,10 @@ func newSkillFixture(t *testing.T) *skillFixture {
 		pl.combat.mu.Lock()
 		pl.combat.castSeq++
 		if stage := pl.combat.staged; stage != nil {
-			if stage.expiry != nil {
-				stage.expiry.Stop()
-			}
-			if stage.landing != nil {
-				stage.landing.Stop()
-			}
-			if stage.airFollow != nil {
-				stage.airFollow.Stop()
-			}
+			stopStageTimers(stage)
 			pl.combat.staged = nil
 		}
-		if pl.combat.areaRush != nil {
-			pl.combat.areaRush.Stop()
-			pl.combat.areaRush = nil
-		}
+		dropRushSyncLocked(&pl.combat)
 		pl.combat.mu.Unlock()
 	})
 	return &skillFixture{s: s, pl: pl, out: &frames, clock: &now, origin: now}
@@ -469,8 +458,9 @@ func TestSkillRushStagedGrantLanding(t *testing.T) {
 	f := newSkillFixture(t)
 	target := testTarget
 	const (
-		casterX, targetX = 100.0, 106.0 // 相距 6m：超直收带（3.5）、在冲锋带（6.5）内
-		approachX        = 104.5        // 进带上报位
+		casterX, targetX = 97.0, 106.0 // 相距 9m：带外（冲锋带上限 6.5）→ 暂存
+		approachX        = 101.5       // 进带上报位（距目标 4.5 ∈ 冲锋带 (直收带 3.5, 6.5]）
+		landingX         = 104.5       // m212 到位位＝c61 落点（目标身前 1.5m）
 	)
 	// 暂存（抓包 206.558）：冷却/MP 此刻不结。常态下暂存簇尾同样带 LogicState=2
 	//（官服技能1 95.733、技能6 181.122、技能4 20.098 同形）。
@@ -493,12 +483,13 @@ func TestSkillRushStagedGrantLanding(t *testing.T) {
 		t.Errorf("授予后会话态不符: %s", state)
 	}
 
-	// 落地（抓包 207.777）：锚 = m212 自报位；m19 打击点沿攻击方向。
+	// 落地（抓包 207.777）：锚 = m212 自报位（c61 落点）；首条 0x1F 取 m212 自报朝向，
+	// 出招对起才转向目标；m19 打击点沿攻击方向。
 	tail := int32(1)
-	f.s.handleDashLanding(f.pl, moveMessage(212, approachX, 5, 200, 0, &tail))
+	f.s.handleDashLanding(f.pl, moveMessage(212, landingX, 5, 200, 0.4, &tail))
 	landing := "loc(104.500,5.000,200.000,1.571)"
 	f.assertFrames(t, f.take(),
-		"CantMove=0 | CantParry=0 | "+landing+" | CurBreathState=0 | PauseSkill= | m26() | "+landing+" | "+
+		"CantMove=0 | CantParry=0 | loc(104.500,5.000,200.000,0.400) | CurBreathState=0 | PauseSkill= | m26() | "+landing+" | "+
 			"m337(o:1/1,f:104.500,f:5.000,f:200.000,f:1.571,i:0) | LastWGHit=100.000 | "+
 			"m24("+testTargetText+",i:40,i:1,o:1/1) | "+
 			"m19(o:1/1,"+testTargetText+",s:"+rushSkill+",i:1500,i:1500,f:105.370,f:5.000,f:200.000,f:1.571,"+
@@ -539,7 +530,8 @@ func TestSkillRushRearmByNewCast(t *testing.T) {
 	}
 }
 
-// 暂存窗到期未被授予：三清收尾（直接驱动到期回调）。
+// 暂存窗到期未被授予：只清 CurSkillID（官服 技能 291 的 105.873：m25 的窗由客户端
+// 自己收，服务端不发 m26 / PauseSkill=""）；直接驱动到期回调。
 func TestSkillRushExpiryClears(t *testing.T) {
 	f := newSkillFixture(t)
 	target := testTarget
@@ -549,7 +541,7 @@ func TestSkillRushExpiryClears(t *testing.T) {
 	seq := f.pl.combat.staged.seq
 	f.pl.combat.mu.Unlock()
 	f.s.expireStaged(f.pl, seq)
-	f.assertFrames(t, f.take(), "CurSkillID= | m26() | PauseSkill=")
+	f.assertFrames(t, f.take(), "CurSkillID=")
 	if state := f.combatStateText(); state != `cur="" rows=0 mp=55 qgp=150 staged=false locked=false` {
 		t.Errorf("到期后应无暂存/无进行中技能: %s", state)
 	}
