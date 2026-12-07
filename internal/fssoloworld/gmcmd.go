@@ -98,8 +98,14 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		e.gmLootCommand(nc, fields)
 		return
 	}
+	// gm ngbooks 是内功点数计算器的全目录（纯目录查询，无目标玩家；只有一个
+	// 词，分流须在长度校验之前；gmngbooks.go）。
+	if len(fields) >= 1 && fields[0] == "ngbooks" {
+		s.gmNeiGongBooksCommand(nc)
+		return
+	}
 	if len(fields) < 2 {
-		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|equiptmpl|treasure|mail|dummy|scene|guide|rage|move|livepoint|faculty|holdfaculty|livespeed|actratio|five|jingmai|title|origin|ngpoint|binglu|trigger|vip|save> <who> [args]\r>gm ratio [key [倍率|reset]] / gm loot [normal|always|off|reset] / gm items <query> [viewID] [limit] / gm taolu <type>：无目标玩家\r>end\r")
+		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|equiptmpl|treasure|mail|dummy|scene|guide|rage|move|livepoint|faculty|holdfaculty|livespeed|actratio|five|jingmai|title|origin|ngpoint|binglu|trigger|vip|save> <who> [args]\r>gm ratio [key [倍率|reset]] / gm loot [normal|always|off|reset] / gm items <query> [viewID] [limit] / gm taolu <type> / gm ngbooks：无目标玩家\r>end\r")
 		return
 	}
 	sub, who := fields[0], fields[1]

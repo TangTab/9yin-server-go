@@ -135,6 +135,9 @@ func (s *Server) castEndFrames(pl *Player, def skilldata.Definition, sink *frame
 	}
 	st.curSkill = ""
 	sink.priv("CurSkillID", entergen.StringValue(""))
+	if st.takeCanNoLimit() {
+		sink.priv("CurSkillCanNoLimit", entergen.ByteValue(0))
+	}
 	if st.castAir {
 		// 空中形态的施放收束补 CurIsAirSkill=0（finishCast 同序：紧跟 CurSkillID=""）。
 		st.castAir = false

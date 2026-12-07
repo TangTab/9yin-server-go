@@ -1,6 +1,7 @@
 package neigongdata
 
-// point_test.go 点数面单测：钳满层、分阵营聚合、江湖翻倍开关、重复书去重。
+// point_test.go 点数面单测：钳满层、分阵营聚合、江湖翻倍开关、重复书去重、
+// 经脉开通心法不计。
 
 import "testing"
 
@@ -12,7 +13,9 @@ func pointTree(t *testing.T) string {
 	return writeTree(t, map[string]string{
 		"share/faculty/wuxuebaseinfo.ini": "[ng_tj]\nnWuXing=5\n[ng_yr]\nnWuXing=6\n[ng_yg]\nnWuXing=7\n" +
 			"[ng_jh_209]\nnWuXing=6\n[ng_jh_507]\nnWuXing=6\n[ng_jh_306]\nnWuXing=5\n",
-		"share/skill/neigong/neigong.ini": "[mind_ng_jh_306]\nItemType=1002\nName=吸星大法\nQName=ng_jh_306\nStaticData=306\nscript=NeiGong\n",
+		"share/skill/neigong/neigong.ini": "[mind_ng_jh_306]\nItemType=1002\nName=吸星大法\nQName=ng_jh_306\nStaticData=306\nscript=NeiGong\n" +
+			// 经脉开通心法：与内功书同表、有档区间（借 1 号曲线 7/8/9），但不算内功
+			"[mind_ng_jm_01]\nItemType=1002\nName=阴跷脉开通心法\nQName=ng_jm_01\nStaticData=1\nscript=NeiGong\n",
 		"share/skill/neigong/neigong_static.ini": "[1]\nMinVarPropNo=1001\nMaxVarPropNo=1003\n" +
 			"[2]\nMinVarPropNo=2001\nMaxVarPropNo=2003\n" +
 			"[3]\nMinVarPropNo=3001\nMaxVarPropNo=3003\n" +
@@ -113,6 +116,32 @@ func TestAggregatePointsCampAndDouble(t *testing.T) {
 	dup := c.AggregatePoints(append(books, books[0], Learned{ConfigID: " ", StaticData: 1}), JianghuDoubleMajor)
 	if dup != major {
 		t.Fatalf("重复书应去重: %+v", dup)
+	}
+}
+
+// TestAggregatePointsSkipsJingMaiOpen 经脉开通心法不算内功：学进了内功行集
+// （存档 / GM 给书都会这样）也不计点——总点数与三阵都不动，也不占翻倍名额。
+// 报了 StaticData、走目录查 StaticData、首尾带空白三种写法一个口径。
+func TestAggregatePointsSkipsJingMaiOpen(t *testing.T) {
+	c, err := Load(pointTree(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	real := []Learned{
+		{ConfigID: "ng_tj", StaticData: 1, Level: 3}, // 太极 9
+		{ConfigID: "ng_yr", StaticData: 2, Level: 3}, // 阴柔 9
+	}
+	opened := append([]Learned{}, real...)
+	opened = append(opened,
+		Learned{ConfigID: "ng_jm_01", StaticData: 1, Level: 3}, // 不剔除会多 9 点（总 9、未归类 9）
+		Learned{ConfigID: "ng_jm_19", Level: 3},                // StaticData 走目录：查不到本就不计
+		Learned{ConfigID: " ng_jm_01 ", StaticData: 1, Level: 1},
+	)
+	for _, mode := range []JianghuDouble{JianghuDoubleNone, JianghuDoubleMajor, JianghuDoubleAll} {
+		want, got := c.AggregatePoints(real, mode), c.AggregatePoints(opened, mode)
+		if got != want {
+			t.Fatalf("mode %v: 开通心法不该计点: got %+v want %+v", mode, got, want)
+		}
 	}
 }
 

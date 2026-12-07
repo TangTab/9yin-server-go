@@ -168,7 +168,8 @@
       get: { label: "领取", args: [TEXT("id")] },
       show: { label: "展示", args: [TEXT("id")] },
     })] },
-    { name: "ngpoint", usage: "gm ngpoint <who> [configID [level]]", desc: "内功点数计算器（逐书汇总 / 单门）", args: [WHO, OPT(TEXT("内功 configID，如 ng_em_005")), OPT(NUM("层"))] },
+    { name: "ngpoint", usage: "gm ngpoint <who> [configID [level]]", desc: "内功点数：角色的逐书汇总（内功等级 + 三才等级）/ 单门计算", args: [WHO, OPT(TEXT("内功 configID，如 ng_em_005")), OPT(NUM("层"))] },
+    { name: "ngbooks", target: false, usage: "gm ngbooks", desc: "内功点数计算器全目录（configID|名|门派代码|门派名|分组|阴阳太极|满层|翻倍|各层点数；面板「内功点数」页的数据源）", args: [] },
     { name: "binglu", usage: "gm binglu <who> list | set <行|名> <curLevel> <fillValue> [maxLevel] | max <行|名>", desc: "兵录读数与测试设置", args: [WHO, SUB({
       list: { label: "读数", args: [] },
       set: { label: "设置", args: [TEXT("行号或名"), NUM("当前等级"), NUM("进度"), OPT(NUM("上限（0 = 未扩充）", 0))] },

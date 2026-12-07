@@ -12,7 +12,11 @@ package gmpanel
 //     gm scene / gm tp 命令行、接口失败回退、坐标读数（迟到应答丢弃）、目标
 //     下拉的懒加载与过滤；
 //   - debug_subpage.mjs「调试工具」：怒气 / 移动参数的 gm rage / gm move 命令行；
-//   - skill_subpage.mjs「武学与修炼」：重发 View40/43/46、gm ngpoint、gm actratio；
+//   - skill_subpage.mjs「武学与修炼」：重发 View40/43/46、内功点数的独立页入口、
+//     gm actratio；
+//   - ngpoint_page.mjs「内功点数」（独立功能，不属于 GM 控制台）：gm ngbooks 目录
+//     首读常驻、按门派 / 势力 / 江湖分组、层数文本框实时算（填错 / 档缺 / 超满层）、
+//     满层 / 清空 / 筛选、载入角色已学内功（gm ngpoint <who> 逐书行）、取不到重试；
 //   - feature_subpage.mjs 新增功能：控制台补全弹层、「定制装备」gm equiptmpl、
 //     「经脉」gm jingmai info / list / reset、「全局参数」gm ratio；
 //   - treasure_subpage.mjs「火浣台」：gm treasure give 发放、window 免格位开窗四键；
@@ -55,6 +59,7 @@ func TestQingGongSubpageJS(t *testing.T) { runSubpageJS(t, "qinggong_subpage.mjs
 func TestMountSubpageJS(t *testing.T)    { runSubpageJS(t, "mount_subpage.mjs") }
 func TestCloneSubpageJS(t *testing.T)    { runSubpageJS(t, "clone_subpage.mjs") }
 func TestItemMailSubpageJS(t *testing.T) { runSubpageJS(t, "item_mail_subpage.mjs") }
+func TestNgPointPageJS(t *testing.T)     { runSubpageJS(t, "ngpoint_page.mjs") }
 
 // jstestScripts 回归涉及的前端脚本（相对 web/static/assets/js；pages/ 整目录另行
 // 处理，index.html 的 script 清单由 TestIndexScriptTags 守）。app.js 启动壳只在

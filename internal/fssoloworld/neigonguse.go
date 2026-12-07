@@ -379,11 +379,17 @@ func (s *Server) gmNeiGongPointCommand(nc net.Conn, pl *Player, who string, fiel
 		return
 	}
 	// 逐书行：单门点数（钳到数据满层）＋内功自身的阴阳太极（nWuXing）＋
-	// 是否按开关翻倍。
+	// 是否按开关翻倍。经脉开通心法不算内功：不出逐书行、不入总，汇总行
+	// 报一声有几门。
 	mode := jianghuDouble()
 	agg := catalog.AggregatePoints(learnedOf(st), mode)
+	opened := 0
 	for i := range st.NeiGong {
 		book := &st.NeiGong[i]
+		if neigongdata.IsJingMaiOpenBook(book.ConfigID) {
+			opened++
+			continue
+		}
 		static := int32(book.StaticData)
 		name := ""
 		if meta, ok := catalog.BookMetaOf(book.ConfigID); ok {
@@ -408,8 +414,12 @@ func (s *Server) gmNeiGongPointCommand(nc net.Conn, pl *Player, who string, fiel
 		}
 		fmt.Fprintf(nc, ">%s L%d/%d %s %s%s", head, book.Level, maxLevel, ngCampLabel(catalog.WuXingOf(book.ConfigID)), pointText, doubled)
 	}
-	fmt.Fprintf(nc, ">gm ngpoint %s: 内功等级 %d（单倍 Σ）；三才等级（下发值，江湖×2=%s）阴 %d + 阳 %d + 太极 %d（未归类 %d；翻倍 %d 门）",
-		who, agg.Total, mode, agg.Yin, agg.Yang, agg.Taiji, agg.Unattributed, agg.Doubled)
+	openedNote := ""
+	if opened > 0 {
+		openedNote = fmt.Sprintf("；另有经脉开通心法 %d 门，不计", opened)
+	}
+	fmt.Fprintf(nc, ">gm ngpoint %s: 内功等级 %d（单倍 Σ）；三才等级（下发值，江湖×2=%s）阴 %d + 阳 %d + 太极 %d（未归类 %d；翻倍 %d 门）%s",
+		who, agg.Total, mode, agg.Yin, agg.Yang, agg.Taiji, agg.Unattributed, agg.Doubled, openedNote)
 }
 
 // ngCampLabel nWuXing → 阴 / 阳 / 太极（0＝未收录）。
@@ -428,6 +438,10 @@ func ngCampLabel(wuXing int32) string {
 // gmNeiGongPointOne 单门点数计算：level 缺省＝当前层（未学 1）；满层点
 // 与所查层不同才附注。档缺/越界回 ？ 行。
 func gmNeiGongPointOne(nc net.Conn, catalog *neigongdata.Catalog, st *rolestate.RoleState, who, configID string, rest []string) {
+	if neigongdata.IsJingMaiOpenBook(configID) {
+		fmt.Fprintf(nc, ">gm ngpoint %s: %s 是经脉开通心法，不算内功、不计点\r", who, configID)
+		return
+	}
 	book := equipBookOf(st, configID)
 	name := ""
 	static, level := int32(0), 1

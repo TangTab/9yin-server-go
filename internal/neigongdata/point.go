@@ -77,6 +77,17 @@ type Learned struct {
 	Level int32
 }
 
+// jingMaiOpenPrefix 经脉开通心法的 QName 前缀（真表 19 门：ng_jm_01 阴跷脉开通心法、
+// ng_jm_05 足少阴肾经.逆开通心法…，各 1 层、每门记 1 点）。
+const jingMaiOpenPrefix = "ng_jm_"
+
+// IsJingMaiOpenBook 这门书是不是经脉开通心法：开经脉用的道具书，与内功书挂在同一张
+// 学习包表上、用了会学进内功行集，但不算内功——内功点数一概不计（计算器目录
+// Books、聚合 AggregatePoints、gm ngpoint；2026-12-07 用户裁决「这个不内功」）。
+func IsJingMaiOpenBook(configID string) bool {
+	return strings.HasPrefix(strings.TrimSpace(configID), jingMaiOpenPrefix)
+}
+
 // PointOf 单门内功 level 层的点数：钳进该书的档区间——level 超过数据满层
 // 按满层计（旧档/GM 给的超额等级不丢点）；书不在目录或整档缺失 ok=false。
 func (c *Catalog) PointOf(staticData, level int32) (int32, bool) {
@@ -136,7 +147,8 @@ func (c *Catalog) isJianghu(mode JianghuDouble, configID string, staticData int3
 	return false
 }
 
-// AggregatePoints 聚合已学内功的点数。同一门重复出现（存档异常）只计一次。
+// AggregatePoints 聚合已学内功的点数。同一门重复出现（存档异常）只计一次；
+// 经脉开通心法（IsJingMaiOpenBook）不算内功、不计。
 func (c *Catalog) AggregatePoints(books []Learned, mode JianghuDouble) Points {
 	var p Points
 	if c == nil {
@@ -146,7 +158,7 @@ func (c *Catalog) AggregatePoints(books []Learned, mode JianghuDouble) Points {
 	for i := range books {
 		b := &books[i]
 		id := strings.TrimSpace(b.ConfigID)
-		if id == "" || seen[id] {
+		if id == "" || seen[id] || IsJingMaiOpenBook(id) {
 			continue
 		}
 		seen[id] = true

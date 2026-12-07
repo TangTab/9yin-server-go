@@ -15,7 +15,8 @@
 //	share/faculty/actfacultyinfo.ini   演武丹药行（r=level,价格比,丹药1..3；
 //	    actfaculty.go——费用＝价格比×卡面值，收益＝卡面值×随机倍率）
 //	share/skill/neigong/neigong.ini       节 mind_<QName>：QName/Name/
-//	    StaticData（configId → 中文名与档区间索引；点数计算用）
+//	    StaticData/School（configId → 中文名、档区间索引与门派 / 势力代码；
+//	    点数计算用；全目录枚举见 books.go）
 //	share/skill/neigong/neigong_static.ini  StaticData → varprop 档区间
 //	    （MinVarPropNo/MaxVarPropNo）＋ BelongType（阵营：ng_mp_yg 阳 /
 //	    ng_mp_yr 阴 / ng_mp_tj 太极 / ng_jh 江湖）
@@ -76,6 +77,10 @@ type propPackRow struct {
 type BookMeta struct {
 	Name       string
 	StaticData int32
+	// School 门派 / 势力代码（neigong.ini School，如 ng_sl 少林、ng_jh 江湖；
+	// 行里没写为空）。客户端数据里没有代码→中文名的对照表，显示名在宿主
+	//（fssoloworld gm ngbooks）。
+	School string
 }
 
 // Catalog 内功目录（进程级只读缓存）。
@@ -345,6 +350,7 @@ func Load(root string) (*Catalog, error) {
 	// 可缺）。缺席降级：点数计算的未学书查询不可用，已学书走存档 StaticData。
 	type bookSection struct {
 		qName, name string
+		school      string
 		staticData  int32
 		plain       bool // 节名不带 mind_ 前缀（江湖行）
 	}
@@ -357,6 +363,8 @@ func Load(root string) (*Catalog, error) {
 			meta.qName = strings.TrimSpace(value)
 		case "Name":
 			meta.name = strings.TrimSpace(value)
+		case "School":
+			meta.school = strings.TrimSpace(value)
 		case "StaticData":
 			meta.staticData, _ = parseInt32(value)
 		}
@@ -376,7 +384,7 @@ func Load(root string) (*Catalog, error) {
 		if _, seen := picked[meta.qName]; seen && (pickedPlain[meta.qName] || !meta.plain) {
 			continue // 已取到江湖行，或两行同为门派行（先到者留）
 		}
-		picked[meta.qName] = BookMeta{Name: meta.name, StaticData: meta.staticData}
+		picked[meta.qName] = BookMeta{Name: meta.name, StaticData: meta.staticData, School: meta.school}
 		pickedPlain[meta.qName] = meta.plain
 	}
 	catalog.books = picked

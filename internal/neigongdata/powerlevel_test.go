@@ -66,6 +66,13 @@ func TestPeakPointTakesHighestSingleBook(t *testing.T) {
 	if _, ok := c.PeakPoint([]Learned{{ConfigID: "ng_ghost", Level: 3}, {ConfigID: " ", StaticData: 1, Level: 2}}); ok {
 		t.Fatal("目录外的书应 ok=false")
 	}
+	// 经脉开通心法不算内功：学进行集（借 1 号曲线，36 层＝36 分）也当没有。
+	if p, ok := c.PeakPoint([]Learned{{ConfigID: "ng_jm_01", StaticData: 1, Level: 36}}); ok {
+		t.Fatalf("开通心法不该算进实力点数: %d", p)
+	}
+	if p, ok := c.PeakPoint(append(books, Learned{ConfigID: "ng_jm_01", StaticData: 1, Level: 36})); !ok || p != 7 {
+		t.Fatalf("带开通心法的 PeakPoint=%d,%v want 7", p, ok)
+	}
 	if _, ok := c.PeakPoint(nil); ok {
 		t.Fatal("无书应 ok=false")
 	}

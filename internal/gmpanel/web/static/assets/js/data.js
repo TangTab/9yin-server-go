@@ -6,6 +6,7 @@
 //   world echo players / plist = internal/fssoloworld/echo.go
 //   gm state 应答行            = internal/fssoloworld/gmcmd.go
 //   gm clone list 应答行       = internal/fssoloworld/clonescene.go（gmCloneCommand list）
+//   gm ngbooks 应答行          = internal/fssoloworld/gmngbooks.go（内功点数计算器全目录）
 //   日志行前缀 / 级别关键字     = internal/gmpanel/api.go（lineLevel）
 //   告警类型码                 = internal/fssolomonitor（nx_monitor.type）
 (function () {
@@ -266,6 +267,109 @@
     return defs.sort((a, b) => (a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : 0));
   }
 
+  // parseNgBookLines `gm ngbooks`（内功点数计算器的全目录；world gmngbooks.go）的
+  // 应答行 → { mode, books:[{id, name, school, schoolName, kind, camp, max,
+  // doubled, points[]}] }。行方言（面板 echocli 已剥前导 >）：
+  //   `gm ngbooks: N 门（江湖×2=major）`                       计数头＋翻倍开关现值
+  //   `configID|名|门派代码|门派名|门派|势力|江湖|其它|阴|阳|太极|-|满层|翻倍0/1|L1,L2,…`
+  // 点数列是 L1 到满层的单门点数（单倍），有洞的层记 x → null。旧版 world 回的
+  // 用法行里也有 |：按 configID 形态（无空白）/ 分组名 / 满层数认行，别的不成行。
+  // 纯函数。
+  const NG_BOOK_KINDS = ["门派", "势力", "江湖", "其它"];
+  function parseNgBookLines(lines) {
+    const out = { mode: "", books: [] };
+    for (const raw of lines || []) {
+      const line = String(raw).replace(/^>/, "").trim();
+      const head = /^gm ngbooks: \d+ 门（江湖×2=(\w+)）$/.exec(line);
+      if (head) {
+        out.mode = head[1];
+        continue;
+      }
+      const f = line.split("|");
+      if (f.length < 9 || !/^[\w.-]+$/.test(f[0]) || !NG_BOOK_KINDS.includes(f[4]) || !/^\d+$/.test(f[6])) continue;
+      out.books.push({
+        id: f[0], name: f[1], school: f[2], schoolName: f[3], kind: f[4], camp: f[5], max: +f[6], doubled: f[7] === "1",
+        points: f.slice(8).join("|").split(",").map((p) => (/^-?\d+$/.test(p) ? +p : null)),
+      });
+    }
+    return out;
+  }
+
+  // groupNgBooks 目录行 → [{kind, schools:[{school, name, books[]}]}]：分组与组内
+  // 门派都按行序（world 已按 门派 → 势力 → 江湖 → 其它、门派代码排好），同门派
+  // 的行并成一张卡。纯函数。
+  function groupNgBooks(books) {
+    const sections = [];
+    for (const book of books || []) {
+      let section = sections.find((s) => s.kind === book.kind);
+      if (!section) {
+        section = { kind: book.kind, schools: [] };
+        sections.push(section);
+      }
+      let school = section.schools.find((s) => s.school === book.school);
+      if (!school) {
+        school = { school: book.school, name: book.schoolName || book.school || "未归类", books: [] };
+        section.schools.push(school);
+      }
+      school.books.push(book);
+    }
+    return sections;
+  }
+
+  // ngLevelState 层数文本框的原样输入 → { set, level, point, bad }：空 / 0＝没修
+  //（set=false）；正整数＝修到该层，超满层钳到满层（与 world PointOf 同口径）；
+  // 其余写法 bad=true（不入算）。point＝该层单门点数（单倍），曲线有洞的层 null。
+  function ngLevelState(book, text) {
+    const raw = String(text == null ? "" : text).trim();
+    if (raw === "" || raw === "0") return { set: false, level: 0, point: null, bad: false };
+    if (!/^\d+$/.test(raw)) return { set: true, level: 0, point: null, bad: true };
+    const level = Math.min(Number(raw), book.max);
+    const point = book.points[level - 1];
+    return { set: true, level, point: point == null ? null : point, bad: false };
+  }
+
+  // ngAggregate 按各门层数（{configID: 文本框原样输入}）聚合点数，口径同 world
+  // neigongdata.AggregatePoints：total＝Σ 单门点数（单倍，即内功等级）；yin /
+  // yang / taiji＝各门点数按阵营归阵、标了翻倍的（江湖内功，按 world 开关）×2
+  //（三才等级）；none＝阵营未归类的点数；count＝入算的门数；bad＝层数填错的
+  // 门数。没修的、曲线有洞的层不入算。纯函数。
+  function ngAggregate(books, levels) {
+    const out = { total: 0, yin: 0, yang: 0, taiji: 0, none: 0, count: 0, doubled: 0, bad: 0 };
+    for (const book of books || []) {
+      const st = ngLevelState(book, (levels || {})[book.id]);
+      if (st.bad) out.bad++;
+      if (!st.set || st.point == null) continue;
+      out.count++;
+      out.total += st.point;
+      let point = st.point;
+      if (book.doubled) {
+        point *= 2;
+        out.doubled++;
+      }
+      if (book.camp === "阴") out.yin += point;
+      else if (book.camp === "阳") out.yang += point;
+      else if (book.camp === "太极") out.taiji += point;
+      else out.none += point;
+    }
+    return out;
+  }
+
+  // parseNgLearned `gm ngpoint <who>` 逐书汇总的应答行 → [{id, level}]（「内功
+  // 点数」页载入角色已学内功用）。行方言（world neigonguse.go）：
+  // `<configID>[ <名>] L<层>/<满层> <阴|阳|太极|-> <点数|？…>[ ×2]`——configID 是
+  // 首词，层数在 L<层>/ 词里；末尾的汇总行（gm ngpoint <who>: …）与别的文本
+  // 不成行，跳过。纯函数。
+  function parseNgLearned(lines) {
+    const out = [];
+    for (const raw of lines || []) {
+      const tokens = String(raw).replace(/^>/, "").trim().split(/\s+/);
+      const lv = tokens.find((tok) => /^L\d+\/\d+$/.test(tok));
+      if (!tokens[0] || tokens[0] === "gm" || !lv) continue;
+      out.push({ id: tokens[0], level: Number(lv.slice(1).split("/")[0]) });
+    }
+    return out;
+  }
+
   /* ================= 状态仓库 ================= */
   const S = {
     Bus,
@@ -301,6 +405,7 @@
 
     // ---- 词表 / 纯函数（页面与单测共用） ----
     parseCounts, worldShort, alertTypeLabel, groupScenes, parsePos, parseState, levelOf, parseLogLine, fmtLogDT, appendedSince, parseRatioLines, parseLootLine, parseTaoluLines, parseJingmaiInfo, parseCloneList,
+    parseNgBookLines, groupNgBooks, ngLevelState, ngAggregate, parseNgLearned,
     SCENE_PRESETS, ALERT_TYPES,
 
     /* ---- 派生 ---- */
@@ -567,9 +672,41 @@
     setLootMode(mode) {
       return this.gmRaw("gm loot " + mode);
     },
+
+    /* ---- 内功点数计算器的目录（world echo gm ngbooks；无目标玩家） ---- */
+    ngBooks: null, // { mode, books }（null = 还没取到）
+    ngBooksError: "",
+    // loadNgBooks 目录整份取一次就常驻（客户端静态表，world 重启前不会变）；失败
+    // 只记 ngBooksError、回 null（不抛），下次调用再试。首行没在面板空闲窗口内
+    // 到（world 冷启动时现场装载目录）表现为空应答，自动补一趟。
+    async loadNgBooks() {
+      if (this.ngBooks) return this.ngBooks;
+      if (ngBooksPromise) return ngBooksPromise;
+      ngBooksPromise = (async () => {
+        try {
+          let lines = await this.gmRaw("gm ngbooks");
+          if (!lines || !lines.length) lines = await this.gmRaw("gm ngbooks");
+          const parsed = parseNgBookLines(lines);
+          if (!parsed.books.length) {
+            const first = (lines && lines[0]) || "";
+            throw new Error(/^usage: gm/.test(first) ? "world 不认 gm ngbooks（旧版 world，需重编 world）" : first || "（无应答）");
+          }
+          this.ngBooks = parsed;
+          this.ngBooksError = "";
+          return parsed;
+        } catch (e) {
+          this.ngBooksError = (e && e.message) || String(e);
+          return null;
+        } finally {
+          ngBooksPromise = null;
+        }
+      })();
+      return ngBooksPromise;
+    },
   };
 
   let scenesPromise = null;
+  let ngBooksPromise = null;
   S.rebuildSceneIndex();
   window.S = S;
   window.Bus = Bus;

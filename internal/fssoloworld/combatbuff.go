@@ -414,11 +414,19 @@ func (s *Server) breakFlow(h script.Handle) {
 		st.mu.Lock()
 		active, skillID := st.curSkill != "", st.curSkill
 		st.curSkill, st.castSeq = "", st.castSeq+1
+		canNoLimit := st.takeCanNoLimit()
 		st.mu.Unlock()
-		if active {
+		if active || canNoLimit {
 			b := newFrameBuilder(pl)
-			b.prop("CurSkillID", entergen.StringValue(""))
+			if active {
+				b.prop("CurSkillID", entergen.StringValue(""))
+			}
+			if canNoLimit {
+				b.prop("CurSkillCanNoLimit", entergen.ByteValue(0))
+			}
 			s.sendFrames(pl, b.frames)
+		}
+		if active {
 			if def, ok := s.skillDefinition(pl, skillID); ok {
 				s.skillLuaFinish(pl, def, true) // skill_break（luaskill.go；锁外）
 			}

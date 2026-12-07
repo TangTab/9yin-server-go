@@ -1182,6 +1182,12 @@ body.collapsed .conn {
   font-size: 12.5px;
 }
 
+/* 填得不对的数值文本框（内功点数计算器的层数：不是 0–满层的整数） */
+.inp.bad,
+.inp.bad:hover {
+  border-color: var(--danger);
+}
+
 .sel {
   appearance: none;
   -webkit-appearance: none;

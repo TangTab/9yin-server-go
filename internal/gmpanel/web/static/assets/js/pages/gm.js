@@ -17,7 +17,7 @@
     { id: "mount", title: "坐骑", icon: "flag", desc: "新坐骑拥有行 / 勾选 / 上下马 / 删行（gm mount；上马走坐骑键同一条链）" },
     { id: "jingmai", title: "经脉", icon: "activity", desc: "经脉读数（gm jingmai info / list）与重置经脉数据（reset）" },
     { id: "mail", title: "邮件", icon: "mail", desc: "GM 系统邮件（文本 + 物品附件）" },
-    { id: "skill", title: "武学与修炼", icon: "grad", desc: "重发武学 View40 / 内功 View43 / 轻功 View46 + 增加历练 / 修为 / 真气 + 内功点数 + 演武倍率 + 名俊 / 精修" },
+    { id: "skill", title: "武学与修炼", icon: "grad", desc: "重发武学 View40 / 内功 View43 / 轻功 View46 + 增加历练 / 修为 / 真气 + 演武倍率 + 名俊 / 精修" },
     { id: "dummy", title: "训练木桩", icon: "target", desc: "面前生成不还手的木桩（新手村官方练习木桩）" },
     { id: "scene", title: "传送与场景", icon: "map", desc: "场景内瞬移（0x1F）+ 跨场景切换（0x0C→0x0B→0x0D→0x09）" },
     { id: "debug", title: "调试工具", icon: "bug", desc: "mXXX 自定义帧探针 + ReadyFrames 重放 + 怒气 / 移动参数" },
@@ -490,8 +490,6 @@
       }
 
       function subSkill(box) {
-        const ngID = field("内功 configID（如 ng_em_005）", "", "w-lg");
-        const ngLv = field("层", "", "w-xs");
         const ratio = field("倍率", "1", "w-xs");
         const vipType = h("select", { class: "sel" }, [h("option", { value: "mingjun" }, ["名俊"]), h("option", { value: "jingxiu" }, ["精修"])]);
         const vipDays = field("天数", "30", "w-xs");
@@ -527,11 +525,12 @@
           }, "btn-primary"), hint("入账修炼中的经脉（追加今日额度，升层照走）；目标没设修炼位时 world 回提示——控制台 gm jingmai <目标> list 取经脉 ID、cultivate <ID> 设修炼。")]),
           h("div", { class: "frow" }, [h("label", {}, ["读数"]), act("修为 / 历练", () => need() && send("gm livepoint " + who())), act("真气 / 经脉", () => need() && send("gm jingmai " + who() + " info"))]),
           title("zap", "内功点数"),
-          h("div", { class: "frow" }, [h("label", {}, ["汇总"]), act("逐书汇总", () => need() && send("gm ngpoint " + who()), "btn-primary"), hint("单门点数 = varprop 表 [MinVarPropNo+层-1].NeiGongLevel；三才等级按各门五行归阵。")]),
-          h("div", { class: "frow" }, [h("label", {}, ["单门计算"]), ngID, ngLv, act("计算", () => {
-            if (!need() || !ngID.value) return;
-            send(["gm ngpoint", who(), ngID.value, ngLv.value].join(" ").trim());
-          })]),
+          // 计算器已提为独立功能（pages/ngpoint.js，不属于 GM 控制台）：这里只留入口，
+          // 带着当前目标过去、落页即载入其已学内功的层数
+          h("div", { class: "frow" }, [h("label", {}, ["计算器"]), act("打开「内功点数」页", () => {
+            App.ngPointLoad = who();
+            App.go("ngpoint");
+          }, "btn-primary"), hint("按门派 / 势力列出全部内功，设各门层数实时算总点数与阴 / 阳 / 太极三才等级；可载入目标角色已学内功再试算。")]),
           title("gauge", "演武收益倍率", h("span", { class: "hint", style: "margin-left:8px" }, ["全服热值，不落盘；重启回 env NINEYIN_ACT_RATIO"])),
           h("div", { class: "frow" }, [h("label", {}, ["倍率"]), ratio, act("设置", () => need() && ratio.value && send("gm actratio " + who() + " " + ratio.value), "btn-primary"), act("读取", () => need() && send("gm actratio " + who())), act("回缺省", () => need() && send("gm actratio " + who() + " reset"))]),
           title("shield", "名俊 / 精修", h("span", { class: "hint", style: "margin-left:8px" }, ["落档并推 vip_info_rec 改格，客户端即时生效；名俊在期历练转化无损"])),

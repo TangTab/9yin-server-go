@@ -2,7 +2,7 @@ package fssoloworld
 
 // gmngpoint_test.go gm ngpoint（内功点数计算器）单测：逐书行＋内功等级＋
 // 三才等级（按 nWuXing 归阵、江湖×2 开关三档）、单门计算（未学可查/满层
-// 附注/越界）、无目录降级。
+// 附注/越界）、经脉开通心法不算内功、无目录降级。
 // 夹具曲线照 docs/combat/内功点数计算.md 锚点形态：一内 L1=7、L30=36、
 // 满层 42；江湖书 L1=33。
 
@@ -29,12 +29,19 @@ func withNgPointTree(t *testing.T) {
 		varprop.WriteString("[" + strconv.Itoa(101000+lv) + "]\nLevel=" + strconv.Itoa(lv) + "\nNeiGongLevel=" + strconv.Itoa(point) + "\n")
 	}
 	varprop.WriteString("[201001]\nLevel=1\nNeiGongLevel=33\n[201075]\nLevel=75\nNeiGongLevel=122\n[201086]\nLevel=86\nNeiGongLevel=134\n")
+	// 势力书（gm ngbooks：门派代码表里没有的代码→显示名回代码、无阵营）与
+	// 经脉开通心法（不算内功：gm ngbooks 不列、gm ngpoint 不计）共用这条曲线。
+	varprop.WriteString("[301001]\nLevel=1\nNeiGongLevel=1\n[301002]\nLevel=2\nNeiGongLevel=2\n[301003]\nLevel=3\nNeiGongLevel=3\n")
 	files := map[string]string{
 		"share/faculty/wuxuebaseinfo.ini": "[ng_em_001]\nnWuXing=6\n[ng_jh_201]\nnWuXing=7\n",
-		"share/skill/neigong/neigong.ini": "[mind_ng_em_001]\nQName=ng_em_001\nName=气桩功\nStaticData=1008\n" +
-			"[mind_ng_jh_201]\nQName=ng_jh_201\nName=无妄神功\nStaticData=2001\n",
+		"share/skill/neigong/neigong.ini": "[mind_ng_em_001]\nQName=ng_em_001\nName=气桩功\nStaticData=1008\nSchool=ng_em\n" +
+			"[mind_ng_jh_201]\nQName=ng_jh_201\nName=无妄神功\nStaticData=2001\nSchool=ng_jh\n" +
+			"[mind_ng_zz_001]\nQName=ng_zz_001\nName=无名势力功\nStaticData=3001\nSchool=ng_zz\n" +
+			"[mind_ng_jm_01]\nQName=ng_jm_01\nName=阴跷脉开通心法\nStaticData=3001\nSchool=ng_jh\n" +
+			"[mind_buff_x_001]\nQName=buff_x_001\nName=buff_x_001\nStaticData=4001\nSchool=ng_mind\n",
 		"share/skill/neigong/neigong_static.ini": "[1008]\nMinVarPropNo=101001\nMaxVarPropNo=101036\nBelongType=ng_mp_yr\n" +
-			"[2001]\nMinVarPropNo=201001\nMaxVarPropNo=201086\nBelongType=ng_jh\n",
+			"[2001]\nMinVarPropNo=201001\nMaxVarPropNo=201086\nBelongType=ng_jh\n" +
+			"[3001]\nMinVarPropNo=301001\nMaxVarPropNo=301003\n",
 		"share/skill/neigong/neigong_varprop.ini": varprop.String(),
 	}
 	root := t.TempDir()
@@ -163,6 +170,51 @@ func TestGMNeiGongPointOne(t *testing.T) {
 	// 层参非法（非正整数）：保持缺省当前层。
 	if got := ngPointGM(t, s, pl, "ng_em_001", "x"); got != ">gm ngpoint tester: ng_em_001 气桩功 L30/36 阴 = 36 分（满层 L36 = 42）\r" {
 		t.Fatalf("非法层参应答不符: %q", got)
+	}
+}
+
+// TestGMNeiGongPointSkipsJingMaiOpen 经脉开通心法不算内功（2026-12-07 用户
+// 裁决）：开经脉的道具书用了会学进内功行集，但逐书行不出、总点数与三阵都
+// 不计，汇总行报一声有几门不计；单门查询直接回「不算内功、不计点」。
+func TestGMNeiGongPointSkipsJingMaiOpen(t *testing.T) {
+	withNgPointTree(t)
+	s := newNpcTestServer(t)
+	if s.neiGongCatalogOf() == nil {
+		t.Fatal("夹具内功目录装载失败")
+	}
+	pl := s.players.AddPlayer(7, 0, "")
+	pl.State, pl.haveRoleState = PlOnline, true
+	pl.roleState.NeiGong = []rolestate.NeiGongBook{
+		{ConfigID: "ng_em_001", StaticData: 1008, Level: 30, MaxLevel: 36},
+		// 开通心法在夹具里是 3 层 3 分：不剔除会多一行「L3/3 - 3」、总多 3
+		{ConfigID: "ng_jm_01", StaticData: 3001, Level: 3, MaxLevel: 3},
+		// 目录里没有的开通心法：同样不出行
+		{ConfigID: "ng_jm_19", Level: 1},
+	}
+	restore := setJianghuDouble(neigongdata.JianghuDoubleMajor)
+	defer restore()
+	// 只有气桩功一行（36 分）；汇总行末尾多一句「另有经脉开通心法 2 门，不计」。
+	want := ">ng_em_001 气桩功 L30/36 阴 36\r" +
+		">gm ngpoint tester: 内功等级 36（单倍 Σ）；三才等级（下发值，江湖×2=major）阴 36 + 阳 0 + 太极 0（未归类 0；翻倍 0 门）；另有经脉开通心法 2 门，不计\r"
+	if got := ngPointGM(t, s, pl); got != want {
+		t.Fatalf("开通心法不该出逐书行、不该入总:\n got: %q\nwant: %q", got, want)
+	}
+	// 只学过开通心法：逐书行零条，总 0，照常报几门不计（不是「未学任何内功」）。
+	pl.roleState.NeiGong = pl.roleState.NeiGong[1:2]
+	want = ">gm ngpoint tester: 内功等级 0（单倍 Σ）；三才等级（下发值，江湖×2=major）阴 0 + 阳 0 + 太极 0（未归类 0；翻倍 0 门）；另有经脉开通心法 1 门，不计\r"
+	if got := ngPointGM(t, s, pl); got != want {
+		t.Fatalf("只学过开通心法应答不符:\n got: %q\nwant: %q", got, want)
+	}
+	// 没学开通心法：汇总行不带那一句（TestGMNeiGongPointBooks 钉的原文不变）。
+	pl.roleState.NeiGong = []rolestate.NeiGongBook{{ConfigID: "ng_em_001", StaticData: 1008, Level: 30, MaxLevel: 36}}
+	if got := ngPointGM(t, s, pl); strings.Contains(got, "经脉开通心法") {
+		t.Fatalf("没学开通心法不该多出附注: %q", got)
+	}
+	// 单门查询：学没学过都是一句「不算内功、不计点」；带层参、首尾空白一样。
+	for _, args := range [][]string{{"ng_jm_01"}, {"ng_jm_19", "5"}, {" ng_jm_01 "}} {
+		if got := ngPointGM(t, s, pl, args...); got != ">gm ngpoint tester: "+strings.TrimSpace(args[0])+" 是经脉开通心法，不算内功、不计点\r" {
+			t.Fatalf("单门查询 %v 应答不符: %q", args, got)
+		}
 	}
 }
 

@@ -2,8 +2,8 @@
 // jstest_test.go 在 Node 可用时调起）。
 //
 // 最小假 DOM（fakedom.mjs）+ fetch 桩，真跑 pages/gm.js 的 mount(view, "skill")：
-// 重发 View40/43/46 三个既有按钮不回归；内功点数的 gm ngpoint 命令行（逐书
-// 汇总 / 单门计算，层参留空不带）与演武倍率的 gm actratio 命令行（设置 /
+// 重发 View40/43/46 三个既有按钮不回归；内功点数已提为独立页面（ngpoint_page.mjs），
+// 这里只剩入口——带着当前目标跳过去；演武倍率的 gm actratio 命令行（设置 /
 // 读取 / 回缺省）须与 world echo 方言（gmcmd.go）逐字对得上；名俊 / 精修的 gm vip
 // 命令行（开通续期 / 关闭 / 读数，vip.go）同；增加资源的 gm livepoint / gm faculty /
 // gm jingmai zhenqi 三条命令行、读数两键与输入校验（留空 / 越界 / 小数不发）同。环境变量：
@@ -26,21 +26,19 @@ async function mountSkill(world, target) {
   const targetInput = view.find((n) => n._class.split(" ").includes("combo-in"));
   return {
     ctx, view, targetInput,
-    ngID: byPlaceholder(view, "内功 configID"), ngLv: byPlaceholder(view, "层"),
     ratio: byPlaceholder(view, "倍率"),
     lpPts: byPlaceholder(view, "历练点数"), facVal: byPlaceholder(view, "修为数量"), zqPts: byPlaceholder(view, "真气点数"),
   };
 }
 
-// ---- 1. 装配：既有三按钮 + 内功点数两输入框 + 增加资源三输入框五按钮，分组标题 ----
+// ---- 1. 装配：既有三按钮 + 内功点数入口 + 增加资源三输入框五按钮，分组标题 ----
 const w = makeWorld();
 const ui = await mountSkill(w, "岳绮丝");
 assert.equal(ui.targetInput.value, "岳绮丝", "目标 = 预先指定的角色");
 assert.equal(w.playersCalls, 0, "名单懒加载：没打开下拉不请求");
-for (const label of ["武学 View40", "内功 View43", "轻功 View46", "逐书汇总", "计算", "增加历练", "增加修为", "增加真气", "修为 / 历练", "真气 / 经脉"]) {
+for (const label of ["武学 View40", "内功 View43", "轻功 View46", "打开「内功点数」页", "增加历练", "增加修为", "增加真气", "修为 / 历练", "真气 / 经脉"]) {
   assert.ok(button(ui.view, label), "按钮 " + label);
 }
-assert.ok(ui.ngID && ui.ngLv, "内功点数输入框");
 assert.ok(ui.lpPts && ui.facVal && ui.zqPts, "增加资源三个输入框");
 const titles = ui.view.collect("DIV").filter((n) => n._class === "section-title").map((n) => n.textContent);
 assert.ok(titles.some((t) => t.startsWith("内功点数")), "分组标题");
@@ -57,23 +55,17 @@ await button(ui.view, "轻功 View46").fire("click");
 await settle();
 assert.equal(w.posted.pop(), "gm view 岳绮丝 46");
 
-// ---- 3. 内功点数：逐书汇总零参；单门计算层参留空不带 ----
-await button(ui.view, "逐书汇总").fire("click");
-await settle();
-assert.equal(w.posted.pop(), "gm ngpoint 岳绮丝", "逐书汇总 = 裸 gm ngpoint");
-ui.ngID.value = "ng_em_005";
-await button(ui.view, "计算").fire("click");
-await settle();
-assert.equal(w.posted.pop(), "gm ngpoint 岳绮丝 ng_em_005", "单门：层留空不带层参");
-ui.ngLv.value = "49";
-await button(ui.view, "计算").fire("click");
-await settle();
-assert.equal(w.posted.pop(), "gm ngpoint 岳绮丝 ng_em_005 49", "单门：带层参");
-assert.ok(consoleHas(ui.view, "gm ngpoint 岳绮丝 ng_em_005 49", ["ok"]), "应答进应答区");
-ui.ngID.value = "";
-w.posted.length = 0;
-await button(ui.view, "计算").fire("click");
-assert.equal(w.posted.length, 0, "configID 留空不发");
+// ---- 3. 内功点数：已提为独立页面（不属于 GM 控制台），这里只留入口——带当前目标跳过去，不发命令 ----
+{
+  const goes = [];
+  ui.ctx.App.go = (p) => goes.push(p);
+  w.posted.length = 0;
+  await button(ui.view, "打开「内功点数」页").fire("click");
+  assert.equal(ui.ctx.App.ngPointLoad, "岳绮丝", "入口带着当前目标（独立页落页即载入其已学内功）");
+  assert.deepEqual(goes, ["ngpoint"], "跳到独立的内功点数页");
+  assert.equal(w.posted.length, 0, "入口不发 gm 命令");
+  assert.ok(!byPlaceholder(ui.view, "内功 configID"), "configID / 层输入框随功能移走");
+}
 
 // ---- 3.5 增加资源：三条命令行与 world echo 方言逐字对齐；读数两键；留空 / 越界不发 ----
 assert.equal(ui.lpPts.value, "100", "历练点数缺省 100");
@@ -145,7 +137,7 @@ w4.playersAvailable = false;
 const bare = await mountSkill(w4);
 assert.ok(!bare.targetInput.value, "未指定目标：无目标");
 w4.posted.length = 0;
-for (const label of ["武学 View40", "逐书汇总", "计算", "增加历练", "增加修为", "增加真气", "修为 / 历练", "真气 / 经脉"]) {
+for (const label of ["武学 View40", "打开「内功点数」页", "增加历练", "增加修为", "增加真气", "修为 / 历练", "真气 / 经脉"]) {
   await button(bare.view, label).fire("click");
 }
 await settle();

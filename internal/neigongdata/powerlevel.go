@@ -24,7 +24,8 @@ type titleBand struct {
 }
 
 // PeakPoint 已学内功里单门点数的最高值（PowerLevel 口径）。没有任何一门能
-// 查到点数 ok=false——调用方回落存档的实力等级。同一门重复出现只计一次。
+// 查到点数 ok=false——调用方回落存档的实力等级。同一门重复出现只计一次；
+// 经脉开通心法（IsJingMaiOpenBook）不算内功、不计。
 func (c *Catalog) PeakPoint(books []Learned) (int32, bool) {
 	if c == nil {
 		return 0, false
@@ -35,7 +36,7 @@ func (c *Catalog) PeakPoint(books []Learned) (int32, bool) {
 	for i := range books {
 		b := &books[i]
 		id := strings.TrimSpace(b.ConfigID)
-		if id == "" || seen[id] {
+		if id == "" || seen[id] || IsJingMaiOpenBook(id) {
 			continue
 		}
 		seen[id] = true

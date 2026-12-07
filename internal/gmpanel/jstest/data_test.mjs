@@ -322,6 +322,66 @@ if (!appDir) {
   eq(S.parseCloneList([]), []);
   eq(S.parseCloneList(undefined), []);
 
+  // parseNgBookLines：gm ngbooks 的应答行（world gmngbooks.go 方言；echocli 已剥前导 >）
+  const ng = S.parseNgBookLines([
+    "gm ngbooks: 4 门（江湖×2=major）",
+    "ng_em_001|气桩功|ng_em|峨眉|门派|阴|3|0|7,8,9",
+    ">ng_jh_201|无妄神功|ng_jh|江湖|江湖|阳|86|1|33,x,122",
+    "ng_zz_001|ng_zz_001|ng_zz|ng_zz|势力|-|3|0|1,2,3",
+    "ng_task_001|造化功|ng_jh|江湖|江湖|-|2|0|0,x",
+    "usage: gm <state|set|money|tp|msg|view|flush|item|equiptmpl|treasure> <who> [args]", // 旧 world 的用法行
+    "gm ngbooks: 没有内功目录（数据根缺 share/skill/neigong）",
+  ]);
+  assert.equal(ng.mode, "major", "计数头带翻倍开关现值");
+  eq(ng.books.map((b) => b.id), ["ng_em_001", "ng_jh_201", "ng_zz_001", "ng_task_001"], "逐书行；用法行 / 错误文本不成行");
+  eq(ng.books[0], { id: "ng_em_001", name: "气桩功", school: "ng_em", schoolName: "峨眉", kind: "门派", camp: "阴", max: 3, doubled: false, points: [7, 8, 9] }, "目录行字段");
+  eq([ng.books[1].doubled, ng.books[1].camp, ng.books[1].points], [true, "阳", [33, null, 122]], "翻倍位；曲线有洞的层 → null");
+  assert.equal(ng.books[2].name, "ng_zz_001", "没有中文名的书回代码");
+  eq(S.parseNgBookLines(["gm ngbooks: 没有内功目录（数据根缺 share/skill/neigong）"]).books, [], "无目录：零行");
+  eq(S.parseNgBookLines([]), { mode: "", books: [] });
+
+  // groupNgBooks：按行序分组（门派 → 势力 → 江湖），同门派并一张卡
+  eq(S.groupNgBooks(ng.books).map((s) => [s.kind, s.schools.map((sc) => [sc.school, sc.name, sc.books.map((b) => b.id)])]), [
+    ["门派", [["ng_em", "峨眉", ["ng_em_001"]]]],
+    ["江湖", [["ng_jh", "江湖", ["ng_jh_201", "ng_task_001"]]]],
+    ["势力", [["ng_zz", "ng_zz", ["ng_zz_001"]]]],
+  ]);
+  eq(S.groupNgBooks([]), []);
+  eq(S.groupNgBooks(undefined), []);
+
+  // ngLevelState：文本框原样输入 → 层与单门点数（口径同 world PointOf）
+  const qi = ng.books[0]; // 3 层 7 / 8 / 9
+  eq(S.ngLevelState(qi, ""), { set: false, level: 0, point: null, bad: false }, "空＝没修");
+  eq(S.ngLevelState(qi, " 0 "), { set: false, level: 0, point: null, bad: false }, "0＝没修");
+  eq(S.ngLevelState(qi, undefined), { set: false, level: 0, point: null, bad: false });
+  eq(S.ngLevelState(qi, "2"), { set: true, level: 2, point: 8, bad: false }, "L2 → 8");
+  eq(S.ngLevelState(qi, "99"), { set: true, level: 3, point: 9, bad: false }, "超满层钳到满层");
+  eq(S.ngLevelState(qi, "x"), { set: true, level: 0, point: null, bad: true }, "非数字：填错");
+  eq(S.ngLevelState(qi, "1.5"), { set: true, level: 0, point: null, bad: true }, "小数：填错");
+  eq(S.ngLevelState(qi, "-1"), { set: true, level: 0, point: null, bad: true }, "负数：填错");
+  eq(S.ngLevelState(ng.books[1], "2"), { set: true, level: 2, point: null, bad: false }, "曲线有洞的层：入算但点数缺");
+  eq(S.ngLevelState(ng.books[3], "1"), { set: true, level: 1, point: 0, bad: false }, "0 点的层照常入算");
+
+  // ngAggregate：total 单倍 Σ；翻倍的只把三才口径的点数 ×2；洞 / 没修不入算；
+  // 未归类单列；填错只计数
+  const ZERO = { total: 0, yin: 0, yang: 0, taiji: 0, none: 0, count: 0, doubled: 0, bad: 0 };
+  eq(S.ngAggregate(ng.books, {}), ZERO, "全空");
+  eq(S.ngAggregate(ng.books, undefined), ZERO);
+  eq(S.ngAggregate(ng.books, { ng_em_001: "3", ng_jh_201: "3", ng_task_001: "1", ng_zz_001: "0" }), { total: 131, yin: 9, yang: 244, taiji: 0, none: 0, count: 3, doubled: 1, bad: 0 }, "无妄 122 翻倍 → 阳 244，total 仍计单倍");
+  eq(S.ngAggregate(ng.books, { ng_em_001: "2", ng_jh_201: "2", ng_zz_001: "3", ng_task_001: "abc" }), { total: 11, yin: 8, yang: 0, taiji: 0, none: 3, count: 2, doubled: 0, bad: 1 }, "洞不入算；未归类进 none");
+
+  // parseNgLearned：gm ngpoint <who> 逐书汇总的应答行（world neigonguse.go 方言）
+  eq(S.parseNgLearned([
+    ">ng_em_001 气桩功 L30/36 阴 36",
+    ">ng_jh_201 无妄神功 L75/86 阳 122 ×2",
+    ">ng_ghost L5/0 - ？（varprop 档缺）",
+    ">gm ngpoint 岳绮丝: 内功等级 158（单倍 Σ）；三才等级（下发值，江湖×2=major）阴 36 + 阳 244 + 太极 0（未归类 0；翻倍 1 门）",
+    ">gm ngpoint 岳绮丝: 未学任何内功（总点数 0）",
+  ]), [{ id: "ng_em_001", level: 30 }, { id: "ng_jh_201", level: 75 }, { id: "ng_ghost", level: 5 }], "逐书行取 configID 与层；汇总行 / 回执跳过");
+  eq(S.parseNgLearned(["echo 127.0.0.1:15001 不可达"]), []);
+  eq(S.parseNgLearned([]), []);
+  eq(S.parseNgLearned(undefined), []);
+
   // loadRatios / setRatio：经 gmRaw 透传
   const calls = [];
   const ctx3 = installContext(appDir, {
@@ -338,6 +398,46 @@ if (!appDir) {
   const off = installContext(appDir, { fetch: async () => { throw new Error("ECONNREFUSED"); } });
   eq(await off.S.loadRatios(), []);
   assert.match(off.S.ratiosError, /面板不可达/);
+
+  // loadNgBooks：目录整份取一次常驻；空应答（world 冷启动现场装载目录，首行没赶上
+  // 面板空闲窗口）自动补一趟；失败回 null 记 ngBooksError，下次调用再试
+  const NG_LINES = ["gm ngbooks: 1 门（江湖×2=none）", "ng_em_001|气桩功|ng_em|峨眉|门派|阴|3|0|7,8,9"];
+  {
+    const calls = [];
+    let n = 0;
+    const ctx = installContext(appDir, {
+      fetch: async (url, init = {}) => {
+        calls.push(JSON.parse(init.body || "{}").line);
+        return reply({ lines: ++n === 1 ? [] : NG_LINES });
+      },
+    });
+    const cat = await ctx.S.loadNgBooks();
+    eq([cat.mode, cat.books.map((b) => b.id)], ["none", ["ng_em_001"]]);
+    eq(calls, ["gm ngbooks", "gm ngbooks"], "空应答自动补一趟");
+    await ctx.S.loadNgBooks();
+    assert.equal(calls.length, 2, "目录常驻：不再请求");
+    assert.equal(ctx.S.ngBooksError, "");
+  }
+  {
+    let fail = true;
+    const ctx = installContext(appDir, { fetch: async () => (fail ? { ok: false, status: 503, json: async () => ({ error: "echo 不可达" }) } : reply({ lines: NG_LINES })) });
+    eq(await ctx.S.loadNgBooks(), null, "失败回 null，不抛");
+    assert.equal(ctx.S.ngBooksError, "echo 不可达");
+    assert.equal(ctx.S.ngBooks, null, "失败不留半份目录");
+    fail = false;
+    assert.equal((await ctx.S.loadNgBooks()).books.length, 1, "下次调用重试");
+    assert.equal(ctx.S.ngBooksError, "");
+  }
+  {
+    const ctx = installContext(appDir, { fetch: async () => reply({ lines: ["usage: gm <state|set|money|tp|msg|view|flush|item|equiptmpl|treasure> <who> [args]"] }) });
+    eq(await ctx.S.loadNgBooks(), null, "旧 world 回用法行：不算目录");
+    assert.match(ctx.S.ngBooksError, /gm ngbooks/, "报旧版 world");
+  }
+  {
+    const ctx = installContext(appDir, { fetch: async () => reply({ lines: ["gm ngbooks: 没有内功目录（数据根缺 share/skill/neigong）"] }) });
+    eq(await ctx.S.loadNgBooks(), null);
+    assert.match(ctx.S.ngBooksError, /没有内功目录/, "world 的回执原样带出");
+  }
 }
 
 /* ================= 五、场景表：接口数据 / 回退 / 名称索引 ================= */

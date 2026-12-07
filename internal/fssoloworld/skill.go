@@ -7,8 +7,10 @@ package fssoloworld
 //
 // 受理形态（按技能静态包与距离分流）：
 //
-//	普通技（SkillNormal）      [清扫] → CurSkillID → [CurSkillTarget] → 冷却行
+//	普通技（SkillNormal）      [清扫] → CurSkillID → [CurSkillTarget] →
+//	                          [CurSkillCanNoLimit=1] → 冷却行
 //	                          → [MPRatio/MP] → 0x1F → m337 → m20
+//	                          （CurSkillCanNoLimit 只在静态包 NoLimit=1 时发）
 //	锁定技（SkillLock）直收带内 [清扫] → CurSkillID → CurSkillTarget → m284 →
 //	                          冷却行 → MPRatio/MP → 0x1F → LastWGHit →
 //	                          m24 目标 40 → m19 → CantMove/CantParry=1
@@ -116,6 +118,9 @@ type combatState struct {
 	rushSyncAt *time.Timer
 	// castAir 本次施放过空中形态（受理簇带过 CurIsAirSkill=4）：收招清 CurSkillID 后补 CurIsAirSkill=0。
 	castAir bool
+	// canNoLimit 本次施放受理时带了 CurSkillCanNoLimit=1（静态包 NoLimit：施法中不锁
+	// 行动）：清 CurSkillID 的那一帧之后紧跟复位（takeCanNoLimit）。
+	canNoLimit bool
 	// channel 进行中的闪击通道（skillflash.go；nil = 无）。
 	channel *channelState
 	// selected 最近一次选靶（msg431）；m211 不带目标时回落。
@@ -152,6 +157,17 @@ type combatState struct {
 	targetSkill uint64
 	// calmAt 已排的脱战检查时刻（零值 = 无；combatcore.go armCalmLocked）。
 	calmAt time.Time
+}
+
+// takeCanNoLimit 本次施放带 CurSkillCanNoLimit=1 且尚未复位：取走标记，调用方
+// 紧跟着清 CurSkillID 的那一帧发 CurSkillCanNoLimit=0（官服末击收招：
+// CurSkillID="" → CurSkillCanNoLimit=0，挑战包 tjj07 449.235；调用方持 st.mu）。
+func (st *combatState) takeCanNoLimit() bool {
+	if !st.canNoLimit {
+		return false
+	}
+	st.canNoLimit = false
+	return true
 }
 
 // skillCast m211 / m270 解码结果。
@@ -741,6 +757,16 @@ func (s *Server) planSkillCast(pl *Player, def skilldata.Definition, cast skillC
 	}
 	st.castAir = airCast
 	b.skillTarget(cast.targetKey(), st)
+	if def.NoLimit {
+		// 静态包 NoLimit=1：施法中不锁行动（太极剑舞、暗器普攻这类可移动技）。
+		// 客户端只认这个属性——动作播放链读它（fxgamelogic sub_12882660），不发
+		// 就锁移动、角色定在出招位；静态列 UsingCanMove 客户端不读。官服受理簇
+		// 紧跟 CurSkillID / CurSkillTarget（挑战包 hw_normal_fd 125.627、tjj07
+		// 441.580）；抓包 322 次受理零反例：发的 38 次静态行 NoLimit 全是 1，没发
+		// 的 284 次全是 0。
+		st.canNoLimit = true
+		b.prop("CurSkillCanNoLimit", entergen.ByteValue(1))
+	}
 	if def.Script == skilldata.ScriptLock {
 		b.custom(284)
 		if !isChannel {
@@ -923,6 +949,10 @@ func (s *Server) finishCast(pl *Player, seq int, locked bool) {
 	// 尚未清的，出招锁位照常释放。
 	if st.curSkill != "" {
 		b.prop("CurSkillID", entergen.StringValue(""))
+	}
+	if st.takeCanNoLimit() {
+		// 施法中不锁行动的标记随收招复位（CurSkillID="" 之后；末击已收束过的这里为空）。
+		b.prop("CurSkillCanNoLimit", entergen.ByteValue(0))
 	}
 	if st.castAir {
 		// 空中形态的施放收招补 CurIsAirSkill=0（官服 技能4 146 / 技能1 684：CurSkillID="" 之后）。
