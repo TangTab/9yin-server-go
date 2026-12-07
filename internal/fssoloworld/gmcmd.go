@@ -105,7 +105,7 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		return
 	}
 	if len(fields) < 2 {
-		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|equiptmpl|treasure|mail|dummy|scene|guide|rage|move|livepoint|faculty|holdfaculty|livespeed|actratio|five|jingmai|title|origin|ngpoint|binglu|trigger|vip|save> <who> [args]\r>gm ratio [key [倍率|reset]] / gm loot [normal|always|off|reset] / gm items <query> [viewID] [limit] / gm taolu <type> / gm ngbooks：无目标玩家\r>end\r")
+		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|equiptmpl|treasure|mail|dummy|bot|scene|guide|rage|move|livepoint|faculty|holdfaculty|livespeed|actratio|five|jingmai|title|origin|ngpoint|binglu|trigger|vip|save> <who> [args]\r>gm ratio [key [倍率|reset]] / gm loot [normal|always|off|reset] / gm items <query> [viewID] [limit] / gm taolu <type> / gm ngbooks：无目标玩家\r>end\r")
 		return
 	}
 	sub, who := fields[0], fields[1]
@@ -159,6 +159,12 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 	}
 	if !pl.haveRoleState && sub != "state" {
 		fmt.Fprintf(nc, ">gm %s: player %q has no role state (not entered)\r>end\r", sub, who)
+		return
+	}
+	// AI 玩家：档是克隆的、不落库，别的 GM 命令对它没有意义（切图类还会让它的
+	// 位移上报停摆）——只放行只读的 state 与它自己的 bot 命令族。
+	if pl.bot != nil && sub != "bot" && sub != "state" {
+		fmt.Fprintf(nc, ">gm %s: %q 是 AI 玩家（克隆档、不落库）——只支持 gm bot / gm state\r>end\r", sub, who)
 		return
 	}
 	send := func(frame []byte, err error) bool {
@@ -399,6 +405,10 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 	case "dummy":
 		// gm dummy <who> [血量|clear] [数量]：面前生成训练木桩 / 清除（gmdummy.go）。
 		s.gmDummyCommand(nc, pl, who, fields)
+	case "bot":
+		// gm bot <who> [spawn|clear|list|follow|assist|dismiss] …：AI 玩家
+		//（玩家档案对象＋行为树＋消息通道，bot.go / botlogin.go）。
+		s.gmBotCommand(nc, pl, who, fields)
 	case "scene":
 		s.gmSceneCommand(nc, pl, who, fields)
 	case "clone":

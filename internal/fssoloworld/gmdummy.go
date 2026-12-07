@@ -316,6 +316,10 @@ func (s *Server) releasePlayerDummies(pl *Player) {
 // （副本实例内没给刷新时间的怪不复活——monster.go）。副本引擎的击杀咽喉点
 // 也挂这里（cloneprogress.go cloneOnNpcDeath）。
 func (s *Server) afterNpcDeath(f *npcFighter, killer *Player) {
+	// AI 玩家补刀：掉落归属（generateNpcLoot 取击杀者名）、副本进度、击杀记录
+	// 都归它的生成者——机器人自己不拾取、不存档，掉落箱绑在它名下真人捡不了
+	// （botlogin.go botOwner）。
+	killer = s.botOwner(killer)
 	s.cloneOnNpcDeath(f, killer)
 	s.markNpcDead(f, true)
 	f.mu.Lock()
@@ -445,11 +449,19 @@ func (s *Server) dropFightRelation(owner uint64, objectID, ownerID uint32) {
 }
 
 // skillTargetSpawns 范围技的索敌范围：场景摆放表 + 本人生成的运行时对象
-// （别的玩家的木桩对他不可见，不参与）。没有运行时对象时直接给摆放表
-// （零拷贝）。
+// （别的玩家的木桩对他不可见，不参与）。AI 玩家例外，连带它的生成者的：生成者
+// 点名打自己的木桩，机器人出范围技也要打得着（bot.go brActAcquire）。没有
+// 运行时对象时直接给摆放表（零拷贝）。
 func (s *Server) skillTargetSpawns(pl *Player, scene string) []npcfeed.Spawn {
 	spawns := s.sceneNPCCatalog(scene).spawns
-	own := s.dynamic.ownedSpawns(persistKey(pl.Conn1, pl.Conn2), scene)
+	owners := []uint64{persistKey(pl.Conn1, pl.Conn2)}
+	if pl.bot != nil {
+		owners = append(owners, pl.bot.owner)
+	}
+	var own []npcfeed.Spawn
+	for _, owner := range owners {
+		own = append(own, s.dynamic.ownedSpawns(owner, scene)...)
+	}
 	if len(own) == 0 {
 		return spawns
 	}

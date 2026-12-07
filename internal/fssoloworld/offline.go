@@ -224,6 +224,16 @@ func offlineRNG(pool []string, seed int64) uint64 {
 	return h
 }
 
+// offlineRNGPick 洗牌种子 → [0,n) 下标。取模必须在 uint64 域做：offlineRNG
+// 返回 uint64，先 int() 再 % 会得到负下标（2026-12-07 线上崩溃，
+// shadowArmJob index out of range [-15]）。
+func offlineRNGPick(pool []string, n int, seed int64) int {
+	if n <= 0 {
+		return 0
+	}
+	return int(offlineRNG(pool, seed) % uint64(n))
+}
+
 // offlineDayStart 当天零点；offlineDayOf unix → 当天零点；offlineDaySerial
 // 今天零点的 TDateTime 整数（111 的 date 与 332 日期列同基准）。
 func offlineDayStart(t time.Time) time.Time {

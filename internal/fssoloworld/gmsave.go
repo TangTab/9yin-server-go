@@ -19,6 +19,11 @@ var roleSaveObserver func(payload []byte)
 // combatState.mu）；身上的 buff 只存 OffLineClear=0 的（跨登录保留，裁决 Q3；
 // buffpanel.go persistedBuffs）。
 func (s *Server) sendRoleSave(pl *Player) bool {
+	if pl.bot != nil {
+		// AI 玩家永不存档（botlogin.go 红线 R3）：档是克隆来的，落库即覆盖
+		// 真人。全仓 159 处调用点（位移收编的 2s 节流也在内）在此一并挡住。
+		return true
+	}
 	if pl.roleSaveHeld > 0 {
 		// 连续使用期间压住（itemusebatch.go withHeldRoleSave）：批末统一补存一次。
 		pl.roleSaveMissed = true

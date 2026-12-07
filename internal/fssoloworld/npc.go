@@ -151,6 +151,7 @@ var (
 // 目录（变体目录字典序陷阱见其注释），npcScene 存目录名。
 func (s *Server) sceneNPCEnter(pl *Player, scene string, origin [4]float64) [][]byte {
 	s.releasePlayerDummies(pl)         // 旧场景的木桩随场景消失（gmdummy.go）
+	s.releasePlayerBots(pl)            // 旧场景的 AI 玩家一并清除（botlogin.go；机器人自己的物化不持有机器人，幂等）
 	dir := s.playerSceneKey(pl, scene) // 副本实例挂实例号（clonescene.go）；世界场景＝目录名（现状）
 	frames, visible := s.sceneNPCViewFrames(dir, origin)
 	pl.npcMu.Lock()

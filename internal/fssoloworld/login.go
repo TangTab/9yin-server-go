@@ -133,6 +133,16 @@ func (s *Server) sendToClient(pl *Player, frame []byte) {
 		*pl.outSink = append(*pl.outSink, frame)
 		return
 	}
+	if pl.bot != nil {
+		// AI 玩家没有连接：落到 entry 会把帧发给一个不存在的客户端——在此
+		// 分流进机器人出口（botmirror.go 红线 R1）。已下场的只丢不转（在途
+		// 收招 / 命中定时器还会往它身上发帧）。暂存期（outSink）排在前面：
+		// 调用方随后再经本函数发出来的帧同样落到这里。
+		if !pl.bot.retired {
+			s.botMirrorFrame(pl, frame)
+		}
+		return
+	}
 	s.trace("send to client %d opcode=0x%02X len=%d", pl.Conn1, frame[0], len(frame))
 	if clientSendObserver != nil {
 		clientSendObserver(pl, frame)

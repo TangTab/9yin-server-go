@@ -203,6 +203,12 @@ type Player struct {
 	// 循环上读写（进本 / 离开 / 切图 / 断线清理同线程），不加锁。进本期间
 	// sendRoleSave 落库换成它身上的锚点（进本前位置）。
 	cloneInst *cloneInstance
+	// bot AI 玩家标记（botlogin.go；nil＝真人）：没有连接、但完整登录了的
+	// 机器人。出口（sendToClient 分流）、存档（sendRoleSave 永不落库）、
+	// 名额计数（CountBy / CountActive 不计）、下线簿记（不登记离线化身）都按
+	// 它分流——除此之外它就是普通在线玩家（NPC 索敌 / 命中链 / 每秒 tick 对它
+	// 原样生效）。下场后标记保留、只置 retired（在途定时器的帧仍要被丢弃）。
+	bot *botState
 }
 
 // jingMaiSession 经脉每秒结算的会话态。
@@ -289,10 +295,13 @@ func (w *WorldPlayers) removeLocked(key uint64) bool {
 		return false
 	}
 	delete(w.byKey, key)
-	if p.Account != "" {
+	// 名字 / 账号索引只在还指向本人时才摘：被同名 / 同账号的后到者顶掉的那份是
+	// 别人的（AI 玩家的名字避得开名册却避不开它存活期间新建的同名角色；顶号时
+	// 新旧两个对象同理）。
+	if p.Account != "" && w.byAcc[p.Account] == p {
 		delete(w.byAcc, p.Account)
 	}
-	if p.Name != "" {
+	if p.Name != "" && w.byName[p.Name] == p {
 		delete(w.byName, p.Name)
 	}
 	for i, q := range w.order {
@@ -312,7 +321,7 @@ func (w *WorldPlayers) SetupPlayerName(conn1, conn2 uint32, name string) bool {
 	if !ok {
 		return false
 	}
-	if p.Name != "" {
+	if p.Name != "" && w.byName[p.Name] == p {
 		delete(w.byName, p.Name)
 	}
 	p.Name = name
@@ -351,19 +360,22 @@ func (w *WorldPlayers) Snapshot() []*Player {
 }
 
 // Count 族（GetPlayerCount 等九计数的实现基准）。
+// Count 是总表人数（含 AI 玩家——关服清场 WsClearPlayers 靠它判清空，不能漏）；
+// CountBy / CountActive 是「占名额的真人」：AI 玩家不计（botlogin.go 红线 R6——
+// 排队放行 / 登录满员 / 自宣 / 心跳四处都走这两个）。
 func (w *WorldPlayers) Count() int {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return len(w.order)
 }
 
-// CountBy 按状态计数。
+// CountBy 按状态计数（不计 AI 玩家）。
 func (w *WorldPlayers) CountBy(st PlayerState) int {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	n := 0
 	for _, p := range w.order {
-		if p.State == st {
+		if p.bot == nil && p.State == st {
 			n++
 		}
 	}
@@ -376,6 +388,9 @@ func (w *WorldPlayers) CountActive() int {
 	defer w.mu.Unlock()
 	n := 0
 	for _, p := range w.order {
+		if p.bot != nil {
+			continue
+		}
 		switch p.State {
 		case PlOnline, PlOffline, PlSaving, PlLeaving:
 			n++

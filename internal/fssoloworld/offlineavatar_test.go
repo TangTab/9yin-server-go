@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lizhanyin/9yin-server-go/internal/offlinedata"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 )
 
@@ -280,4 +281,29 @@ func TestOfflineTickDelayRespected(t *testing.T) {
 		t.Fatal("队列项不应被消费")
 	}
 	_ = strings.TrimSpace("")
+}
+
+// TestOfflineRNGPickBounded 崩溃回归（2026-12-07 线上 shadowArmJob
+// index out of range [-15]）：offlineRNG 返回 uint64，高位置位时先 int() 再 %
+// 会得到负下标。修前约半数种子越界，2000 个种子必现。
+func TestOfflineRNGPickBounded(t *testing.T) {
+	pool := []string{"job_a", "job_b", "job_c", "job_d", "job_e", "job_f", "job_g", "job_h",
+		"job_i", "job_j", "job_k", "job_l", "job_m", "job_n", "job_o", "job_p", "job_q"}
+	for seed := int64(0); seed < 2000; seed++ {
+		if idx := offlineRNGPick(pool, len(pool), seed); idx < 0 || idx >= len(pool) {
+			t.Fatalf("offlineRNGPick seed=%d idx=%d 越界", seed, idx)
+		}
+	}
+	jobs := make([]offlinedata.Job, len(pool))
+	for i, id := range pool {
+		jobs[i] = offlinedata.Job{ID: id}
+	}
+	for seed := int64(0); seed < 2000; seed++ {
+		if idx := offlineRNGIndex(jobs, len(jobs), seed); idx < 0 || idx >= len(jobs) {
+			t.Fatalf("offlineRNGIndex seed=%d idx=%d 越界", seed, idx)
+		}
+	}
+	if idx := offlineRNGPick(pool, 0, 1); idx != 0 {
+		t.Fatalf("n=0 应回 0，得到 %d", idx)
+	}
 }

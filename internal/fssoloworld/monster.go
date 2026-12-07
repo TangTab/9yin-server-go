@@ -47,6 +47,18 @@ func (c *npcCatalog) isDead(objectID uint32) bool {
 	return dead
 }
 
+// spawnGone 摆放是否已离场：死亡窗口内，或被未揭示的副本补位扣住（aliveSpawns
+// 的单条版——逐条筛摆放时用，场景里有怪死亡时不必每次拷贝整张摆放表）。
+func (c *npcCatalog) spawnGone(objectID uint32) bool {
+	if c.isDead(objectID) {
+		return true
+	}
+	c.heldMu.RLock()
+	_, hidden := c.held[objectID]
+	c.heldMu.RUnlock()
+	return hidden
+}
+
 // aliveSpawns 滤掉死亡窗口内的摆放与未揭示的副本补位（两集都空＝零拷贝；
 // held 语义见 cloneprogress.go——物化 / 半径过滤 / 对账都按「不存在」处理）。
 func (c *npcCatalog) aliveSpawns(spawns []npcfeed.Spawn) []npcfeed.Spawn {

@@ -118,6 +118,13 @@ func (e *EchoConsole) command(nc net.Conn, line string) bool {
 			resp("kick " + name + " not found")
 			return false
 		}
+		if pl.bot != nil {
+			// AI 玩家没有连接可断：直接下场（botlogin.go 红线 R7——不能向
+			// entry 发合成键的断开帧）。
+			s.onEventLoopSync(echoGmSyncTimeout, func() { s.botRetire(pl) })
+			resp("kick " + name + " bot retired")
+			return false
+		}
 		s.inner.SendToAllEntry(0, entryBreakClient, entryClientKey(pl))
 		resp("kick " + name + " sent")
 		return false
@@ -148,9 +155,9 @@ func (e *EchoConsole) command(nc net.Conn, line string) bool {
 	case "end":
 		return true
 	case "players":
-		resp(fmt.Sprintf("player: %d, online: %d, offline: %d, active: %d, queuing: %d",
+		resp(fmt.Sprintf("player: %d, online: %d, offline: %d, active: %d, queuing: %d, bots: %d",
 			s.players.Count(), s.players.CountOnline(), s.players.CountOffline(),
-			s.players.CountActive(), s.players.CountQueue()))
+			s.players.CountActive(), s.players.CountQueue(), s.botCount()))
 	case "plist":
 		// 面板（gmpanel）在线名单方言：>player N 计数头 + 每玩家一行 + >end 收尾。
 		// 行 = account|name|state|scene|loginAt|activeAt|sceneKey（时间 unix 秒；

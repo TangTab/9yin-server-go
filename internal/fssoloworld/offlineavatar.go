@@ -76,6 +76,9 @@ func (s *Server) offlineSchedule(p *Player) {
 	if !offlineEnabled() || !p.haveRoleState || p.cloneInst != nil {
 		return
 	}
+	if p.bot != nil {
+		return // AI 玩家不下线登记（botlogin.go 红线 R5）：它没有真档可接管
+	}
 	catalog := s.offlineCatalogOf()
 	sceneID, ok := s.offlineSceneIDOf(p)
 	if catalog == nil || !ok || len(catalog.ReadyJobsForScene(sceneID)) == 0 {
@@ -305,7 +308,7 @@ func (s *Server) shadowArmJob(shadow *Player) bool {
 		}
 	}
 	if jobID == "" {
-		job := ready[int(offlineRNGIDs(ready, time.Now().UnixNano()))%len(ready)]
+		job := ready[offlineRNGIndex(ready, len(ready), time.Now().UnixNano())]
 		jobID = job.ID
 	}
 	job, _ := catalog.Job(jobID)
@@ -323,7 +326,7 @@ func (s *Server) shadowArmJob(shadow *Player) bool {
 	shadow.npcMu.Lock()
 	shadow.npcScene = job.Resource
 	shadow.npcMu.Unlock()
-	if off.StationIdx >= len(stations) {
+	if off.StationIdx < 0 || off.StationIdx >= len(stations) {
 		off.StationIdx = 0
 	}
 	st := stations[off.StationIdx]
@@ -635,11 +638,11 @@ func dist2D(x1, z1, x2, z2 float64) float64 {
 	return math.Sqrt((x2-x1)*(x2-x1) + (z2-z1)*(z2-z1))
 }
 
-// offlineRNGIDs 打工号列表 → 洗牌种子的稳定哈希（选活随机性不需要密码学）。
-func offlineRNGIDs(jobs []offlinedata.Job, seed int64) uint64 {
+// offlineRNGIndex 打工号列表 → [0,n) 下标（offlineRNGPick 同一防负下标口径）。
+func offlineRNGIndex(jobs []offlinedata.Job, n int, seed int64) int {
 	ids := make([]string, len(jobs))
 	for i, job := range jobs {
 		ids[i] = job.ID
 	}
-	return offlineRNG(ids, seed)
+	return offlineRNGPick(ids, n, seed)
 }

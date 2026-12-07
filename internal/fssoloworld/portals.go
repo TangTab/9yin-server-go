@@ -24,6 +24,9 @@ func (s *Server) checkPortal(pl *Player, pos [4]float64) {
 	if !pl.haveRoleState {
 		return
 	}
+	if pl.bot != nil {
+		return // AI 玩家不触发传送门（botlogin.go）：切图走随队语义，不走门
+	}
 	routes := doordata.RoutesForScene(pl.roleState.Resource)
 	if len(routes) == 0 {
 		return

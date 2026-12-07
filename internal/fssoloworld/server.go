@@ -618,6 +618,7 @@ func (s *Server) playerLeave(p *Player) {
 	s.closeCorpseLootBox(p, false)
 	s.endFightSession(p, "下线") // 脱战计时随之作废；等首击的对手就地脱战（combatcore.go）
 	s.releasePlayerDummies(p)
+	s.releasePlayerBots(p)    // AI 玩家：生成者的机器人一并下场（botlogin.go）
 	s.releaseLuaObjects(p)    // Lua 宿主侧对象与会话态（luahost.go）
 	s.npcMaterializeDisarm(p) // 撤物化挂账：30s 兜底不能再给已移除的玩家物化（npcinteract.go）
 	s.presenceLeave(p)        // 看得到他的客户端拆除他的对象（presence.go；下线即离场）

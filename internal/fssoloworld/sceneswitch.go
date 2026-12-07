@@ -89,6 +89,12 @@ func (s *Server) transferPlayer(pl *Player, dest sceneDestination, source string
 			dest.Position[0], dest.Position[1], dest.Position[2])
 		return nil
 	}
+	if pl.bot != nil {
+		// AI 玩家的跨场景重入要客户端回 op09 才收尾（reentryReady），虚拟客户端
+		// M1 不履约——放行会让它永远停在「切图在途」（位移上报全丢）。随队进本
+		// 在 M3。同场景落位（上面）不受影响。
+		return errors.New("AI 玩家不支持跨场景传送（随队进本未支持）")
+	}
 	// 离场：关闭掉落箱视图并摘掉 LeaveSceneClear 的 buff（先于 0x0C 发出）；
 	// 这场战斗也就此收束（combatcore.go endFightSession）。
 	s.closeCorpseLootBox(pl, true)

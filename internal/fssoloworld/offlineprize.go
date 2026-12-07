@@ -70,7 +70,7 @@ func (s *Server) offlineSettle(pl *Player, now time.Time) bool {
 		off.DailyPrize = comp.SuiYin
 		off.DailyDateUnix = offlineDayStart(now).Unix()
 		if pool := catalog.DailyDescPool(off.JobScene); len(pool) > 0 {
-			off.DailyDesc = pool[int(offlineRNG(pool, now.UnixNano()))%len(pool)]
+			off.DailyDesc = pool[offlineRNGPick(pool, len(pool), now.UnixNano())]
 		}
 	}
 	// 奇遇：5% 掷一次，奖品按实力档（设计书 §6.6 推断口径）。

@@ -103,6 +103,15 @@
     { name: "vip", usage: "gm vip <who> [mingjun|jingxiu] [days 1-3650|off]", desc: "名俊 / 精修：裸命令读两型到期 / 剩余 / 累计；带型与天数＝开通续期，off＝关闭（落档并推 vip_info_rec 改格）", args: [WHO, OPT(ENUM([["mingjun", "江湖名俊"], ["jingxiu", "精修"]])), OPT(ANY(NUM("天数 1–3650", 1, 3650), ENUM([["off", "关闭"]]))) ] },
     { name: "mail", usage: "gm mail <who> <title> <content> [itemConfig[:amount]]", desc: "GM 系统邮件（下划线转空格；离线走 store 投递）", args: [WHO, TEXT("标题（_ 转空格）"), TEXT("正文（_ 转空格）"), OPT(TEXT("附件 configID[:数量]，- = 无"))] },
     { name: "dummy", usage: "gm dummy <who> [hp|clear] [count]", desc: "面前生成训练木桩 / 清除", args: [WHO, ANY(NUM("血量 ≥ 1", 1), ENUM([["clear", "清除全部"]])), OPT(NUM("数量", 1, 20))] },
+    { name: "bot", usage: "gm bot <who> [spawn [name=<X>] [mode=follow|assist] [n=1..5]] | clear | list | follow [<队长>] | assist [<队长>] | dismiss <名> | foe", desc: "AI 玩家：按 <who> 的档案克隆出机器人（跟随 / 陪打，同场景所有人可见）；不带子动作＝生成", args: [WHO, SUB({
+      spawn: { label: "生成（不带子动作也是它）", args: [REST("选项，空格分隔：name=<名字>（下划线转空格） mode=follow|assist n=<1..5>")] },
+      clear: { label: "清除其全部机器人（下线 / 切场景时也会自动清除）", args: [] },
+      list: { label: "名 | 模式 | 状态 | 血量 | 目标 | 位置", args: [] },
+      follow: { label: "切跟随（队长缺省 = <who>）", args: [OPT(WHO)] },
+      assist: { label: "切陪打（跟随 + 打怪；队长缺省 = <who>）", args: [OPT(WHO)] },
+      dismiss: { label: "解散单个", args: [TEXT("机器人名")] },
+      foe: { label: "切对打（M2，未实现）", args: [] },
+    })] },
     { name: "scene", usage: "gm scene <who> <key> [x y z [orient]]", desc: "跨场景切换（0x0C→0x0B→0x0D→0x09）；不带 key 列全部键", args: [WHO, SCENE, OPT(NUM("x")), OPT(NUM("y")), OPT(NUM("z")), OPT(NUM("orient"))] },
     { name: "clone", usage: "gm clone <who> enter <基名> <难度1-4> [x y z [朝向]] | leave | destroy | info | insts | list | anchor …", desc: "副本（禁地）：进本调试 / 生命周期 / 实例表 / 配置与门槛 / 补位表（clone_boss_spawn）", args: [WHO, SUB({
       enter: { label: "进本（建实例＋切图）", args: [TEXT("基名（clone003 等）"), NUM("难度 1–4", 1, 4), OPT(NUM("x")), OPT(NUM("y")), OPT(NUM("z")), OPT(NUM("朝向"))] },
