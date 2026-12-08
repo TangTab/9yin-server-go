@@ -2019,6 +2019,11 @@ body.collapsed .conn {
   width: 240px;
 }
 
+/* 可过滤下拉装在表单行里：输入框撑满下拉容器（上面那条 132px 只管普通输入框） */
+.frow .combo .inp {
+  width: 100%;
+}
+
 .frow .hint {
   flex: 1;
   min-width: 160px;

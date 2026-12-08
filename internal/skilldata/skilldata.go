@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -343,6 +344,23 @@ func (c *Catalog) RushRange() RushRange {
 		Ground: config.float("GRushRange", 0), Air: config.float("ARushRange", 0), Water: config.float("WRushRange", 0),
 		GroundAdd: config.float("GRushRangeAdd", 0), AirAdd: config.float("ARushRangeAdd", 0), WaterAdd: config.float("WRushRangeAdd", 0),
 	}
+}
+
+// IDs 技能对象行的全部 ConfigID（Skill_New/*.xml 各逻辑类的并集，字典序）。
+// 只列目录里有的行，不判逻辑类——按需逐个取 Definition / RowDefinition。
+func (c *Catalog) IDs() []string {
+	seen := map[string]bool{}
+	for _, class := range c.classes {
+		for _, id := range c.table(dirNew + "/" + string(class) + ".xml").ids() {
+			seen[id] = true
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for id := range seen {
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // SkillIDByStaticData 静态包号 → 技能 ConfigID（NPC 战斗行的技能列记静态包

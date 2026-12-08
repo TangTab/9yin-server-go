@@ -83,6 +83,58 @@ func TestGMItemsCommand(t *testing.T) {
 	}
 }
 
+// TestGMItemsTemplateNameFilter 模板源表定界＋显示名字表：检索目录只收四
+// 模板档（静态包 / 兑换表的节不是物品——数值 / 杂节不进检索），内联名不是
+// 中文（码名 / 空名）的行查 text/chineses/stringname.idres 补显示名。
+func TestGMItemsTemplateNameFilter(t *testing.T) {
+	s, _ := newCustomTestServer(t)
+	root := t.TempDir()
+	itemDir := filepath.Join(root, "share", "item")
+	if err := os.MkdirAll(itemDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// tool_item.ini（模板源表）：内联中文名 / 码名 / 无名各一行。
+	ini := "[wanju_01]\nName=布偶\nMaxAmount=99\n" +
+		"[gift_card_x]\nName=gift_card_x\nMaxAmount=10\n" +
+		"[additem_0011]\nMaxAmount=99\n"
+	if err := os.WriteFile(filepath.Join(itemDir, "tool_item.ini"), []byte(ini), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// exchangeitem.ini（非模板档）：节不是物品，全量检索不应出现。
+	if err := os.WriteFile(filepath.Join(itemDir, "exchangeitem.ini"), []byte("[0]\nFoo=1\r\n[exchange_a]\nBar=2\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	textDir := filepath.Join(root, "text", "chineses")
+	if err := os.MkdirAll(textDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(textDir, "stringname.idres"), []byte("gift_card_x=贺岁礼卡\r\nAdditem_0011=雪莲果\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NINEYIN_DATA_ROOT", root)
+	resetGMItemSearch()
+	t.Cleanup(resetGMItemSearch)
+
+	got := echoGMItems(t, s, "-")
+	for _, want := range []string{
+		">additem_0011|雪莲果|1||99\r",  // 无名 → 字表（小写键混写回落）
+		">gift_card_x|贺岁礼卡|1||10\r", // 码名 → 字表
+		">wanju_01|布偶|1||99\r",       // 内联中文名原样
+		"gm items: 3 行",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("缺 %q: %q", want, got)
+		}
+	}
+	if strings.Contains(got, "exchange_a|") || strings.Contains(got, ">0|") {
+		t.Fatalf("非模板档混入检索: %q", got)
+	}
+	// 补来的显示名也进匹配面：按中文名能搜到码名 / 无名行。
+	if got := echoGMItems(t, s, "雪莲果"); !strings.Contains(got, ">additem_0011|雪莲果|") {
+		t.Fatalf("字表名检索: %q", got)
+	}
+}
+
 // echoGMItems 直调 echo 分发器跑 gm items，回收全部应答行。
 func echoGMItems(t *testing.T, s *Server, args string) string {
 	t.Helper()

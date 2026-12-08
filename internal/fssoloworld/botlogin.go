@@ -34,10 +34,15 @@ var botClientCounter uint32
 // botLive 在场机器人（挂脑且未下场）。
 func (pl *Player) botLive() bool { return pl != nil && pl.bot != nil && !pl.bot.retired }
 
-// botSpawn 给 owner 生成一只模式 mode 的机器人：深拷贝档 → 无连接登录 →
-// 挂脑。落位＝生成者面朝方向偏 angle 再前进 ahead 米。调用方须在事件循环上
-// （GM 命令体已投回）。
+// botSpawn 给 owner 生成一只模式 mode 的机器人（克隆档原样，不带设置）。
 func (s *Server) botSpawn(owner *Player, mode botMode, name string, ahead, angle float64) (*Player, error) {
+	return s.botSpawnConfigured(owner, botConfig{mode: mode, name: name}, nil, ahead, angle)
+}
+
+// botSpawnConfigured 给 owner 生成一只机器人：深拷贝档 → 套上 AI 玩家设置（profile
+// nil＝不设）→ 无连接登录 → 挂脑。落位＝生成者面朝方向偏 angle 再前进 ahead 米。
+// 调用方须在事件循环上（GM 命令体已投回）。
+func (s *Server) botSpawnConfigured(owner *Player, cfg botConfig, profile *botProfile, ahead, angle float64) (*Player, error) {
 	if !owner.haveRoleState {
 		return nil, errors.New("生成者没有角色档（未进场）")
 	}
@@ -67,6 +72,12 @@ func (s *Server) botSpawn(owner *Player, mode botMode, name string, ahead, angle
 		return nil, fmt.Errorf("克隆档案失败: %w", err)
 	}
 	state.SP = 0 // 怒气是会话值（storeLoadEnter 同口径）
+	// AI 玩家设置（套路 / 招式 / 内功 / 血量）落在克隆档上、进场之前生效（botconfig.go）。
+	// 性别不做设置项：克隆人性别与生成者一致（2026-12-08 用户裁决）。它在别人眼里的性别由
+	// 旁观者建档的 Sex 位表达（entergen/bystander.go：女号带 Sex=1，取的就是这份克隆档的 Sex）。
+	if profile != nil {
+		s.botProfileApply(profile, &state)
+	}
 	// 落位：生成者面朝方向偏 angle 再前进 ahead 米。
 	orient := owner.roleState.Position[3] + angle
 	state.Position = [4]float64{
@@ -97,6 +108,7 @@ func (s *Server) botSpawn(owner *Player, mode botMode, name string, ahead, angle
 	if key == 0 {
 		return nil, errors.New("合成连接键耗尽")
 	}
+	name := cfg.name
 	if name == "" {
 		name = owner.Name + "的假人"
 	}
@@ -112,7 +124,10 @@ func (s *Server) botSpawn(owner *Player, mode botMode, name string, ahead, angle
 
 	// 标记先于任何下行帧（R1：进场帧从第一帧起走机器人出口）。
 	bot := s.players.AddPlayer(key, 0, account)
-	bot.bot = &botState{owner: ownerKey, leader: ownerKey, mode: mode}
+	bot.bot = &botState{owner: ownerKey, leader: ownerKey, mode: cfg.mode}
+	if profile != nil { // 出招范围 / 套路 / 每击伤害（档的那一面已落在克隆档上）
+		bot.bot.skillSet, bot.bot.taolu, bot.bot.dmg = profile.use, profile.taolu, profile.dmg
+	}
 	s.players.SetupPlayerName(key, 0, name)
 	fail := func(err error) (*Player, error) {
 		s.botRetire(bot)
@@ -139,7 +154,7 @@ func (s *Server) botSpawn(owner *Player, mode botMode, name string, ahead, angle
 
 	b := bot.bot
 	b.mirror = map[string]string{}
-	b.tree = botBuildTree(mode)
+	b.tree = botBuildTree(cfg.mode)
 	s.botMirrorProps(bot, false) // 记属性基线：建档帧已带过血蓝比值，首拍不该原样重推
 	s.after(botFirstTick, func() { s.botTick(bot) })
 	s.trace("bot: %s 登场 client=%#x 模式=%s 场景=%s", bot.Name, key, b.mode, bot.roleState.Resource)

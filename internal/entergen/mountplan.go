@@ -68,7 +68,9 @@ var MountPlan = []MountSpec{
 	{Name: "OffLineJob", Sub: 0},
 	{Name: "OffLineJob_Log", Sub: 0},
 	{Name: "NewRideRec", Sub: 0},
-	// clone_rec_save 副本检查点（官方 147）：官服登录样本未覆盖其位，按
-	// 尾项追加（行推次序对客户端无语义；2026-12-05 M5）。
-	{Name: "clone_rec_save", Sub: 0},
+	// 副本战绩两表（官方 148/149）：官服登录样本未覆盖其位，按尾项追加
+	//（行推次序对客户端无语义）。clone_rec_save（147）不挂载——官服进本
+	// 全量记录不含它，只在存档点推行（暮色抓包 §三/§五；2026-12-08）。
+	{Name: "clone_challenge_success_rec", Sub: 0},
+	{Name: "clone_success_level_rec", Sub: 0},
 }

@@ -1030,3 +1030,87 @@ func (vm *VM) fnCloneReloadConfig(L *lua.LState) int {
 	L.Push(lua.LBool(true))
 	return 1
 }
+
+// fnCloneStageTimer nx_clone_stage_timer(self, section, titleKey, seconds) → bool：
+// 362 行 1 阶段计时（加行＋m250）。
+func (vm *VM) fnCloneStageTimer(L *lua.LState) int {
+	ok := false
+	if h := vm.cloneHost("nx_clone_stage_timer"); h != nil {
+		if self, valid := toHandle(L, 1); valid {
+			ok = h.CloneStageTimer(self, strings.TrimSpace(argValue(L, 2).Text),
+				strings.TrimSpace(argValue(L, 3).Text), int(argValue(L, 4).Number()))
+		}
+	}
+	L.Push(lua.LBool(ok))
+	return 1
+}
+
+// fnCloneStageTimerClose nx_clone_stage_timer_close(self) → bool：撤阶段计时行。
+func (vm *VM) fnCloneStageTimerClose(L *lua.LState) int {
+	ok := false
+	if h := vm.cloneHost("nx_clone_stage_timer_close"); h != nil {
+		if self, valid := toHandle(L, 1); valid {
+			ok = h.CloneStageTimerClose(self)
+		}
+	}
+	L.Push(lua.LBool(ok))
+	return 1
+}
+
+// fnCloneCountAdd nx_clone_count_add(self, key, titleKey, cur, max) → bool：
+// 363 计数行（加行＋m252）。
+func (vm *VM) fnCloneCountAdd(L *lua.LState) int {
+	ok := false
+	if h := vm.cloneHost("nx_clone_count_add"); h != nil {
+		if self, valid := toHandle(L, 1); valid {
+			ok = h.CloneCountAdd(self, strings.TrimSpace(argValue(L, 2).Text),
+				strings.TrimSpace(argValue(L, 3).Text),
+				int(argValue(L, 4).Number()), int(argValue(L, 5).Number()))
+		}
+	}
+	L.Push(lua.LBool(ok))
+	return 1
+}
+
+// fnCloneCountInc nx_clone_count_inc(self, key[, delta=1]) → int（-1＝无行）。
+func (vm *VM) fnCloneCountInc(L *lua.LState) int {
+	n := -1
+	if h := vm.cloneHost("nx_clone_count_inc"); h != nil {
+		if self, valid := toHandle(L, 1); valid {
+			delta := 1
+			if L.GetTop() >= 3 {
+				delta = int(argValue(L, 3).Number())
+			}
+			if delta == 0 {
+				delta = 1
+			}
+			n = h.CloneCountInc(self, strings.TrimSpace(argValue(L, 2).Text), delta)
+		}
+	}
+	L.Push(lua.LNumber(n))
+	return 1
+}
+
+// fnCloneCountRemove nx_clone_count_remove(self, key) → bool：删计数行。
+func (vm *VM) fnCloneCountRemove(L *lua.LState) int {
+	ok := false
+	if h := vm.cloneHost("nx_clone_count_remove"); h != nil {
+		if self, valid := toHandle(L, 1); valid {
+			ok = h.CloneCountRemove(self, strings.TrimSpace(argValue(L, 2).Text))
+		}
+	}
+	L.Push(lua.LBool(ok))
+	return 1
+}
+
+// fnClonePrepShowShift nx_clone_prepshow_open(self) → bool：开闸＝365 删首行。
+func (vm *VM) fnClonePrepShowShift(L *lua.LState) int {
+	ok := false
+	if h := vm.cloneHost("nx_clone_prepshow_open"); h != nil {
+		if self, valid := toHandle(L, 1); valid {
+			ok = h.ClonePrepShowShift(self)
+		}
+	}
+	L.Push(lua.LBool(ok))
+	return 1
+}

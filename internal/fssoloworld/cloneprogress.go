@@ -136,7 +136,8 @@ func (s *Server) clonePrepareInstance(inst *cloneInstance) {
 }
 
 // cloneApplyHolds 按 progress/colIndex/stageIdx 重算实例目录的 held 集：
-// held＝①阶段组未揭示的 ②补位 Boss 未到所在关的 ③续打已通关关的 Boss
+// held＝⓪Block* 预显示挡板（365 行渲染，不是服务端对象——cloneforms.go）
+// ①阶段组未揭示的 ②补位 Boss 未到所在关的 ③续打已通关关的 Boss
 // （同 ID 复用后段关的除外——取它在关链里的最末下标比较）。幂等（重算覆盖）。
 func (s *Server) cloneApplyHolds(inst *cloneInstance, catalog *npcCatalog) {
 	if catalog == nil {
@@ -152,6 +153,10 @@ func (s *Server) cloneApplyHolds(inst *cloneInstance, catalog *npcCatalog) {
 	held := make(map[uint32]struct{})
 	for i := range catalog.spawns {
 		spawn := &catalog.spawns[i]
+		if strings.HasPrefix(strings.ToLower(spawn.ConfigID), "block") {
+			held[spawn.ObjectID] = struct{}{} // ⓪预显示挡板恒 held
+			continue
+		}
 		if spawn.NpcProgress > 0 && len(inst.stages) > 0 && inst.stageIdx >= 0 {
 			// 揭示到的阶段：stages[stageIdx] 及以下的组都在场。
 			if spawn.NpcProgress > inst.stages[inst.stageIdx] {
@@ -224,7 +229,8 @@ func (s *Server) cloneAdvanceCol(inst *cloneInstance, f *npcFighter) {
 	completedCol := level.Cols[inst.colIndex-1].ID
 	s.trace("clone: %s 关推进 → %d/%d（Boss %s）", inst.key, inst.progress, len(level.Cols), f.spawn.ConfigID)
 	s.cloneEventColCleared(inst, completedCol, inst.progress) // 玩法层（clonelua.go）
-	s.cloneRecAdvance(inst)                                   // 检查点行同步（clonerecord.go）
+	s.cloneRecAdvance(inst)                                   // 检查点行同步＋m1 15901（clonerecord.go）
+	s.cloneProgressPush(inst)                                 // 0x0F Progress（官服存档点序；cloneforms.go）
 	s.cloneColReward(inst, inst.colIndex-1)                   // 关结算：通关包＋历练（clonereward.go；colStartedAt 在此重置）
 	if inst.colIndex >= len(level.Cols) {
 		s.cloneFinish(inst)
@@ -256,8 +262,11 @@ func (s *Server) cloneFinish(inst *cloneInstance) {
 		}
 		s.cloneClearTimer(member, inst)
 		s.cloneRecDelete(member, inst.def.Config, inst.level, "通关")
+		s.clonePassRecords(member, inst) // 148/149 战绩递增（cloneforms.go）
 	}
-	// 撤全部 held（补位 Boss 已无关可属；阶段组随通关全揭）。
+	// 撤全部 held（补位 Boss 已无关可属；阶段组随通关全揭）。Block* 预显示
+	// 挡板不撤——它们只在 365 行里（客户端本地渲染），物化成服务端对象会
+	// 与残留行双重渲染（cloneforms.go clonePrepShowCollect）。
 	catalog := s.sceneNPCCatalog(inst.key)
 	catalog.heldMu.Lock()
 	ids := make([]uint32, 0, len(catalog.held))
@@ -265,7 +274,18 @@ func (s *Server) cloneFinish(inst *cloneInstance) {
 		ids = append(ids, id)
 	}
 	catalog.heldMu.Unlock()
-	s.cloneRevealSpawns(inst, ids, catalog)
+	catalog.combatMu.Lock()
+	reveal := make([]uint32, 0, len(ids))
+	for _, id := range ids {
+		for i := range catalog.spawns {
+			if catalog.spawns[i].ObjectID == id && !strings.HasPrefix(strings.ToLower(catalog.spawns[i].ConfigID), "block") {
+				reveal = append(reveal, id)
+				break
+			}
+		}
+	}
+	catalog.combatMu.Unlock()
+	s.cloneRevealSpawns(inst, reveal, catalog)
 	s.cloneEventPass(inst) // 玩法层（clonelua.go）
 }
 

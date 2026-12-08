@@ -177,6 +177,26 @@ func (c *Catalog) Definitions() []*Definition { return c.defs }
 // Root 数据根。
 func (c *Catalog) Root() string { return c.root }
 
+// SourceIDOf 该难度的场景 SourceID（0x0B / clone_rec_save c0；暮色抓包
+// §四）：scenes.ini 里 Script=CloneScene 的变体节按节号升序，难度 N 取第
+// N 个（clone003 难度 3 → 206）。无变体回落 scenes.ini 首节号，再没有 -1。
+func (c *Catalog) SourceIDOf(def *Definition, level int) int {
+	if def == nil {
+		return -1
+	}
+	if level < 1 {
+		level = 1
+	}
+	variants := npcdata.CloneVariantIndexes(c.root, def.Dir)
+	if len(variants) == 0 {
+		return def.SceneID
+	}
+	if level > len(variants) {
+		level = len(variants)
+	}
+	return variants[level-1]
+}
+
 // FillRows 补位表全行（clone_boss_spawn.xml 装载序）。
 func (c *Catalog) FillRows() []FillRow { return c.fills }
 

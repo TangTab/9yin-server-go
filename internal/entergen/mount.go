@@ -38,36 +38,39 @@ type mountRowGenerator func(ctx Context, recordIndex uint16) ([][]byte, error)
 
 // rowGenerators 记录名 → 行推生成器（RoleState 可计算子集）。
 var rowGenerators = map[string]mountRowGenerator{
-	"Task_Completed":     taskCompletedRows,
-	"Task_Accepted":      taskAcceptedRows,
-	"Task_Record":        taskRecordRows,
-	"Repute_Record":      reputeRows,
-	"QingGongRec":        qingGongRows,
-	"ActiveQGSkillRec":   activeQGSkillRows,
-	"binglu_rank_rec":    bingluRows,
-	"blend_collect_suit": blendCollectSuitRows,
-	"NewRideRec":         newRideRows,
-	"vip_info_rec":       vipRows,
-	"clone_rec_save":     cloneRecRows,
-	"note_wuxue_rec":     wuxueNoteRows,
+	"Task_Completed":              taskCompletedRows,
+	"Task_Accepted":               taskAcceptedRows,
+	"Task_Record":                 taskRecordRows,
+	"Repute_Record":               reputeRows,
+	"QingGongRec":                 qingGongRows,
+	"ActiveQGSkillRec":            activeQGSkillRows,
+	"binglu_rank_rec":             bingluRows,
+	"blend_collect_suit":          blendCollectSuitRows,
+	"NewRideRec":                  newRideRows,
+	"vip_info_rec":                vipRows,
+	"clone_challenge_success_rec": cloneChallengeRows,
+	"clone_success_level_rec":     clonePassLevelsRows,
+	"note_wuxue_rec":              wuxueNoteRows,
 }
 
-// cloneRecRows 副本检查点行（clone_rec_save；切片序＝行号，运行期增删帧
-// 同序——fssoloworld/clonerecord.go）。
-func cloneRecRows(ctx Context, recordIndex uint16) ([][]byte, error) {
-	if len(ctx.State.CloneRecs) == 0 {
-		return nil, nil
+// cloneChallengeRows 副本战绩 148 整表一张多行帧（官服 nrows=19 同形；
+// fssoloworld/clonescene.go 通关时 0x13 c1 递增）。
+func cloneChallengeRows(ctx Context, recordIndex uint16) ([][]byte, error) {
+	frame, err := CloneChallengeRowsFrame(ctx.Identity.ObjectID, ctx.Identity.OwnerID, ctx.State.CloneChallenges)
+	if err != nil || frame == nil {
+		return nil, err
 	}
-	now := time.Now()
-	frames := make([][]byte, 0, len(ctx.State.CloneRecs))
-	for i, rec := range ctx.State.CloneRecs {
-		frame, err := CloneRecRowFrame(ctx.Identity.ObjectID, ctx.Identity.OwnerID, uint16(i), rec, ctx.Session.Account, now)
-		if err != nil {
-			return nil, err
-		}
-		frames = append(frames, frame)
+	return [][]byte{frame}, nil
+}
+
+// clonePassLevelsRows 副本战绩 149 整表一张多行帧（官服 nrows=22 同形；
+// 通关时 0x13 对应难度列递增）。
+func clonePassLevelsRows(ctx Context, recordIndex uint16) ([][]byte, error) {
+	frame, err := ClonePassLevelsRowsFrame(ctx.Identity.ObjectID, ctx.Identity.OwnerID, ctx.State.ClonePassLevels)
+	if err != nil || frame == nil {
+		return nil, err
 	}
-	return frames, nil
+	return [][]byte{frame}, nil
 }
 
 // reputeRows Repute_Record 声望行：角色态的声望记录逐行显式行号加（行序

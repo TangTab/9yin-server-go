@@ -203,6 +203,9 @@ type Player struct {
 	// 循环上读写（进本 / 离开 / 切图 / 断线清理同线程），不加锁。进本期间
 	// sendRoleSave 落库换成它身上的锚点（进本前位置）。
 	cloneInst *cloneInstance
+	// cloneFlow 进本读条在途（cloneentry.go；官服 m25 → 3 秒 → m26 → 切图）。
+	// nil＝没有进行中的读条；断线摘除（到点的 AfterFunc 校验不过即空转）。
+	cloneFlow *cloneFlowState
 	// bot AI 玩家标记（botlogin.go；nil＝真人）：没有连接、但完整登录了的
 	// 机器人。出口（sendToClient 分流）、存档（sendRoleSave 永不落库）、
 	// 名额计数（CountBy / CountActive 不计）、下线簿记（不登记离线化身）都按

@@ -19,6 +19,7 @@
     { id: "mail", title: "邮件", icon: "mail", desc: "GM 系统邮件（文本 + 物品附件）" },
     { id: "skill", title: "武学与修炼", icon: "grad", desc: "重发武学 View40 / 内功 View43 / 轻功 View46 + 增加历练 / 修为 / 真气 + 演武倍率 + 名俊 / 精修" },
     { id: "dummy", title: "训练木桩", icon: "target", desc: "面前生成不还手的木桩（新手村官方练习木桩）" },
+    { id: "bot", title: "AI 玩家", icon: "users", desc: "按目标档案克隆机器人：套路 / 招式 / 内功 / 层数 / 血量 / 每击伤害（gm bot）" },
     { id: "scene", title: "传送与场景", icon: "map", desc: "场景内瞬移（0x1F）+ 跨场景切换（0x0C→0x0B→0x0D→0x09）" },
     { id: "debug", title: "调试工具", icon: "bug", desc: "mXXX 自定义帧探针 + ReadyFrames 重放 + 怒气 / 移动参数" },
     { id: "archive", title: "存档管理", icon: "archive", desc: "0x04 存档回写（role_state_json 落 nx_roles）" },
@@ -31,6 +32,7 @@
   const cmdHistory = [];
   let targetName = ""; // 已选目标角色名（切子页保持）
   let posRefresh = null; // 「传送与场景」子页挂的坐标静默重读
+  let botRefresh = null; // 「AI 玩家」子页挂的机器人清单静默重读
   // 应答输出控制台的当前节点与贴底开关：切页再回来会重建，迟到的应答要写进新节点
   //（不能闭包在挂载时的旧节点上——那已脱离 DOM，看起来像没回包）
   let consoleBox = null, consoleCount = null, stick = true;
@@ -64,6 +66,7 @@
       const root = h("div", { class: "page fill" });
       view.appendChild(root);
       posRefresh = null;
+      botRefresh = null;
 
       /* ---- 目标（懒加载 + 可过滤下拉）+ 快捷操作 ---- */
       if (App.gmTarget) {
@@ -79,6 +82,7 @@
         if (!targetName) return;
         if (needsState) refreshState();
         if (posRefresh) posRefresh();
+        if (botRefresh) botRefresh();
       };
       // 名单按需取：打开下拉才加载（S.loadPlayers 自带 10s 缓存与并发合并），
       // 不再每拍重建整个下拉。
@@ -900,7 +904,186 @@
         readInfo();
       }
 
-      ({ role: subRole, item: subItem, equip: subEquip, treasure: subTreasure, card: subCard, qinggong: subQingGong, mount: subMount, jingmai: subJingmai, mail: subMail, skill: subSkill, dummy: subDummy, scene: subScene, debug: subDebug, archive: subArchive }[sub])(cBd);
+      /* ---- AI 玩家（world botconfig.go / bot.go）：按目标档案克隆机器人 + 设置 ----
+       * 设置项都是 gm bot <who> spawn 的选项：taolu= 套路键、skills= 招式 configID 串、
+       * level= / neigong= / nglevel= / hp= / dmg=。性别不在设置里——克隆人性别与目标
+       * 一致（world 对 sex= 一律拒绝）。套路清单与内功目录静默取（gm bot taolus /
+       * gm ngbooks，不进应答输出），生成 / 清除 / 切模式才进。 */
+      function subBot(box) {
+        const modeSel = h("select", { class: "sel", "aria-label": "模式" }, [["follow", "跟随"], ["assist", "陪打"]].map(([v, l]) => h("option", { value: v }, [l])));
+        const count = field("数量 1–5", "1", "w-xs");
+        const nameIn = field("名字（可空；空格转下划线）", "", "w-lg");
+        // 数值框的提示语当标签用：宽度按提示语给（.frow 的缺省 132px 装不下）
+        const numInp = (placeholder, width) => h("input", { class: "inp mono", style: "width:" + width + "px", placeholder, "aria-label": placeholder });
+        const level = numInp("招式层数（空＝满层）", 150);
+        const ngLevel = numInp("内功层数（空＝满层）", 150);
+        const hp = numInp("血上限白板（空＝不改）", 152);
+        const dmg = numInp("每击伤害（空＝按公式）", 156);
+        const skillsTa = h("textarea", { class: "inp mono", rows: "2", placeholder: "留空＝出套路里全部可出的招；填了只出列出的（招式名或 configID，逗号分隔）", style: "width:100%;resize:vertical", "aria-label": "招式" });
+        // 两个下拉的弹层是绝对定位的：开着的时候放开内容卡的裁剪（.card 默认
+        // overflow hidden、卡身 auto 会把伸到卡外的弹层切掉）。
+        const popOut = (on) => {
+          content.classList.toggle("pop-out", on);
+          cBd.style.overflow = on ? "visible" : "auto";
+        };
+        let taolus = []; // 套路清单（下拉装载时从 S 接过来：名字 ↔ 键 / configID）
+        const taoluCombo = UI.combo({
+          value: "",
+          placeholder: "选套路预设…（输入过滤）",
+          title: "打开才加载清单；输入即过滤",
+          unit: "个套路", kind: "套路", loading: "加载套路清单…", empty: "（没有套路预设——数据根缺 ini/Skill）",
+          onToggle: popOut,
+          onLoad: async (force) => {
+            taolus = await S.loadBotTaolus(force);
+            if (!taolus.length && S.botTaolusError) throw new Error(S.botTaolusError);
+            return [
+              { value: "", label: "不配（克隆档案原样的武学）", search: "不配 原样", aux: true },
+              { value: "random", label: "随机套路（每只各摇一套）", search: "random 随机", aux: true },
+            ].concat(taolus.map((t) => ({
+              value: t.key,
+              label: t.name && t.name !== t.key ? t.name + "（" + t.key + "）" : t.key,
+              sub: "可出 " + t.usable.length + " / " + (t.usable.length + t.rest.length) + " 招",
+              search: t.key + " " + t.name,
+            })));
+          },
+          onChange: (key) => {
+            // 选一套：可出的招按名字填进招式框（可增删；留空＝出套路里全部可出的）
+            const t = taolus.find((x) => x.key === key);
+            if (t) skillsTa.value = t.usable.map((sk) => sk.name || sk.id).join(", ");
+          },
+        });
+        const ngCombo = UI.combo({
+          value: "",
+          placeholder: "选内功…（输入过滤）",
+          title: "打开才加载目录；输入即过滤",
+          unit: "门内功", kind: "内功", loading: "加载内功目录…", empty: "（没有内功目录——数据根缺 share/skill/neigong）",
+          onToggle: popOut,
+          onLoad: async (force) => {
+            const cat = await S.loadNgBooks(force);
+            if (!cat) throw new Error(S.ngBooksError || "（无应答）");
+            return [{ value: "", label: "不配（克隆档案原样的内功）", search: "不配 原样", aux: true }].concat(cat.books.map((b) => ({
+              value: b.id,
+              label: (b.name || b.id) + "（" + b.id + "）",
+              sub: (b.schoolName ? b.schoolName + " " : "") + "满层 " + b.max,
+              search: b.id + " " + b.name + " " + (b.schoolName || ""),
+            })));
+          },
+        });
+        // 招式框 → skills= 的串：招式名按清单换成 configID（先在所选套路里找，再查全
+        // 表；重名 / 认不得的原样交给 world 判——它会回「重名 / 无法识别」）。带空白
+        // 的片换不成 configID 就发不出去（world 按空白切字段），拦下来提示。
+        const skillsArg = () => {
+          const idOf = (name, list) => {
+            const hits = [];
+            for (const t of list) for (const sk of t.usable.concat(t.rest)) if (sk.name === name && !hits.includes(sk.id)) hits.push(sk.id);
+            return hits.length === 1 ? hits[0] : "";
+          };
+          const picked = taolus.filter((x) => x.key === taoluCombo.value);
+          const ids = [];
+          for (const tok of skillsTa.value.split(/[,，;；|/\n]+/).map((s) => s.trim()).filter(Boolean)) {
+            const id = /^[\w.-]+$/.test(tok) ? tok : idOf(tok, picked) || idOf(tok, taolus) || tok;
+            if (/\s/.test(id)) {
+              UI.toast("「" + tok + "」换不出 configID：招式名里不能带空白，改填 configID", "warn");
+              return undefined;
+            }
+            if (!ids.includes(id)) ids.push(id);
+          }
+          return ids.join(",");
+        };
+        const spawn = async () => {
+          if (!need()) return;
+          const skills = skillsArg();
+          if (skills === undefined) return;
+          const parts = ["gm bot", who(), "spawn", "mode=" + modeSel.value];
+          if (count.value.trim()) parts.push("n=" + count.value.trim());
+          if (nameIn.value.trim()) parts.push("name=" + nameIn.value.trim().replace(/\s+/g, "_")); // world 把下划线转回空格
+          if (taoluCombo.value) parts.push("taolu=" + taoluCombo.value);
+          if (skills) parts.push("skills=" + skills);
+          if (ngCombo.value) parts.push("neigong=" + ngCombo.value);
+          for (const [inp, key] of [[level, "level"], [ngLevel, "nglevel"], [hp, "hp"], [dmg, "dmg"]]) {
+            const v = inp.value.trim();
+            if (!v) continue;
+            if (!/^\d+$/.test(v)) return UI.toast(key + "= 要填非负整数", "warn");
+            parts.push(key + "=" + v);
+          }
+          await send(parts.join(" "));
+          return readBots();
+        };
+
+        /* 状态表：gm bot <who> list 静默重读（换目标 / 生成后 / 每两拍），不进应答输出 */
+        const MODE_CN = { follow: "跟随", assist: "陪打" };
+        const STATE_CN = { stand: "站立", walk: "行走", cast: "出招" };
+        const t = UI.table([{ title: "名字" }, { title: "模式" }, { title: "状态" }, { title: "血量" }, { title: "坐标" }, { title: "可出招" }, { title: "套路" }, { title: "内功" }]);
+        const note = h("span", { class: "hint" });
+        let bots = [], pickedName = "", botSeq = 0; // botSeq：迟到的旧清单不作数
+        const taoluLabel = (key) => {
+          const x = taolus.find((y) => y.key === key);
+          return x && x.name !== x.key ? x.name + "（" + x.key + "）" : key;
+        };
+        function renderBots() {
+          t.setRows(bots.length ? bots.map((b) => h("tr", {
+            class: "clickable" + (b.name === pickedName ? " picked" : ""),
+            onClick: () => { pickedName = b.name; renderBots(); },
+          }, [
+            h("td", {}, [b.name]),
+            h("td", {}, [MODE_CN[b.mode] || b.mode]),
+            h("td", {}, [STATE_CN[b.state] || b.state]),
+            h("td", { class: "num" }, [b.hp + " / " + b.maxHP]),
+            h("td", { class: "mono" }, [b.pos]),
+            h("td", { class: "num" }, [String(b.skills)]),
+            h("td", { class: "mono" }, [b.taolu ? taoluLabel(b.taolu) : "-"]),
+            h("td", { title: b.ngID }, [b.ngID ? (b.ngName ? b.ngName + " " : "") + b.ngLevel : "-"]),
+          ])) : [UI.emptyRow(8, "（场上没有 AI 玩家）", "users")]);
+        }
+        async function readBots() {
+          const seq = ++botSeq;
+          const name = who();
+          if (!name) {
+            bots = [];
+            pickedName = "";
+            renderBots();
+            note.textContent = "未选择目标";
+            return;
+          }
+          let lines;
+          try {
+            lines = await S.gmRaw("gm bot " + name + " list");
+          } catch (err) {
+            lines = [String((err && err.message) || err)];
+          }
+          if (seq !== botSeq || name !== who()) return; // 已换目标 / 又读过：旧的不作数
+          bots = S.parseBotList(lines);
+          if (!bots.some((b) => b.name === pickedName)) pickedName = ""; // 选中的那只已下场
+          renderBots();
+          note.textContent = !bots.length && lines[0] && !/no bots/.test(lines[0]) ? lines[0] : "";
+        }
+        botRefresh = readBots;
+        taoluCombo.el.style.width = "380px"; // 名字（键）＋可出招数要摆得下
+        ngCombo.el.style.width = "380px";
+        const after = (lines) => (lines ? readBots() : undefined); // 取消 / 没发时不重读
+        box.append(
+          title("users", "生成 AI 玩家", hint("按目标的档案克隆出机器人（同场景所有人可见；不占名额、不存档）；设置只落在克隆出来的那一份档上，目标的档不动")),
+          h("div", { class: "frow" }, [h("label", {}, ["模式"]), modeSel, count, nameIn, act("生成", spawn, "btn-primary"), act("清除全部", () => need() && send("gm bot " + who() + " clear").then(after), "btn-danger")]),
+          h("div", { class: "frow" }, [h("label", {}, ["套路"]), taoluCombo.el, hint("整套学会，只出其中可出的招；「随机」＝每只各摇一套")]),
+          h("div", { class: "frow" }, [h("label", {}, ["招式"]), h("div", { style: "flex:1;min-width:280px" }, [skillsTa])]),
+          h("div", { class: "frow" }, [h("label", {}, ["内功"]), ngCombo.el, ngLevel, level, hint("学会并设为运行内功")]),
+          h("div", { class: "frow" }, [h("label", {}, ["数值"]), hp, dmg, hint("血上限白板同 gm set hp（登场满血）；每击伤害固定、不按公式")]),
+          title("users", "场上 AI 玩家", h("span", { class: "grow" }), act("刷新", readBots),
+            act("切跟随", () => need() && send("gm bot " + who() + " follow").then(after)),
+            act("切陪打", () => need() && send("gm bot " + who() + " assist").then(after)),
+            act("解散选中", () => {
+              if (!need()) return;
+              if (!pickedName) return UI.toast("先在表格里点一只", "warn");
+              return send("gm bot " + who() + " dismiss " + pickedName).then(after);
+            }, "btn-warn")),
+          t.el,
+          note,
+        );
+        renderBots();
+        readBots();
+      }
+
+      ({ role: subRole, item: subItem, equip: subEquip, treasure: subTreasure, card: subCard, qinggong: subQingGong, mount: subMount, jingmai: subJingmai, mail: subMail, skill: subSkill, dummy: subDummy, bot: subBot, scene: subScene, debug: subDebug, archive: subArchive }[sub])(cBd);
       renderOut();
       // 有读数的子页在上面已按当前目标做过首读（目标来自 App.gmTarget 或上次选择）；
       // 这里记下，之后换目标才再读
@@ -912,6 +1095,7 @@
           errLbl.textContent = S.playersError || ""; // 名单加载失败的原因（下拉里也有，这里关着下拉也看得见）
           errLbl.title = S.playersError;
           if (posRefresh && who() && S.tick % 2 === 0) posRefresh();
+          if (botRefresh && who() && S.tick % 2 === 0) botRefresh();
         },
         setTarget(name) { // 外部指定目标（测试 / 页面跳转带目标）
           target.set(name, name);

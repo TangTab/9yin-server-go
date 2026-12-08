@@ -47,10 +47,17 @@ type cloneInstance struct {
 	owner        uint64 // 归属玩家连接键（persistKey）
 	enterAt      time.Time
 	colStartedAt time.Time // 当前关开始时刻（col_award 按本关用时落区间；进本／每次关推进重置）
-	timerRow     bool      // 倒计时行已推（重推走删行替换；cloneentry.go）
+	timerRow     bool      // 倒计时行 0 已推（进场簇单推；cloneentry.go）
 	deadline     time.Time // 倒计时截止（enterAt＋Timer 秒）
 	anchor       cloneAnchor
 	members      map[uint64]*Player
+
+	// ---- 三张表与心跳（cloneforms.go；事件循环串行访问） ----
+	useTime   int64         // 0x0F CloneUseTime 累进秒（120、240…）
+	useTimer  *time.Timer   // 心跳定时器（实例销毁撤）
+	prepRows  []npcfeed.Spawn // 365 预显示挡板（Block* 摆放，行序；开闸删首行）
+	countRows []cloneCountRow // 363 计数行（行号＝追加序）
+	stageRow  bool            // 362 行 1 阶段计时在场
 }
 
 // sceneKeyParts 场景键 → (目录名, 实例号)；无 '#' 或尾段非正整数＝世界场景
@@ -152,6 +159,10 @@ func cloneDropInstance(pl *Player) {
 // cloneDestroyInstance 销毁一份实例：成员已摘、战斗体退役、实例目录出缓存。
 // 后续按同键查目录会重建出一份新目录（无人引用，无害）。
 func (s *Server) cloneDestroyInstance(inst *cloneInstance) {
+	if inst.useTimer != nil {
+		inst.useTimer.Stop()
+		inst.useTimer = nil
+	}
 	s.cloneMu.Lock()
 	delete(s.cloneInsts, inst.key)
 	s.cloneMu.Unlock()
@@ -197,6 +208,7 @@ func (s *Server) cloneEnterResume(pl *Player, dest sceneDestination, level, resu
 	inst := s.cloneCreate(pl, dest, level)
 	inst.progress, inst.colIndex = resume, resume
 	s.clonePrepareInstance(inst) // 难度过滤＋补位 Boss＋held 集（M3）
+	s.clonePrepShowCollect(inst) // Block* 挡板进预显示簿记（恒 held 不物化；cloneforms.go）
 	leave := sceneDestination{Config: inst.config, Resource: inst.resource, Position: dest.Position, Instance: inst.no}
 	if err := s.transferPlayer(pl, leave, source); err != nil {
 		cloneDropInstance(pl)

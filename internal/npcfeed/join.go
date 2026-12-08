@@ -57,6 +57,9 @@ type Spawn struct {
 	// NpcProgress 摆放行的副本阶段刻度（0=没写=常驻）。副本实例按值升序
 	// 分阶段揭示（clonescene.go §6.3）。
 	NpcProgress int
+	// Scale 摆放缩放 sx/sy/sz（缺席＝1；暮色抓包 §五：副本预显示挡板行
+	// 365 的 c6/c7/c8 与摆放逐位相同——村口大门 1.647/3.0/0.746）。
+	Scale [3]float32
 }
 
 // attrInt 摆放行整数控（缺席 / 非数＝0）。
@@ -251,6 +254,7 @@ func BuildCatalogDirScene(root, dir string, sceneID int) ([]Spawn, Stats, *Scene
 			Template:    tpl.Attrs,
 			CloneMode:   attrInt(p.Attrs, "CloneMode"),   // 副本难度过滤（0=没写=全档；clonescene.go）
 			NpcProgress: attrInt(p.Attrs, "NpcProgress"), // 副本阶段刻度（0=没写=常驻）
+			Scale:       placementScale(p.Attrs),         // 摆放缩放（缺省 1；预显示挡板行用）
 		}
 		if monsterFiles[p.File] {
 			applyMonster(&spawn, p, tpl)
@@ -295,6 +299,17 @@ func appendSample(stats *Stats, sample string) {
 	if len(stats.Samples) < 12 {
 		stats.Samples = append(stats.Samples, sample)
 	}
+}
+
+// placementScale 摆放行的 sx/sy/sz（缺席＝1,1,1）。
+func placementScale(attrs map[string]string) [3]float32 {
+	scale := [3]float32{1, 1, 1}
+	for i, key := range []string{"sx", "sy", "sz"} {
+		if v, err := strconv.ParseFloat(strings.TrimSpace(attrs[key]), 32); err == nil && v != 0 {
+			scale[i] = float32(v)
+		}
+	}
+	return scale
 }
 
 // FilterByRadius 半径过滤（平面 x/z 距离）+ 距离升序截断上限。

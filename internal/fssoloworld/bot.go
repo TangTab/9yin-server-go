@@ -92,6 +92,9 @@ type botState struct {
 	tree        behavior.Node[*botBrain]
 	nav         botNav
 	skills      []string  // 可用招式 ConfigID（懒建；解析规则见 botLearnSkills）
+	skillSet    []string  // 配置指定的出招范围（gm bot taolu= / skills=；nil＝档内已学的，botconfig.go）
+	taolu       *botTaolu // 配置的套路（清单显示用；没配 nil）
+	dmg         int       // 每击固定伤害（gm bot dmg=N；0＝按公式）
 	reach       float64   // 可用招里最短的射程 m（0＝都是非范围技；botLearnSkills）
 	seq         int       // 轮换游标
 	nextCast    time.Time // 最早下一次出招
@@ -449,16 +452,24 @@ func brActCast(br *botBrain) behavior.Status {
 
 // ---- 招式集 ----
 
-// botLearnSkills 懒建可用招式集：档内已学（skillDefinition 同一条判定的入口）
-// ＋带伤害包＋非锁定 / 非冲锋（锁定技与冲锋要 m220 / m212 申报，M1 不履约）。
+// botLearnSkills 懒建可用招式集：档内已学（skillDefinition 同一条判定的入口；配置了
+// taolu= / skills= 的只看配置的那一份 skillSet）＋带伤害包＋非锁定 / 非冲锋（锁定技
+// 与冲锋要 m220 / m212 申报，M1 不履约；口径见 botSkillUnusable）。
 func (br *botBrain) botLearnSkills() {
 	if br.b.skills != nil {
 		return
 	}
 	br.b.skills, br.b.reach = []string{}, 0
-	for _, learned := range br.bot.roleState.Skills {
-		def, ok := br.s.skillDefinition(br.bot, learned.ConfigID)
-		if !ok || def.DamageCalculate == 0 || def.Script == skilldata.ScriptLock || def.CanRush {
+	source := br.b.skillSet
+	if source == nil {
+		source = make([]string, 0, len(br.bot.roleState.Skills))
+		for _, learned := range br.bot.roleState.Skills {
+			source = append(source, learned.ConfigID)
+		}
+	}
+	for _, id := range source {
+		def, ok := br.s.skillDefinition(br.bot, id)
+		if !ok || botSkillUnusable(def) != "" {
 			continue
 		}
 		br.b.skills = append(br.b.skills, def.ID)
@@ -519,12 +530,15 @@ func botSkillInRange(def skilldata.Definition, dist float64) bool {
 // gmBotCommand gm bot <who> …（gmcmd.go case "bot"；命令体在事件循环上）。
 //
 //	gm bot <who> spawn [name=X] [mode=follow|assist] [n=1..5]
+//	                [taolu=套路] [skills=招式…] [level=N] [neigong=内功] [nglevel=N]
+//	                [hp=N] [dmg=N]
 //	gm bot <who> clear / list
 //	gm bot <who> follow [<队长>] / assist [<队长>]   切模式；队长缺省＝<who>
 //	gm bot <who> dismiss <名>
 //
-// 对打（mode=foe）是 M2，未实现；设计书里的 skills= / taolu= / hp= / dmg= /
-// tree=dump 也还没做——选项一律显式报错，不静默忽略。
+// 套路 / 招式 / 内功 / 血量 / 伤害六个选项的含义与解析见 botconfig.go（目录查询
+// gm bot taolus 在 gmcmd.go 里分流，不带目标）。对打（mode=foe）是 M2，未实现；
+// tree=dump 也还没做——给了就报错，不静默忽略。
 func (s *Server) gmBotCommand(nc net.Conn, owner *Player, who string, fields []string) {
 	sub := "spawn"
 	if len(fields) >= 3 {
@@ -573,14 +587,16 @@ func (s *Server) gmBotCommand(nc net.Conn, owner *Player, who string, fields []s
 			fmt.Fprintf(nc, ">usage: gm bot <who> dismiss <名>\r")
 			return
 		}
+		// 名字里的空格（name= 的下划线转来的）在这一行上占好几个字段：接回去比。
+		name := strings.Join(fields[3:], " ")
 		for _, bot := range s.botOwned(owner) {
-			if bot.Name == fields[3] {
+			if bot.Name == name {
 				s.botRetire(bot)
 				fmt.Fprintf(nc, ">gm bot %s: dismissed %s\r", who, bot.Name)
 				return
 			}
 		}
-		fmt.Fprintf(nc, ">gm bot %s: %q not found\r", who, fields[3])
+		fmt.Fprintf(nc, ">gm bot %s: %q not found\r", who, name)
 		return
 	case "spawn":
 	default:
@@ -588,18 +604,27 @@ func (s *Server) gmBotCommand(nc net.Conn, owner *Player, who string, fields []s
 		return
 	}
 	// spawn 选项。
-	name, count, mode := "", 1, botFollow
+	cfg, count := botConfig{mode: botFollow}, 1
+	number := func(value string, lo, hi int, what string) (int, bool) {
+		n, err := strconv.Atoi(value)
+		if err != nil || n < lo || n > hi {
+			fmt.Fprintf(nc, ">gm bot %s: %s=%q 不在 %d..%d\r", who, what, value, lo, hi)
+			return 0, false
+		}
+		return n, true
+	}
 	for _, field := range fields[3:] {
 		key, value, _ := strings.Cut(field, "=")
-		switch strings.ToLower(key) {
+		what := strings.ToLower(key)
+		switch what {
 		case "name":
-			name = strings.ReplaceAll(value, "_", " ")
+			cfg.name = strings.ReplaceAll(value, "_", " ")
 		case "mode":
 			switch strings.ToLower(value) {
 			case "assist":
-				mode = botAssist
+				cfg.mode = botAssist
 			case "follow", "":
-				mode = botFollow
+				cfg.mode = botFollow
 			case "foe":
 				fmt.Fprintf(nc, ">gm bot %s: 对打（玩家打玩家）是 M2，未实现\r", who)
 				return
@@ -608,19 +633,61 @@ func (s *Server) gmBotCommand(nc net.Conn, owner *Player, who string, fields []s
 				return
 			}
 		case "n":
-			n, err := strconv.Atoi(value)
-			if err != nil || n < 1 || n > botPerPlayerMax {
-				fmt.Fprintf(nc, ">gm bot %s: n=%q 不在 1..%d\r", who, value, botPerPlayerMax)
+			if n, ok := number(value, 1, botPerPlayerMax, "n"); ok {
+				count = n
+			} else {
 				return
 			}
-			count = n
-		case "skills", "taolu", "hp", "dmg", "tree":
-			fmt.Fprintf(nc, ">gm bot %s: 选项 %s= 未实现（机器人目前只用档案里已学的招式）\r", who, key)
+		case "sex":
+			// 克隆人性别与生成者一致（2026-12-08 用户裁决）：性别不做设置项，给了就拒、零生成。
+			fmt.Fprintf(nc, ">gm bot %s: 性别不改（克隆人性别与生成者一致）\r", who)
+			return
+		case "taolu":
+			cfg.taolu = value
+		case "skills":
+			cfg.skills = append(cfg.skills, value) // 可分几个 skills= 给（清单长时）
+		case "level", "nglevel":
+			// max / 0 / 空＝满层（缺省）；否则正整数——超出该招 / 该书的满层夹到满层。
+			n := 0
+			if value != "" && value != "0" && !strings.EqualFold(value, "max") {
+				var ok bool
+				if n, ok = number(value, 1, 999, what); !ok {
+					return
+				}
+			}
+			if what == "level" {
+				cfg.level = n
+			} else {
+				cfg.ngLevel = n
+			}
+		case "neigong":
+			cfg.neigong = value
+		case "hp":
+			if n, ok := number(value, 1, botValueMax, "hp"); ok {
+				cfg.hp = n
+			} else {
+				return
+			}
+		case "dmg":
+			if n, ok := number(value, 0, botValueMax, "dmg"); ok {
+				cfg.dmg = n
+			} else {
+				return
+			}
+		case "tree":
+			fmt.Fprintf(nc, ">gm bot %s: 选项 tree= 未实现\r", who)
 			return
 		default:
 			fmt.Fprintf(nc, ">gm bot %s: unknown option %q\r", who, field)
 			return
 		}
+	}
+	// 选项先解析成可落档的设置：套路 / 招式 / 内功任何一项不认得都在这里报出来，
+	// 生成零只（不静默少学）。
+	profile, err := s.botProfileOf(cfg)
+	if err != nil {
+		fmt.Fprintf(nc, ">gm bot %s: %v\r", who, err)
+		return
 	}
 	spawned := 0
 	var names []string
@@ -631,7 +698,7 @@ func (s *Server) gmBotCommand(nc net.Conn, owner *Player, who string, fields []s
 			ahead = botOrbit
 			angle = float64(i) * (2 * math.Pi) / float64(max(count, 1))
 		}
-		bot, err := s.botSpawn(owner, mode, name, ahead, angle)
+		bot, err := s.botSpawnConfigured(owner, cfg, profile, ahead, angle)
 		if err != nil {
 			fmt.Fprintf(nc, ">gm bot %s: %v\r", who, err)
 			break
@@ -639,19 +706,31 @@ func (s *Server) gmBotCommand(nc net.Conn, owner *Player, who string, fields []s
 		spawned++
 		names = append(names, bot.Name)
 	}
-	fmt.Fprintf(nc, ">gm bot %s: spawned %d bot(s) mode=%s\r", who, spawned, mode)
+	fmt.Fprintf(nc, ">gm bot %s: spawned %d bot(s) mode=%s\r", who, spawned, cfg.mode)
+	for _, line := range s.botReceipt(profile) {
+		fmt.Fprintf(nc, ">%s\r", line)
+	}
 	if len(names) > 0 {
 		fmt.Fprintf(nc, ">%s\r", strings.Join(names, ", "))
 	}
 }
 
-// gmBotList 场上机器人清单：>名|模式|状态|血/上限|目标|坐标。
+// botValueMax hp= / dmg= 的上限（血量 / 伤害都是 int32 面上的数，留足余量）。
+const botValueMax = 1_000_000_000
+
+// gmBotList 场上机器人清单：
+//
+//	>名|模式|状态|血/上限|目标|坐标|可出招数|套路|内功号|内功名|层/上限
+//
+// 套路是配置的套路键（没配 -）；内功是运行内功的现值（没学 -）。面板「AI 玩家」
+// 子页的状态表按这 11 列解析（data.js parseBotList）。
 func (s *Server) gmBotList(nc net.Conn, owner *Player) {
 	bots := s.botOwned(owner)
 	if len(bots) == 0 {
 		fmt.Fprintf(nc, ">gm bot: no bots\r")
 		return
 	}
+	neiGong := s.neiGongCatalogOf()
 	for _, bot := range bots {
 		b := bot.bot
 		st := &bot.combat
@@ -666,7 +745,23 @@ func (s *Server) gmBotList(nc net.Conn, owner *Player) {
 			state = "cast"
 		}
 		p := bot.roleState.Position
-		fmt.Fprintf(nc, ">%s|%s|%s|%d/%d|%#x|(%d,%d)\r", bot.Name, b.mode, state, hp, maxHP, b.target, int(p[0]), int(p[2]))
+		(&botBrain{s: s, bot: bot, b: b}).botLearnSkills()
+		taolu := "-"
+		if b.taolu != nil {
+			taolu = b.taolu.key
+		}
+		ngID, ngName, ngLevel := "-", "-", "-"
+		if book := runningBookOf(&bot.roleState); book != nil {
+			ngID, ngName = book.ConfigID, ""
+			if neiGong != nil {
+				if meta, ok := neiGong.BookMetaOf(book.ConfigID); ok && meta.Name != "" {
+					ngName = meta.Name
+				}
+			}
+			ngLevel = fmt.Sprintf("%d/%d", max(book.Level, 1), max(book.MaxLevel, 1))
+		}
+		fmt.Fprintf(nc, ">%s|%s|%s|%d/%d|%#x|(%d,%d)|%d|%s|%s|%s|%s\r", botCleanField(bot.Name), b.mode, state, hp, maxHP,
+			b.target, int(p[0]), int(p[2]), len(b.skills), taolu, ngID, ngName, ngLevel)
 	}
 }
 

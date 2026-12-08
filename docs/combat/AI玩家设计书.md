@@ -15,6 +15,20 @@
 > 里未删除的角色」查重；玩家总表摘索引只摘还指向本人的那份）；⑮ 选招按每一招自己的射程带筛（太近 / 超距在树里判掉，
 > 不靠被拒来试），「太远」的阈值跟着可用招里最短的射程收。
 >
+> **2026-12-07 AI 玩家设置（GM 工具，未提交未部署未真机）**：`gm bot spawn` 的 `taolu=` / `skills=` / `level=` / `neigong=` /
+> `nglevel=` / `hp=` / `dmg=` 七个选项落地，`gm bot taolus` 列套路预设，面板 GM 控制台加「AI 玩家」子页（口径照参考仓 GM
+> 「添加假人（战斗）」的表单）。设置全部改写在克隆出来的那一份档上、无连接登录之前生效，不另开钩子（§七）；`botconfig_test.go`
+> 九例与 `jstest/bot_subpage.mjs` 全绿。
+>
+> **2026-12-08 克隆人性别与生成者一致（用户裁决）；「女号克隆人模型变形」的根因＝旁观者建档漏 `Sex=1`**。同日曾加过
+> `sex=<男|女|random>`，真机上是「只有身体是女的、动作和头都是男的」；撤掉 `sex=` 后女号的普通克隆人**照样变形**——才知与换
+> 不换性别无关：别的客户端眼里的克隆人走旁观者建档（0x28 `Type=2`），本仓那份属性序漏了 `Sex`。官服只在**女性**建档里带
+> `Sex=1`（群战包女 441 帧全带、男 1,151 帧全不带，恒在 `Type` 之后、`Photo` 之前）。客户端对 `Type=2` 的场景对象
+> 没有 `Sex` 即按 0（男）处理（`role_composite.lua`：`sex = 0; if FindProp("Sex") then …`）——女号建档漏了它，别人眼里
+> 就是男号；`BodyType` 和女模型路径只管身体。本仓已补（`entergen/bystander.go`；同一处也管双端互见与女号离线化身），
+> **修复未真机**。`sex=` 保留为显式拒绝（性别不做设置项）。
+>
+>
 > **起因**：《战斗假人设计书》v1.0（同目录）交出后，用户提议改向：「能否就用玩家的档案对象，操作什么的改由行为树 AI 控制，
 > 和正经的角色一样走消息通道，后续需要做加入入队跟随、打怪和下副本等。」本文回答这个问题并给出设计。战斗假人
 > （GM「添加假人（战斗）」）降为这个底座的第一个应用。v1.0 的 NPC 方案全文保留，作退路（§九）。
@@ -447,27 +461,71 @@ Do(func(bb B) Status)    // 动作；返回 Running 表示已发消息、等结�
 ```
 gm bot <who> spawn [k=v …]      生成机器人（缺省：克隆外观、跟随模式、一只）
 gm bot <who> clear              清除其全部机器人
-gm bot <who> list               机器人名 | 模式 | 状态 | 血量 | 目标 | 位置
+gm bot <who> list               名 | 模式 | 状态 | 血/上限 | 目标 | 坐标 | 可出招数 | 套路 | 内功号 | 内功名 | 层/上限
 gm bot <who> follow [<队长>]    切跟随（缺省队长 = <who>）
 gm bot <who> assist [<队长>]    切陪打（跟随 + 打怪）
 gm bot <who> foe                切对打 —— M2，现在回「未实现」
-gm bot <who> dismiss <名>       解散单个
+gm bot <who> dismiss <名>       解散单个（名字里的空格占几个字段都接回去比）
+gm bot taolus                   套路预设清单（无目标玩家；面板「AI 玩家」子页的数据源）
 gm pk <who> <模式>              攻击模式（对打用例的前置）—— M2，未做
-
-选项（已实现）：
-  mode=follow|assist            行为模式（foe 回「未实现」；别的值报 unknown mode）
-  name=<X>                      名字，缺省「<生成者名>的假人」；下划线当空格
-  n=<1..5>                      只数
-选项（未实现，给了就报错、不静默忽略）：
-  skills= / taolu= / hp= / dmg= / tree=   覆盖招式、血量 / 伤害覆写、决策路径
 ```
+
+选项（已实现；解析与落档在 `botconfig.go`）：
+
+| 选项 | 含义 |
+|---|---|
+| `mode=follow\|assist` | 行为模式（`foe` 回「未实现」；别的值报 unknown mode） |
+| `name=<X>` | 名字，缺省「<生成者名>的假人」；下划线当空格 |
+| `n=<1..5>` | 只数 |
+
+性别**不在选项里**：克隆人性别与生成者一致（2026-12-08 用户裁决），`sex=` 给了报「性别不改」、零生成。克隆人在别人眼里的
+性别由旁观者建档的 `Sex` 位表达（女号带 `Sex=1`，`entergen/bystander.go`；见文首 12-08 条）——要男女区分换生成者即可：女号
+克隆出女号、男号克隆出男号。
+| `taolu=<键\|名\|random>` | 学会整套套路（`skill_static` 的 TaoLu 分组，伴生隐藏招随之学会）；AI 只出其中带伤害包、非锁定、非冲锋的招。`random`＝每只各摇一套 |
+| `skills=<a,b,…>` | 只出列出的招：ConfigID 或显示名都认，逗号 / 分号 / 竖线 / 斜杠（含全角）与顿号分隔；与 `taolu=` 并给时整套照学、只出列出的。重名招定了是哪一招要报错（填 configID，或带 `taolu=` 在套路里找）；预设清单外的行按 ConfigID 原样认 |
+| `level=<N\|max>` | 配置招式的层，缺省满层：可修炼满层（wuxuelevelinfo 行数＋1）与目录逐级行数取小，超出夹到满层 |
+| `neigong=<号\|名>` | 学会并设为运行内功（`gm ngbooks` 列全目录） |
+| `nglevel=<N\|max>` | 内功层，缺省数据满层 |
+| `hp=<N>` | 血上限白板（同 `gm set hp`：总血量＝白板＋五维推导＋内功加成），登场满血 |
+| `dmg=<N>` | 每击固定伤害（只换数值：闪避 / 暴击的判定与帧照旧）；0＝按公式 |
+
+选项错了（未知套路、招式 / 内功认不得、数值越界、`sex=`）**零生成**，回执首行报原因；认得的全套进回执（`套路=…（N 招，AI 可出
+M 招）`、`已学=名 L层、…`、`不出=名（原因）`、`内功=号 名 L层/满层（运行）`、`血上限白板=…`、`每击伤害=…`）。`tree=` 仍未实现，
+给了报错。
+
+**设置怎么生效**：全部改写在克隆出来的那一份档上、无连接登录之前（`botSpawnConfigured` → `botProfileApply`）——进场链（面板 /
+血蓝 / 实力点数 / View40·View43 行 / 常驻 buff）读的就是这份档，不必另开钩子；生成者的档一个字段不动，机器人永不存档（R3），
+设置也不会回写。招式：已学的改层（进度归零）、没学的追加一行（学书同形，修炼上限＝可修炼满层）；内功：已学的改层、没学的建书，
+层直接设到位（逐层升上去的终态，`facultyLevelUp` 同口径）。性别不在设置里：克隆档连 Sex 带外观原样（与生成者一致，见上）。
+`dmg=` 是唯一挂在战斗链上的：`hitNPC` 里 `rollHit` 之后
+`botPinDamage` 换数值。m211 受理不查「学会没有」，机器人出哪些招由 `botState.skillSet` 限定（没配＝档内已学的）。
+
+**套路预设清单（`gm bot taolus`）怎么定成员**：
+
+```
+gm bot taolus: N 个套路
+键|名|可出数|不出数|id:名,…|id:名:原因,…
+```
+
+- 只收**玩家招**：wuxuelevelinfo 有曲线节、或是武学书的学习目标、或 `CS_` 族（无我剑诀一类既没曲线也没书）；
+  `cs_single_`（禁地散招）/ `cs_clone_`、`_hide` / `_sky` / `_npc` 尾缀与 `wuji_` / `xjskill_` / `wine_skill_` 前缀族不收。
+  技能对象行 17,561 条里 NPC / 怪物 / 副本 / 宠物招占多数，这一刀下去剩 279 套（部署 Res 实测）。
+- 字表在位时**没名字的行不收**（`CS_fire`、`CS_action01` 这类标注用的伪招式）；只剩 ConfigID 首段的归组（`CS_tanshe`）不收。
+- 同套路的招按自然序；与本招同名的变体行只留先到的（独占鳌头的 `_1/_2/_3`）；AI 一招都出不出的套路不进预设。
+- 招式名取 `text/chineses/string_skill_desc.idres`，套路名先查 `stringname.idres`、没登的依次查 `interface` / `desc` / `desc2`
+  （九思篆、青筠剑意、驭兽之道只登在后几张里；长句不算套路名）。字表只取用得上的条目（整档扫一遍，不建二十万条的全表）。
+- 进程级缓存。冷启动后头一回要现装内功 / 书档目录并扫五张字表（约 66 MB），实测冷 1.7 s / 热 195 ms——面板 echo 的行间空闲
+  窗口是 800 ms，冷的时候首行赶不上、表现为空应答，面板自动补一趟。
 
 `<who>` 是生成者。生成前的拒绝（§4.3）和上限（单人生成中 5 只、全服 50 只）都从回执里报出来，不静默少生成。
 机器人**只认** `gm bot` 与只读的 `gm state`，别的 GM 命令指到它名下一律拒绝（R9）。
 
-面板：补全表已登记 `bot`（子动作与队长位的候选都有；`gmcomplete.js`，`gmpanel` 的目录测试与 jstest 钉着命令名集合与
-条数）。专用子页「机器人」（模式、名字、只数、生成 / 清除 / 列出 / 跟随 / 陪打 / 对打、状态表静默轮询、`tree=dump`）
-**未做**；`pk` 等 M2 再登记。
+面板：GM 控制台新增**「AI 玩家」子页**（`gm/bot`，排在「训练木桩」后面）。表单一行一项：模式 / 数量 / 名字、套路（可过滤
+下拉：不配 / 随机 / 各套路，选中一套把可出的招按名字填进招式框，可增删）、内功（可过滤下拉，数据源 `gm ngbooks`）与层数、
+血上限白板 / 每击伤害；「生成」拼 `gm bot <who> spawn …` 进应答输出，招式名按清单换成 configID 再发（重名招先在所选套路里
+找，定不了的原样交给 world 判）。状态表静默重读 `gm bot <who> list`（换目标 / 生成后 / 每两拍），点行选中后可解散；切跟随 /
+陪打 / 清除全部。`UI.combo` 为此加了计数 / 空表措辞与 `onToggle`（弹层开着时放开内容卡的裁剪）。补全表 `bot` 条目的用法行
+同步（命令条数仍 45）。
 
 ---
 
@@ -556,14 +614,22 @@ M2 的追击上限、再战半径见 v1.0 §六。
 | `portals.go` | `checkPortal` 跳过机器人（R8） | 一处 |
 | `sceneswitch.go` | `transferPlayer` 拒绝跨场景（R8） | 一处 |
 | `echo.go` | `kick` 对机器人直接下场（R7）；`players` 头带 `bots:` | 一处 |
-| `gmcmd.go` | `case "bot"`、usage、机器人只放行 `bot` / `state`（R9） | 小改 |
+| `gmcmd.go` | `case "bot"`、usage、机器人只放行 `bot` / `state`（R9）；`gm bot taolus` 分流到目录查询 | 小改 |
 | `gmdummy.go` | `afterNpcDeath` 击杀者换成生成者（R10）；范围技索敌连带生成者的运行时对象（木桩，§4.7） | 两处 |
 | `monster.go` | `spawnGone`：单条版「摆放是否离场」——选怪逐条筛，场景里有怪死亡时不必每次拷贝整张摆放表 | 新函数 |
+| `fssoloworld/botconfig.go`（新） | AI 玩家设置：套路预设目录（`gm bot taolus`）、`spawn` 选项解析（`botProfileOf`）、落到克隆档（`botProfileApply`）、每击固定伤害（`botPinDamage`）、回执（`botReceipt`）——§七 | 新 |
+| `fssoloworld/botconfig_test.go`（新） | 九例（§十二） | 新 |
+| `skilldata/skilldata.go` | `Catalog.IDs()`：技能对象行的全部 ConfigID | 一个方法 |
+| `bot.go` / `botlogin.go` | `botState` 加 `skillSet` / `taolu` / `dmg`；`botSpawn` 委托 `botSpawnConfigured`（克隆档＋设置）；`gm bot spawn` 选项、`list` 十一列、`dismiss` 接回带空格的名字 | 小改 |
+| `combathit.go` | `hitNPC`：`rollHit` 之后 `botPinDamage` | 一处 |
 | `fssoloworld/botpvp.go`（M2） | ident → 玩家索引、`hitPlayer`、判负 | 未做 |
 | `presence.go` / `entergen/bystander.go` | 敌对属性块（M2） | 未做 |
 | `clonescene.go`（M3） | 加入既有实例 | 未做 |
-| `gmpanel/web/.../gmcomplete.js` | 命令表登记 `bot`（jstest 命令条数 44 → 45；目录测试双向钉对） | 小改 |
-| `gmpanel/web/.../pages/gm.js` | 机器人专用子页 | 未做（见 §七） |
+| `gmpanel/web/.../gmcomplete.js` | 命令表登记 `bot`（jstest 命令条数 44 → 45；目录测试双向钉对）；`bot` 条目用法行随七个选项同步 | 小改 |
+| `gmpanel/web/.../pages/gm.js` | GM 控制台「AI 玩家」子页（`gm/bot`）：设置表单 / 生成 / 清除 / 切模式 / 解散 / 状态表静默重读——§七 | 新子页 |
+| `gmpanel/web/.../data.js` | `parseBotTaolus` / `parseBotList`、`S.loadBotTaolus`（空应答补一趟）、`loadNgBooks(force)` | 小改 |
+| `gmpanel/web/.../ui.js` | `combo` 的计数 / 空表 / 加载措辞可配（缺省不变）、`onToggle` | 小改 |
+| `gmpanel/jstest/bot_subpage.mjs`（新） | 子页回归（`TestBotSubpageJS`） | 新 |
 
 ### 11.2 里程碑
 
@@ -578,9 +644,13 @@ M2 的追击上限、再战半径见 v1.0 §六。
 
 第 4、5 件已有回归用例（§十二）；1–3 只能真机看。
 
-**M1 跟随 ＋ 陪打**（代码已落地，待真机；面板专用子页未做）。行为树、导航、镜像白名单、陪打树、`gm bot` 命令族。验收：
+**M1 跟随 ＋ 陪打**（代码与面板「AI 玩家」子页已落地，待真机）。行为树、导航、镜像白名单、陪打树、`gm bot` 命令族。验收：
 它跟着你走；你打怪它帮你打；你看见它出招、怪掉血、它掉血；帧形对照群战包 §二；`go test ./internal/...` 全绿。服务端
 侧这些都有用例，**画面只有真机能验**。
+
+**GM 工具 · AI 玩家设置**（2026-12-07，代码已落地，未提交未部署未真机）。`gm bot spawn` 的套路 / 招式 / 层数 / 内功 / 内功层 /
+血量 / 每击伤害，`gm bot taolus`，面板「AI 玩家」子页。验收（§十三第 6 条）：按套路生成的机器人只出该套路可出的招、内功与
+血上限按新档走、每击伤害恒定；面板下拉不被卡底切掉、招式框出名字。
 
 **M2 对打（战斗假人）**。`gm pk`、敌对属性组、`hitPlayer`、判负。先做半天真机探针：敌对属性块发出去后你的客户端肯
 不肯打它。
@@ -621,7 +691,27 @@ Inverter。另有一条**不是用例、是踩过的坑**：组合节点是记�
 | `TestBotKillCreditToOwner` | **击杀归属**：机器人补刀，掉落箱归属是生成者的名字 |
 | `TestBotSpawnGuards` | 生成者是机器人 / 在副本实例内 → 拒绝；机器人跨场景传送 → 拒绝且不停在「切图在途」；同场景落位照常 |
 | `TestBotLifecycle` | 清除 → 0x0E 拆除帧、移出总表；生成者下线 → 机器人下场；生成者重新进场 → 清除 |
-| `TestGmBotCommand` | 命令方言：`spawn n=2` / `list` / `assist` / `clear` 的回执；未知 mode、`foe`、未实现选项、未知选项各自报错；别的 GM 命令指到机器人名下被拒且无副作用，`gm state` 放行 |
+| `TestGmBotCommand` | 命令方言：`spawn n=2` / `list` / `assist` / `clear` 的回执；未知 mode、`foe`、`skills=x` 认不得、`tree=` 未实现、未知选项各自报错；别的 GM 命令指到机器人名下被拒且无副作用，`gm state` 放行 |
+
+`internal/fssoloworld/botconfig_test.go` 十例（AI 玩家设置，同一套战斗夹具；`botGM` 走 echo 的 `gmCommand` 原样收应答）：
+
+| 用例 | 断言要点 |
+|---|---|
+| `TestBotTaoluCatalog` | 预设目录（没有字表的测试层）：全是非变体的玩家招、不出原因与定义一致、一招都出不出的不进、名回落键、首段归组不进、`byKey` 指回预设；粗浅功夫按自然序（`01a` 紧跟 `01`）、02 / 04 / 06 / 07 可出；没字表时 `skills=` 只认 ConfigID；`gm bot taolus` 首行 / 每行 6 列 / `end` |
+| `TestBotTaoluCatalogNamed` | 字表在位（临时数据根铺 `text/chineses`）：没名字的行不收、同名变体只留先到的、套路名回落 interface / desc、长句不算套路名、`stringname` 的名字不被回落表覆盖 |
+| `TestBotIDresSubset` | 字表取条目：BOM / 两种注释 / 重复键首见胜出 / 键不分大小写 / 档不在回 nil |
+| `TestBotResolveSkills` | `skills=` 串：ConfigID 与显示名、全角分隔符与空白、名字里带顿号的招、重名报错并列出候选、套路内重名先找、分几个 `skills=` 给、去重保序、清单外的行按 ConfigID 认、内功号认不得 |
+| `TestBotNaturalLess` | ConfigID 自然序（`…09` 在 `…10` 前） |
+| `TestBotProfileOf` | 选项解析：空配置原样；只给套路＝整套学会、只出可出的；套路＋招式＝整套照学、只出列出的（锁定技注明不出）；层数夹到可修炼满层；内功按号 / 按名、层缺省满层与夹取；`hp` / `dmg` 透传；七种不认得各自报错；`random` 摇的是预设里的一套 |
+| `TestBotProfileApply` | 落到克隆档：已学的改层不换行、修炼上限只抬不降、进度归零；新学行学书同形（修炼上限＝可修炼满层）；伴生隐藏招层跟主招且幂等；内功建书、设运行内功、层是逐层升上去的终态；血上限白板、`CurHP` 归零；没配置的项一个字段不动 |
+| `TestGmBotSpawnConfigured` | 端到端：回执五行齐全；克隆档上七招都在 2 层、运行内功 / 血上限白板到位、**Sex 与生成者一致**（性别必须一致的裁决守着）；战斗体血量上限不低于白板；**生成者的档不动**；机器人不存档；`list` 十一列；九种错选项零生成（含 `sex=女` / `sex=random` 报「性别不改」）；白板生成不带设置；带空格 / 竖线的名字不搅乱 `list`、解散按接回去的名字比 |
+| `TestBotBuildCarriesSex` | **克隆人在生成者眼里的建档**（真实链：`botSpawn` → 无连接登录 → 首条活动消息 → `presenceEnter`；女号 / 男号两例各自一台服务器、逐例下场）：女号的克隆人带 `Sex=1`、`BodyType=1`、女照片 / 发型 / 衣；男号的不带 `Sex`（官服男帧全不带）、`BodyType=2`。修复前的形态（建档漏 `Sex`）这条是红的。帧层的对应用例在 `entergen/bystander_test.go`（`TestBystanderFemaleCarriesSex`：位置紧跟 `Type`、与 0x0D 同源、离线化身同；4 条变异全红） |
+| `TestBotPinnedDamage` | 每击固定伤害：只换数值（暴击也换、闪避不换、`dmg=0` 与真人不换）；端到端陪打 8 秒，怪掉的血是 7 的倍数 |
+
+`internal/gmpanel/jstest/bot_subpage.mjs`（`TestBotSubpageJS`）：两个行解析纯函数（`list` 十一列）；落页只发一条 `gm bot <who>
+list`；套路下拉打开才取清单、过滤、选中填招式框、弹层开着时内容卡放开裁剪；内功下拉；`spawn` 命令行逐字（招式名换 configID、
+重名先在所选套路里找、带空白的片拦下、非数值不发）；切模式 / 解散选中 / 清除全部；无目标四个动作都不发；首应答为空补一趟；
+旧版 world 给原因且白板照常生成。
 
 还缺的用例（要补夹具，未做）：怪打机器人 → 它掉血、生成者看到血量变化（夹具里怪不主动出手）；冷却中被拒（与真人同）；
 队长切场景。对打（M2）与副本（M3）两块随功能一起写。
@@ -639,6 +729,12 @@ M0 的五件事之外，按里程碑过：
 3. 它被打时你这边有受击动作、血条变化。
 4. 多只同场互不干扰。
 5. 木桩陪打：`gm dummy <你>` 放木桩 → 你点选开打 → `gm bot <你> assist`：它过来接手，你看到它出招、木桩掉血。
+6. AI 玩家设置（未验）：`gm bot <你> spawn mode=assist taolu=cs_wd_tjj neigong=ng_wd_001 hp=5000 dmg=7`——它出的招是太极剑
+   里可出的四招（不是你档案里的招，动作对得上）；它的血条明显长于你；每击掉 7 点。面板 GM 控制台「AI 玩家」子页：选套路后
+   招式框出名字、内功下拉列得全、下拉弹层不被内容卡底切掉、状态表的套路 / 内功列对得上。
+7. 首次打开面板套路下拉：world 刚起时首一趟可能空（冷建 1.7 s 超过 echo 行间空闲窗口），应自动补出一趟；还空就点「刷新」。
+8. 性别（修复未真机）：女号生成一只，她在你眼里是女号的骨骼 / 动作 / 头（不再「只有身体是女的」）；男号照旧。双端互见里
+   女号在另一端同样、女号离线化身同样——同一个漏项（旁观者建档漏 `Sex=1`），一并验。
 
 **M2**
 

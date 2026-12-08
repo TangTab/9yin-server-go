@@ -5,45 +5,47 @@ package fssoloworld
 //（ResetCount＋在场拒绝）、C2S 140 刷新、每日次数上限（新开扣、超限拒）。
 
 import (
+	"crypto/md5"
+	"encoding/hex"
 	"testing"
-	"time"
 
 	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 )
 
-// TestCloneRecRowCells 行七列的值面（场景号 / 进度 / 唯一号 / 进入时刻 /
-// 0 / 剩余「天,小时,分」/ 难度）。
+// TestCloneRecRowCells 行七列的官服口径（暮色抓包 §五：c0＝SourceID、c1＝
+// 实例 ID、c2＝32 位键 md5(账号|配置|难度)、c3＝进入时刻 FILETIME 毫秒、
+// c4＝0、c5＝空、c6＝难度）。
 func TestCloneRecRowCells(t *testing.T) {
-	now := time.Unix(1700000000, 0)
 	rec := cloneRecFixture()
-	cells := entergen.CloneRecRowCells(rec, "tester", now)
+	rec.Source, rec.InstID = 206, 2050
+	cells := entergen.CloneRecRowCells(rec, "tester")
 	if len(cells) != 7 {
 		t.Fatalf("七列: %d", len(cells))
 	}
-	if got := *cells[0].Int; got != 29 {
-		t.Errorf("col0 场景号: %d", got)
+	if got := *cells[0].Int; got != 206 {
+		t.Errorf("col0 SourceID: %d", got)
 	}
-	if got := *cells[1].Int; got != 2 {
-		t.Errorf("col1 进度: %d", got)
+	if got := *cells[1].Int; got != 2050 {
+		t.Errorf("col1 实例 ID: %d", got)
 	}
-	if cells[2].Text == nil || *cells[2].Text != "tester:ini\\scene\\progdun:1" {
-		t.Errorf("col2 唯一号: %v", cells[2].Text)
+	digest := md5.Sum([]byte("tester|ini\\scene\\progdun|1"))
+	if cells[2].Text == nil || *cells[2].Text != hex.EncodeToString(digest[:]) {
+		t.Errorf("col2 32 位键: %v", cells[2].Text)
 	}
-	if got := cells[3].Int64; got == nil || *got != 1699900000 {
-		t.Errorf("col3 进入时刻: %v", got)
+	if got := cells[3].Int64; got == nil || *got != 1699900000*1000+11644473600000 {
+		t.Errorf("col3 进入时刻 FILETIME 毫秒: %v", got)
 	}
-	if cells[5].Text == nil || *cells[5].Text != "5,20,13" {
-		t.Errorf("col5 剩余「天,小时,分」: %v", cells[5].Text)
+	if cells[5].Text == nil || *cells[5].Text != "" {
+		t.Errorf("col5 应为空: %v", cells[5].Text)
 	}
 	if got := *cells[6].Int; got != 1 {
 		t.Errorf("col6 难度: %d", got)
 	}
 }
 
-// cloneRecFixture 一条 100000 秒前进入、进度 2 的检查点（7 天过期剩
-// 5 天 20 小时 13 分）。
+// cloneRecFixture 一条 100000 秒前进入、进度 2 的检查点。
 func cloneRecFixture() rolestate.CloneRec {
 	return rolestate.CloneRec{SceneID: 29, Config: `ini\scene\progdun`, Level: 1, Progress: 2,
 		EnterAt: 1700000000 - 100000}
@@ -75,15 +77,28 @@ func TestCloneRecCheckpointLifecycle(t *testing.T) {
 		s.reentryReady(pl, pending)
 	}
 	idx147 := uint16(clientdata.MustRecordIndexByName("clone_rec_save"))
-	// 重入簇整推检查点行（挂载计划登记了 clone_rec_save）。
-	if n := entryPlayerRecordFrames(dump(), 0x11, idx147); n != 1 {
-		t.Errorf("重入簇应推检查点行: %d", n)
+	// 重入簇不推检查点行（官服进本全量记录不含 147——暮色抓包 §三；行在
+	// 存档点 cloneRecAdvance 推）。
+	if n := entryPlayerRecordFrames(dump(), 0x11, idx147); n != 0 {
+		t.Errorf("重入簇不应推检查点行: %d", n)
 	}
 	catalog := s.sceneNPCCatalog(inst.key)
 	boss := progSpawn(t, catalog, "PBOSS1")
 	progKill(s, s.fighterFor(inst.key, boss))
 	if pl.roleState.CloneRecs[0].Progress != 1 {
 		t.Fatalf("关推进应同步检查点进度: %+v", pl.roleState.CloneRecs[0])
+	}
+	// 存档点官服序：147 行之后 m1 [2,'15901',配置串]（「进度保存成功」）。
+	tips := entryCustomFrames(dump(), 1)
+	saved := false
+	for _, tip := range tips {
+		if len(tip.Values) == 4 && tip.Values[2].Text == "15901" &&
+			tip.Values[1].Int32 == 2 && tip.Values[3].Text == def.Config {
+			saved = true
+		}
+	}
+	if !saved {
+		t.Errorf("存档点应推 m1 [2,'15901',%s]: %d 帧 m1", def.Config, len(tips))
 	}
 	// 杀剩余两关 → 通关删行。
 	for _, id := range []string{"FB1", "FB2"} {

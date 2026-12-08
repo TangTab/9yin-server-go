@@ -92,6 +92,7 @@ func (s *Server) entryClientClosed(id1 uint32, p []byte) bool {
 		s.sendRoleSave(pl) // 副本实例内：锚点替换在此生效（gmsave.go）
 	}
 	s.cloneLeaveOnDisconnect(pl) // 副本实例销毁（断线不回跳，clonescene.go）
+	pl.cloneFlow = nil           // 进本读条在途的到点 AfterFunc 校验不过即空转
 	s.playerLeave(pl)
 	return true
 }

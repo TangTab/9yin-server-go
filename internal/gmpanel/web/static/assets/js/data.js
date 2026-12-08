@@ -7,6 +7,7 @@
 //   gm state 应答行            = internal/fssoloworld/gmcmd.go
 //   gm clone list 应答行       = internal/fssoloworld/clonescene.go（gmCloneCommand list）
 //   gm ngbooks 应答行          = internal/fssoloworld/gmngbooks.go（内功点数计算器全目录）
+//   gm bot taolus / list 应答行 = internal/fssoloworld/botconfig.go / bot.go（AI 玩家）
 //   日志行前缀 / 级别关键字     = internal/gmpanel/api.go（lineLevel）
 //   告警类型码                 = internal/fssolomonitor（nx_monitor.type）
 (function () {
@@ -267,6 +268,50 @@
     return defs.sort((a, b) => (a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : 0));
   }
 
+  // parseBotTaolus `gm bot taolus`（AI 玩家的套路预设；world botconfig.go gmBotTaolus）
+  // 的应答行 → [{key, name, usable:[{id, name}], rest:[{id, name, reason}]}]。行方言
+  //（面板 echocli 已剥前导 >）：
+  //   `gm bot taolus: N 个套路`                    计数头
+  //   `键|名|可出数|不出数|id:名,…|id:名:原因,…`    一行一套
+  // 招式项恒为 `id:名[:原因]`（名 / 原因可空；名里的 | , : 已换成全角）。以计数头为
+  // 界：world 的用法行、面板的错误文本都不成行。纯函数。
+  function parseBotTaolus(lines) {
+    const all = (lines || []).map((line) => String(line).replace(/^>/, "").replace(/\r+$/, ""));
+    if (!all.some((line) => /^gm bot taolus: \d+ 个套路$/.test(line.trim()))) return [];
+    const entry = (item) => {
+      const f = item.split(":");
+      return { id: f[0], name: f[1] || "", reason: f.slice(2).join(":") || "" };
+    };
+    const split = (s) => (s ? s.split(",").filter(Boolean).map(entry) : []);
+    const out = [];
+    for (const line of all) {
+      const f = line.split("|");
+      if (f.length !== 6 || !/^[\w.-]+$/.test(f[0]) || !/^\d+$/.test(f[2]) || !/^\d+$/.test(f[3])) continue;
+      out.push({ key: f[0], name: f[1] || f[0], usable: split(f[4]), rest: split(f[5]) });
+    }
+    return out;
+  }
+
+  // parseBotList `gm bot <who> list`（场上机器人清单；world bot.go gmBotList）的应答行
+  // → [{name, mode, state, hp, maxHP, target, pos, skills, taolu, ngID, ngName, ngLevel}]。
+  // 行方言：`名|模式|状态|血/上限|目标|坐标(x,z)|可出招数|套路键|内功号|内功名|层/上限`
+  //（性别与生成者一致、不下列；套路 / 内功没配为 -，解析成空串）。按模式位 / 血量位的
+  // 形态认行：world 的「no bots」、面板的错误文本都不成行。纯函数。
+  function parseBotList(lines) {
+    const out = [];
+    for (const raw of lines || []) {
+      const f = String(raw).replace(/^>/, "").replace(/\r+$/, "").split("|");
+      if (f.length !== 11 || !/^(follow|assist)$/.test(f[1]) || !/^\d+\/\d+$/.test(f[3])) continue;
+      const dash = (s) => (s === "-" ? "" : s);
+      out.push({
+        name: f[0], mode: f[1], state: f[2], hp: +f[3].split("/")[0], maxHP: +f[3].split("/")[1],
+        target: f[4], pos: f[5], skills: /^\d+$/.test(f[6]) ? +f[6] : 0,
+        taolu: dash(f[7]), ngID: dash(f[8]), ngName: dash(f[9]), ngLevel: dash(f[10]),
+      });
+    }
+    return out;
+  }
+
   // parseNgBookLines `gm ngbooks`（内功点数计算器的全目录；world gmngbooks.go）的
   // 应答行 → { mode, books:[{id, name, school, schoolName, kind, camp, max,
   // doubled, points[]}] }。行方言（面板 echocli 已剥前导 >）：
@@ -406,6 +451,7 @@
     // ---- 词表 / 纯函数（页面与单测共用） ----
     parseCounts, worldShort, alertTypeLabel, groupScenes, parsePos, parseState, levelOf, parseLogLine, fmtLogDT, appendedSince, parseRatioLines, parseLootLine, parseTaoluLines, parseJingmaiInfo, parseCloneList,
     parseNgBookLines, groupNgBooks, ngLevelState, ngAggregate, parseNgLearned,
+    parseBotTaolus, parseBotList,
     SCENE_PRESETS, ALERT_TYPES,
 
     /* ---- 派生 ---- */
@@ -678,9 +724,10 @@
     ngBooksError: "",
     // loadNgBooks 目录整份取一次就常驻（客户端静态表，world 重启前不会变）；失败
     // 只记 ngBooksError、回 null（不抛），下次调用再试。首行没在面板空闲窗口内
-    // 到（world 冷启动时现场装载目录）表现为空应答，自动补一趟。
-    async loadNgBooks() {
-      if (this.ngBooks) return this.ngBooks;
+    // 到（world 冷启动时现场装载目录）表现为空应答，自动补一趟。force = 丢掉手里的
+    // 重取（下拉的「刷新」）。
+    async loadNgBooks(force) {
+      if (this.ngBooks && !force) return this.ngBooks;
       if (ngBooksPromise) return ngBooksPromise;
       ngBooksPromise = (async () => {
         try {
@@ -703,10 +750,43 @@
       })();
       return ngBooksPromise;
     },
+
+    /* ---- AI 玩家的套路预设（world echo gm bot taolus；无目标玩家） ---- */
+    botTaolus: null, // [{key, name, usable, rest}]（null = 还没取到）
+    botTaolusError: "",
+    // loadBotTaolus 清单取一次就常驻（技能产物 + 客户端字表，world 重启前不会变）；
+    // 失败只记 botTaolusError、回空表（不抛），下次调用再试。world 冷启动后头一回
+    // 要现装内功 / 书档目录并扫字表，首行赶不上面板的行间空闲窗口——表现为空应答，
+    // 自动补一趟。force = 丢掉手里的重取。
+    async loadBotTaolus(force) {
+      if (this.botTaolus && !force) return this.botTaolus;
+      if (botTaolusPromise) return botTaolusPromise;
+      botTaolusPromise = (async () => {
+        try {
+          let lines = await this.gmRaw("gm bot taolus");
+          if (!lines || !lines.length) lines = await this.gmRaw("gm bot taolus");
+          const parsed = parseBotTaolus(lines);
+          if (!parsed.length) {
+            const first = (lines && lines[0]) || "";
+            throw new Error(/^usage: gm/.test(first) ? "world 不认 gm bot taolus（旧版 world，需重编 world）" : first || "（无应答）");
+          }
+          this.botTaolus = parsed;
+          this.botTaolusError = "";
+          return parsed;
+        } catch (e) {
+          this.botTaolusError = (e && e.message) || String(e);
+          return [];
+        } finally {
+          botTaolusPromise = null;
+        }
+      })();
+      return botTaolusPromise;
+    },
   };
 
   let scenesPromise = null;
   let ngBooksPromise = null;
+  let botTaolusPromise = null;
   S.rebuildSceneIndex();
   window.S = S;
   window.Bus = Bus;

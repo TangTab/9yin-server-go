@@ -416,6 +416,7 @@ func (s *Server) hitNPC(pl *Player, def skilldata.Definition, f *npcFighter, hur
 
 	targetName := f.spawn.ConfigID
 	result := s.rollHit(pl, def, f, hurt, count, skillObj)
+	result = botPinDamage(pl, result) // AI 玩家 dmg=：每击固定伤害，只换数值（botconfig.go）
 	if result.Miss {
 		st.mu.Lock()
 		comboMissLocked(&st.live)

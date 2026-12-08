@@ -252,6 +252,23 @@ type CloneHost interface {
 	// CloneReloadConfig nx_reload_clone_config()：副本数据层缓存清空重载
 	//（补位表落盘后不用重启）。
 	CloneReloadConfig()
+	// ---- 三张表（2026-12-08 官服暮色抓包落地，fssoloworld/cloneforms.go） ----
+	// CloneStageTimer nx_clone_stage_timer(self, section, titleKey, seconds)：
+	// 362 行 1 阶段计时（加行＋m250；官服「惊动叶楼凯」700 秒形）。
+	CloneStageTimer(self Handle, section, titleKey string, seconds int) bool
+	// CloneStageTimerClose nx_clone_stage_timer_close(self)：撤阶段计时行＋m250。
+	CloneStageTimerClose(self Handle) bool
+	// CloneCountAdd nx_clone_count_add(self, key, titleKey, cur, max)：363
+	// 计数行（加行＋m252；官服救援村民 Person_count 0/5 形）。
+	CloneCountAdd(self Handle, key, titleKey string, cur, max int) bool
+	// CloneCountInc nx_clone_count_inc(self, key[, delta=1])：计数＋delta
+	//（0x13 c2＋m252；计满同拍删行）。返回新值（-1＝没有该键）。
+	CloneCountInc(self Handle, key string, delta int) int
+	// CloneCountRemove nx_clone_count_remove(self, key)：删计数行。
+	CloneCountRemove(self Handle, key string) bool
+	// ClonePrepShowShift nx_clone_prepshow_open(self)：开闸＝365 删首行
+	//（官服恒删首行；挡板行进本自动登记）。
+	ClonePrepShowShift(self Handle) bool
 }
 
 // registerExt 登记扩展面（register 调用）。
@@ -301,6 +318,9 @@ func (vm *VM) registerExt() {
 		"nx_get_clone_maxnum": vm.fnCloneMaxNum, "nx_get_clone_maxplayers": vm.fnCloneMaxPlayers,
 		"nx_get_proto_scene_id": vm.fnCloneProtoSceneID, "nx_set_clone_enter_count": vm.fnCloneSetEnterCount,
 		"nx_clear_clone_times": vm.fnCloneClearTimes, "nx_reload_clone_config": vm.fnCloneReloadConfig,
+		"nx_clone_stage_timer": vm.fnCloneStageTimer, "nx_clone_stage_timer_close": vm.fnCloneStageTimerClose,
+		"nx_clone_count_add": vm.fnCloneCountAdd, "nx_clone_count_inc": vm.fnCloneCountInc,
+		"nx_clone_count_remove": vm.fnCloneCountRemove, "nx_clone_prepshow_open": vm.fnClonePrepShowShift,
 		// 界面
 		"nx_begin_menu": vm.fnBeginMenu, "nx_add_menu": vm.fnAddMenuItem, "nx_add_title": vm.fnAddMenuTitle,
 		"nx_ex_add_title": vm.fnAddMenuTitle, "nx_end_menu": vm.fnEndMenu, "nx_close_menu": vm.fnCloseMenu,

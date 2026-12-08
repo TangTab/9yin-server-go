@@ -236,6 +236,12 @@ func RecordAddCellsTargetFrame(target byte, objectID, ownerID uint32, recordInde
 	return recordAddRowFrame(target, objectID, ownerID, recordIndex, 0, cells)
 }
 
+// RecordAddRowTargetFrame 0x11 在 row 处加一行并写各列、带 target 位（帧 +1）。
+// target=2 全局域——副本阶段计时行加在行 1（暮色抓包 §五）。
+func RecordAddRowTargetFrame(target byte, objectID, ownerID uint32, recordIndex, row uint16, cells []RecordCell) ([]byte, error) {
+	return recordAddRowFrame(target, objectID, ownerID, recordIndex, row, cells)
+}
+
 // RecordAddRowFrame 0x11 在 row 处加一行并写入各列（按官方 schema 列型
 // 写满；缺尾列补零/空串，超宽报错）。官服任务记录方言：已接表/目标表按
 // 下标逐行加（引导抓包 Task_Record row=0..3、Task_Accepted row=1）。

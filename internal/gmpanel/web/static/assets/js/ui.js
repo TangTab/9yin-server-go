@@ -273,7 +273,11 @@
    * combo({ value, placeholder, title, onLoad(force) → Promise<选项[]>, onChange(value) })
    *   选项：{ value, label, sub, state, search }。打开下拉才取名单（onLoad；onLoad
    *   自己决定缓存），输入即过滤，↑↓ 选、Enter / 点击定、Esc 收起。返回
-   *   { el, value, set(value, label), open(force), reload }。 */
+   *   { el, value, set(value, label), open(force), reload }。
+   *   缺省措辞是目标角色名单；别的清单给 unit（「共 N <unit>」）、kind（「没有匹配的
+   *   <kind>」）、empty、loading 换掉；选项上的 aux=true 不计进「共 N」。onToggle(open)
+   *   在弹层开 / 收时各调一次——弹层是绝对定位的，装在会裁剪溢出的容器里时，容器据它
+   *   临时放开裁剪。 */
   function combo(o) {
     const input = h("input", { class: "inp combo-in", type: "text", placeholder: o.placeholder || "", title: o.title || "", autocomplete: "off", spellcheck: "false", role: "combobox", "aria-autocomplete": "list" });
     const meta = h("div", { class: "combo-meta" });
@@ -298,10 +302,15 @@
       input.title = label;
       el.classList.toggle("has-value", !!value);
     };
+    const setOpened = (on) => {
+      if (opened === on) return;
+      opened = on;
+      pop.hidden = !on;
+      el.classList.toggle("open", on);
+      if (o.onToggle) o.onToggle(on);
+    };
     const close = () => {
-      opened = false;
-      pop.hidden = true;
-      el.classList.remove("open");
+      setOpened(false);
       showLabel();
     };
     const pick = (it) => {
@@ -319,7 +328,7 @@
         title: it.label,
         onPointerdown: (e) => e.preventDefault(), // 不抢输入框焦点（blur 会收起下拉）
         onClick: () => pick(it),
-      }, [h("span", { class: "combo-lbl" }, [it.label]), it.sub ? h("span", { class: "combo-sub" }, [it.sub]) : null, it.state ? pstateBadge(it.state) : null])) : [h("div", { class: "combo-empty" }, [filter ? "没有匹配的人" : "（名单为空）"])]));
+      }, [h("span", { class: "combo-lbl" }, [it.label]), it.sub ? h("span", { class: "combo-sub" }, [it.sub]) : null, it.state ? pstateBadge(it.state) : null])) : [h("div", { class: "combo-empty" }, [filter ? "没有匹配的" + (o.kind || "人") : o.empty || "（名单为空）"])]));
       el.setAttribute("aria-expanded", opened ? "true" : "false");
     }
     // metaLink 弹层提示行里的文字链。pointerdown 必须 preventDefault：否则按下就把
@@ -327,7 +336,7 @@
     const metaLink = (text, onClick) => h("span", { class: "link", onPointerdown: (e) => e.preventDefault(), onClick }, [text]);
     async function load(force) {
       const my = ++seq;
-      meta.replaceChildren(h("span", { class: "dim" }, ["加载名单…"]));
+      meta.replaceChildren(h("span", { class: "dim" }, [o.loading || "加载名单…"]));
       try {
         items = (await o.onLoad(force)) || [];
       } catch (e) {
@@ -339,16 +348,13 @@
       }
       if (my !== seq) return;
       loadedAt = Date.now();
-      meta.replaceChildren(h("span", {}, ["共 " + items.length + " 人 · 输入即过滤"]), metaLink("刷新", () => load(true)));
+      // 提示行的计数不含 aux 项（「不配 / 随机」这类挂在清单头上的固定选项）
+      meta.replaceChildren(h("span", {}, ["共 " + items.filter((it) => !it.aux).length + " " + (o.unit || "人") + " · 输入即过滤"]), metaLink("刷新", () => load(true)));
       active = value ? items.findIndex((it) => it.value === value) : items.length ? 0 : -1;
       render();
     }
     const open = (force) => {
-      if (!opened) {
-        opened = true;
-        pop.hidden = false;
-        el.classList.add("open");
-      }
+      setOpened(true);
       filter = ""; // 打开 = 看全量；输入框文本选中，直接打字才成为过滤词
       input.select();
       // 懒加载：没取过、或上次取已超过 10s 才请求；否则直接用手里的名单
@@ -365,11 +371,7 @@
     };
     input.addEventListener("focus", () => open(false));
     input.addEventListener("input", () => {
-      if (!opened) {
-        opened = true;
-        pop.hidden = false;
-        el.classList.add("open");
-      }
+      setOpened(true);
       filter = input.value.trim().toLowerCase();
       active = 0;
       render();

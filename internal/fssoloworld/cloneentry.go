@@ -1,18 +1,22 @@
 package fssoloworld
 
-// cloneentry.go 副本客户端入口（设计书 §3.2/§7.1/§7.2/§7.5；M4）：
+// cloneentry.go 副本客户端入口（设计书 §3.2/§7.1/§7.2/§7.5；M4；2026-12-08
+// 按官服「江湖禁地-暮色」抓包修订进本链路——读条 / 0x0B 七属性 / 362 单推）：
 //
 //	点 CloneDoor（op0x07 首段分流）→ 214 custom_show_clone_menu
 //	  （NPC PERSISTID＋配置串＋cnt/fun×4；cnt≤0 的档不显示，A7＝人数口径）
 //	C2S 112 [112, NPC 对象, 难度] → 校验（NPC 在场且是 CloneDoor／档开放
 //	  （感知补位覆盖层）／实力）→ 215 关菜单（先关再切图——窗体每秒
-//	  GetSceneObj 校验，场景先拆会拿陈旧 PERSISTID）→ cloneEnter
+//	  GetSceneObj 校验，场景先拆会拿陈旧 PERSISTID；官服 84 列表路径不发）
 //	C2S 84 [84, 4, 配置串, 难度] 列表进入（校验同上，无 NPC 对象一步）
 //	C2S 84 [84, 5] 离开：不在场内零应答
-//	倒计时：进本重入簇尾推 Time_Limit_Form_Rec 行（全局域）＋250 刷新；
-//	  首条上行活动消息（stage_main 稳定点）删行重推替换（参考仓教训：
-//	  太早发会被客户端 UI 启动清掉）。时间基准 m2 custom_asyn_time 已随
-//	  就绪信息簇（entergen.ReadyInfoFrames）下发。
+//	读条（官服形）：门槛全过 → m25 [3000,'flow_prepare','transclone_flow']
+//	  → 约 3 秒后服务端自发 m26 才切图（客户端无确认；cloneFlowDuration
+//	  包级变量，测试可调短）。读条在途再点进本拒绝。
+//	倒计时（官服形）：0x0B 之后、玩家 0x0D 之前推 Time_Limit_Form_Rec 行 0
+//	  （全局域，第 6 列＝1，不配 250），全程只推这一次、不重推（暮色抓包
+//	  §三差异 6——重入簇尾首推 / stage_main 重推两套已撤）。时间基准 m2
+//	  custom_asyn_time 随就绪信息簇（entergen.ReadyInfoFrames）下发。
 //
 // 门槛复核用感知覆盖层的 gate（clonedata.LevelOpen 只看磁盘行——draft
 // 覆盖层加 / 删的补位行这里要看得见）。
@@ -33,6 +37,18 @@ const (
 	clientCustomEntryClone  int32 = 112 // ENTRY_CLONE [112, NPC 对象, 难度]
 	clientCustomRandomClone int32 = 84  // RANDOM_CLONE_SCENE [84, 子令, …]（4 进 / 5 离）
 )
+
+// cloneFlowDuration 进本读条时长（官服实测约 3.04 秒；包级变量：测试调短）。
+var cloneFlowDuration = 3 * time.Second
+
+// cloneFlowState 一次读条在途（player.cloneFlow 挂点；m26 到点或断线摘除）。
+type cloneFlowState struct {
+	def    *clonedata.Definition
+	level  int
+	resume int
+	source string
+	at     time.Time
+}
 
 // ---- 入口 NPC → 菜单 ----
 
@@ -160,7 +176,7 @@ func (s *Server) handleEntryClone(pl *Player, message entergen.CustomInbound) {
 		s.trace("clone entry reject: %s 尾号解析不到副本配置 client=%d", spawn.ConfigID, pl.Conn1)
 		return
 	}
-	s.cloneEnterFromClient(pl, def, int(fun), "custom 112")
+	s.cloneEnterFromClientOpt(pl, def, int(fun), "custom 112", true)
 }
 
 // handleRandomClone C2S 84 [84, 子令, …]：4＝列表进入（配置串＋难度），
@@ -208,17 +224,38 @@ func (s *Server) handleRandomClone(pl *Player, message entergen.CustomInbound) {
 // cloneGateTip 门槛不过的系统提示 m1 [2, 文案号]（systeminfo.idres：
 // 30013＝「当前难度尚未开放。」/ 80276＝「对不起，你实力不足，无法接取！」）。
 func (s *Server) cloneGateTip(pl *Player, key string) {
-	if frame, err := entergen.CustomMessageFrame(1, entergen.CustomInt(2), entergen.CustomString(key)); err == nil {
+	s.cloneGateTipValues(pl, key)
+}
+
+// cloneGateTipValues m1 [2, 文案号, 串参…]——官服带参形：4501（不是队长）
+// / 15901（进度保存成功，参数＝配置串，暮色抓包 §三/§八）。messageID 由
+// CustomMessageFrame 自身前置，这里只给参数。
+func (s *Server) cloneGateTipValues(pl *Player, key string, args ...string) {
+	values := []entergen.CustomValue{entergen.CustomInt(2), entergen.CustomString(key)}
+	for _, arg := range args {
+		values = append(values, entergen.CustomString(arg))
+	}
+	if frame, err := entergen.CustomMessageFrame(1, values...); err == nil {
 		s.sendToClient(pl, frame)
 	}
 }
 
-// cloneEnterFromClient 两条入口共用的进本执行器（§7.1 校验链）：已在
-// 实例里拒；档开放（覆盖层感知）不过回 m1；实力不过回 m1；过 → 先关
-// 菜单（215）再 cloneEnter。
+// cloneEnterFromClient 两条入口共用的进本执行器（§7.1 校验链＋官服读条）：
+// 已在实例 / 读条在途拒；档开放（覆盖层感知）不过回 m1；实力不过回 m1；
+// 过 → m25 读条 → cloneFlowDuration 后 m26 ＋ cloneEnterResume（closeMenu
+// ＝112 菜单路径切图前先关菜单；84 列表路径官服全程不发 215）。
 func (s *Server) cloneEnterFromClient(pl *Player, def *clonedata.Definition, level int, source string) {
+	s.cloneEnterFromClientOpt(pl, def, level, source, false)
+}
+
+// cloneEnterFromClientOpt cloneEnterFromClient 的带参形（112 菜单路径关菜单）。
+func (s *Server) cloneEnterFromClientOpt(pl *Player, def *clonedata.Definition, level int, source string, closeMenu bool) {
 	if pl.cloneInst != nil {
 		s.trace("clone entry reject: 已在实例 %s 里 client=%d", pl.cloneInst.key, pl.Conn1)
+		return
+	}
+	if pl.cloneFlow != nil {
+		s.trace("clone entry reject: 进本读条在途 client=%d", pl.Conn1)
 		return
 	}
 	if open, why := s.cloneLevelOpen(def, level); !open {
@@ -245,28 +282,50 @@ func (s *Server) cloneEnterFromClient(pl *Player, def *clonedata.Definition, lev
 		s.cloneGateTip(pl, "15900")
 		return
 	}
-	// 先关菜单再切图（参考仓教训，§3.2）。
-	if frame, err := entergen.CloneMenuCloseFrame(); err == nil {
-		s.sendToClient(pl, frame)
+	// 112 菜单路径先关菜单再切图（参考仓教训，§3.2；官服 84 路径不发）。
+	if closeMenu {
+		if frame, err := entergen.CloneMenuCloseFrame(); err == nil {
+			s.sendToClient(pl, frame)
+		}
 	}
-	if err := s.cloneEnterResume(pl, dest, level, resume, source); err != nil {
-		s.trace("clone enter failed %s 档%d client=%d: %v", def.Dir, level, pl.Conn1, err)
+	// 官服读条：m25 → cloneFlowDuration → m26 → 切图（客户端无确认）。
+	flow, err := entergen.CustomMessageFrame(entergen.ServerCustomBeginCurse,
+		entergen.CustomInt(3000), entergen.CustomString("flow_prepare"), entergen.CustomString("transclone_flow"))
+	if err != nil {
+		s.trace("clone flow: m25 编码失败 client=%d: %v", pl.Conn1, err)
+		return
 	}
+	s.sendToClient(pl, flow)
+	state := &cloneFlowState{def: def, level: level, resume: resume, source: source, at: time.Now()}
+	pl.cloneFlow = state
+	s.trace("clone flow: %s 档%d 读条 %s client=%d", def.Dir, level, cloneFlowDuration, pl.Conn1)
+	time.AfterFunc(cloneFlowDuration, func() {
+		s.onEventLoop(func() {
+			if pl.cloneFlow != state {
+				return // 已被断线 / 后续请求摘除
+			}
+			pl.cloneFlow = nil
+			if end, err := entergen.CustomMessageFrame(entergen.ServerCustomEndCurse); err == nil {
+				s.sendToClient(pl, end)
+			}
+			if err := s.cloneEnterResume(pl, dest, state.level, state.resume, state.source); err != nil {
+				s.trace("clone enter failed %s 档%d client=%d: %v", state.def.Dir, state.level, pl.Conn1, err)
+			}
+		})
+	})
 }
 
-// ---- 倒计时（§7.5） ----
+// ---- 倒计时（§7.5；官服形：进场单推） ----
 
-// cloneStartTimer 推 / 替换倒计时行（全局域 Time_Limit_Form_Rec 行 0）＋
-// 250 刷新。已有行先删后加（重入簇尾的首推可能被客户端 UI 启动清掉，
-// stage_main 稳定后的重推要替换不能追加）。deadline＝进本时刻＋Timer 秒。
+// cloneStartTimer 推倒计时行（全局域 Time_Limit_Form_Rec 行 0；进场簇里
+// 0x0B 之后、玩家 0x0D 之前调）。官服全程只推一次、不配 250、通关不撤
+// （暮色抓包 §三；本服离开 / 通关仍撤行——离开行为官服没拍到）。deadline
+// ＝进本时刻＋Timer 秒。
 func (s *Server) cloneStartTimer(pl *Player, inst *cloneInstance) {
-	if inst == nil || inst.def == nil || inst.def.Limit == nil || !pl.haveRoleState {
+	if inst == nil || inst.def == nil || inst.def.Limit == nil || !pl.haveRoleState || inst.timerRow {
 		return
 	}
 	limit := inst.def.Limit
-	if inst.timerRow {
-		s.sendToClient(pl, entergen.CloneTimeLimitRowDelFrame())
-	}
 	deadline := inst.enterAt.Add(time.Duration(limit.Timer) * time.Second)
 	frame, err := entergen.CloneTimeLimitRowFrame(limit.Section, limit.Title, limit.Timer, 1, deadline)
 	if err != nil {
@@ -274,9 +333,6 @@ func (s *Server) cloneStartTimer(pl *Player, inst *cloneInstance) {
 		return
 	}
 	s.sendToClient(pl, frame)
-	if show, err := entergen.TimeLimitShowFrame(); err == nil {
-		s.sendToClient(pl, show)
-	}
 	inst.timerRow, inst.deadline = true, deadline
 	s.trace("clone timer: %s 倒计时 %d 秒（%s）client=%d", inst.key, limit.Timer, limit.Section, pl.Conn1)
 }
@@ -292,19 +348,4 @@ func (s *Server) cloneClearTimer(pl *Player, inst *cloneInstance) {
 	}
 	inst.timerRow = false
 	s.trace("clone timer: %s 撤行 client=%d", inst.key, pl.Conn1)
-}
-
-// cloneReadyTail 重入簇尾的倒计时首推（sceneswitch.go reentryReady 末段）。
-func (s *Server) cloneReadyTail(pl *Player) {
-	if inst := pl.cloneInst; inst != nil && strings.EqualFold(inst.resource, pl.roleState.Resource) {
-		s.cloneStartTimer(pl, inst)
-	}
-}
-
-// cloneTimerReplay 首条上行活动消息（stage_main 稳定）后的重推：npcinteract.go
-// npcMaterializeOnActivity 的同一拍。
-func (s *Server) cloneTimerReplay(pl *Player) {
-	if inst := pl.cloneInst; inst != nil && strings.EqualFold(inst.resource, pl.roleState.Resource) {
-		s.cloneStartTimer(pl, inst)
-	}
 }

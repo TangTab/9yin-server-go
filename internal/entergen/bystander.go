@@ -12,7 +12,8 @@ package entergen
 // 建档带的是已解析的逐部位外观（与自己的 0x0D 同源，appearanceProps）：Cloth 恒发；Hair 在
 // 没有装饰头模时带（装饰头模自带发型，Hair 清空后不带）；其余部位在显示才发——空槽、服装
 // 声明不渲染的帽 / 裤 / 鞋（cosmetic.go）不发；ShowEquipType 只在
-// 1 / 2 时发；WeaponMode / WeaponName 不进建档。属性序是官服序的子集（bystanderOrder）：与
+// 1 / 2 时发；WeaponMode / WeaponName 不进建档。**女性建档带 Sex=1**（Type 之后、Photo
+// 之前；男不带——客户端给别人配骨骼 / 动作集 / 头认这一位）。属性序是官服序的子集（bystanderOrder）：与
 // 群战包全部 1,592 帧玩家建档相容（任何一帧里都没有「本仓排在后的属性排在前面」）。
 // 头部标志官服是位域（站立多为 0 / 0xa0000000，行进中末位为 1），本仓建档一律按站立 0，
 // 行进靠随后的 0x21 位置帧；变换块 posA = posB = 当前位置、比例组为 0。
@@ -26,8 +27,14 @@ import (
 // bystanderOrder 官服玩家建档属性序里本仓发得出的那一部分（Name@178 宽串 …
 // CurMaskCard@1398；下标一律按名经 clientdata 解析）。离线化身追加
 // OfflineJobStep@1412 起（都在 CurMaskCard 之后，与官服序相容）。
+//
+// Sex 紧跟 Type（2026-12-08 补，此前漏了）：官服只在**女性**建档里带 Sex=1（群战包女 441 帧
+// 全带、男 1,151 帧全不带——男＝0 省略，与「空槽一律不发」同一个口径）。客户端给「别人」
+// 配骨骼 / 动作集 / 头认的就是这一位，不是 BodyType（官服形＋真机症状对照的结论）：女号
+// 建档漏了它，别人眼里就是男号的骨架和头套一张女模型——真机「女角色的克隆人只有身体是
+// 女的、动作和头都是男的、模型变形」。
 var bystanderOrder = []string{
-	"Name", "GuildKillLevel", "Mount", "CurRiderType", "Book", "Type", "Photo", "Face", "Hair",
+	"Name", "GuildKillLevel", "Mount", "CurRiderType", "Book", "Type", "Sex", "Photo", "Face", "Hair",
 	"PowerLevel", "ActionSpeed", "BodyType", "BodyScale", "TitleID", "InteractStatus", "DropHeightPub",
 	"Hat", "Cloth", "Pants", "Shoes", "Weapon", "ShotWeapon", "ActionSet", "ShowEquipType",
 	"Cloak", "Waist", "HasLearnExtSkill", "PKMode", "LogicState", "HPRatio", "MPRatio",
@@ -109,7 +116,9 @@ func BystanderProps(ctx Context) []IndexedProperty {
 			p, ok = pick[name]()
 		}
 		if !ok || emptyString(p) || (name == "CurMaskCard" && p.Value.Int64 == 0) ||
-			(name == "TitleID" && p.Value.Int32 == 0) || (name == "CurRiderType" && p.Value.Int32 == 0) {
+			(name == "TitleID" && p.Value.Int32 == 0) || (name == "CurRiderType" && p.Value.Int32 == 0) ||
+			// Sex 只在女性建档里带（1）；男＝0 不发（官服形，见 bystanderOrder）。
+			(name == "Sex" && p.Value.Byte == 0) {
 			continue
 		}
 		props = append(props, p)

@@ -11,23 +11,29 @@ package fssoloworld
 // 目标高出 rushAirborneHeight 以上（站高处打低处也是空中档，官服技能1 154.297）。人低于
 // 目标不算——坡地上走着打高 1.4~1.7m 的目标仍是地面档。
 //
-// 单体锁定技按压分流（R＝出招距离；地面档量 2D 距离，空中档量 3D 距离）：
+// 单体锁定技按压分流（R＝出招距离；地面档量 2D 距离，空中档量 3D 距离）。走向目标不由
+// 服务端控制——接近段是客户端 / 玩家自己的位移（手动走，或客户端的「按下技能自动靠近」），
+// 服务端不驱动、不补偿，只管冲锋：
 //
-//	地面  ≤ 直收带（3m 族 R+0.5 / 6m 族 R+1）直收；带外一律暂存（官服 43m 也暂存——
-//	      受理与距离解耦），等进带上报再授予
-//	空中态  水平 ≤ R+2 且高差 ≤ HeightDiff → 直收（受理簇 CurSkillID 后带 CurIsAirSkill=4）；
-//	      3D ≤ 空中冲锋距离 → 受理即授（受理簇里直接接 c61 授予簇，没有 m25）；否则暂存
-//	站在高处  （档位已是空中，但人不在空中态）不直收、不受理即授：照地面形态暂存（不带
-//	      CurIsAirSkill=4），等上报按空中带授予（官服技能1 154.148：7m 外按压暂存，m220
-//	      到 6.2m 授予 flag 2；落地不发轻功终结符）
+//	地面    ≤ 直收带（3m 族 R+0.5 / 6m 族 R+1）直收
+//	任意档  按压点在冲锋带内（地面：(直收带, 带上界]；空中：3D ≤ 空中冲锋距离）→ 受理即授：
+//	        受理簇里直接接 c61 授予簇，没有 m25，不等客户端的任何上报
+//	空中态  水平 ≤ R+2 且高差 ≤ HeightDiff → 直收（受理簇 CurSkillID 后带 CurIsAirSkill=4）
+//	带外    暂存（官服 43m 也暂存——受理与距离解耦），等客户端自己的位移上报进带再授予；
+//	        冷却 / 消耗在授予时结算
 //
-// 进带授予：任一位置上报（m15 / m220）落在冲锋带内即发 c61 授予簇。地面带
+// 按压即带内即授是 2026-12-07 用户裁决，也与 2433 真机定案同向（本服登录方言下客户端没有
+//「按下即走」，站立按压零 m15/m220 上报，单等上报＝地面带死）。官服同层带内首按是先暂存、
+// 等它的接近上报才授予（17 例，暂存簇后约 75~225ms），只有再武装是即授形（技能4 187.197：
+// CurSkillID → CurSkillTarget → c61 同一突发，不带 CurIsAirSkill=4）——本仓的带内按压取后者。
+// 站在高处打低处（档位是空中、人不在空中态）不直收，带内按压同样受理即授（flag 2、不带
+// CurIsAirSkill=4、落地不发轻功终结符；官服技能1 154.148 是带外按压暂存后 m220 到 6.2m
+// 授予 flag 2）。
+//
+// 进带授予（带外暂存后）：任一位置上报（m15 / m220）落在冲锋带内即发 c61 授予簇。地面带
 // 上限＝max(GRushRange+Add, 直收带+GRushRangeAdd)（3m 族 6.5、6m 族 8.5——hyjf02 在 8.11
 // 授予、从不在 ≤6.5 授予），空中带上限＝ARushRange+Add；skill_static.RushRange 覆盖两档，
-// 面板与 skillpack 加成照 rushBandRange。官服同层带内按压也是先暂存、等客户端 m220 才
-// 授予（11 例，c61 在按压后 116~267ms）——本仓照此先暂存，另加带内按压补授
-//（rushPressGrantWait 内没有任何上报就在按压位授予；2433 真机裁决：本服登录方言下客户端
-// 没有「按下即走」，站立按压零 m15/m220 上报，单等上报＝地面带死）。
+// 面板与 skillpack 加成照 rushBandRange。
 //
 // 授予簇：c61[落点, 档位, 动作] → CantMove=1 → CantParry=1 → 冷却行 → [MPRatio/MP] →
 // [QingGongPoint]；裸 c61 同时广播 AOI；授予后排冲刺同步条目（moveecho.go）。落点＝目标身前
@@ -56,7 +62,7 @@ package fssoloworld
 // 到达时序，本仓不仿。
 //
 // 沿用的真机裁决（2433）：空中落地 / 取消补轻功终结符 0x21（漏发＝穿云纵后续用不出）；
-// 带内按压补授。官服对每一拨行走上报都发的状态四连（586/645/646/750）不在本文件。
+// 按压即带内即授。官服对每一拨行走上报都发的状态四连（586/645/646/750）不在本文件。
 
 import (
 	"fmt"
@@ -138,8 +144,6 @@ const (
 	rushQinggongReleaseFlags = uint32(0xA0000700)
 	// rushLandingWatch 授予后等 m212 的兜底时长下限。
 	rushLandingWatch = 1500 * time.Millisecond
-	// rushPressGrantWait 地面带内按压后等上报的时长，到点没有任何上报就在按压位补授。
-	rushPressGrantWait = 400 * time.Millisecond
 )
 
 // rushSyncSpeeds 逐技冲刺同步条目速度（官服 0x21 同步条目逐包实测；任何表里都没有，登录面板
@@ -166,15 +170,13 @@ type stagedRush struct {
 	targetName string
 	ground     [3]float32 // 范围点地的点选地面点（m20 尾参）
 	area       bool       // 范围点地冲锋
-	airStage   bool       // 受理时空中态（受理簇带 CurIsAirSkill=4，清暂存补 CurIsAirSkill=0）
+	airStage   bool       // 暂存受理时空中态（暂存簇带 CurIsAirSkill=4，清暂存补 CurIsAirSkill=0；受理即授不设）
 	granted    bool
 	airborne   bool       // 授予档位 = 空中（同步条目取空中形）
 	airState   bool       // 授予时玩家处于空中态（落地 / 取消补轻功终结符；站高处打低处的空中档不补）
-	pressPos   [3]float64 // 受理时的按压位（补授取它，不取之后的存档位）
 	dashPos    [4]float32 // 授予时的玩家上报位（朝向槽＝朝目标方向）
 	dashDest   [3]float32 // c61 落点
 	expiry     *time.Timer
-	press      *time.Timer
 	landing    *time.Timer
 	airFollow  *time.Timer
 }
@@ -473,7 +475,7 @@ func (s *Server) liveTargetPos(pl *Player, key uint64) ([3]float64, bool) {
 
 // stopStageTimers 停掉暂存态名下的全部定时器（夹具时钟下句柄可能为 nil）。
 func stopStageTimers(stage *stagedRush) {
-	for _, timer := range []*time.Timer{stage.expiry, stage.press, stage.landing, stage.airFollow} {
+	for _, timer := range []*time.Timer{stage.expiry, stage.landing, stage.airFollow} {
 		if timer != nil {
 			timer.Stop()
 		}
@@ -593,37 +595,6 @@ func (s *Server) grantStagedRush(pl *Player, seq int, tier rushTier, airState bo
 		stage.dashDest[0], stage.dashDest[1], stage.dashDest[2], pl.Conn1)
 }
 
-// rushPressFallback 带内按压后的补授：rushPressGrantWait 内没有任何上报就在按压位授予
-// （按压位＝受理时判定进带的那个位，不取其后的存档位）。
-func (s *Server) rushPressFallback(pl *Player, seq int) {
-	st := &pl.combat
-	st.mu.Lock()
-	stage := st.staged
-	if stage == nil || stage.seq != seq || stage.granted {
-		st.mu.Unlock()
-		return
-	}
-	stage.press = nil
-	def, targetKey, targetPos, pos := stage.def, stage.target, stage.targetPos, stage.pressPos
-	st.mu.Unlock()
-	if live, ok := s.liveTargetPos(pl, targetKey); ok {
-		targetPos = live
-	}
-	x, y, z := pos[0], pos[1], pos[2]
-	airState := s.playerAirState(pl)
-	tier := rushTierFor(s.playerAirborne(pl, y, targetPos[1]))
-	_, hi := s.rushBand(pl, def, tier)
-	if hi <= 0 {
-		return
-	}
-	distance := rushDistance(x, y, z, targetPos[0], targetPos[1], targetPos[2], tier)
-	if distance > hi || (tier == rushTierGround && distance <= rushDirectBand(def)) {
-		return
-	}
-	s.trace("skill %s rush press fallback seq=%d client=%d", def.ID, seq, pl.Conn1)
-	s.grantStagedRush(pl, seq, tier, airState, x, y, z, targetPos)
-}
-
 // rushConsumeLocked 授予 / 步行落地时结算冷却与消耗（调用方持会话锁、已过消耗闸门）：
 // 冷却行 → [MPRatio/MP] → [HPRatio/HP] → [QingGongPoint] → [SP]，帧追加进 cost。
 func (s *Server) rushConsumeLocked(pl *Player, st *combatState, cost *frameBuilder, def skilldata.Definition,
@@ -722,10 +693,6 @@ func (s *Server) rushGrantLocked(pl *Player, st *combatState, b *frameBuilder, s
 	stage.dashPos = [4]float32{float32(x), float32(y), float32(z),
 		normalizeOrient(towardOrient(x, z, targetPos[0], targetPos[2]))}
 	stage.dashDest = [3]float32{float32(destX), float32(destY), float32(destZ)}
-	if stage.press != nil {
-		stage.press.Stop()
-		stage.press = nil
-	}
 	st.locked, st.rushDash = true, true
 	return c61, true
 }
@@ -829,8 +796,7 @@ func (s *Server) stageRushLocked(pl *Player, st *combatState, b *frameBuilder, d
 	drawWeaponOnCastLocked(b, st)
 	st.castSeq++
 	stage := &stagedRush{def: def, seq: st.castSeq, target: cast.targetKey(),
-		targetPos: target.pos, targetName: target.name, airStage: airborne,
-		pressPos: [3]float64{float64(cast.x), float64(cast.y), float64(cast.z)}}
+		targetPos: target.pos, targetName: target.name, airStage: airborne}
 	stage.expiry = combatAfterFunc(time.Duration(window)*time.Millisecond, func() {
 		s.onEventLoop(func() { s.expireStaged(pl, stage.seq) })
 	})
@@ -853,15 +819,20 @@ func (s *Server) planLockRushLocked(pl *Player, st *combatState, b *frameBuilder
 	if airState && rushAirDirect(def, distance, math.Abs(target.pos[1]-y)) {
 		return nil, nil, false, true // 空中态直收
 	}
-	// 受理即授只认空中态（官服离地带内按压）：站高处打低处的空中档先暂存、等上报再授予。
-	if airState && hi > 0 && rushDistance(x, y, z, target.pos[0], target.pos[1], target.pos[2], tier) <= hi {
-		// 受理簇里直接接 c61 授予簇，没有 m25。
+	// 按压点已在冲锋带内：受理簇里直接接 c61 授予簇，没有 m25。不等客户端的接近上报——
+	// 走向目标由客户端 / 玩家自己控制，服务端只管冲锋（2026-12-07 用户裁决）。官服首按是
+	// 先暂存、c61 在按压后 116~267ms（等它的接近上报，17 例），再武装才是这个形（技能4
+	// 187.197：CurSkillID → CurSkillTarget → c61，同一突发）；2433 真机定案同向：本服登录
+	// 方言下客户端没有「按下即走」，站立按压零 m15/m220 上报，单等上报＝地面带死。
+	if pressDist := rushDistance(x, y, z, target.pos[0], target.pos[1], target.pos[2], tier); hi > 0 && pressDist <= hi {
 		b.prop("CurSkillID", entergen.StringValue(def.ID))
 		b.skillTarget(cast.targetKey(), st)
 		st.castSeq++
+		// 即授形全程不碰 CurIsAirSkill：受理不带 4，收招 / 清暂存也不补 0（官服技能4 60.697 /
+		// 187.197 两例全同）。
 		stage := &stagedRush{def: def, seq: st.castSeq, target: cast.targetKey(),
-			targetPos: target.pos, targetName: target.name, airStage: true}
-		st.staged, st.curSkill, st.castAir = stage, def.ID, true
+			targetPos: target.pos, targetName: target.name}
+		st.staged, st.curSkill, st.castAir = stage, def.ID, false
 		c61, ok := s.rushGrantLocked(pl, st, b, stage, tier, airState, x, y, z, target.pos, nowMS)
 		if !ok {
 			frames, _ = b.done()
@@ -873,19 +844,11 @@ func (s *Server) planLockRushLocked(pl *Player, st *combatState, b *frameBuilder
 		if b.err != nil {
 			return nil, nil, true, false
 		}
-		s.trace("skill %s rush granted at press dist=%.2f client=%d", def.ID, distance, pl.Conn1)
+		s.trace("skill %s rush granted at press dist=%.2f tier=%d air=%t client=%d", def.ID, distance, tier, airState, pl.Conn1)
 		return frames, func() { s.afterRushGrant(pl, stage.seq, frames[c61]) }, true, false
 	}
-	// 暂存：冷却 / 消耗在授予时结算。
-	stage := s.stageRushLocked(pl, st, b, def, cast, target, airState)
-	if pressDist := rushDistance(x, y, z, target.pos[0], target.pos[1], target.pos[2], tier); hi > 0 &&
-		pressDist <= hi && !(tier == rushTierGround && pressDist <= lo) {
-		// 按压位已在冲锋带内：官服等客户端的接近上报才授予；这里再挂补授兜底。
-		seq := stage.seq
-		stage.press = combatAfterFunc(rushPressGrantWait, func() {
-			s.onEventLoop(func() { s.rushPressFallback(pl, seq) })
-		})
-	}
+	// 带外：暂存（冷却 / 消耗在授予时结算），等客户端自己的位移上报进带再授予。
+	s.stageRushLocked(pl, st, b, def, cast, target, airState)
 	s.trace("skill %s staged rush dist=%.2f air=%t tier=%d band=%.1f..%.1f client=%d",
 		def.ID, distance, airState, tier, lo, hi, pl.Conn1)
 	frames, follow = b.done()
@@ -934,8 +897,7 @@ func (s *Server) planAreaRushLocked(pl *Player, st *combatState, b *frameBuilder
 	b.skillTarget(0, st)
 	st.castSeq++
 	stage := &stagedRush{def: def, seq: st.castSeq, targetPos: [3]float64{gx, gy, gz},
-		ground:   [3]float32{cast.groundX, cast.groundY, cast.groundZ},
-		pressPos: [3]float64{float64(cast.x), float64(cast.y), float64(cast.z)}, area: true}
+		ground: [3]float32{cast.groundX, cast.groundY, cast.groundZ}, area: true}
 	st.staged, st.curSkill, st.castAir = stage, def.ID, false
 	c61, ok := s.rushGrantLocked(pl, st, b, stage, tier, airState, float64(cast.x), float64(cast.y), float64(cast.z),
 		stage.targetPos, nowMS)

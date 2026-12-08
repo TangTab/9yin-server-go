@@ -56,9 +56,8 @@ func (s *Server) cloneRecRepublish(pl *Player, oldCount int) {
 	for i := 0; i < oldCount; i++ {
 		s.sendToClient(pl, entergen.CloneRecRowDelFrame(id.objectID, id.ownerID, 0))
 	}
-	now := time.Now()
 	for i, rec := range pl.roleState.CloneRecs {
-		frame, err := entergen.CloneRecRowFrame(id.objectID, id.ownerID, uint16(i), rec, pl.Account, now)
+		frame, err := entergen.CloneRecRowFrame(id.objectID, id.ownerID, uint16(i), rec, pl.Account)
 		if err != nil {
 			s.trace("clone rec: 行编码失败 %s/%d: %v", rec.Config, rec.Level, err)
 			return
@@ -110,14 +109,15 @@ func (s *Server) cloneRecEnter(pl *Player, def *clonedata.Definition, level int)
 	}
 	pl.roleState.CloneRecs = append(pl.roleState.CloneRecs, rolestate.CloneRec{
 		SceneID: def.SceneID, Config: def.Config, Level: level, Progress: 0, EnterAt: now.Unix(),
+		Source: s.cloneCatalog().SourceIDOf(def, level), // 147 c0（官服 206；暮色抓包 §五）
 	})
 	s.trace("clone rec: %s 档%d 新开（日次数已扣）client=%d", def.Dir, level, pl.Conn1)
 	return 0, true
 }
 
 // cloneRecAdvance 关推进的检查点更新（cloneAdvanceCol 里 progress++ 后调）：
-// 同步行进度并重发（行值改了——重发方言整推一遍）。单人一期取实例首位
-// 成员。
+// 同步行进度（实例序定格进 InstID）并重发；官服存档点另推 m1 15901
+//「进度保存成功」（暮色抓包 §八）。单人一期取实例首位成员。
 func (s *Server) cloneRecAdvance(inst *cloneInstance) {
 	var member *Player
 	for _, pl := range inst.members {
@@ -132,7 +132,9 @@ func (s *Server) cloneRecAdvance(inst *cloneInstance) {
 		return
 	}
 	member.roleState.CloneRecs[idx].Progress = inst.progress
+	member.roleState.CloneRecs[idx].InstID = cloneInstSerialBase + inst.no // 147 c1（官服 2050）
 	s.cloneRecRepublish(member, cloneRecCount(member))
+	s.cloneGateTipValues(member, "15901", inst.def.Config)
 	s.sendRoleSave(member)
 }
 

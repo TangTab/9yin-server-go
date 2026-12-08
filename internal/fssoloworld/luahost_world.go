@@ -679,6 +679,7 @@ func parseFloatOr0(s string) float64 {
 // ---- 副本玩法（script.CloneHost；clonelua.go 玩法层的 nx_* 面） ----
 
 // CloneScene nx_clone_scene(self, config, level)：走客户端同一进本执行器。
+// 受理即真（读条在途实例还没建——官服 m25→3 秒→m26 形）。
 func (w *combatWorld) CloneScene(self script.Handle, config string, level int) bool {
 	pl := w.playerOf(self)
 	if pl == nil {
@@ -689,7 +690,7 @@ func (w *combatWorld) CloneScene(self script.Handle, config string, level int) b
 		return false
 	}
 	w.s.cloneEnterFromClient(pl, def, level, "lua nx_clone_scene")
-	return pl.cloneInst != nil
+	return pl.cloneInst != nil || pl.cloneFlow != nil
 }
 
 // CloneClose nx_close_clone(self)：离开回锚点。
@@ -771,4 +772,69 @@ func (w *combatWorld) CloneClearTimes(self script.Handle) bool {
 func (w *combatWorld) CloneReloadConfig() {
 	clonedata.ResetCache()
 	w.s.cloneCatalog()
+}
+
+// ---- 三张表（nx_clone_stage_timer / count / prepshow；cloneforms.go） ----
+
+// cloneInstOf self 玩家所在的副本实例（nil → 调用方回 false）。
+func (w *combatWorld) cloneInstOf(self script.Handle) *cloneInstance {
+	pl := w.playerOf(self)
+	if pl == nil {
+		return nil
+	}
+	return pl.cloneInst
+}
+
+// CloneStageTimer nx_clone_stage_timer(self, section, titleKey, seconds)：
+// 362 行 1 阶段计时。
+func (w *combatWorld) CloneStageTimer(self script.Handle, section, titleKey string, seconds int) bool {
+	inst := w.cloneInstOf(self)
+	if inst == nil || seconds <= 0 {
+		return false
+	}
+	title := 0
+	if n, err := strconv.Atoi(titleKey); err == nil {
+		title = n
+	}
+	w.s.cloneStageTimerAdd(inst, section, title, seconds, 1)
+	return true
+}
+
+// CloneStageTimerClose nx_clone_stage_timer_close(self)：撤阶段计时行。
+func (w *combatWorld) CloneStageTimerClose(self script.Handle) bool {
+	inst := w.cloneInstOf(self)
+	return inst != nil && w.s.cloneStageTimerDel(inst)
+}
+
+// CloneCountAdd nx_clone_count_add(self, key, titleKey, cur, max)：363 计数行。
+func (w *combatWorld) CloneCountAdd(self script.Handle, key, titleKey string, cur, max int) bool {
+	inst := w.cloneInstOf(self)
+	if inst == nil || key == "" || max <= 0 {
+		return false
+	}
+	return w.s.cloneCountAdd(inst, key, titleKey, cur, max)
+}
+
+// CloneCountInc nx_clone_count_inc(self, key[, delta])：计数递增（计满删行）。
+func (w *combatWorld) CloneCountInc(self script.Handle, key string, delta int) int {
+	inst := w.cloneInstOf(self)
+	if inst == nil {
+		return -1
+	}
+	return w.s.cloneCountInc(inst, key, delta)
+}
+
+// CloneCountRemove nx_clone_count_remove(self, key)：删计数行。
+func (w *combatWorld) CloneCountRemove(self script.Handle, key string) bool {
+	inst := w.cloneInstOf(self)
+	return inst != nil && w.s.cloneCountRemove(inst, key)
+}
+
+// ClonePrepShowShift nx_clone_prepshow_open(self)：开闸＝365 删首行。
+func (w *combatWorld) ClonePrepShowShift(self script.Handle) bool {
+	inst := w.cloneInstOf(self)
+	if inst == nil {
+		return false
+	}
+	return w.s.clonePrepShowShift(inst) != nil
 }

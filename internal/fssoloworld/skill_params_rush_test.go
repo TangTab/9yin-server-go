@@ -643,14 +643,15 @@ func TestSkillRushAirborneCastTiersAndAOI(t *testing.T) {
 	finish("CantMove=0 | CantParry=0 | CurSkillID= | CurIsAirSkill=0")
 	f.advance(7 * time.Second)
 
-	// ③ 仍在空中，8m 外按压（3D 8.54 ∈ (直收带 3.5, 14.5]）：受理即授，没有 m25。
+	// ③ 仍在空中，8m 外按压（3D 8.54 ∈ (直收带 3.5, 14.5]）：受理即授，没有 m25，也不带
+	// CurIsAirSkill（即授形）。
 	s.handleSkillCast(pl, castMessage(rushSkill, 92, 5, 200, 1, &target, 100, 8, 200))
 	text = strings.Join(describeFrames(t, f.take(), f.origin), " | ")
 	assertSequence(t, text, "CurSkillID="+rushSkill,
 		"m24(o:1/1,i:61,f:98.500,f:8.000,f:200.000,i:2,s:qg_fastruning_s_0h_01)",
 		"CantMove=1 | CantParry=1", "MP=46", "QingGongPoint=120", "m707(i:15)")
-	if strings.Contains(text, "m25(") || strings.Contains(text, "PauseSkill=") {
-		t.Fatalf("受理即授不应带 m25 / PauseSkill: %s", text)
+	if strings.Contains(text, "m25(") || strings.Contains(text, "PauseSkill=") || strings.Contains(text, "CurIsAirSkill") {
+		t.Fatalf("受理即授不应带 m25 / PauseSkill / CurIsAirSkill: %s", text)
 	}
 	if len(watcherFrames) != 1 {
 		t.Fatalf("同场景观察者应收到 1 条裸 c61 广播，got %d", len(watcherFrames))
@@ -662,8 +663,9 @@ func TestSkillRushAirborneCastTiersAndAOI(t *testing.T) {
 	if len(landFrames) < 2 || landFrames[0][0] != 0x21 {
 		t.Fatalf("空中落地首帧应为 0x21 轻功终结符，got %d 帧", len(landFrames))
 	}
-	// 收招：CurSkillID="" 之后补 CurIsAirSkill=0（官服 技能4 146）。
-	finish("CantMove=0 | CantParry=0 | CurSkillID= | CurIsAirSkill=0")
+	// 收招：即授形受理时没带 CurIsAirSkill=4，收招也不补 CurIsAirSkill=0（官服技能4
+	// 60.697 / 187.197：CantMove=0 → CurSkillID=""）。
+	finish("CantMove=0 | CantParry=0 | CurSkillID=")
 
 	// 直收带分族：3m 族 = CastRange+0.5，6m 族 = CastRange+1.0。
 	if got := rushDirectBand(skilldata.Definition{CastRange: 3}); got != 3.5 {
@@ -692,6 +694,32 @@ func TestSkillRushAirStageRearm(t *testing.T) {
 			cdInsert("1", catWindow, "+0ms", "+1000ms", teamNone)+" | "+
 			cdInsert("2", "50000", "+0ms", "+7000ms", "50124")+" | MPRatio=94 | MP=52 | "+
 			casterLoc+" | "+casterSync+" | m20(o:1/1,s:"+areaSkill+",o:0/0,i:0,f:0.000)")
+}
+
+// TestSkillRushAirImmediateRearmNoCurIsAir 空中态的带内按压受理即授后，被新按键覆盖：即授形
+// 全程不碰 CurIsAirSkill（受理没带 4，三清不补 0），轻功终结符照发（人在空中态）。
+func TestSkillRushAirImmediateRearmNoCurIsAir(t *testing.T) {
+	f := newSkillFixture(t)
+	s, pl := f.s, f.pl
+	target := testTarget
+	s.handleMovementUpload(pl, rushAirUpload(0x00002402, 100, 5, 200, 101, 200, 3, 5.5, 9.8))
+	f.take()
+	s.handleSkillCast(pl, castMessage(rushSkill, 100, 5, 200, 1, &target, 110, 5, 200)) // 10m：空中带内
+	granted := strings.Join(describeFrames(t, f.take(), f.origin), " | ")
+	assertSequence(t, granted, "CurSkillID="+rushSkill, "i:61,", "CantMove=1")
+	if strings.Contains(granted, "CurIsAirSkill") || strings.Contains(granted, "m25(") {
+		t.Fatalf("空中态带内按压应受理即授、不带 CurIsAirSkill / m25: %s", granted)
+	}
+	s.handleSkillCast(pl, castMessage(areaSkill, 100, 5, 200, 1, nil, 0, 0, 0))
+	frames := f.take()
+	if got := allDestEntries(t, frames); len(got) != 1 || got[0].MoveFlags != rushQinggongReleaseFlags {
+		t.Fatalf("空中态即授被覆盖应先补轻功终结符: %s", allDestText(got))
+	}
+	text := strings.Join(describeFrames(t, frames, f.origin), " | ")
+	assertSequence(t, text, "CantMove=0 | CantParry=0 | CurSkillID= | m26() | PauseSkill= | CurSkillID="+areaSkill)
+	if strings.Contains(text, "CurIsAirSkill") {
+		t.Fatalf("即授形的三清不应补 CurIsAirSkill=0: %s", text)
+	}
 }
 
 // TestSkillAreaGroundRush 范围点地冲锋技（CanRush + 无锁定目标 + 地面点，官服 CS_jh_hyjf07）：

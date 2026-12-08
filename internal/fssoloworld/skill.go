@@ -17,8 +17,9 @@ package fssoloworld
 //	锁定冲锋技带外             暂存簇（skillrush.go）：CurSkillID → [CurIsAirSkill=4] →
 //	                          CurSkillTarget → m25 → PauseSkill → m707[15]；进带上报再发
 //	                          c61 授予簇，m212 到位发落地簇
-//	锁定冲锋技离地带内         受理即授：CurSkillID → CurSkillTarget → c61 → CantMove/
-//	                          CantParry=1 → 冷却行 → MPRatio/MP → m707[15]
+//	锁定冲锋技带内             受理即授（不等客户端的接近上报）：CurSkillID →
+//	                          CurSkillTarget → c61 → CantMove/CantParry=1 → 冷却行 →
+//	                          MPRatio/MP → m707[15]
 //	范围点地冲锋技（带地面点） 领头 0x1F/m337 朝地面点 → CurSkillID → [c61 授予簇 →
 //	                          m707[15]]，或直收簇（m20 尾带地面点）
 //	闪击通道技（skillflash.go） [清扫] → CurSkillID → CurSkillTarget → 锁态链 →
@@ -702,8 +703,8 @@ func (s *Server) planSkillCast(pl *Player, def skilldata.Definition, cast skillC
 	if rearm {
 		b.frames = append(s.clearStagedLocked(b.ident, st), b.frames...)
 	}
-	// 冲锋技（skillrush.go）先于射程闸门分流：地面直收带内直收；带外暂存；离地近距直收
-	//（受理簇带 CurIsAirSkill=4）；离地带内受理即授；范围点地（带地面点）领头一对朝地面点。
+	// 冲锋技（skillrush.go）先于射程闸门分流：地面直收带内直收；带内受理即授；带外暂存；
+	// 离地近距直收（受理簇带 CurIsAirSkill=4）；范围点地（带地面点）领头一对朝地面点。
 	areaGround := def.CanRush && !needsTarget && cast.hasGround
 	airCast := false
 	if cast.hasTarget && needsTarget {

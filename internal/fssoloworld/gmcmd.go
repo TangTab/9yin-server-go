@@ -105,10 +105,15 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		return
 	}
 	if len(fields) < 2 {
-		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|equiptmpl|treasure|mail|dummy|bot|scene|guide|rage|move|livepoint|faculty|holdfaculty|livespeed|actratio|five|jingmai|title|origin|ngpoint|binglu|trigger|vip|save> <who> [args]\r>gm ratio [key [倍率|reset]] / gm loot [normal|always|off|reset] / gm items <query> [viewID] [limit] / gm taolu <type> / gm ngbooks：无目标玩家\r>end\r")
+		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|equiptmpl|treasure|mail|dummy|bot|scene|guide|rage|move|livepoint|faculty|holdfaculty|livespeed|actratio|five|jingmai|title|origin|ngpoint|binglu|trigger|vip|save> <who> [args]\r>gm ratio [key [倍率|reset]] / gm loot [normal|always|off|reset] / gm items <query> [viewID] [limit] / gm taolu <type> / gm ngbooks / gm bot taolus：无目标玩家\r>end\r")
 		return
 	}
 	sub, who := fields[0], fields[1]
+	// gm bot taolus：AI 玩家的套路预设清单（纯目录查询，无目标玩家；botconfig.go）。
+	if sub == "bot" && len(fields) == 2 && strings.EqualFold(who, "taolus") {
+		s.gmBotTaolus(nc)
+		return
+	}
 	// gm items 是纯目录查询（无目标玩家）：分流在目标解析之前。
 	if sub == "items" {
 		e.gmItemsCommand(nc, fields)

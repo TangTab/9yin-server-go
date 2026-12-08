@@ -18,11 +18,12 @@ import (
 )
 
 // officialBystanderOrder 官服玩家建档的属性序（群战包 1,592 帧里出现过的属性名按相容序；
-// 只留名，不带值）。bystanderOrder 必须是它的子序列。
+// 只留名，不带值）。bystanderOrder 必须是它的子序列。Sex 只在女性建档里出现（女 441 帧全带、
+// 男 1,151 帧全不带），恒在 Type 之后、Photo 之前（2026-12-08 `tmp/botsex` 的 sextab 交叉）。
 var officialBystanderOrder = []string{
 	"Name", "GuildKillLevel", "GuildName", "GuildTitle", "GuildMemberAuthStep", "GuildMemberAuthSubStep",
 	"Mount", "CurRiderType", "NewTerritoryCampIndex", "NewTerritoryPKVal", "Book", "NLBOriginLevel", "Type",
-	"Photo", "Face", "Hair", "School", "LeaveSchoolType", "LastSchool", "PowerLevel", "ActionSpeed",
+	"Sex", "Photo", "Face", "Hair", "School", "LeaveSchoolType", "LastSchool", "PowerLevel", "ActionSpeed",
 	"OperateMode", "Saddle", "BodySize", "BodyType", "BodyScale", "BodyFace", "CharacterFlag",
 	"CharacterValue", "TitleID", "InteractStatus", "DropHeightPub", "Hat", "Cloth", "Pants", "Shoes",
 	"Weapon", "ShotWeapon", "ActionSet", "ShowEquipType", "Cloak", "Waist", "HasLearnExtSkill", "PKMode",
@@ -321,6 +322,65 @@ func TestBystanderOrderFollowsOfficial(t *testing.T) {
 	if !inOrder(BystanderOrder(), officialBystanderOrder) {
 		t.Fatalf("bystanderOrder 不是官服玩家建档属性序的子序列：%v", BystanderOrder())
 	}
+}
+
+// TestBystanderFemaleCarriesSex 女性建档带 Sex=1、男不带（官服形：群战包女 441 帧全带、男 1,151 帧
+// 全不带）；位置恒在 Type 之后、Photo 之前；与自己的 0x0D 的 Sex 同源。客户端给「别人」的性别就
+// 看这一位——客户端 role_composite.lua 对 Type=2 的场景对象是 `sex = 0; if FindProp("Sex") then
+// sex = QueryProp("Sex")`：没有 Sex 即按 0（男）处理。漏了它，女号在别人眼里是男号的骨架、动作和
+// 头套一张女模型（真机 2026-12-08：女角色的克隆人只有身体是女的、动作和头都是男的、模型变形）。
+// 离线化身（带 Shadow）同一条链，一并守。BodyType 的男女映射（男 2 / 女 1）同批官服帧定版。
+func TestBystanderFemaleCarriesSex(t *testing.T) {
+	cardLayers(t, nil)
+	check := func(t *testing.T, ctx Context, female bool) {
+		t.Helper()
+		props := mustBystanderProps(t, ctx)
+		names := propNames(props)
+		order := officialBystanderOrder
+		if ctx.Shadow != nil { // 离线化身的尾段属性官服序夹具里没有（单列校验）：按本仓的全序查
+			order = append(append([]string(nil), BystanderOrder()...), "OfflineJobStep", "OfflineJobId", "OffLineState", "TrusteeTime", "IsAbducted")
+		}
+		if !inOrder(names, order) {
+			t.Fatalf("建档属性序乱了：%v", names)
+		}
+		i := slices.Index(names, "Sex")
+		if !female {
+			if i >= 0 {
+				t.Fatalf("男号建档不该带 Sex（官服男 1,151 帧全不带）：%v", names)
+			}
+			return
+		}
+		if i <= 0 || names[i-1] != "Type" || i+1 >= len(names) || names[i+1] != "Photo" {
+			t.Fatalf("女号建档的 Sex 应紧跟 Type、排在 Photo 前：%v", names)
+		}
+		if props[i].Value.Byte != 1 || props[i].Index != playerIdx("Sex") {
+			t.Fatalf("女号建档的 Sex=%+v，want 下标 %d 值 1", props[i], playerIdx("Sex"))
+		}
+		// 与自己的 0x0D 同源（本人的物化帧一直是对的：别的客户端眼里的她不对，就是这里漏了）。
+		// 0x0D 里必须真有这一项、且逐字节相同——只比「出现过的」会让缺项静默通过。
+		same := false
+		for _, p := range appearanceProps(ctx) {
+			if p.Name == "Sex" {
+				same = PropWire(p) == PropWire(props[i])
+			}
+		}
+		if !same {
+			t.Fatalf("建档的 Sex 与 0x0D 不同源（或 0x0D 没有 Sex）：建档=%x", PropWire(props[i]))
+		}
+		if j := slices.Index(names, "BodyType"); j < 0 || props[j].Value.Int32 != 1 {
+			t.Fatalf("女号建档的 BodyType 应为 1：%v", names)
+		}
+	}
+	check(t, testContext(t), false)
+	state, err := rolestate.BuildRoleState(rolestate.DefaultBook, 2, `icon\players\girl01_create.png`, 0)
+	if err != nil || state.Sex != 2 {
+		t.Fatalf("build female role state: %v sex=%d", err, state.Sex)
+	}
+	ctx := testContext(t)
+	ctx.State = state
+	check(t, ctx, true)
+	ctx.Shadow = &ShadowInfo{LogicState: 106, JobID: "LX_001_001", JobStep: 2, OffLineState: 21}
+	check(t, ctx, true)
 }
 
 // 0x2D 编码器对官服抓包样本逐字节对拍：解出属性表再编码，应还原原帧（串 / 空串 /

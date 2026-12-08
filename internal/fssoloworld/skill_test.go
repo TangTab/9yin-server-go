@@ -516,7 +516,7 @@ func TestSkillRushStagedGrantLanding(t *testing.T) {
 func TestSkillRushRearmByNewCast(t *testing.T) {
 	f := newSkillFixture(t)
 	target := testTarget
-	f.s.handleSkillCast(f.pl, castMessage(rushSkill, 100, 5, 200, 1, &target, 106, 5, 200))
+	f.s.handleSkillCast(f.pl, castMessage(rushSkill, 97, 5, 200, 1, &target, 106, 5, 200)) // 9m 带外暂存
 	f.take()
 	f.s.handleSkillCast(f.pl, castMessage(areaSkill, 100, 5, 200, 1, nil, 0, 0, 0))
 	f.assertFrames(t, f.take(),
@@ -535,7 +535,7 @@ func TestSkillRushRearmByNewCast(t *testing.T) {
 func TestSkillRushExpiryClears(t *testing.T) {
 	f := newSkillFixture(t)
 	target := testTarget
-	f.s.handleSkillCast(f.pl, castMessage(rushSkill, 100, 5, 200, 1, &target, 106, 5, 200))
+	f.s.handleSkillCast(f.pl, castMessage(rushSkill, 97, 5, 200, 1, &target, 106, 5, 200)) // 9m 带外暂存
 	f.take()
 	f.pl.combat.mu.Lock()
 	seq := f.pl.combat.staged.seq

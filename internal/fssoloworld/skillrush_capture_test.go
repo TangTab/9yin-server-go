@@ -303,33 +303,80 @@ func TestRushSyncEntry(t *testing.T) {
 	f4.finish()
 }
 
-// TestSkillRushPressFallback 地面带内按压：先暂存（官服同形），rushPressGrantWait 内客户端
-// 没有任何上报就在按压位补授（2433 真机：本服登录方言下站立按压零上报）。
-func TestSkillRushPressFallback(t *testing.T) {
-	f := newCombatFixture(t, 6, map[string]string{"MaxLife": "9000"})
+// TestSkillRushInBandPressGrantsImmediately 带内按压按下即冲锋（2026-12-07 用户裁决：走向目标
+// 不由服务端控制，服务端只管冲锋）：受理簇里直接接 c61 授予簇（CurSkillID → CurSkillTarget →
+// c61 → CantMove/CantParry=1 → 冷却 / 消耗 → m707[15]），没有 m25 / PauseSkill，不等客户端的
+// 接近上报、也没有补授定时器（形同官服再武装 技能4 187.197）。
+func TestSkillRushInBandPressGrantsImmediately(t *testing.T) {
+	f := newCombatFixture(t, 6, map[string]string{"MaxLife": "9000"}) // 怪在 (106,5,200)
 	s, pl := f.s, f.pl
-	s.handleSkillCast(pl, castMessage(rushSkill, 100, 5, 200, 1.571, f.target(), 106, 5, 200))
-	if got := wantText(combatText(s, pl, f.monster, f.take())); !strings.Contains(got, "m707(i:15)") || strings.Contains(got, "i:61,") {
-		t.Fatalf("6m 按压应先暂存: %s", got)
-	}
-	f.advance(rushPressGrantWait - time.Millisecond)
-	s.CombatPump()
-	if got := f.take(); len(got) != 0 {
-		t.Fatalf("补授时延之前不应授予: %v", got)
-	}
-	f.advance(time.Millisecond)
-	s.CombatPump()
+	s.handleSkillCast(pl, castMessage(rushSkill, 100, 5, 200, 1.571, f.target(), 106, 5, 200)) // 6m ∈ (3.5, 6.5]
 	got := wantText(combatText(s, pl, f.monster, f.take()))
-	if !strings.Contains(got, "m24(me,i:61,f:104.500,f:6.000,f:200.000,i:1,s:qg_fastrun_0h_01) | me:CantMove=1 | me:CantParry=1") {
-		t.Fatalf("带内按压无上报应在按压位补授: %s", got)
+	if strings.Contains(got, "m25(") || strings.Contains(got, "PauseSkill=") {
+		t.Fatalf("带内按压不应先暂存: %s", got)
 	}
-	// 上报先到：补授定时器作废，之后到点不再重复授予。
-	s.handleDashLanding(pl, moveMessage(212, 104.5, 5, 200, 0, func() *int32 { v := int32(1); return &v }()))
-	f.take()
-	f.advance(rushPressGrantWait + time.Second)
+	assertSequence(t, got, "CurSkillID="+rushSkill, "CurSkillTarget=",
+		"m24(me,i:61,f:104.500,f:6.000,f:200.000,i:1,s:qg_fastrun_0h_01) | me:CantMove=1 | me:CantParry=1", "m707(i:15)")
+	pl.combat.mu.Lock()
+	granted := pl.combat.staged != nil && pl.combat.staged.granted
+	pl.combat.mu.Unlock()
+	if !granted {
+		t.Fatal("带内按压受理后应即处于已授予态")
+	}
+	// 其后客户端零上报：只剩冲刺同步条目按 rushSyncFlushDelay 单发（0x21），没有第二次授予。
+	f.advance(rushSyncFlushDelay + time.Millisecond)
 	s.CombatPump()
-	f.take()
+	if got := f.take(); len(got) != 1 || got[0][0] != 0x21 {
+		t.Fatalf("带内按压后零上报只应单发同步条目: %s", wantText(combatText(s, pl, f.monster, got)))
+	}
+	// m212 到位：落地簇照发。
+	tail := int32(1)
+	s.handleDashLanding(pl, moveMessage(212, 104.5, 5, 200, 0, &tail))
+	if got := wantText(combatText(s, pl, f.monster, f.take())); !strings.Contains(got, "m26()") || !strings.Contains(got, "m19(") {
+		t.Fatalf("落地簇应照发: %s", got)
+	}
+	// 其后是照常的命中结算：整段里没有第二次授予。
+	f.advance(3 * time.Second)
+	s.CombatPump()
+	if got := wantText(combatText(s, pl, f.monster, f.take())); strings.Contains(got, "i:61,") {
+		t.Fatalf("带内按压只授予一次: %s", got)
+	}
 	f.finish()
+}
+
+// TestSkillRushApproachIsClientDriven 走向目标不由服务端控制：带外按压只回暂存簇；此后客户端
+// 自己的走上报，服务端只按原样回显本人记录（标志位＝m15 的 id、目的地＝上报目的地），不排
+// 任何服务端自己发起的驱动条目、不发 c61；上报进带那一刻才授予冲锋。
+func TestSkillRushApproachIsClientDriven(t *testing.T) {
+	f := newSkillFixture(t)
+	s, pl := f.s, f.pl
+	target := testTarget
+	s.handleSkillCast(pl, castMessage(rushSkill, 94, 5, 200, 1.571, &target, 110, 5, 200)) // 16m 带外
+	staged := strings.Join(describeFrames(t, f.take(), f.origin), " | ")
+	assertSequence(t, staged, "CurSkillID="+rushSkill, "m25(i:30000,s:skill_pause) | PauseSkill="+rushSkill+" | m707(i:15)")
+	if strings.Contains(staged, "i:61,") {
+		t.Fatalf("带外按压不应授予: %s", staged)
+	}
+	// 客户端自己走近：14 / 11 / 8m 仍在带外——每条上报只换回它自己的回显。
+	for _, x := range []float32{96, 99, 102} {
+		s.handleMovementUpload(pl, rushWalkUpload(0x00000F01, x, 5, 200, 110, 200, 4.5, 1.571))
+		frames := f.take()
+		text := strings.Join(describeFrames(t, frames, f.origin), " | ")
+		if strings.Contains(text, "i:61,") || strings.Contains(text, "f:0x470") {
+			t.Fatalf("走近过程中服务端不该发 c61 / 冲刺同步条目: %s", text)
+		}
+		entries := allDestEntries(t, frames)
+		if len(entries) != 1 || entries[0].MoveFlags != 0x00000F01 || entries[0].DestX != 110 {
+			t.Fatalf("带外的走上报只应换回它自己的回显（x=%v）: %s", x, allDestText(entries))
+		}
+	}
+	// 进带（5m）的那条上报才授予：从上报位起冲，落点＝目标身前 1.5m。
+	s.handleMovementUpload(pl, rushWalkUpload(0x00000F01, 105, 5, 200, 110, 200, 4.5, 1.571))
+	text := strings.Join(describeFrames(t, f.take(), f.origin), " | ")
+	assertSequence(t, text, "m24(o:1/1,i:61,f:108.500,f:6.000,f:200.000,i:1,s:qg_fastrun_0h_01)", "CantMove=1 | CantParry=1")
+	if state := f.combatStateText(); !strings.Contains(state, "staged=true locked=true") {
+		t.Errorf("进带授予后会话态不符: %s", state)
+	}
 }
 
 // TestSkillRushRearmDeniedPressKeepsRush 冲锋在途再按被闸门拒掉的技能（冷却中）：零应答，
@@ -487,11 +534,11 @@ func TestRushSyncEntryAir(t *testing.T) {
 }
 
 // TestRushStageVoidOnFightSessionEnd 切图 / 重进 / 下线收束战斗会话时在途的冲锋一并作废（不发帧）：
-// 补授、落地兜底、暂存到期到点都不再发帧。
+// 落地兜底、暂存到期到点都不再发帧。
 func TestRushStageVoidOnFightSessionEnd(t *testing.T) {
 	f := newCombatFixture(t, 6, map[string]string{"MaxLife": "9000"})
 	s, pl := f.s, f.pl
-	s.handleSkillCast(pl, castMessage(rushSkill, 100, 5, 200, 1.571, f.target(), 106, 5, 200)) // 带内暂存
+	s.handleSkillCast(pl, castMessage(rushSkill, 97, 5, 200, 1.571, f.target(), 106, 5, 200)) // 9m 带外暂存
 	f.take()
 	s.endFightSession(pl, "test")
 	pl.combat.mu.Lock()
@@ -503,7 +550,7 @@ func TestRushStageVoidOnFightSessionEnd(t *testing.T) {
 	f.advance(rushLandingWatch + 31*time.Second)
 	s.CombatPump()
 	if got := wantText(combatText(s, pl, f.monster, f.take())); strings.Contains(got, "i:61,") || strings.Contains(got, "m26()") || strings.Contains(got, "CurSkillID=") {
-		t.Fatalf("会话收束后补授 / 到期都不该再发帧: %s", got)
+		t.Fatalf("会话收束后到期不该再发帧: %s", got)
 	}
 
 	// 已授予的在途冲锋同样作废：落地兜底到点不发落地簇。
@@ -645,25 +692,21 @@ func TestRushIdleHeartbeatKeepsAirState(t *testing.T) {
 }
 
 // TestSkillRushGroundedAboveTargetAirTier 站在高处打低处（官服技能1 154.148：人停在坡上，
-// 比目标高 1.45m、水平 7m）：按压照地面形态暂存（不带 CurIsAirSkill=4、不受理即授），
-// 上报进带后按空中档授予（flag 2、空中动作）；同步条目取空中形（0x4704、目的地 y＝落点
-// y、空中档速）；人不在空中态，落地不发轻功终结符。
+// 比目标高 1.45m）：档位是空中但不直收（水平在直收带内也不）；带内按压受理即授（flag 2、
+// 空中动作；受理簇照地面形态不带 CurIsAirSkill=4、没有 m25），带外按压照地面形态暂存、
+// 上报进带后同样按空中档授予；同步条目取空中形（0x4704、目的地 y＝落点 y、空中档速）；
+// 人不在空中态，落地不发轻功终结符。
 func TestSkillRushGroundedAboveTargetAirTier(t *testing.T) {
 	f := newCombatFixture(t, 6, map[string]string{"MaxLife": "9000"}) // 怪在 (106,5,200)
 	s, pl := f.s, f.pl
 	s.handleMovementUpload(pl, rushStopUpload(0xA0000700, 100, 6.5, 200, 0)) // 停在高处（+1.5m）
 	f.take()
-	s.handleSkillCast(pl, castMessage(rushSkill, 100, 6.5, 200, 1.571, f.target(), 106, 5, 200))
-	staged := wantText(combatText(s, pl, f.monster, f.take()))
-	if !strings.Contains(staged, "m25(i:30000,s:skill_pause)") || strings.Contains(staged, "CurIsAirSkill") ||
-		strings.Contains(staged, "i:61,") {
-		t.Fatalf("站高处的按压应照地面形态暂存: %s", staged)
-	}
-	// 接近上报：人仍站在同一高度，水平 5m → 空中带内，空中档授予。
-	s.handleRushApproach(pl, moveMessage(220, 101, 6.5, 200, 0, nil))
-	grant := wantText(combatText(s, pl, f.monster, f.take()))
-	if !strings.Contains(grant, "m24(me,i:61,f:104.500,f:6.000,f:200.000,i:2,s:qg_fastruning_s_0h_01)") {
-		t.Fatalf("人高于目标的授予应带 flag=2 与空中动作（落点 y＝目标 y+1）: %s", grant)
+	s.handleSkillCast(pl, castMessage(rushSkill, 100, 6.5, 200, 1.571, f.target(), 106, 5, 200)) // 水平 6m：空中带内
+	granted := wantText(combatText(s, pl, f.monster, f.take()))
+	assertSequence(t, granted, "CurSkillID="+rushSkill,
+		"m24(me,i:61,f:104.500,f:6.000,f:200.000,i:2,s:qg_fastruning_s_0h_01) | me:CantMove=1 | me:CantParry=1", "m707(i:15)")
+	if strings.Contains(granted, "m25(") || strings.Contains(granted, "CurIsAirSkill") {
+		t.Fatalf("站高处的带内按压应受理即授（照地面形态、不带 CurIsAirSkill）: %s", granted)
 	}
 	f.advance(rushSyncFlushDelay + time.Millisecond)
 	s.CombatPump()
@@ -683,13 +726,29 @@ func TestSkillRushGroundedAboveTargetAirTier(t *testing.T) {
 	assertSequence(t, wantText(combatText(s, pl, f.monster, frames)), "me:CantMove=0 | me:CantParry=0 | me:CurSkillID= | m26() | me:PauseSkill= ")
 	f.finish()
 
+	// 带外按压（水平 20m、高 1.5m）：照地面形态暂存（不带 CurIsAirSkill=4）；客户端自己走近、
+	// 上报进带（水平 5m）后按空中档授予（官服技能1 154.148 的形）。
+	f4 := newCombatFixture(t, 6, map[string]string{"MaxLife": "9000"})
+	f4.s.handleMovementUpload(f4.pl, rushStopUpload(0xA0000700, 86, 6.5, 200, 0))
+	f4.take()
+	f4.s.handleSkillCast(f4.pl, castMessage(rushSkill, 86, 6.5, 200, 1.571, f4.target(), 106, 5, 200))
+	staged := wantText(combatText(f4.s, f4.pl, f4.monster, f4.take()))
+	if !strings.Contains(staged, "m25(i:30000,s:skill_pause)") || strings.Contains(staged, "CurIsAirSkill") ||
+		strings.Contains(staged, "i:61,") {
+		t.Fatalf("站高处的带外按压应照地面形态暂存: %s", staged)
+	}
+	f4.s.handleRushApproach(f4.pl, moveMessage(220, 101, 6.5, 200, 0, nil))
+	if grant := wantText(combatText(f4.s, f4.pl, f4.monster, f4.take())); !strings.Contains(grant,
+		"m24(me,i:61,f:104.500,f:6.000,f:200.000,i:2,s:qg_fastruning_s_0h_01)") {
+		t.Fatalf("人高于目标的进带授予应带 flag=2 与空中动作（落点 y＝目标 y+1）: %s", grant)
+	}
+	f4.finish()
+
 	// 落地：同样没有轻功终结符（0x21），落地簇照发。
 	f1 := newCombatFixture(t, 6, map[string]string{"MaxLife": "9000"})
 	f1.s.handleMovementUpload(f1.pl, rushStopUpload(0xA0000700, 100, 6.5, 200, 0))
 	f1.take()
 	f1.s.handleSkillCast(f1.pl, castMessage(rushSkill, 100, 6.5, 200, 1.571, f1.target(), 106, 5, 200))
-	f1.take()
-	f1.s.handleRushApproach(f1.pl, moveMessage(220, 101, 6.5, 200, 0, nil))
 	f1.take()
 	tail := int32(1)
 	f1.s.handleDashLanding(f1.pl, moveMessage(212, 104.5, 5, 200, 0, &tail))
@@ -702,79 +761,55 @@ func TestSkillRushGroundedAboveTargetAirTier(t *testing.T) {
 	}
 	f1.finish()
 
-	// 按压位已在空中带内（水平 6m、高 1.5m）：同样挂补授，没有上报到点按空中档补授。
-	f2 := newCombatFixture(t, 6, map[string]string{"MaxLife": "9000"})
-	f2.s.handleMovementUpload(f2.pl, rushStopUpload(0xA0000700, 100, 6.5, 200, 0))
-	f2.take()
-	f2.s.handleSkillCast(f2.pl, castMessage(rushSkill, 100, 6.5, 200, 1.571, f2.target(), 106, 5, 200))
-	f2.take()
-	f2.advance(rushPressGrantWait + time.Millisecond)
-	f2.s.CombatPump()
-	fallback := wantText(combatText(f2.s, f2.pl, f2.monster, f2.take()))
-	if !strings.Contains(fallback, "i:61,f:104.500,f:6.000,f:200.000,i:2,") {
-		t.Fatalf("站高处的带内按压无上报应按空中档补授: %s", fallback)
-	}
-	f2.finish()
-
-	// 水平 3m（直收带内）但高 1.5m：同样不直收，照样暂存。
+	// 水平 3m（直收带内）但高 1.5m：不直收，受理即授（flag 2）。
 	f3 := newCombatFixture(t, 6, map[string]string{"MaxLife": "9000"})
 	f3.s.handleMovementUpload(f3.pl, rushStopUpload(0xA0000700, 103, 6.5, 200, 0))
 	f3.take()
 	f3.s.handleSkillCast(f3.pl, castMessage(rushSkill, 103, 6.5, 200, 1.571, f3.target(), 106, 5, 200))
 	near := wantText(combatText(f3.s, f3.pl, f3.monster, f3.take()))
-	if !strings.Contains(near, "m25(i:30000,s:skill_pause)") || strings.Contains(near, "m284()") {
-		t.Fatalf("站高处即使水平在直收带内也不直收: %s", near)
+	if !strings.Contains(near, "i:61,f:104.500,f:6.000,f:200.000,i:2,") || strings.Contains(near, "m284()") ||
+		strings.Contains(near, "m25(") {
+		t.Fatalf("站高处即使水平在直收带内也不直收，受理即授: %s", near)
 	}
 	f3.finish()
 }
 
 // TestSkillRushTierHeightBoundary 档位只看「人高于目标」：高 0.5m 仍是地面档（官服地面档最高
-// 样本 +0.74），高 1.5m 起是空中档；人低于目标 1.5m 仍是地面档（坡地打高处）。
+// 样本 +0.74），高 1.5m 起是空中档；人低于目标 1.5m 仍是地面档（坡地打高处）。按压受理与
+// 带外暂存后的进带上报同一口径。
 func TestSkillRushTierHeightBoundary(t *testing.T) {
 	for _, tc := range []struct {
 		playerY, targetY float32
 		air              bool
 	}{{4.0, 3.5, false}, {2.0, 3.5, false}, {5.0, 3.5, true}, {4.6, 3.5, true}} {
+		want, other := ",i:1,s:qg_fastrun_0h_01)", ",i:2,s:qg_fastruning_s_0h_01)"
+		if tc.air {
+			want, other = other, want
+		}
+		// 带内按压（水平 6m）：受理即授，档位按按压位判。
 		f := newSkillFixture(t)
 		s, pl := f.s, f.pl
 		s.handleMovementUpload(pl, rushStopUpload(0xA0000700, 100, tc.playerY, 200, 0))
 		f.take()
 		target := testTarget
 		s.handleSkillCast(pl, castMessage(rushSkill, 100, tc.playerY, 200, 1.571, &target, 106, tc.targetY, 200))
-		f.take()
-		s.handleRushApproach(pl, moveMessage(220, 101, tc.playerY, 200, 0, nil))
 		text := strings.Join(describeFrames(t, f.take(), f.origin), " | ")
-		want, other := ",i:1,s:qg_fastrun_0h_01)", ",i:2,s:qg_fastruning_s_0h_01)"
-		if tc.air {
-			want, other = other, want
-		}
 		if !strings.Contains(text, want) || strings.Contains(text, other) {
-			t.Fatalf("人 y=%v 目标 y=%v：档位不符（want air=%t）: %s", tc.playerY, tc.targetY, tc.air, text)
+			t.Fatalf("按压 人 y=%v 目标 y=%v：档位不符（want air=%t）: %s", tc.playerY, tc.targetY, tc.air, text)
+		}
+		// 带外暂存后进带上报（水平 5m）：同一口径。
+		f2 := newSkillFixture(t)
+		s, pl = f2.s, f2.pl
+		s.handleMovementUpload(pl, rushStopUpload(0xA0000700, 100, tc.playerY, 200, 0))
+		f2.take()
+		s.handleSkillCast(pl, castMessage(rushSkill, 100, tc.playerY, 200, 1.571, &target, 116, tc.targetY, 200)) // 16m 带外
+		f2.take()
+		s.handleRushApproach(pl, moveMessage(220, 111, tc.playerY, 200, 0, nil))
+		text = strings.Join(describeFrames(t, f2.take(), f2.origin), " | ")
+		if !strings.Contains(text, want) || strings.Contains(text, other) {
+			t.Fatalf("上报 人 y=%v 目标 y=%v：档位不符（want air=%t）: %s", tc.playerY, tc.targetY, tc.air, text)
 		}
 	}
-}
-
-// TestSkillRushPressFallbackAtPressPosition 补授取受理时的按压位，不取其后的存档位：带内按压后
-// 来了一条直收带内的上报（不授予、但把存档位改到别处），到点仍从按压位起冲。
-func TestSkillRushPressFallbackAtPressPosition(t *testing.T) {
-	f := newCombatFixture(t, 6, map[string]string{"MaxLife": "9000"}) // 怪在 (106,5,200)
-	s, pl := f.s, f.pl
-	s.handleSkillCast(pl, castMessage(rushSkill, 100, 5, 200, 1.571, f.target(), 106, 5, 200))
-	f.take()
-	// (104.5, 5, 203)：离目标 3.35m，直收带内 → 不授予。
-	s.handleRushApproach(pl, moveMessage(220, 104.5, 5, 203, 0, nil))
-	if got := f.take(); len(got) != 0 {
-		t.Fatalf("直收带内的上报不应授予: %v", got)
-	}
-	f.advance(rushPressGrantWait + time.Millisecond)
-	s.CombatPump()
-	// 从按压位 (100,5,200) 起冲：落点＝目标身前 1.5m（104.5，朝 −X）。
-	// 若取了存档位 (104.5,5,203)，落点会偏到 (105.79, 6, 201.34)。
-	got := wantText(combatText(s, pl, f.monster, f.take()))
-	if !strings.Contains(got, "m24(me,i:61,f:104.500,f:6.000,f:200.000,i:1,") {
-		t.Fatalf("补授应从按压位起冲: %s", got)
-	}
-	f.finish()
 }
 
 // TestSkillRushAreaLeadTrustsNearbyStoredPosition 范围点地领头位置对：存档位离按压位 3m 内取存档位

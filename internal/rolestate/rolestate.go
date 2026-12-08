@@ -209,6 +209,12 @@ type RoleState struct {
 	// CloneResetCount 已用重置次数（玩家属性 ResetCount；客户端显示
 	// 7-它）。周清零的周界时刻未核——先不做自动清零，GM 可清。
 	CloneResetCount int `json:"cloneResetCount,omitempty"`
+	// CloneChallenges 148 clone_challenge_success_rec 行源（每配置一行，
+	// 通关 Count+1；官服暮色抓包 §五）。
+	CloneChallenges []CloneChallenge `json:"cloneChallenges,omitempty"`
+	// ClonePassLevels 149 clone_success_level_rec 行源（每配置一行、四个
+	// 难度各计成功次数；通关对应档 +1）。
+	ClonePassLevels []CloneSuccessLevel `json:"clonePassLevels,omitempty"`
 
 	// ---- 九阴志·武学来历（fssoloworld/wuxuenote.go；note_wuxue_rec 记录行的行源）----
 
@@ -348,15 +354,32 @@ type Repute struct {
 	Flag int32 `json:"flag,omitempty"`
 }
 
-// CloneRec 一条副本检查点（clone_rec_save 一行；设计书 §6.4 七列的行源——
-// 场景号 / 进度 / 唯一号 / 进入时刻 / 0 / 「天,小时,分」剩余 / 难度；后三样
-// 推行时现算，不落档）。
+// CloneRec 一条副本检查点（clone_rec_save 一行；官服列口径＝SourceID /
+// 实例 ID / 32 位键 / 进入时刻 FILETIME 毫秒 / 0 / 空 / 难度——暮色抓包 §五；
+// c2/c5 推行时现算，其余落档）。
 type CloneRec struct {
 	SceneID  int    `json:"sceneID"`  // scenes.ini 首节号（客户端反查配置串）
 	Config   string `json:"config"`   // ini\scene\cloneXXX（服务端权威键）
 	Level    int    `json:"level"`    // 难度 1..4
 	Progress int    `json:"progress"` // 已通关关数（续打初值）
 	EnterAt  int64  `json:"enterAt"`  // 进入时刻（Unix 秒；7 天过期＝A5）
+	Source   int    `json:"source,omitempty"` // 0x0B/147 c0 的 SourceID（scenes.ini 难度变体节号；建行时定格）
+	InstID   int    `json:"instID,omitempty"` // 0x0B/147 c1 的 ID（实例序 2000+实例号；行帧推送时定格）
+}
+
+// CloneChallenge 148 clone_challenge_success_rec 一行：配置串 / 成功次数 /
+// 附加值（官服 clone003 行 215→216、9501；附加值语义未知，存档原样回放）。
+type CloneChallenge struct {
+	Config string `json:"config"`
+	Count  int    `json:"count"`
+	Aux    int    `json:"aux,omitempty"`
+}
+
+// CloneSuccessLevel 149 clone_success_level_rec 一行：配置串 + 各难度成功
+// 次数（下标 0..3＝难度 1..4；官服难度 3 → 第 3 列 42→43）。
+type CloneSuccessLevel struct {
+	Config string `json:"config"`
+	Levels [4]int `json:"levels"`
 }
 
 // WuxueNote 九阴志「武学来历」一行（note_wuxue_rec，官方表头六列 [i32,i32,串,串,i32,串]）：

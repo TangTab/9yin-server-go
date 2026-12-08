@@ -727,8 +727,8 @@ func TestGmBotCommand(t *testing.T) {
 	for _, tc := range [][2]string{
 		{"mode=wat", "unknown mode"},
 		{"mode=foe", "M2"},
-		{"skills=x", "未实现"},
-		{"hp=1", "未实现"},
+		{"skills=x", "招式无法识别"}, // 套路 / 招式 / 内功 / 血量 / 伤害选项的用例在 botconfig_test.go
+		{"tree=dump", "未实现"},
 		{"wat=1", "unknown option"},
 	} {
 		if got := gm("bot", "机器人主", "spawn", tc[0]); !strings.Contains(got, tc[1]) {

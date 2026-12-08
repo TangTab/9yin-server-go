@@ -25,6 +25,10 @@ package gmpanel
 //   - item_mail_subpage.mjs「货币与物品」/「邮件」：物品检索分页表（gm items 静默
 //     全量首屏 / 翻页 / 每页行数 / 选中高亮）、发放行在表格上方（gm item）、邮件
 //     正文文本域与附件选行（gm mail config:数量）；
+//   - bot_subpage.mjs「AI 玩家」：套路下拉（gm bot taolus 静默取清单 / 空应答补一趟 /
+//     过滤 / 选中填招式框）、内功下拉（gm ngbooks）、gm bot spawn 的选项命令行
+//     （taolu / skills 的 configID 串 / level / neigong / nglevel / hp / dmg）、
+//     状态表（gm bot list 静默重读 / 点行选中 / 切模式 / 清除 / 解散选中）；
 //   - shell_test.mjs 启动壳（app.js）：导航 / 路由 / 轮询发 Bus tick（详情抽屉
 //     靠它刷）/ 自动刷新开关，详情抽屉的订阅摘除与叠开替换、未建角不出 "null"，
 //     目标下拉失败保留名单，日志「清屏」只显示新行，角色查询深链占位，补全
@@ -60,6 +64,7 @@ func TestMountSubpageJS(t *testing.T)    { runSubpageJS(t, "mount_subpage.mjs") 
 func TestCloneSubpageJS(t *testing.T)    { runSubpageJS(t, "clone_subpage.mjs") }
 func TestItemMailSubpageJS(t *testing.T) { runSubpageJS(t, "item_mail_subpage.mjs") }
 func TestNgPointPageJS(t *testing.T)     { runSubpageJS(t, "ngpoint_page.mjs") }
+func TestBotSubpageJS(t *testing.T)      { runSubpageJS(t, "bot_subpage.mjs") }
 
 // jstestScripts 回归涉及的前端脚本（相对 web/static/assets/js；pages/ 整目录另行
 // 处理，index.html 的 script 清单由 TestIndexScriptTags 守）。app.js 启动壳只在

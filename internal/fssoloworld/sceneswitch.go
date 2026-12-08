@@ -130,6 +130,16 @@ func (s *Server) transferPlayer(pl *Player, dest sceneDestination, source string
 	pl.sceneSwitch = state
 	pl.sceneSwitchMu.Unlock()
 
+	// 进本收尾簇（官服形，暮色抓包 §三）：切走进副本实例前关计数 / 倒计时
+	// 两窗（m254 → m251，0x0C 之前）；离开副本回世界官服没拍到，不发。
+	if dest.Instance != 0 {
+		if frame, err := entergen.CountLimitCloseFrame(); err == nil {
+			s.sendToClient(pl, frame)
+		}
+		if frame, err := entergen.TimeLimitCloseFrame(); err == nil {
+			s.sendToClient(pl, frame)
+		}
+	}
 	s.sendToClient(pl, entergen.ExitSceneFrame()) // 0x0C
 	s.presenceLeave(pl)                           // 看得到我的客户端拆除我的对象（旧 ident 即将作废）
 	s.sendRoleSave(pl)                            // 2433 切图即存档口径
@@ -153,7 +163,16 @@ func (s *Server) transferPlayer(pl *Player, dest sceneDestination, source string
 			prevIdent := pl.wireIdent()
 			s.assignPlayerIdent(pl)
 			ctx := s.enterContext(pl, false) // 新场景 config/resource + 本次进场 ident
-			entry, err := entergen.EntrySceneFrame(ctx.Identity, dest.Config, dest.Resource)
+			// 副本实例的 0x0B 是七属性官服形（Name 真名 / MaxVisuals=100 /
+			// ID / SourceID / Level——暮色抓包 §四）；世界场景维持五属性。
+			inst := pl.cloneInst
+			var entry []byte
+			var err error
+			if inst != nil && inst.no == dest.Instance && inst.def != nil {
+				entry, err = entergen.CloneEntrySceneFrame(ctx.Identity, s.cloneSceneInfoOf(inst))
+			} else {
+				entry, err = entergen.EntrySceneFrame(ctx.Identity, dest.Config, dest.Resource)
+			}
 			if err != nil {
 				pl.setWireIdent(prevIdent)
 				s.trace("scene switch 0x0B failed client=%d: %v", pl.Conn1, err)
@@ -180,7 +199,12 @@ func (s *Server) transferPlayer(pl *Player, dest sceneDestination, source string
 					s.sendToClient(pl, frame)
 				}
 			}
-			s.sendToClient(pl, entry)      // 0x0B
+			s.sendToClient(pl, entry) // 0x0B
+			// 倒计时行 0 紧跟 0x0B、玩家 0x0D 之前（官服形，单推不配 250；
+			// 暮色抓包 §三）。
+			if inst != nil && inst.no == dest.Instance {
+				s.cloneStartTimer(pl, inst)
+			}
 			s.sendToClient(pl, appearance) // 0x0D（0x1F 推迟到 0x09 后）
 			// 0x0D 后补推引导属性（HelpStepID 等）：重入同样重建玩家对象，0x0B 前
 			// 单发的 0x10 到不了场内对象（entergen.GuideMaterializeFrames）。
@@ -418,9 +442,10 @@ func (s *Server) reentryReady(pl *Player, pending *sceneSwitchState) {
 	//（官服 496.691 → 499.733；A3 建议面——禁骑区数据缺，一律按样本走）。
 	// NewRideRec 行已随上面的 MountSequenceFrames 重推。
 	s.rideReentryForbid(pl)
-	// 副本倒计时行首推（cloneentry.go；有时限的实例才发，stage_main 稳定后
-	// 有一次替换重推）。
-	s.cloneReadyTail(pl)
+	// 副本进场尾簇（cloneforms.go）：0x0F 五属性重推（官服在记录行族之后）、
+	// 预显示挡板行 365、CloneUseTime 心跳起搏。倒计时行 0 已在进场簇
+	// （0x0B 后）推过，这里不重推。
+	s.cloneSceneEnterTail(pl)
 	s.sendRoleSave(pl)
 	s.trace("scene switch reentry ready client=%d scene=%s (%s) %d frames",
 		pl.Conn1, pl.roleState.Resource, pending.source, sent)

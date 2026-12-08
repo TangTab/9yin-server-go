@@ -201,9 +201,6 @@ func (s *Server) npcMaterializeOnActivity(pl *Player) {
 		return
 	}
 	s.npcMaterializeSend(pl, "activity")
-	// stage_main 稳定拍：副本倒计时行的替换重推（cloneentry.go；就绪簇尾的
-	// 首推可能被客户端 UI 启动清掉，参考仓教训）。
-	s.cloneTimerReplay(pl)
 }
 
 func (s *Server) npcMaterializeSend(pl *Player, trigger string) {

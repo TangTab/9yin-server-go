@@ -6,7 +6,9 @@ package fssoloworld
 // 倒计时行（重入簇尾首推＋stage_main 重推替换＋通关撤行）与 m2 时间同步。
 
 import (
+	"bytes"
 	"encoding/binary"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -79,8 +81,25 @@ func entryFixtureTree(t *testing.T, extra func(root string)) (*Server, *Player, 
 	prevGap := sceneSwitchGap
 	sceneSwitchGap = 5 * time.Millisecond
 	t.Cleanup(func() { sceneSwitchGap = prevGap })
+	// 进本读条同步调短（官服 3 秒；读条到点才建实例切图）。
+	prevFlow := cloneFlowDuration
+	cloneFlowDuration = 5 * time.Millisecond
+	t.Cleanup(func() { cloneFlowDuration = prevFlow })
 	door := progSpawn(t, catalog, "CloneDoorNpc00029")
 	return s, pl, door
+}
+
+// waitCloneEnter 等读条到点（m26 → cloneEnterResume → 建实例）。
+func waitCloneEnter(t *testing.T, s *Server, pl *Player) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if pl.cloneInst != nil {
+			return
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	t.Fatal("进本读条到点后仍未建实例")
 }
 
 // entryCapture 抓发给客户端的帧（快照读取，观察持续到测试结束）。
@@ -149,7 +168,8 @@ func TestCloneDoorMenuAndEntry(t *testing.T) {
 			t.Errorf("214 cnt/fun[%d]=%d want %d", i, got, v)
 		}
 	}
-	// 选档 112：先 215 关菜单再切图；实例建立、就绪后 npcScene 挂实例键。
+	// 选档 112：m25 读条 → m26 → 215 关菜单（112 菜单路径）→ 切图；读条
+	// 到点建实例（官服形，cloneFlowDuration 已调短）。
 	frame, err := entergen.CustomMessageFrame(112,
 		entergen.CustomObject(door.ObjectID, door.OwnerID), entergen.CustomInt(1))
 	if err != nil {
@@ -158,10 +178,32 @@ func TestCloneDoorMenuAndEntry(t *testing.T) {
 	if !s.clientCustom(pl, frame) {
 		t.Fatal("112 被拒")
 	}
-	if pl.cloneInst == nil {
-		t.Fatal("112 未建实例")
+	if pl.cloneInst != nil {
+		t.Fatal("读条未到点不应先建实例")
 	}
+	if got := entryCustomFrames(dump(), 25); len(got) != 1 {
+		t.Fatalf("应推一帧 m25 读条: %d", len(got))
+	} else {
+		if v := got[0].Values[1].Int32; v != 3000 {
+			t.Errorf("m25 首参应 3000: %d", v)
+		}
+		if got[0].Values[2].Text != "flow_prepare" || got[0].Values[3].Text != "transclone_flow" {
+			t.Errorf("m25 读条名: %q/%q", got[0].Values[2].Text, got[0].Values[3].Text)
+		}
+	}
+	// 读条在途再点进本：拒（不重复 m25、不重复扣次）。
+	before := len(dump())
+	if !s.clientCustom(pl, frame) {
+		t.Fatal("读条在途的二次 112 被误拒为协议错误")
+	}
+	if len(dump()) != before {
+		t.Error("读条在途的二次进本应零应答")
+	}
+	waitCloneEnter(t, s, pl)
 	inst := pl.cloneInst
+	if got := entryCustomFrames(dump(), 26); len(got) != 1 {
+		t.Errorf("读条到点应发一帧 m26: %d", len(got))
+	}
 	if got := entryCustomFrames(dump(), 215); len(got) != 1 {
 		t.Errorf("应推一帧 215 关菜单: %d", len(got))
 	}
@@ -169,7 +211,7 @@ func TestCloneDoorMenuAndEntry(t *testing.T) {
 		s.reentryReady(pl, pending)
 	}
 	if inst.timerRow != true {
-		t.Error("重入簇尾应已推倒计时行")
+		t.Error("进场簇应已推倒计时行")
 	}
 	sent := dump()
 	// m2 时间同步（就绪信息簇首帧；倒计时的时间基准）。
@@ -178,23 +220,30 @@ func TestCloneDoorMenuAndEntry(t *testing.T) {
 	} else if got[0].Values[1].Int64 <= 11644473600000 {
 		t.Errorf("m2 应是 FILETIME 毫秒: %d", got[0].Values[1].Int64)
 	}
-	// 倒计时行（全局域 target=2 的 0x11 记录 362）＋250 刷新。
+	// 倒计时行（全局域 target=2 的 0x11 记录 362）：进场簇单推一次、
+	// 不配 250（官服形，暮色抓包差异 6）。
 	idx := uint16(clientdata.MustRecordIndexByName("Time_Limit_Form_Rec"))
 	if n := entryRecordFrames(sent, 0x11, idx); n != 1 {
 		t.Errorf("倒计时行应推一次: %d", n)
 	}
-	if got := entryCustomFrames(sent, 250); len(got) == 0 {
-		t.Error("行推后应带 250 刷新")
+	if got := entryCustomFrames(sent, 250); len(got) != 0 {
+		t.Errorf("进场不应配 250: %d", len(got))
 	}
-	// stage_main 稳定拍重推：删行＋加行（替换不追加）——按增量断言。
-	addedBefore := entryRecordFrames(sent, 0x11, idx)
-	s.cloneTimerReplay(pl)
-	sent = dump()
-	if n := entryRecordFrames(sent, 0x12, idx); n != 1 {
-		t.Errorf("重推前应删旧行: %d", n)
+	// 0x0B 七属性官服形（Name/MaxVisuals=100/ConfigID/Resource/ID/SourceID/
+	// Level）。
+	if err := assertCloneEntryFrameShape(sent); err != nil {
+		t.Error(err)
 	}
-	if n := entryRecordFrames(sent, 0x11, idx) - addedBefore; n != 1 {
-		t.Errorf("重推应加一行: %d", n)
+	// 0x0F 五属性重推（就绪簇尾、记录行族之后）。
+	if n := countCloneScenePropFrames(sent, 5); n != 1 {
+		t.Errorf("0x0F 五属性重推应一次: %d", n)
+	}
+	// 进本收尾簇：m254 / m251 在 0x0C 之前。
+	if got := entryCustomFrames(sent, 254); len(got) != 1 {
+		t.Errorf("进本收尾簇应带 m254: %d", len(got))
+	}
+	if got := entryCustomFrames(sent, 251); len(got) != 1 {
+		t.Errorf("进本收尾簇应带 m251: %d", len(got))
 	}
 	// 离开（84-5）：撤行、回锚点、销毁实例。
 	leave, err := entergen.CustomMessageFrame(84, entergen.CustomInt(5))
@@ -207,10 +256,57 @@ func TestCloneDoorMenuAndEntry(t *testing.T) {
 	if pl.cloneInst != nil {
 		t.Error("84-5 后实例应销毁")
 	}
-	if n := entryRecordFrames(dump(), 0x12, idx); n != 2 {
-		t.Errorf("离开应再撤一次倒计时行: %d", n)
+	if n := entryRecordFrames(dump(), 0x12, idx); n != 1 {
+		t.Errorf("离开应撤倒计时行: %d", n)
 	}
 	waitSwitchQuiet(t, s, pl)
+}
+
+// assertCloneEntryFrameShape 找 0x0B 帧并按官服七属性断言（progdun 合成根：
+// 属性数 7、MaxVisuals=100、ID＝2000+实例号、SourceID＝29（合成根只有
+// [29] 一个变体节）、Level=1——「下标 u16 + 值」按字节序搜，避开逐属性
+// 解析线型宽度）。
+func assertCloneEntryFrameShape(sent [][]byte) error {
+	for _, frame := range sent {
+		if len(frame) < 15 || frame[0] != 0x0B {
+			continue
+		}
+		if got := binary.LittleEndian.Uint16(frame[13:15]); got != 7 {
+			return fmt.Errorf("0x0B 属性数应 7: %d", got)
+		}
+		// MaxVisuals(1468)=100：BC 05 64 00。
+		if !bytes.Contains(frame, []byte{0xBC, 0x05, 0x64, 0x00}) {
+			return fmt.Errorf("0x0B 缺 MaxVisuals=100")
+		}
+		// SourceID(1470)=29：BE 05 1D 00。
+		if !bytes.Contains(frame, []byte{0xBE, 0x05, 0x1D, 0x00}) {
+			return fmt.Errorf("0x0B 缺 SourceID=29")
+		}
+		// Level(1472)=1：C0 05 01。
+		if !bytes.Contains(frame, []byte{0xC0, 0x05, 0x01}) {
+			return fmt.Errorf("0x0B 缺 Level=1")
+		}
+		// ID(1469)=i32 2000+实例号（首实例 2001）：BD 05 D1 07 00 00。
+		if !bytes.Contains(frame, []byte{0xBD, 0x05, 0xD1, 0x07, 0x00, 0x00}) {
+			return fmt.Errorf("0x0B 缺 ID=2001")
+		}
+		return nil
+	}
+	return fmt.Errorf("没有 0x0B 帧")
+}
+
+// countCloneScenePropFrames 数指定属性数的 0x0F 帧个数。
+func countCloneScenePropFrames(sent [][]byte, want uint16) int {
+	n := 0
+	for _, frame := range sent {
+		if len(frame) < 3 || frame[0] != 0x0F {
+			continue
+		}
+		if binary.LittleEndian.Uint16(frame[1:3]) == want {
+			n++
+		}
+	}
+	return n
 }
 
 // doorIdent 门 PERSISTID 的 8B 原始形态（214 首参对照用）。
@@ -251,7 +347,8 @@ func TestCloneEntryValidation(t *testing.T) {
 	if got := entryCustomFrames(dump(), 215); len(got) != 0 {
 		t.Errorf("拒绝路径不应关菜单: %d", len(got))
 	}
-	// 实力不够（5 < 11）：拒、回 m1 80276。
+	// 实力不够（5 < 11）：拒、回 m1 80276（参数形 [2, 文案号]——Values[0]
+	// 是 messageID，别多塞）。
 	pl.roleState.JingMaiState.PowerLevel = 5
 	send(112, entergen.CustomObject(door.ObjectID, door.OwnerID), entergen.CustomInt(1))
 	if pl.cloneInst != nil {
@@ -259,6 +356,12 @@ func TestCloneEntryValidation(t *testing.T) {
 	}
 	if got := entryCustomFrames(dump(), 1); len(got) == 0 {
 		t.Error("实力拒绝应回 m1 提示")
+	} else {
+		tip := got[len(got)-1]
+		if len(tip.Values) != 3 || tip.Values[1].Type != 2 || tip.Values[1].Int32 != 2 ||
+			tip.Values[2].Type != 6 || tip.Values[2].Text != "80276" {
+			t.Errorf("m1 参数应 [2,'80276']: %+v", tip.Values)
+		}
 	}
 	pl.roleState.JingMaiState.PowerLevel = 20
 	// 84-5 不在场内：零应答（无异常、无帧）。
@@ -267,10 +370,12 @@ func TestCloneEntryValidation(t *testing.T) {
 	if pl.cloneInst != nil || len(dump()) != before {
 		t.Error("不在场内的 84-5 应零应答")
 	}
-	// 84-4 列表进入（配置串＋难度）→ 进本。
+	// 84-4 列表进入（配置串＋难度）→ 读条到点进本（官服 84 路径全程不发
+	// 215——菜单路径才发）。
 	send(84, entergen.CustomInt(4), entergen.CustomString(`ini\scene\progdun`), entergen.CustomInt(1))
-	if pl.cloneInst == nil {
-		t.Fatal("84-4 未进本")
+	waitCloneEnter(t, s, pl)
+	if got := entryCustomFrames(dump(), 215); len(got) != 0 {
+		t.Errorf("84-4 路径不应关菜单: %d", len(got))
 	}
 	// 已在实例里再发 84-4：拒。
 	send(84, entergen.CustomInt(4), entergen.CustomString(`ini\scene\progdun`), entergen.CustomInt(1))
@@ -293,7 +398,7 @@ func TestClonePassClearsTimer(t *testing.T) {
 		s.reentryReady(pl, pending)
 	}
 	if !inst.timerRow {
-		t.Fatal("就绪簇尾应已推倒计时行")
+		t.Fatal("进场簇应已推倒计时行")
 	}
 	idx := uint16(clientdata.MustRecordIndexByName("Time_Limit_Form_Rec"))
 	catalog := s.sceneNPCCatalog(inst.key)
