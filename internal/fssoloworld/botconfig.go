@@ -10,7 +10,8 @@ package fssoloworld
 // 存档（红线 R3），改写不会回写到生成者。
 //
 //	套路 taolu=<键|名|random>  学会整套套路：skill_static TaoLu 分组的全部招式（伴生
-//	                          隐藏招随之学会）；AI 只出其中带伤害包、非锁定、非冲锋的招
+//	                          隐藏招随之学会）；AI 只出其中带伤害包、非锁定、非冲锋的招；
+//	                          random＝每只各摇一套（botRerollTaolu）
 //	招式 skills=<a,b,…>        只出列出的招（ConfigID 或显示名，逗号 / 顿号分隔）；与
 //	                          taolu= 并给时整套照学、只出列出的这些；重名招先在该套路里找
 //	层数 level=<N|max>         配置招式的层（缺省满层：可修炼满层与目录逐级行数取小）
@@ -66,14 +67,15 @@ type botProfileSkill struct {
 
 // botProfile 解析完的 AI 玩家设置（可以落到克隆档上）。
 type botProfile struct {
-	skills  []botProfileSkill // 学会的招式：套路序在前、显式列出的跟在后面
-	use     []string          // AI 可出的招（nil＝档内已学的，沿用原口径；配置过必非 nil）
-	taolu   *botTaolu         // 选定的套路（random 已摇定；没选 nil）
-	neigong string            // 运行内功 configID（空＝不改）
-	ngName  string            // 内功显示名
-	ngLevel int               // 内功层
-	ngMax   int               // 内功的数据满层
-	hp, dmg int
+	skills   []botProfileSkill // 学会的招式：套路序在前、显式列出的跟在后面
+	use      []string          // AI 可出的招（nil＝档内已学的，沿用原口径；配置过必非 nil）
+	taolu    *botTaolu         // 选定的套路（random 已摇定；没选 nil）
+	explicit []string          // skills= 解析后的 ConfigID（保序去重；没给 nil）——random 每只各摇时沿用
+	neigong  string            // 运行内功 configID（空＝不改）
+	ngName   string            // 内功显示名
+	ngLevel  int               // 内功层
+	ngMax    int               // 内功的数据满层
+	hp, dmg  int
 }
 
 /* ================= 套路预设目录 ================= */
@@ -501,6 +503,7 @@ func (s *Server) gmBotTaolus(w io.Writer) {
 
 // botProfileOf 把 gm bot spawn 的选项解析成可落档的设置：目录查询与全部校验在这里
 // 做完，任何一项不认得都报错——不静默少学、不少出。调用方在事件循环上、不持锁。
+// taolu=random 在这里摇出**第一只**的套路；其后每只由 botRerollTaolu 各摇。
 func (s *Server) botProfileOf(cfg botConfig) (*botProfile, error) {
 	if cfg.hp < 0 || cfg.dmg < 0 || cfg.level < 0 || cfg.ngLevel < 0 {
 		return nil, errors.New("hp= / dmg= / level= / nglevel= 须是非负整数")
@@ -516,53 +519,19 @@ func (s *Server) botProfileOf(cfg botConfig) (*botProfile, error) {
 		if cfg.taolu != "" && taolu == nil {
 			return nil, fmt.Errorf("未知套路 %q（gm bot taolus 列全部套路）", cfg.taolu)
 		}
+		// 显式列出的招只在这里解析一次（重名招先在这一只摇到的套路里找）；之后每只各摇套路
+		// 时沿用解析好的 ConfigID，不按新套路重解析（botRerollTaolu）。
 		explicit, err := botResolveSkills(skills, catalog, cfg.skills, taolu)
 		if err != nil {
 			return nil, err
 		}
-		// 学会的招：整套套路的在前，显式列出的跟在后面（去重）。显式列出的核一遍是
-		// 招式（预设清单外的行、目录里的别的逻辑类都能按 ConfigID 查到）。
-		ids := make([]string, 0, 16)
-		seen := map[string]bool{}
-		add := func(id string) error {
-			if seen[id] {
-				return nil
-			}
-			if !botMoveByID(skills, id) {
-				return fmt.Errorf("%s 不是招式（内功 / 轻功 / 阵法一类，m211 施放不了）", id)
-			}
-			def, _ := skills.Definition(id, 1)
-			level, cap := s.botSkillLevelOf(id, cfg.level)
-			p.skills = append(p.skills, botProfileSkill{id: id, name: catalog.skillName.of(id),
-				level: level, cap: cap, unusable: botSkillUnusable(def)})
-			seen[id] = true
-			ids = append(ids, id)
-			return nil
+		if p.skills, err = s.botProfileSkills(catalog, taolu, explicit, cfg.level); err != nil {
+			return nil, err
 		}
-		if taolu != nil {
-			for _, sk := range taolu.skills {
-				if err := add(sk.id); err != nil {
-					return nil, err
-				}
-			}
+		if len(explicit) > 0 {
+			p.explicit = explicit // 没给 skills= 留 nil（解析器给的是空切片）
 		}
-		for _, id := range explicit {
-			if err := add(id); err != nil {
-				return nil, err
-			}
-		}
-		// AI 出哪些：给了招式清单就只出清单里的（保序），只给套路出套路里可出的。
-		p.taolu = taolu
-		p.use = []string{}
-		if len(cfg.skills) > 0 {
-			p.use = append(p.use, explicit...)
-		} else {
-			for _, sk := range taolu.skills {
-				if sk.reason == "" {
-					p.use = append(p.use, sk.id)
-				}
-			}
-		}
+		p.taolu, p.use = taolu, botProfileUse(cfg, taolu, explicit)
 	}
 	if cfg.neigong != "" {
 		catalog := s.neiGongCatalogOf()
@@ -587,41 +556,174 @@ func (s *Server) botProfileOf(cfg botConfig) (*botProfile, error) {
 	return p, nil
 }
 
-// botReceipt 生成回执里的设置摘要（没配置的项不出行）：套路 / 已学的招（带层；AI 不
+// botProfileSkills 这一只要学会的招（落到档上的那份）：整套套路的在前、显式列出的跟在
+// 后面（去重）；每招带落到档上的层、可修炼满层、AI 不出的原因。显式列出的核一遍是招式
+// （预设清单外的行、目录里的别的逻辑类都能按 ConfigID 查到）。首只（botProfileOf）与
+// random 之后各摇的每只（botRerollTaolu）同一个函数。
+func (s *Server) botProfileSkills(catalog *botTaoluCatalog, taolu *botTaolu, explicit []string, level int) ([]botProfileSkill, error) {
+	skills := s.skillCatalog()
+	out := make([]botProfileSkill, 0, 16)
+	seen := map[string]bool{}
+	add := func(id string) error {
+		if seen[id] {
+			return nil
+		}
+		if !botMoveByID(skills, id) {
+			return fmt.Errorf("%s 不是招式（内功 / 轻功 / 阵法一类，m211 施放不了）", id)
+		}
+		def, _ := skills.Definition(id, 1)
+		lv, cap := s.botSkillLevelOf(id, level)
+		out = append(out, botProfileSkill{id: id, name: catalog.skillName.of(id),
+			level: lv, cap: cap, unusable: botSkillUnusable(def)})
+		seen[id] = true
+		return nil
+	}
+	if taolu != nil {
+		for _, sk := range taolu.skills {
+			if err := add(sk.id); err != nil {
+				return nil, err
+			}
+		}
+	}
+	for _, id := range explicit {
+		if err := add(id); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// botProfileUse AI 出哪些招：给了招式清单就只出清单里的（保序），只给套路出套路里可出的。
+func botProfileUse(cfg botConfig, taolu *botTaolu, explicit []string) []string {
+	use := []string{}
+	if len(cfg.skills) > 0 {
+		return append(use, explicit...)
+	}
+	if taolu != nil {
+		for _, sk := range taolu.skills {
+			if sk.reason == "" {
+				use = append(use, sk.id)
+			}
+		}
+	}
+	return use
+}
+
+// botRerollTaolu taolu=random 的第二只起每只各摇一套（2026-12-08 用户裁决；此前整批共用
+// 首只摇到的那套，与设计书 / 面板的「每只各摇一套」不符）。重摇的只是套路：整套学会的招、
+// AI 可出的招换成新套路的；显式列出的招（skills=）沿用上一只解析好的 ConfigID，不按新套路
+// 重解析——重名招在上一只的套路里定得了，换一套未必定得了。内功 / 血量 / 伤害与套路无关，
+// 原样带过去；prev 一个字段不动，摇出来的是新的一份。不是 random、目录里没有套路、或摇出来
+// 还是上一只那套 → (nil, nil)：调用方沿用上一只的。
+func (s *Server) botRerollTaolu(cfg botConfig, prev *botProfile) (*botProfile, error) {
+	if prev == nil || prev.taolu == nil || !strings.EqualFold(strings.TrimSpace(cfg.taolu), "random") {
+		return nil, nil
+	}
+	catalog := s.botTaoluCatalog()
+	if catalog == nil {
+		return nil, nil
+	}
+	taolu := catalog.find("random")
+	if taolu == nil || taolu == prev.taolu {
+		return nil, nil
+	}
+	skills, err := s.botProfileSkills(catalog, taolu, prev.explicit, cfg.level)
+	if err != nil {
+		return nil, err
+	}
+	p := *prev
+	p.taolu, p.skills, p.use = taolu, skills, botProfileUse(cfg, taolu, prev.explicit)
+	return &p, nil
+}
+
+// botTaoluSummary 套路的摘要：`键 名（N 招，AI 可出 M 招）`。
+func botTaoluSummary(t *botTaolu) string {
+	usable := 0
+	for _, sk := range t.skills {
+		if sk.reason == "" {
+			usable++
+		}
+	}
+	return fmt.Sprintf("%s %s（%d 招，AI 可出 %d 招）", t.key, t.name, len(t.skills), usable)
+}
+
+// botReceipt 一只机器人的设置摘要（没配置的项不出行）：套路 / 已学的招（带层；AI 不
 // 出的注明原因）/ 内功 / 血量 / 伤害。
 func (s *Server) botReceipt(p *botProfile) []string {
 	var lines []string
 	if p.taolu != nil {
-		usable := 0
-		for _, sk := range p.taolu.skills {
-			if sk.reason == "" {
-				usable++
-			}
-		}
-		lines = append(lines, fmt.Sprintf("套路=%s %s（%d 招，AI 可出 %d 招）",
-			p.taolu.key, p.taolu.name, len(p.taolu.skills), usable))
+		lines = append(lines, "套路="+botTaoluSummary(p.taolu))
 	}
-	if len(p.skills) > 0 {
-		var learned, unusable []string
-		for _, sk := range p.skills {
-			label := sk.id
-			if sk.name != "" {
-				label = sk.name
-			}
-			learned = append(learned, fmt.Sprintf("%s L%d", label, sk.level))
-			if sk.unusable != "" {
-				unusable = append(unusable, label+"（"+sk.unusable+"）")
-			}
+	return append(append(lines, botReceiptSkills(p)...), botReceiptShared(p)...)
+}
+
+// botReceiptBatch 一批生成的回执。used 与 names 一一对应，是实际生成出来的那几只：各只的
+// 套路相同（没配 random、只生成了一只、或摇出来恰好同一套）→ 一份 botReceipt；random 摇出了
+// 不同的套路 → 套路按只各一行「名字=套路摘要」，已学 / 不出逐只不同、不进回执（每只的可出
+// 招数看 gm bot list），内功 / 血量 / 伤害各只相同、出一份。
+func (s *Server) botReceiptBatch(used []*botProfile, names []string) []string {
+	if len(used) == 0 {
+		return nil
+	}
+	for _, p := range used[1:] {
+		if botTaoluKey(p) == botTaoluKey(used[0]) {
+			continue
 		}
-		head := "招式="
-		if p.taolu != nil {
-			head = "已学="
+		lines := []string{"套路=随机（每只各摇一套）"}
+		for i, p := range used {
+			summary := "（未配套路）"
+			if p.taolu != nil {
+				summary = botTaoluSummary(p.taolu)
+			}
+			name := ""
+			if i < len(names) {
+				name = names[i]
+			}
+			lines = append(lines, name+"="+summary)
 		}
-		lines = append(lines, head+strings.Join(learned, "、"))
-		if len(unusable) > 0 {
-			lines = append(lines, "不出="+strings.Join(unusable, "、"))
+		return append(lines, botReceiptShared(used[0])...)
+	}
+	return s.botReceipt(used[0])
+}
+
+func botTaoluKey(p *botProfile) string {
+	if p == nil || p.taolu == nil {
+		return ""
+	}
+	return p.taolu.key
+}
+
+// botReceiptSkills 已学的招那一两行（没配招式不出行）：`已学=名 L层、…`（没配套路时抬头
+// 是「招式=」）与 `不出=名（原因）、…`。
+func botReceiptSkills(p *botProfile) []string {
+	if len(p.skills) == 0 {
+		return nil
+	}
+	var learned, unusable []string
+	for _, sk := range p.skills {
+		label := sk.id
+		if sk.name != "" {
+			label = sk.name
+		}
+		learned = append(learned, fmt.Sprintf("%s L%d", label, sk.level))
+		if sk.unusable != "" {
+			unusable = append(unusable, label+"（"+sk.unusable+"）")
 		}
 	}
+	head := "招式="
+	if p.taolu != nil {
+		head = "已学="
+	}
+	lines := []string{head + strings.Join(learned, "、")}
+	if len(unusable) > 0 {
+		lines = append(lines, "不出="+strings.Join(unusable, "、"))
+	}
+	return lines
+}
+
+// botReceiptShared 与套路无关的那几行：内功 / 血量 / 伤害（没配置的项不出行）。
+func botReceiptShared(p *botProfile) []string {
+	var lines []string
 	if p.neigong != "" {
 		lines = append(lines, fmt.Sprintf("内功=%s %s L%d/%d（运行）", p.neigong, p.ngName, p.ngLevel, p.ngMax))
 	}

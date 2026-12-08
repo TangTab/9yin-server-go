@@ -206,6 +206,9 @@ type Player struct {
 	// cloneFlow 进本读条在途（cloneentry.go；官服 m25 → 3 秒 → m26 → 切图）。
 	// nil＝没有进行中的读条；断线摘除（到点的 AfterFunc 校验不过即空转）。
 	cloneFlow *cloneFlowState
+	// team 所在队伍（team.go；单人自成一队，nil＝不在队里）。只在事件循环上
+	// 读写；断线静默清队。
+	team *gameTeam
 	// bot AI 玩家标记（botlogin.go；nil＝真人）：没有连接、但完整登录了的
 	// 机器人。出口（sendToClient 分流）、存档（sendRoleSave 永不落库）、
 	// 名额计数（CountBy / CountActive 不计）、下线簿记（不登记离线化身）都按

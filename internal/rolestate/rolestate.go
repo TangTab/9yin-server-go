@@ -285,6 +285,13 @@ type RoleState struct {
 	// ShowEquipType 人物面板的显示档位（C2S 61 选择）：0 江湖装（真实装备）/ 1 身份装 /
 	// 2 时装。0x0D 与外观 0x10 都发；非 0 时物化帧也带（fssoloworld/attire.go）。
 	ShowEquipType int32 `json:"showEquipType,omitempty"`
+	// PKMode 攻击模式（C2S 291 切换，fssoloworld/pkmode.go；客户端 share__pk_define：1 和平 /
+	// 2 江湖——3 阵营 / 4 戕屠是按场景 / 状态自动切的，不收客户端上行）。0＝没设过＝和平；
+	// 自己的 0x0D 与旁观者建档都按它发。PKProtect 攻击保护的勾选（C2S 293 [项, 勾]）：第 k 位
+	// ＝第 k 项（1 帮会 2 门派 3 阵营 4 好友 5 良民 6 群攻 7 联盟 8 同势 9 中立 10 同服），
+	// 只进自己的 0x0D（官服旁观者建档从不带 IsProtect*）。
+	PKMode    byte   `json:"pkMode,omitempty"`
+	PKProtect uint16 `json:"pkProtect,omitempty"`
 	// Cards 风物志：Collected 已收集的卡号（持有卡牌道具即收集；CardRec 位图）、Equipped
 	// 穿戴中的卡号（按穿戴序；同部位后者覆盖前者；UseCardRec 一行一张）。
 	Cards Cards `json:"cards,omitempty"`

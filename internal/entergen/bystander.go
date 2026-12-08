@@ -86,7 +86,8 @@ func BystanderProps(ctx Context) []IndexedProperty {
 		"BodyScale":        func() (IndexedProperty, bool) { return fixed("BodyScale", Float32Value(1)) },
 		"InteractStatus":   func() (IndexedProperty, bool) { return fixed("InteractStatus", Int64Value(-1)) },
 		"HasLearnExtSkill": func() (IndexedProperty, bool) { return fixed("HasLearnExtSkill", ByteValue(1)) },
-		"PKMode":           func() (IndexedProperty, bool) { return fixed("PKMode", ByteValue(1)) },
+		// PKMode 取档（与自己的 0x0D 同源）：官服建档恒带、紧跟 HasLearnExtSkill；此前这里写死 1
+		// ——在这套编号里是「人人和平」（pkmode.go）。
 		"Hat":              func() (IndexedProperty, bool) { return keep("Hat") },
 		"Pants":            func() (IndexedProperty, bool) { return keep("Pants") },
 		"Shoes":            func() (IndexedProperty, bool) { return keep("Shoes") },

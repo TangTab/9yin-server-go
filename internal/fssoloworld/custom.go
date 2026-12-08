@@ -19,6 +19,8 @@ package fssoloworld
 //	240 原生打坐切换 [240, 1 进/0·2 出]（LogicState=102 + dazuo_old 动作帧，
 //	    每秒回复结算；sitcross.go）；
 //	292 Z 拔刀 / 收刀（零参）：翻 LogicState 0↔2，单属性帧应答（warning.go）；
+//	291 切攻击模式 [291, 1 和平|2 江湖]（落档；本人 0x10、旁观者 0x2D、克隆人跟着切；pkmode.go）；
+//	293 攻击保护 [293, 项, 勾]（落档；本人 0x10 IsProtect*，不广播；pkmode.go）；
 //	972 单机引导步骤 [972, 4|5]（新手副本黑幕窗点选：初出茅庐／再战江湖，
 //	    guide.go）；
 //	950 新手帮助步骤完成 [950, 0, "<下一步>"]（回写 HelpStepID，guide.go）；
@@ -248,6 +250,17 @@ func (s *Server) dispatchCustom(pl *Player, message entergen.CustomInbound) {
 		if s.requireRoleState(pl, id) {
 			s.handleRideSkillUse(pl, message)
 		}
+	case clientCustomSetPKMode:
+		// msg291 切攻击模式 [291, 1 和平|2 江湖]：落档 + 本人 0x10 + 旁观者 0x2D、
+		// 克隆人跟着切（pkmode.go）。
+		if s.requireRoleState(pl, id) {
+			s.handleSetPKMode(pl, message)
+		}
+	case clientCustomSetPKProtect:
+		// msg293 攻击保护 [293, 项, 勾]：落档 + 本人 0x10 IsProtect*（pkmode.go）。
+		if s.requireRoleState(pl, id) {
+			s.handleSetPKProtect(pl, message)
+		}
 	case clientCustomUseSkill:
 		// msg211 技能施放：受理/超距/冷却/MP 闸门与帧簇（skill.go）。
 		s.handleSkillCast(pl, message)
@@ -426,6 +439,10 @@ func (s *Server) dispatchCustom(pl *Player, message entergen.CustomInbound) {
 	case clientCustomCaptainReset:
 		// msg134 队长重置（单人一期无队长，未做）。
 		s.trace("custom message unhandled client=%d id=134 (captain reset)", pl.Conn1)
+	case clientCustomTeamTypeSet, clientCustomTeamCreate, clientCustomTeamLeave,
+		clientCustomTeamSetPickQual, clientCustomTeamSetPickMode, clientCustomTeamDestroy:
+		// msg309/310/312/314/315/444 组队六命令（team.go；资料\队伍.pcapng 定版）。
+		s.handleTeamCommand(pl, id, message)
 	case clientCustomGetCloneLeaveMsg:
 		// msg140 form_clone_guide 打开刷新（GET_LEAVE_TIME_CLONE）——
 		// clonerecord.go。

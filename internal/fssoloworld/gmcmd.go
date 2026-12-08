@@ -105,7 +105,7 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		return
 	}
 	if len(fields) < 2 {
-		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|equiptmpl|treasure|mail|dummy|bot|scene|guide|rage|move|livepoint|faculty|holdfaculty|livespeed|actratio|five|jingmai|title|origin|ngpoint|binglu|trigger|vip|save> <who> [args]\r>gm ratio [key [倍率|reset]] / gm loot [normal|always|off|reset] / gm items <query> [viewID] [limit] / gm taolu <type> / gm ngbooks / gm bot taolus：无目标玩家\r>end\r")
+		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|equiptmpl|treasure|mail|dummy|bot|scene|guide|rage|move|livepoint|faculty|holdfaculty|livespeed|actratio|five|pk|jingmai|title|origin|ngpoint|binglu|trigger|vip|save> <who> [args]\r>gm ratio [key [倍率|reset]] / gm loot [normal|always|off|reset] / gm items <query> [viewID] [limit] / gm taolu <type> / gm ngbooks / gm bot taolus：无目标玩家\r>end\r")
 		return
 	}
 	sub, who := fields[0], fields[1]
@@ -456,6 +456,10 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 	case "five":
 		// gm five <who>：读五维四来源分量（jingmai.go）。
 		s.gmFiveCommand(nc, pl, who)
+	case "pk":
+		// gm pk <who> [和平|江湖|1|2]：读 / 设攻击模式（pkmode.go；客户端面板
+		// 的江湖钮新手点不了，GM 不设这道门）。
+		s.gmPKCommand(nc, pl, who, fields)
 	case "jingmai":
 		// gm jingmai <who> …：经脉系统的读数与测试动作（开通/修炼/激活/
 		// 开穴/设层/条数/珍宝/真气/复位，jingmai.go）。

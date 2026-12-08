@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -776,4 +777,230 @@ func TestBotPinnedDamage(t *testing.T) {
 	if dealt := 100 - hp; dealt%7 != 0 {
 		t.Fatalf("每击伤害应恒为 7，掉了 %d 点", dealt)
 	}
+}
+
+// botLearnedIDs 一份设置里学会的招（ConfigID，落档序）。
+func botLearnedIDs(p *botProfile) []string {
+	out := make([]string, 0, len(p.skills))
+	for _, sk := range p.skills {
+		out = append(out, sk.id)
+	}
+	return out
+}
+
+// botTaoluIDs / botTaoluUsable 一套预设的全部招 / AI 可出的招（预设序）。
+func botTaoluIDs(t *botTaolu) []string {
+	var out []string
+	for _, sk := range t.skills {
+		out = append(out, sk.id)
+	}
+	return out
+}
+
+func botTaoluUsable(t *botTaolu) []string {
+	var out []string
+	for _, sk := range t.skills {
+		if sk.reason == "" {
+			out = append(out, sk.id)
+		}
+	}
+	return out
+}
+
+// botExpectLearned 落到档上的学会清单：整套套路的在前，显式列出的跟在后面（已在套路里的不重复）。
+func botExpectLearned(taolu *botTaolu, explicit []string) []string {
+	out := botTaoluIDs(taolu)
+	for _, id := range explicit {
+		if !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// TestBotRerollTaolu taolu=random 每只各摇一套（2026-12-08 用户裁决；此前 botProfileOf 摇一次、
+// 整批共用，与设计书 / 面板的「每只各摇一套」不符）：第二只起重摇套路，学会的招 / 可出的招换成
+// 新套路的；skills= 显式列出的招沿用首只解析好的 ConfigID、不按新套路重解析；内功 / 血量 / 伤害
+// 原样带过去；上一只那份一个字段不动。不是 random、上一只没配套路 → (nil, nil)（沿用上一只的）。
+func TestBotRerollTaolu(t *testing.T) {
+	s := newNpcTestServer(t)
+	catalog := s.botTaoluCatalog()
+	if catalog == nil || len(catalog.taolus) < 2 {
+		t.Fatalf("测试层的套路预设要有至少两套才验得了各摇：%v", catalog)
+	}
+	ng := s.neiGongCatalogOf()
+	meta, _ := ng.BookMetaOf("ng_wd_001")
+
+	// 带显式招式：每只都只出这一招；学会的是「摇到那套的全部招＋这一招」。
+	cfg := botConfig{taolu: "random", skills: []string{"CS_jh_cqgf04"}, neigong: meta.Name, hp: 5000, dmg: 7}
+	first, err := s.botProfileOf(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstSkills := append([]botProfileSkill(nil), first.skills...)
+	firstUse, firstKey := append([]string(nil), first.use...), first.taolu.key
+	seen := map[string]bool{firstKey: true}
+	for i := 0; i < 300; i++ {
+		p, err := s.botRerollTaolu(cfg, first)
+		if err != nil {
+			t.Fatalf("第 %d 摇：%v", i, err)
+		}
+		if p == nil { // 摇出来还是首只那套：沿用（nil）
+			continue
+		}
+		seen[p.taolu.key] = true
+		if p.taolu == first.taolu || catalog.byKey[p.taolu.key] != p.taolu {
+			t.Fatalf("第 %d 摇：摇出的应是目录里的另一套：%+v", i, p.taolu)
+		}
+		if !botSameList(p.use, []string{"CS_jh_cqgf04"}) || !botSameList(p.explicit, first.explicit) {
+			t.Fatalf("%s：可出=%v 显式=%v，want 只出显式列的 CS_jh_cqgf04", p.taolu.key, p.use, p.explicit)
+		}
+		var learned []string
+		for _, sk := range p.skills {
+			learned = append(learned, sk.id)
+			if sk.level < 1 || sk.cap < sk.level {
+				t.Fatalf("%s：%+v 层 / 上限不对", p.taolu.key, sk)
+			}
+		}
+		if !botSameList(learned, botExpectLearned(p.taolu, first.explicit)) {
+			t.Fatalf("%s：学会=%v，want %v", p.taolu.key, learned, botExpectLearned(p.taolu, first.explicit))
+		}
+		// 与套路无关的设置原样带过去。
+		if p.neigong != first.neigong || p.ngLevel != first.ngLevel || p.ngMax != first.ngMax || p.hp != 5000 || p.dmg != 7 {
+			t.Fatalf("%s：内功 / 血量 / 伤害没带过来：%+v", p.taolu.key, p)
+		}
+		// 是新的一份：改它不动首只的。
+		p.skills[0].level = -1
+		p.use[0] = "x"
+	}
+	// 每一摇都独立摇（不是「整批换成另一套」）：300 摇里目录有几套就该见到几套（上限取 3，目录大时不必套套中）。
+	if want := min(len(catalog.taolus), 3); len(seen) < want {
+		t.Fatalf("摇 300 次只见到 %d 种套路（%v），want ≥%d——重摇不是每只独立摇", len(seen), seen, want)
+	}
+	if !slices.Equal(first.skills, firstSkills) || !botSameList(first.use, firstUse) || first.taolu.key != firstKey {
+		t.Fatalf("首只那份被动了：skills=%v use=%v taolu=%s", first.skills, first.use, first.taolu.key)
+	}
+
+	// 不给 skills=：可出的就是摇到那套里可出的招，学会的就是那套的招。
+	plain := botConfig{taolu: "random"}
+	a, err := s.botProfileOf(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen = map[string]bool{}
+	for i := 0; i < 300; i++ {
+		p, err := s.botRerollTaolu(plain, a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p == nil {
+			continue
+		}
+		seen[p.taolu.key] = true
+		if !botSameList(p.use, botTaoluUsable(p.taolu)) || !botSameList(botLearnedIDs(p), botTaoluIDs(p.taolu)) || p.explicit != nil {
+			t.Fatalf("%s：可出=%v 学会=%v，want 可出 %v", p.taolu.key, p.use, botLearnedIDs(p), botTaoluUsable(p.taolu))
+		}
+	}
+	if want := min(len(catalog.taolus), 3); len(seen) < want {
+		t.Fatalf("不配 skills= 时摇 300 次只见到 %d 种套路（%v），want ≥%d", len(seen), seen, want)
+	}
+
+	// 不是 random、上一只没配套路：沿用（nil, nil）。
+	fixed, err := s.botProfileOf(botConfig{taolu: "cs_jh_cqgf"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	only, err := s.botProfileOf(botConfig{skills: []string{"CS_jh_cqgf04"}})
+	if err != nil || only.taolu != nil {
+		t.Fatalf("只给招式：%+v %v", only, err)
+	}
+	for name, tc := range map[string]struct {
+		cfg  botConfig
+		prev *botProfile
+	}{
+		"定套路":     {botConfig{taolu: "cs_jh_cqgf"}, fixed},
+		"没给套路":    {botConfig{}, fixed},
+		"上一只没配套路": {botConfig{taolu: "random"}, only},
+		"没有上一只":   {botConfig{taolu: "random"}, nil},
+	} {
+		if p, err := s.botRerollTaolu(tc.cfg, tc.prev); p != nil || err != nil {
+			t.Errorf("%s：应沿用上一只的（nil, nil），得 %+v %v", name, p, err)
+		}
+	}
+}
+
+// TestGmBotSpawnRandomPerBot gm bot spawn taolu=random n>1：每只各摇一套——批里出现不同套路，每只
+// 的可出招是自己摇到那套的可出招、克隆档上学会的也是那套的招；摇出不同套路时回执按只打
+// 「名字=套路摘要」，各只相同的内功 / 血量只出一行，不再有整批一份的「已学=」。单只 random
+// 的回执照旧一份。
+func TestGmBotSpawnRandomPerBot(t *testing.T) {
+	f := newCombatFixture(t, 8, nil)
+	bf := botOwnerPrep(t, f)
+	f.take()
+	s := f.s
+	if c := s.botTaoluCatalog(); c == nil || len(c.taolus) < 2 {
+		t.Fatalf("测试层的套路预设要有至少两套才验得了各摇：%v", c)
+	}
+	ng := s.neiGongCatalogOf()
+	meta, _ := ng.BookMetaOf("ng_wd_001")
+	mixed := 0
+	for batch := 0; batch < 24; batch++ {
+		got := botGM(t, s, "bot", "机器人主", "spawn", "taolu=random", "n=5", "neigong="+meta.Name, "hp=5000")
+		if !strings.Contains(got, "spawned 5 bot(s)") {
+			t.Fatalf("第 %d 批：%q", batch, got)
+		}
+		bots := s.botOwned(f.pl)
+		keys := map[string]bool{}
+		for _, b := range bots {
+			keys[b.bot.taolu.key] = true
+		}
+		if len(keys) < 2 {
+			if strings.Contains(got, "每只各摇") {
+				t.Fatalf("第 %d 批摇出来是同一套：回执应是一份，不该按只打：%q", batch, got)
+			}
+		} else {
+			mixed++
+			if mixed == 1 { // 头一批摇出不同套路的：回执逐只核对
+				if !strings.Contains(got, ">套路=随机（每只各摇一套）\r") || strings.Contains(got, "已学=") {
+					t.Fatalf("混套路的批次回执不对：%q", got)
+				}
+				for _, b := range bots {
+					summary := fmt.Sprintf("%s %s（%d 招，AI 可出 %d 招）", b.bot.taolu.key, b.bot.taolu.name,
+						len(b.bot.taolu.skills), len(botTaoluUsable(b.bot.taolu)))
+					if !strings.Contains(got, ">"+b.Name+"="+summary+"\r") {
+						t.Fatalf("回执缺 %q：%q", b.Name+"="+summary, got)
+					}
+					if !botSameList(b.bot.skillSet, botTaoluUsable(b.bot.taolu)) {
+						t.Errorf("%s 的可出招=%v，want 摇到的 %s 的 %v", b.Name, b.bot.skillSet, b.bot.taolu.key, botTaoluUsable(b.bot.taolu))
+					}
+					for _, id := range botTaoluIDs(b.bot.taolu) {
+						if skillIndexOf(&b.roleState, id) < 0 {
+							t.Errorf("%s 的克隆档没学会 %s（套路 %s）", b.Name, id, b.bot.taolu.key)
+						}
+					}
+				}
+			}
+		}
+		if strings.Count(got, "血上限白板=5000") != 1 || strings.Count(got, "内功=ng_wd_001 ") != 1 {
+			t.Fatalf("第 %d 批：各只相同的内功 / 血量应各出一行：%q", batch, got)
+		}
+		if got := botGM(t, s, "bot", "机器人主", "clear"); !strings.Contains(got, "cleared 5 bot(s)") {
+			t.Fatalf("第 %d 批清除：%q", batch, got)
+		}
+	}
+	if mixed == 0 {
+		t.Fatal("24 批×5 只没有一批摇出不同套路——random 还是整批共用")
+	}
+	// 单只：回执照旧一份（套路一行＋已学）。
+	got := botGM(t, s, "bot", "机器人主", "spawn", "taolu=random")
+	if !strings.Contains(got, ">套路=") || !strings.Contains(got, "已学=") || strings.Contains(got, "每只各摇") {
+		t.Fatalf("单只 random 的回执应照旧一份：%q", got)
+	}
+	// 定套路生成多只：各只同一套，回执仍是一份（带已学）——按只打只认「摇出了不同套路」。
+	got = botGM(t, s, "bot", "机器人主", "spawn", "taolu=cs_jh_cqgf", "n=2")
+	if !strings.Contains(got, "spawned 2 bot(s)") || !strings.Contains(got, ">套路=cs_jh_cqgf ") ||
+		!strings.Contains(got, "已学=") || strings.Contains(got, "每只各摇") {
+		t.Fatalf("定套路多只的回执应是一份：%q", got)
+	}
+	bf.s.botClear(f.pl)
 }

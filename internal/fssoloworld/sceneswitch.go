@@ -444,8 +444,11 @@ func (s *Server) reentryReady(pl *Player, pending *sceneSwitchState) {
 	s.rideReentryForbid(pl)
 	// 副本进场尾簇（cloneforms.go）：0x0F 五属性重推（官服在记录行族之后）、
 	// 预显示挡板行 365、CloneUseTime 心跳起搏。倒计时行 0 已在进场簇
-	// （0x0B 后）推过，这里不重推。
+	//（0x0B 后）推过，这里不重推。
 	s.cloneSceneEnterTail(pl)
+	// 在队玩家的重入重推（team.go）：team_rec 行 0（含现场景——官服暮色包
+	// 就绪簇的 0x13 rec=91 c1=… 即此路）＋属性块六条（随 0x0C 清场丢）。
+	s.teamReentryPush(pl)
 	s.sendRoleSave(pl)
 	s.trace("scene switch reentry ready client=%d scene=%s (%s) %d frames",
 		pl.Conn1, pl.roleState.Resource, pending.source, sent)

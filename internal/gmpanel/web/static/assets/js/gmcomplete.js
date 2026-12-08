@@ -146,6 +146,7 @@
     { name: "livespeed", usage: "gm livespeed <who> <0-1000>", desc: "历练转化速度加成 %（单个玩家）", args: [WHO, NUM("0–1000", 0, 1000)] },
     { name: "actratio", usage: "gm actratio <who> [倍率|reset]", desc: "演武收益倍率读 / 设（与 gm ratio act 同一处值）", args: [WHO, RATIO_VALUE] },
     { name: "five", usage: "gm five <who>", desc: "读五维四来源分量", args: [WHO] },
+    { name: "pk", usage: "gm pk <who> [和平|江湖]", desc: "攻击模式读 / 设（1 和平 / 2 江湖；本人、旁观者与 AI 玩家一起切）", args: [WHO, OPT(ENUM([["和平", "和平模式"], ["江湖", "江湖模式"]]))] },
     { name: "jingmai", usage: "gm jingmai <who> info | list | reset | open <经脉ID|all> | cultivate <经脉ID|-> | activate|deactivate <经脉ID> | xuewei <穴位ID…> | level <经脉ID> <周天> | actlimit <1-9> | power [实力等级|auto] | zhenqi <点数> | tonic <珍宝ID> <suiyin|yinzi> [个数] [give] | item <穴位道具ID> [give] | wujispent <点数>", desc: "经脉系统读数与测试动作", args: [WHO, SUB({
       info: { label: "读状态", args: [] },
       list: { label: "经脉列表", args: [] },

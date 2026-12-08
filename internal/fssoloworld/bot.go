@@ -691,7 +691,20 @@ func (s *Server) gmBotCommand(nc net.Conn, owner *Player, who string, fields []s
 	}
 	spawned := 0
 	var names []string
+	var used []*botProfile // 实际生成的每只各用了哪一份设置（random 每只各摇后互不相同；回执按它打）
 	for i := 0; i < count; i++ {
+		// taolu=random：第二只起每只各摇一套（显式列出的招沿用首只解析好的）；摇不出新的
+		// 就沿用上一只的。
+		if i > 0 {
+			rolled, err := s.botRerollTaolu(cfg, profile)
+			if err != nil {
+				fmt.Fprintf(nc, ">gm bot %s: %v\r", who, err)
+				break
+			}
+			if rolled != nil {
+				profile = rolled
+			}
+		}
 		// 多只：环绕半径上按序散开角度。
 		ahead, angle := botSpawnAhead, 0.0
 		if i > 0 {
@@ -705,9 +718,10 @@ func (s *Server) gmBotCommand(nc net.Conn, owner *Player, who string, fields []s
 		}
 		spawned++
 		names = append(names, bot.Name)
+		used = append(used, profile)
 	}
 	fmt.Fprintf(nc, ">gm bot %s: spawned %d bot(s) mode=%s\r", who, spawned, cfg.mode)
-	for _, line := range s.botReceipt(profile) {
+	for _, line := range s.botReceiptBatch(used, names) {
 		fmt.Fprintf(nc, ">%s\r", line)
 	}
 	if len(names) > 0 {

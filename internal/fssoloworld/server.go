@@ -118,6 +118,11 @@ type Server struct {
 	cloneInsts map[string]*cloneInstance
 	cloneNext  int
 
+	// teams 队伍表（team.go；事件循环串行，不加锁。零值可用——teamCreate
+	// 懒建 map）。TeamID 计数器 teamSeq。
+	teams   map[int32]*gameTeam
+	teamSeq int32
+
 	// offline 离线江湖簿（offlineavatar.go：化身表 / 查档待回 / 延时队列；
 	// 零值可用，只在事件循环上碰）。
 	offline offlineBook

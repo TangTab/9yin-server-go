@@ -473,6 +473,9 @@ func appearanceProps(ctx Context) []IndexedProperty {
 	if state.ShowEquipType != 0 {
 		props = append(props, ap("ShowEquipType", ByteValue(byte(ShowEquipMode(&state)))))
 	}
+	// 攻击模式与保护勾选（pkmode.go）：PKMode 恒带（官服 0x0D 带；场内属性只认 0x0D 属性区——
+	// 客户端切模式的快捷键、攻击门读的都是自己对象上的 PKMode），勾着的保护项各一条。
+	props = append(props, pkProps(&state)...)
 	// 被整体装盖住的帽不带：Hair 已带发型。
 	if hideHat {
 		props = slices.DeleteFunc(props, func(p IndexedProperty) bool { return p.Name == "Hat" })
