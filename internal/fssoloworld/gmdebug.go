@@ -91,9 +91,10 @@ func gmFloat(v float32) string {
 // ---- 怒气 ----
 
 // rageRegenLocked 怒气自动回复一拍（combatTick 每秒调；调用方持
-// combatState.mu）：速率 > 0 且未满时 +速率至上限，出 SP 单属性帧。
+// combatState.mu）：速率 > 0 且未满时 +速率至上限，出 SP 单属性帧。倒地的人
+// （重伤 / 休克，pvp.go）不回：官服重伤 3s 后、休克时怒气都归零。
 func (s *Server) rageRegenLocked(pl *Player, st *combatState) [][]byte {
-	if st.rageRegen <= 0 || !st.live.ready || st.live.sp >= st.live.maxSP {
+	if st.rageRegen <= 0 || !st.live.ready || st.live.down != 0 || st.live.sp >= st.live.maxSP {
 		return nil
 	}
 	st.live.sp = min(st.live.sp+st.rageRegen, st.live.maxSP)

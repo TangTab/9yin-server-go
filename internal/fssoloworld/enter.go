@@ -312,6 +312,9 @@ func (s *Server) storeLoadEnter(id1 uint32, p []byte) bool {
 	// 一次进场（退到选角没断连又选角）时，上一次战斗留下的逻辑态、脱战计时与
 	// 关系行一并收束，免得服务端停在警戒态、此后常态出招不补拔刀帧。
 	s.endFightSession(pl, "重新进场")
+	// 新手保护结算（freshman.go）：规则上线前的旧档在这里一次性把内功抬到达标、按档置位
+	// FreshManProtect——排在经脉 / 实力点数之前，那些都按内功层数推；进场帧按结算后的档建。
+	s.freshManLoginPrepare(pl)
 	// 经脉系统登记（internal/jingmai；连带登记五维模型的经脉分量来源与经脉档
 	// 目录）：进场帧里的经脉八件套、穴位行、珍宝记录与五维都经它，须在下面
 	// 生成进场帧之前。进程级装载一次；装载的同时按内功开穴规则补开穴位
@@ -446,6 +449,9 @@ func (s *Server) clientReady(pl *Player) {
 		// 离线江湖：修炼收尾（重启丢了化身也没漏结算）→ 结算折算待领清单＋
 		// 三张记录表整推＋113 领奖窗（offlineprize.go；离线 ≥1 小时才有窗口）。
 		s.offlineTrusteeFinalize(&pl.roleState)
+		// 离线修炼这一下若恰好把内功抬到新手保护的门槛（freshman.go）：进场帧已经发出去了，
+		// 本人 436 跟着补清（没过门槛零帧）。
+		s.syncFreshManProtect(pl)
 		s.offlineSettle(pl, time.Now())
 		offRows := s.offlineLoginPush(pl, time.Now())
 		s.trace("ready native %d frames client=%d letters=%d titles=%d origins=%d cardRows=%d qgRows=%d offRows=%d",

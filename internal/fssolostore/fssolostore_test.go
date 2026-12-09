@@ -631,8 +631,9 @@ func TestFullLinkCreateRoleAndQuery(t *testing.T) {
 	if !ok || len(states) != 1 {
 		t.Fatalf("fresh role RSL1 ok=%v n=%d", ok, len(states))
 	}
-	if st, err := rolestate.UnmarshalRoleState(string(states[0])); err != nil || !st.EquipsSeeded || len(st.Equips) != 3 {
-		t.Fatalf("fresh role RST1 err=%v seeded=%v equips=%d", err, st.EquipsSeeded, len(st.Equips))
+	// 新号建号即带新手保护结算标记（rolestate/freshman.go：生下来就在保护里）。
+	if st, err := rolestate.UnmarshalRoleState(string(states[0])); err != nil || !st.EquipsSeeded || len(st.Equips) != 3 || !st.FreshManSettled {
+		t.Fatalf("fresh role RST1 err=%v seeded=%v equips=%d freshmanSettled=%v", err, st.EquipsSeeded, len(st.Equips), st.FreshManSettled)
 	}
 
 	// 存档带实力后清单随档：SaveRole（RST1 powerLevel=151）→ 再查 0x0D。

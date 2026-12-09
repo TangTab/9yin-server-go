@@ -97,21 +97,46 @@ func (s *Server) applyDamage(attacker, defender script.Handle, result script.Hit
 		sink := s.sinkFor(pl)
 		st.mu.Lock()
 		s.ensureLiveLocked(st, pl)
-		dealt := 0
-		if amount < 0 {
-			st.live.hp = min(st.live.hp-amount, st.live.maxHP)
-		} else {
-			dealt = min(amount, st.live.hp-1) // 玩家死亡流程未接：保 1 点
-			st.live.hp -= dealt
+		if st.live.down != 0 {
+			// 倒地的人（重伤 / 休克，pvp.go）不掉血也不回血。
+			st.mu.Unlock()
+			return 0
 		}
-		sink.priv("HPRatio", entergen.Int32Value(hpRatio(st.live.hp, st.live.maxHP)))
-		sink.priv("HP", entergen.Int32Value(int32(st.live.hp)))
+		dealt, bruise := 0, false
+		if amount < 0 {
+			// 回血吃淤血线（pvp.go）。
+			st.live.hp = min(st.live.hp-amount, bruiseLine(&st.live))
+		} else {
+			dealt = min(amount, st.live.hp-1) // PvE 不把玩家打倒：保 1 点（倒地只有 PvP）
+			st.live.hp -= dealt
+			if attacker.Kind == script.KindPlayer && attacker != defender && dealt > 0 && st.live.hitHP > 0 {
+				// 别的玩家造成的伤害（buff / 脚本）同样下移淤血线（pvp.go）。
+				st.live.hitHP, bruise = max(st.live.hitHP-dealt/2, 0), true
+			}
+		}
+		hp, hitHP := st.live.hp, st.live.hitHP
+		// 比值帧只在跨档时发（pvp.go hpRatioChange）；要在锁里算，帧仍排在 m24 17 之后。
+		var hitRatio int32
+		hitRatioOK := false
+		if bruise {
+			hitRatio, hitRatioOK = st.live.hitRatioChange()
+		}
+		if r, ok := st.live.hpRatioChange(); ok {
+			sink.priv("HPRatio", entergen.Int32Value(r))
+		}
+		sink.priv("HP", entergen.Int32Value(int32(hp)))
 		st.mu.Unlock()
 		if dealt > 0 {
 			sink.custom(24, sink.playerObject(), entergen.CustomInt(17), entergen.CustomInt(int32(dealt)),
 				entergen.CustomInt(0), entergen.CustomInt(0), entergen.CustomString(src.skill),
 				entergen.CustomString(src.class), entergen.CustomString(pl.Name), entergen.CustomString(attackerName),
 				entergen.CustomInt(int32(btoi(result.Crit))))
+		}
+		if bruise {
+			if hitRatioOK {
+				sink.priv("HitHPRatio", entergen.Int32Value(hitRatio))
+			}
+			sink.priv("HitHP", entergen.Int32Value(int32(hitHP)))
 		}
 		if !src.byBuff { // 玩家受击 614 BEDAMAGE（luabuff.go）
 			s.fireBuffCommand(defender, cmdBeDamage, attacker, float64(dealt), 0)

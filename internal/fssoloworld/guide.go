@@ -408,22 +408,7 @@ func (s *Server) guideSkip(pl *Player) {
 func (s *Server) guideLearnZuoWangGong(pl *Player, out *taskFrames, id entergen.Identity) (learned bool) {
 	st := &pl.roleState
 	if equipBookOf(st, guideZuoWangGong) == nil {
-		st.NeiGong = append(st.NeiGong, rolestate.NeiGongBook{
-			ConfigID:   guideZuoWangGong,
-			StaticData: 1,
-			ItemType:   1002,
-			Level:      1,
-			MaxLevel:   36,
-			Total:      750,
-			Power:      120,
-			MaxPower:   120,
-			StrAdd:     2,
-			StaAdd:     3,
-			DexAdd:     2,
-			IngAdd:     2,
-			SpiAdd:     2,
-			WuXing:     6, // 官服 ng_jh_001 行值（阴柔；目录刷新只在 0 时补）
-		})
+		st.NeiGong = append(st.NeiGong, zuowangBook()) // 建档行见 freshman.go（旧档结算补发同源）
 		refreshNeiGongBooks(s.neiGongCatalogOf(), st)
 		out.add(entergen.NeiGongRowFrame(len(st.NeiGong)-1, st.NeiGong[len(st.NeiGong)-1]))
 		// 学会后同步内功点数缓存并应用开穴规则。三才等级帧不在这发：跳线

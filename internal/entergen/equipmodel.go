@@ -410,12 +410,13 @@ func weaponLooks(state *rolestate.RoleState, layers CosmeticLayers, hasLayers bo
 // 装饰层（宿主登记取面后才有，没有装饰层的号这一组与旧口径逐字节一致）：
 //   - 武器卡生效时 Weapon 换成卡模型，并追加 WeaponMode（卡模型的动作集，
 //     如 blade_card_001 → blade1_1）；
-//   - 装饰层头模在位时追加 Hair＝空串（头模自带发型，叠 Hair 皮肤会破相）；
 //   - 组尾带装饰属性 WeaponMode / Cloak / Waist / CardDecorates 的非空值（与 0x0D 的
 //     CosmeticProps 同一份）——只在 0x0D 里带的话，运行期穿脱装饰卡、切显示档位客户端
 //     看不到披风腰饰（2026-12-04 审查）。
-//   - 头模 / 卡武器 / 装饰属性撤掉后的 Hair、WeaponMode、Cloak、Waist、CardDecorates
-//     回空由宿主发（官服戴帽只推 Hat、Hair 不动：没有装饰层时本组不带这几项）。
+//   - 卡武器 / 装饰属性撤掉后的 WeaponMode、Cloak、Waist、CardDecorates 回空由宿主发
+//     （官服戴帽只推 Hat、Hair 不动：没有装饰层时本组不带这几项）。
+//   - 本组从不带 Hair（官服 Hair 恒为建角发型，运行期 0 帧；2026-12-09 订正——此前装饰
+//     头模在位时追加 Hair＝空串、撤掉由宿主回推）。
 func EquipAppearanceProps(state *rolestate.RoleState) []IndexedProperty {
 	layers, hasLayers := CosmeticOf(state)
 	props := []IndexedProperty{
@@ -426,9 +427,6 @@ func EquipAppearanceProps(state *rolestate.RoleState) []IndexedProperty {
 			name := EquipSlotPropName(slot)
 			props = append(props, IndexedProperty{Index: playerIdx(name), Name: name, Value: StringValue(model)})
 		}
-	}
-	if hasLayers && CosmeticHead(layers) != "" {
-		props = append(props, IndexedProperty{Index: playerIdx("Hair"), Name: "Hair", Value: StringValue("")})
 	}
 	weapon, shotWeapon := weaponLooks(state, layers, hasLayers)
 	props = append(props,

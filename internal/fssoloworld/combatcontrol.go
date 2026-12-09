@@ -188,7 +188,10 @@ func allDestRecord(f *npcFighter, at [4]float64, speed, rotate, motion2, motion3
 
 // grantBuff 给目标挂 buff 并把挂载簇入汇（life ≤ 0 取定义里的生命期）：玩家本人
 // 的属性位变化与槽串帧在前（pri），m169 挂帧在后（pub）。EffectRatio 触发
-// 成功率不中则整簇不发。
+// 成功率不中则整簇不发。目标是别的玩家（玩家打玩家的破架，pvp.go）时整簇只给
+// 受击者本人：官服队伍.pcapng 2921.347 攻方线路上受击者的 buf_CantParry 挂载簇
+// 一帧都没有（受击者自己线路上挂 / 摘的 m169 都有）。目标就是出招的人自己
+// （buff 静态表里出招时给自己挂的那类）照旧——属性位私有、m169 公共。
 func (s *Server) grantBuff(sink *frameSink, target script.Handle, id string, life time.Duration, caster script.Handle, lua script.Caller) {
 	skills := s.combatLua().skills
 	if skills == nil {
@@ -208,6 +211,13 @@ func (s *Server) grantBuff(sink *frameSink, target script.Handle, id string, lif
 	buffStaticOf(&buff, def)
 	_, buff.casterName, _ = s.identOf(caster)
 	_, m169, own := s.addBuff(target, buff, life, def.EffectType, def.EffectTimerMS, nil, lua)
+	if pl := s.playerByKey(target.ID); pl != nil && target.Kind == script.KindPlayer && pl != sink.audience {
+		for _, frame := range own {
+			sink.playerPrivate(pl, frame, nil)
+		}
+		sink.playerPrivate(pl, m169, nil)
+		return
+	}
 	for _, frame := range own {
 		sink.pri(frame, nil)
 	}

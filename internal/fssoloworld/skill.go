@@ -465,10 +465,16 @@ type skillTarget struct {
 	known  bool
 }
 
-// resolveSkillTarget 目标的服务端实时位置/朝向/名字（NPC 目录；未知对象 known=false）。
+// resolveSkillTarget 目标的服务端实时位置/朝向/名字（玩家：pvp.go；NPC：摆放目录；
+// 未知对象 known=false）。
 func (s *Server) resolveSkillTarget(pl *Player, cast *skillCast) skillTarget {
 	if !cast.hasTarget {
 		return skillTarget{}
+	}
+	// 目标是玩家（pvp.go）：位置 / 朝向取对方的服务端记录，名字取角色名。
+	if other := s.playerTargetByKey(pl, cast.targetKey()); other != nil {
+		pos := other.roleState.Position
+		return skillTarget{pos: [3]float64{pos[0], pos[1], pos[2]}, orient: float32(pos[3]), name: other.Name, known: true}
 	}
 	pl.npcMu.Lock()
 	scene := pl.npcScene
@@ -623,6 +629,12 @@ func (s *Server) planSkillCast(pl *Player, def skilldata.Definition, cast skillC
 		b.custom(707, entergen.CustomInt(useSkillResultBase+useSkillResultOtherSkillHitting))
 		return b.done()
 	}
+	// 重伤 / 休克中不出招：零应答（客户端按 CantAttack 自己拦键；官服没有倒地号出招的
+	// 样本，pvp.go）。
+	if st.live.down != 0 {
+		s.trace("skill %s rejected: down(%d) client=%d", def.ID, st.live.down, pl.Conn1)
+		return b.done()
+	}
 	// 闪击通道技：怒气不够扣一次的整条静默吞（挑战包 102~104s 怒气 0 四连按：
 	// 零回帧，连冷却清扫都没有）。
 	channel, isChannel := channelSpecs[def.ID]
@@ -689,6 +701,20 @@ func (s *Server) planSkillCast(pl *Player, def skilldata.Definition, cast skillC
 			b.custom(707, entergen.CustomInt(useSkillResultBase+useSkillResultNoTarget))
 		}
 		return b.done()
+	}
+	// 攻击门（pvp.go）点玩家的单体技、当前模式打不了 → 清扫帧之后只回提示（官服
+	// 2513.293：m1 [2,"8550"] → m1 [2,"9084"]）。范围技不拦（无官服样本，按「照常受理、
+	// 结算时逐个目标过门」处理）。
+	if def.HitShape.Kind == 0 {
+		if other := s.playerTargetByKey(pl, cast.targetKey()); other != nil {
+			if tips := s.pvpAttackTipsLocked(pl, st, other); len(tips) > 0 {
+				for _, tip := range tips {
+					b.custom(1, entergen.CustomInt(2), entergen.CustomString(tip))
+				}
+				s.trace("skill %s rejected by attack gate client=%d tips=%v", def.ID, pl.Conn1, tips)
+				return b.done()
+			}
+		}
 	}
 	if cast.item && cast.hasTarget && needsTarget {
 		pl.npcMu.Lock()
@@ -790,8 +816,18 @@ func (s *Server) planSkillCast(pl *Player, def skilldata.Definition, cast skillC
 	st.mp -= mpCost
 	if hpCost > 0 {
 		st.live.hp = max(st.live.hp-hpCost, 1)
-		b.prop("HPRatio", entergen.Int32Value(hpRatio(st.live.hp, st.live.maxHP)))
+		if r, ok := st.live.hpRatioChange(); ok {
+			b.prop("HPRatio", entergen.Int32Value(r))
+		}
 		b.prop("HP", entergen.Int32Value(int32(st.live.hp)))
+		// 气血消耗同样下移淤血线（官服自损 284 → 淤血线 142；pvp.go）。
+		if hitHP := max(st.live.hitHP-hpCost/2, 0); hitHP != st.live.hitHP {
+			st.live.hitHP = hitHP
+			if r, ok := st.live.hitRatioChange(); ok {
+				b.prop("HitHPRatio", entergen.Int32Value(r))
+			}
+			b.prop("HitHP", entergen.Int32Value(int32(hitHP)))
+		}
 	}
 	if qgCost > 0 && st.qinggong > 0 {
 		st.qinggong = max(st.qinggong-qgCost, 0)
@@ -1012,6 +1048,10 @@ func (s *Server) combatTick() {
 		} else {
 			before, mp := st.mp, st.mp
 			credit := st.mpCredit + mpRegenPerSecond(pl)
+			// 倒地的人（重伤 / 休克，pvp.go）蓝不回：休克时已归零。
+			if st.live.down != 0 {
+				credit = 0
+			}
 			for credit >= 1 && mp < maxMP {
 				credit--
 				mp++
@@ -1024,21 +1064,42 @@ func (s *Server) combatTick() {
 			if mp != before {
 				regen = mpFrame(pl.wireIdent(), mp)
 			}
-			// 站立回血（体魄公式；战斗中量级可忽略——与面板 Add 列同速）。
+			// 站立回血（体魄公式；战斗中量级可忽略——与面板 Add 列同速）。回血吃淤血线
+			// （pvp.go）：血回到线上就停；脱战后（没有战斗活动、不在战斗态）淤血线跟着这一
+			// 跳的回复一起退回上限（官服 ~5s 一拍：HP 与 HitHP 同涨，帧序 HitHPRatio →
+			// HitHP → HPRatio → HP）。
 			if st.live.ready && st.live.hp > 0 && st.live.hp < st.live.maxHP {
 				hpBefore, hp := st.live.hp, st.live.hp
+				lineHP := bruiseLine(&st.live)
 				hpCredit := st.hpCredit + hpRegenPerSecond(pl)
-				for hpCredit >= 1 && hp < st.live.maxHP {
+				for hpCredit >= 1 && hp < lineHP {
 					hpCredit--
 					hp++
 				}
 				if hp >= st.live.maxHP {
 					hpCredit = 0
 				}
-				st.hpCredit, st.live.hp = hpCredit, hp
-				if hp != hpBefore {
+				hitBefore, hit := st.live.hitHP, st.live.hitHP
+				outOfFight := st.live.fightAt.IsZero() && st.live.logic != logicFighting
+				if hp == hit && hit < st.live.maxHP && outOfFight {
+					lift := min(int(hpCredit), st.live.maxHP-hp)
+					hpCredit -= float64(lift)
+					hp, hit = hp+lift, hit+lift
+				} else if hp >= lineHP {
+					hpCredit = 0 // 停在线上不蓄小数：脱战后第一拍从零起算，不会一下补一大截
+				}
+				st.hpCredit, st.live.hp, st.live.hitHP = hpCredit, hp, hit
+				if hp != hpBefore || hit != hitBefore {
 					b := &frameBuilder{ident: pl.wireIdent()}
-					b.prop("HPRatio", entergen.Int32Value(hpRatio(hp, st.live.maxHP)))
+					if hit != hitBefore {
+						if r, ok := st.live.hitRatioChange(); ok {
+							b.prop("HitHPRatio", entergen.Int32Value(r))
+						}
+						b.prop("HitHP", entergen.Int32Value(int32(hit)))
+					}
+					if r, ok := st.live.hpRatioChange(); ok {
+						b.prop("HPRatio", entergen.Int32Value(r))
+					}
 					b.prop("HP", entergen.Int32Value(int32(hp)))
 					regen = append(regen, b.frames...)
 				}
@@ -1047,6 +1108,8 @@ func (s *Server) combatTick() {
 		st.mu.Unlock()
 		s.sendFrames(pl, rage)
 		s.sendFrames(pl, regen)
+		// 血 / 怒变了的那几项经 0x2D 给对端（没变零帧；peermirror.go）。
+		s.vitalsMirror(pl, nil)
 		// 招架耐力：战斗中持架持续消耗、招架中不回复（parryvalue.go）；扣到 0 自动松架
 		//（松开簇跟在 ParryValue 帧之后；每拍兜底）。脱架后每秒 +1 回到上限
 		//（combatcore.go；抓包 226.834 起每秒 +1 回到上限）。
@@ -1057,6 +1120,9 @@ func (s *Server) combatTick() {
 		if frames := s.parryRegen(pl); len(frames) > 0 {
 			s.sendFrames(pl, frames)
 		}
+		// 血 / 怒 / 招架耐力变了的那几项经 0x2D 给对端（没变零帧；peermirror.go）。
+		// 排在招架耐力的回复 / 消耗之后：这一拍里变了的本拍就发，不留到下一拍。
+		s.vitalsMirror(pl, nil)
 	}
 }
 

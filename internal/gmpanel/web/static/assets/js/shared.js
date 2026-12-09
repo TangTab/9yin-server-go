@@ -245,17 +245,15 @@
       .then((lines) => {
         const g = S.parseState(lines);
         if (g.str === undefined) return grid.replaceChildren(UI.empty(lines[0] || "（无状态数据）", "circle-alert"));
-        grid.replaceChildren(...stateCells([
-          ["臂力", g.str], ["身法", g.dex], ["内息", g.ing], ["气血", g.spi], ["体魄", g.sta], ["HP", g.hp], ["MP", g.mp], ["招架", g.parry],
-          ["碎银", UI.fmtNum(g.money)], ["官银", UI.fmtNum(g.official)], ["黄金", UI.fmtNum(g.gold)], ["技能 / 内功", g.skills + " / " + g.neigong],
-          ["当前内功", g.cur], ["修为种子", g.facultySeed], ["场景", g.scene], ["坐标", g.pos],
-        ]));
+        // 读数格与「GM 控制台 → 角色状态」子页同一份（data.js stateCells：world 内存里
+        // 此刻生效的值）。
+        grid.replaceChildren(...snapshotCells(S.stateCells(g)));
       }, (e) => grid.replaceChildren(UI.empty((e && e.message) || String(e), "circle-alert")));
   };
 
-  // stateCells 角色快照格：[标签, 值] 列表 → 紧凑格（坐标占整行）。
-  function stateCells(cells) {
-    return cells.map(([k, v]) => h("div", { class: "state-cell", style: k === "坐标" ? "grid-column:1/-1" : "" }, [h("div", { class: "k" }, [k]), h("div", { class: "v" }, [v === undefined ? "-" : String(v)])]));
+  // snapshotCells 快照格：[标签, 值, 占整行] 列表 → 紧凑格（没有第三项时坐标占整行）。
+  function snapshotCells(cells) {
+    return cells.map(([k, v, wide]) => h("div", { class: "state-cell", style: wide || k === "坐标" ? "grid-column:1/-1" : "" }, [h("div", { class: "k" }, [k]), h("div", { class: "v" }, [v === undefined ? "-" : String(v)])]));
   }
 
   // roleRecord nx_roles 查询行：/api/role 的元数据 + 存档快照（role_state_json）。
@@ -276,9 +274,10 @@
           { k: "位置", v: m.location },
           { k: "存档", v: m.roleStateBytes ? "role_state_json " + UI.fmtBytes(m.roleStateBytes) : "无（旧档）", mono: false },
         ])]),
-        h("div", { class: "section-title" }, [icon("archive", "sm"), "存档快照", h("span", { class: "hint", style: "margin-left:8px" }, ["role_state_json 解出的角色状态"])]),
-        st ? h("div", { class: "state-grid", style: "margin-top:8px" }, stateCells([
-          ["臂力", st.str], ["身法", st.dex], ["内息", st.ing], ["气血", st.spi], ["体魄", st.sta], ["HP", st.hp], ["MP", st.mp], ["招架", st.parry],
+        h("div", { class: "section-title" }, [icon("archive", "sm"), "存档快照", h("span", { class: "hint", style: "margin-left:8px" }, ["role_state_json 解出的存档基础位（不含内功 / 装备 / 经脉加成；在线时的实际值看角色快照）"])]),
+        st ? h("div", { class: "state-grid", style: "margin-top:8px" }, snapshotCells([
+          ["臂力", st.str], ["身法", st.dex], ["内息", st.ing], ["罡气", st.spi], ["体魄", st.sta],
+          ["气血上限", st.hp], ["内力上限", st.mp], ["招架上限", st.parry],
           ["碎银", UI.fmtNum(st.money)], ["官银", UI.fmtNum(st.official)], ["黄金", UI.fmtNum(st.gold)], ["技能 / 内功", st.skills + " / " + st.neigong],
           ["当前内功", st.cur], ["场景", st.resource || st.scene || "-"], ["坐标", (st.position || []).map((v) => Number(v).toFixed(1)).join(", ")],
         ])) : h("div", { class: "hint", style: "margin-top:8px" }, ["没有可解析的存档快照（旧档或存档为空）"]),

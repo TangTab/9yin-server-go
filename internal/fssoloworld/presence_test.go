@@ -214,23 +214,26 @@ func TestPresenceEnterLeave(t *testing.T) {
 	if len(toB) != 1 {
 		t.Fatalf("乙应只收甲的一份建档，得 %d 帧：%x", len(toB), opOf(toB))
 	}
+	// 卡帽（卡牌头模）在位 Hair 照带——官服形：戴卡牌 / 整套头模的玩家建档同样带 Hair=g_hairX
+	// （群战包 541 人全带）；此前这里清空，2026-12-09 订正。
 	got := presenceBuild(t, toB[0], presenceIDA, [4]float32{10, 0, 20, 1})
 	for name, want := range map[string]string{
 		"Name": "Alpha", "Type": "2", "BodyType": "2", "Cloth": cardTestCloth, "Pants": equipPants,
 		"Shoes": equipShoes, "Hat": cardTestHat, "Weapon": cardTestSword, "ActionSet": "2h",
-		"Cloak": cardTestCloak, "CurMaskCard": "310",
+		"Hair": entergen.HairModel(&a.roleState), "Cloak": cardTestCloak, "CurMaskCard": "310",
 	} {
 		if got[name] != want {
 			t.Fatalf("乙看甲 %s=%q want %q（%v）", name, got[name], want, got)
 		}
 	}
-	// 卡帽自带发型 → Hair 清空（卡头模清发型）；WeaponMode 不进建档。
-	for _, name := range []string{"ShowEquipType", "WeaponMode", "WeaponName", "Mount", "CurRiderType", "ShotWeapon", "Hair"} {
+	// WeaponMode 不进建档。
+	for _, name := range []string{"ShowEquipType", "WeaponMode", "WeaponName", "Mount", "CurRiderType", "ShotWeapon"} {
 		if _, has := got[name]; has {
 			t.Fatalf("乙看甲不应带 %s：%v", name, got)
 		}
 	}
-	// 甲看乙：没帽（帽位回落发型，不发）、没穿裤鞋（空槽基线）、同样的剑。
+	// 甲看乙：没帽——帽位回填发型、**照发 Hat＝发型**（官服无帽玩家的旁观者建档就是这个形；
+	// 只带 Hair 是光头，TestPresenceHatBackfillsHair）、没穿裤鞋（空槽基线）、同样的剑。
 	if len(toA) != 1 {
 		t.Fatalf("甲应只收乙的一份建档，得 %d 帧：%x", len(toA), opOf(toA))
 	}
@@ -238,12 +241,13 @@ func TestPresenceEnterLeave(t *testing.T) {
 	for name, want := range map[string]string{
 		"Name": "Beta", "Type": "2", "Cloth": equipCloth, "Pants": barePants, "Shoes": bareShoes,
 		"Weapon": cardTestWeapon, "ActionSet": "2h", "Hair": entergen.HairModel(&b.roleState),
+		"Hat": entergen.HairModel(&b.roleState),
 	} {
 		if got[name] != want {
 			t.Fatalf("甲看乙 %s=%q want %q（%v）", name, got[name], want, got)
 		}
 	}
-	for _, name := range []string{"Hat", "ShowEquipType"} {
+	for _, name := range []string{"ShowEquipType"} {
 		if _, has := got[name]; has {
 			t.Fatalf("甲看乙不应带 %s：%v", name, got)
 		}
@@ -363,6 +367,64 @@ func TestPresenceAppearanceDelta(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("乙回场应收甲的建档：%x", fresh)
+	}
+}
+
+// 帽位回填发型走通到帧上：没帽的玩家在别人眼里带 Hat＝发型（官服无帽玩家的旁观者建档就是这个
+// 形；只带 Hair 是光头——2026-12-08 真机「AI 玩家模型没有头发」，entergen/bystander.go）。戴上
+// 真帽 → 旁观者收 Hat＝帽模型、Hair 不动；脱帽 → 收 Hat＝发型（非空，不是清空值——清空值只给
+// 被服装盖住的帽位）；没变不重发；脱帽后进视口的人收到的建档同样带 Hat＝发型。
+func TestPresenceHatBackfillsHair(t *testing.T) {
+	s, a, b := presencePair(t)
+	s.presenceEnter(a)
+	toA := cardCapture(t, a, func() { s.presenceEnter(b) })
+	if len(toA) != 1 {
+		t.Fatalf("甲应只收乙的一份建档，得 %d 帧：%x", len(toA), opOf(toA))
+	}
+	hair := entergen.HairModel(&b.roleState)
+	if got := presenceBuild(t, toA[0], presenceIDB, [4]float32{30, 0, 40, 2}); hair == "" || got["Hat"] != hair || got["Hair"] != hair {
+		t.Fatalf("没帽的乙在甲眼里应带 Hat＝发型 %q：%v", hair, got)
+	}
+	delta := func(where string, run func()) map[string]string {
+		t.Helper()
+		frames := cardCapture(t, a, run)
+		if len(frames) != 1 || frames[0][0] != 0x2D {
+			t.Fatalf("%s：甲应只收一帧 0x2D，得 %d 帧：%x", where, len(frames), opOf(frames))
+		}
+		return presenceDelta(t, frames[0], presenceIDB)
+	}
+	// 戴上真帽（夹具里 helmet_daxia_30301 有外观数据）：只推 Hat＝帽模型，Hair 不动。
+	b.roleState.Equips = append(b.roleState.Equips, rolestate.EquipItem{
+		Slot: entergen.EquipSlotHat, ConfigID: "helmet_daxia_30301", EquipType: "Hat", ItemType: 140, Seq: 103, UID: "u-hat",
+	})
+	hat := entergen.EquipSlotModel(&b.roleState, entergen.EquipSlotHat)
+	if hat == "" || hat == hair || hat != attireHatModel {
+		t.Fatalf("夹具的真帽应有帽模型：%q", hat)
+	}
+	if got := delta("戴帽", func() { s.pushEquipAppearance(b) }); !presenceHas(got, map[string]string{"Hat": hat}) || len(got) != 1 {
+		t.Fatalf("戴帽后甲收=%v want 只有 Hat=%q", got, hat)
+	}
+	// 脱帽：只推 Hat＝发型（非空）。
+	b.roleState.Equips = b.roleState.Equips[:len(b.roleState.Equips)-1]
+	if got := delta("脱帽", func() { s.pushEquipAppearance(b) }); !presenceHas(got, map[string]string{"Hat": hair}) || len(got) != 1 {
+		t.Fatalf("脱帽后甲收=%v want 只有 Hat＝发型 %q（不是空串）", got, hair)
+	}
+	if again := cardCapture(t, a, func() { s.pushEquipAppearance(b) }); len(again) != 0 {
+		t.Fatalf("外观没变不应重发：%x", again)
+	}
+	// 脱帽后进视口的人：建档同样带 Hat＝发型。
+	c := presenceJoin(s, 11, "Gamma", presenceIDC, [4]float64{50, 0, 60, 3})
+	found := false
+	for _, f := range cardCapture(t, c, func() { s.presenceEnter(c) }) {
+		if f[0] == 0x28 && binary.LittleEndian.Uint32(f[10:]) == presenceIDB.objectID {
+			found = true
+			if got := presenceBuild(t, f, presenceIDB, [4]float32{30, 0, 40, 2}); got["Hat"] != hair || got["Hair"] != hair {
+				t.Fatalf("丙看乙（脱帽后）=%v want Hat＝Hair＝%q", got, hair)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("丙进场应收乙的建档")
 	}
 }
 
@@ -952,21 +1014,35 @@ func TestPresenceRide(t *testing.T) {
 
 	mountOwned(s, a, 9513, 6, true)
 	s.rideStartRequest(a)
-	// 上马帧组（1750ms 到点）：旁观者只收 0x2D。
+	// 上马帧组（1750ms 到点）：旁观者收本簇里的公开位 CurSkillCanNoLimit=0（peermirror.go
+	// 本人镜像；官服对端线路上这一位是带对象号的 0x10），再收 0x2D 外观增量。
 	got := cardCapture(t, b, func() { timers.fire() })
-	if len(got) != 1 || got[0][0] != 0x2D {
-		t.Fatalf("上马旁观者应只收一帧 0x2D：%x", got)
+	if len(got) != 2 || got[0][0] != 0x10 || got[1][0] != 0x2D {
+		t.Fatalf("上马旁观者应收 CurSkillCanNoLimit 清零与一帧 0x2D：%x", got)
 	}
-	if delta := presenceDelta(t, got[0], presenceIDA); !presenceHas(delta, map[string]string{"Mount": "mount_9513", "CurRiderType": "4"}) {
+	if props := cardFrameProps(t, got[0]); len(props) != 1 || props["CurSkillCanNoLimit"] != "0" {
+		t.Fatalf("上马旁观者首帧=%v", props)
+	}
+	if binary.LittleEndian.Uint32(got[0][2:]) != presenceIDA.objectID || binary.LittleEndian.Uint32(got[0][6:]) != presenceIDA.ownerID {
+		t.Fatalf("CurSkillCanNoLimit 帧的对象应是骑手：%x", got[0])
+	}
+	if delta := presenceDelta(t, got[1], presenceIDA); !presenceHas(delta, map[string]string{"Mount": "mount_9513", "CurRiderType": "4"}) {
 		t.Fatalf("上马旁观者收=%v", delta)
 	}
-	// 下马技：Mount 回空串，CurRiderType 不清。
+	// 下马技：Mount 回空串，CurRiderType 不清。旁观者另收本人下马技的公共战斗帧
+	//（peermirror.go 本人镜像：CurSkillTarget → m205 riding_dismount → CurSkillTarget=0；
+	// 0x2D 在前——rideDismountFrames 先推外观增量）。
 	got = cardCapture(t, b, func() { s.dispatchCustom(a, rideMsg(961, customStr("riding_dismount"))) })
-	if len(got) != 1 || got[0][0] != 0x2D {
-		t.Fatalf("下马旁观者应只收一帧 0x2D：%x", got)
+	if len(got) == 0 || got[0][0] != 0x2D {
+		t.Fatalf("下马旁观者首帧应是 0x2D：%x", got)
 	}
 	if delta := presenceDelta(t, got[0], presenceIDA); !presenceHas(delta, map[string]string{"Mount": ""}) {
 		t.Fatalf("下马旁观者收=%v", delta)
+	}
+	if rest := describeFrames(t, got[1:], time.Unix(0, 0)); len(rest) != 3 ||
+		!strings.HasPrefix(rest[0], "CurSkillTarget=") || !strings.Contains(rest[1], "s:riding_dismount") ||
+		rest[2] != "CurSkillTarget=o:0/0" {
+		t.Fatalf("下马旁观者应收本人的 CurSkillTarget → m205 → CurSkillTarget=0：%v", rest)
 	}
 	// 下马后重建：建档不带 Mount，CurRiderType 还在（官服下马不清）。
 	s.presenceLeave(a)

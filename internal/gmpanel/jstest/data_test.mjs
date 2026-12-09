@@ -46,20 +46,50 @@ if (!appDir) {
   assert.equal(S.alertTypeLabel({ type: 99, name: "丁" }), "类型 99", "表外码回退");
   assert.equal(S.alertTypeLabel(null), "");
 
-  // parseState：gmcmd.go state 分支的六行 + 名俊 / 精修行（vipBrief：段内不带空格）
+  // parseState：world gmstate.go 的九行 + 名俊 / 精修行（vipBrief：段内不带空格）
   const kv = S.parseState([
     "account=test001 name=岳绮丝 state=Online",
-    "str=3 dex=3 ing=4 spi=5 sta=6",
-    "hp=70 mp=40 parry=100",
-    "money=9999 official=12 gold=3",
+    "str=8(3+5) dex=3(3+0) ing=4(4+0) spi=5(5+0) sta=6(3+3)",
+    "hp=150/162 mp=40/55 parry=98/100 rage=0/80 fp=0",
+    "money=9999 official=12 gold=3 faculty=123456 hold=0",
     "scene=ini\\scene\\born03 pos=1.500,2.500,3.500,1.000",
-    "skills=27 neigong=6 cur=ng_wd_001 facultySeed=0",
+    "skills=27 neigong=6 cur=ng_wd_001 curLevel=1 facultySeed=0 buffs=2",
+    "sex=2 pk=1 logic=0",
+    "panel=MaxHP:162(122+40),PhyDef:18(18+0),StiDef:0(0+13)",
     "vip=名俊:剩30d0h(到2027-01-04_12:00:00);精修:未开启",
   ]);
   eq([kv.account, kv.name, kv.state, kv.str, kv.dex, kv.ing, kv.hp, kv.money, kv.official, kv.gold, kv.scene, kv.pos, kv.skills, kv.neigong, kv.cur, kv.vip],
-    ["test001", "岳绮丝", "Online", "3", "3", "4", "70", "9999", "12", "3", "ini\\scene\\born03", "1.500,2.500,3.500,1.000", "27", "6", "ng_wd_001", "名俊:剩30d0h(到2027-01-04_12:00:00);精修:未开启"]);
+    ["test001", "岳绮丝", "Online", "8(3+5)", "3(3+0)", "4(4+0)", "150/162", "9999", "12", "3", "ini\\scene\\born03", "1.500,2.500,3.500,1.000", "27", "6", "ng_wd_001", "名俊:剩30d0h(到2027-01-04_12:00:00);精修:未开启"]);
   eq(S.parseState([]), {});
   eq(S.parseState(['gm state: player "x" not found']), {}, "错误行没有 key=value 段");
+
+  // 面板位读数「总量(基础+加成)」（world gmstate.go gmXAdd；负加成写成「基础-n」）
+  eq(S.parseXAdd("104(99+5)"), { total: 104, base: 99, add: 5 });
+  eq(S.parseXAdd("94(99-5)"), { total: 94, base: 99, add: -5 }, "负加成");
+  eq(S.parseXAdd("1.17(3.9-2.73)"), { total: 1.17, base: 3.9, add: -2.73 }, "f32 槽");
+  eq(S.parseXAdd("3"), { total: 3 }, "纯数值＝旧版 world 发的存档白板");
+  eq(S.parseXAdd("-3"), { total: -3 });
+  eq(S.parseXAdd(""), null);
+  eq(S.parseXAdd(undefined), null);
+  eq(S.parseXAdd("abc"), null);
+  assert.equal(S.fmtXAdd("8(3+5)"), "8(3+5)");
+  assert.equal(S.fmtXAdd("3(3+0)"), "3", "加成为 0 只显示总量");
+  assert.equal(S.fmtXAdd(undefined), "-");
+  // panel 段「属性:总量(基础+加成),…」；认不出的项跳过
+  eq(S.parsePanel("MaxHP:162(122+40),PhyDef:18(18+0),坏项,:1"), [{ name: "MaxHP", total: 162, base: 122, add: 40 }, { name: "PhyDef", total: 18, base: 18, add: 0 }]);
+  eq(S.parsePanel(undefined), []);
+  // 战斗面板行：五维在前（str / dex / ing / spi / sta 键），其后是 panel 段
+  eq(S.statePanelRows(kv).map((r) => r.name), ["Str", "Ing", "Dex", "Spi", "Sta", "MaxHP", "PhyDef", "StiDef"]);
+  eq(S.statePanelRows({ str: "3" }), [{ name: "Str", total: 3 }], "旧版 world：只有白板");
+  eq(S.statePanelRows(null), []);
+  // 快照格（「角色状态」子页与在线角色抽屉共用）：读的是 world 内存里此刻生效的值
+  const cells = Object.fromEntries(S.stateCells(kv).map(([k, v]) => [k, v]));
+  eq([cells["臂力"], cells["身法"], cells["罡气"], cells["体魄"], cells["气血"], cells["内力"], cells["招架耐力"], cells["怒气"], cells["修为"], cells["当前内功"], cells["buff"], cells["攻击模式"], cells["逻辑态"]],
+    ["8(3+5)", "3", "5", "6(3+3)", "150/162", "40/55", "98/100", "0/80", "123,456", "ng_wd_001 L1", "2", "1 和平", "0 常态"]);
+  assert.equal(S.stateCells(kv).filter(([, , wide]) => wide).length, 2, "坐标与会员占整行");
+  // 旧版 world（只回存档白板）：有的键照出，没有的键「-」
+  const old = Object.fromEntries(S.stateCells(S.parseState(["account=a name=b state=Online", "str=3 dex=3 ing=3 spi=3 sta=3", "hp=70 mp=40 parry=100", "money=1 official=0 gold=0", "scene= pos=0,0,0,0", "skills=1 neigong=1 cur=x facultySeed=0"])).map(([k, v]) => [k, v]));
+  eq([old["臂力"], old["气血"], old["怒气"], old["潜能"], old["buff"], old["逻辑态"], old["场景"], old["坐标"]], ["3", "70", "-", "-", "-", "-", "-", "0,0,0,0"], "旧方言照出；没有的键、未进场的空场景都显示「-」");
 
   // parseLogLine：internal/logline 前缀行 / 面板标记行 / 无前缀行
   const t = Date.parse("2026-12-02T14:02:11.482");

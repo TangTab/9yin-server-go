@@ -613,8 +613,18 @@ func (s *Server) rushConsumeLocked(pl *Player, st *combatState, cost *frameBuild
 	st.mp -= mpCost
 	if hpCost > 0 {
 		st.live.hp = max(st.live.hp-hpCost, 1)
-		cost.prop("HPRatio", entergen.Int32Value(hpRatio(st.live.hp, st.live.maxHP)))
+		if r, ok := st.live.hpRatioChange(); ok {
+			cost.prop("HPRatio", entergen.Int32Value(r))
+		}
 		cost.prop("HP", entergen.Int32Value(int32(st.live.hp)))
+		// 气血消耗同样下移淤血线（pvp.go；与 planSkillCast 的 hpCost 同口径）。
+		if hitHP := max(st.live.hitHP-hpCost/2, 0); hitHP != st.live.hitHP {
+			st.live.hitHP = hitHP
+			if r, ok := st.live.hitRatioChange(); ok {
+				cost.prop("HitHPRatio", entergen.Int32Value(r))
+			}
+			cost.prop("HitHP", entergen.Int32Value(int32(hitHP)))
+		}
 	}
 	if qgCost > 0 && st.qinggong > 0 {
 		st.qinggong = max(st.qinggong-qgCost, 0)

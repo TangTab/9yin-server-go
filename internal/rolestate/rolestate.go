@@ -292,6 +292,13 @@ type RoleState struct {
 	// 只进自己的 0x0D（官服旁观者建档从不带 IsProtect*）。
 	PKMode    byte   `json:"pkMode,omitempty"`
 	PKProtect uint16 `json:"pkProtect,omitempty"`
+	// FreshManSettled 新手保护规则已结算（freshman.go：坐忘功十一层 / 其它内功五层才脱离保护，
+	// 保护中切不了江湖）。建号即置；规则上线前的旧档由存储服在取档时打 FreshManBoost 标，世界服
+	// 装载时一次性结算（内功抬到达标）后置位。没结算、也没被打标的档不设门。
+	FreshManSettled bool `json:"freshmanSettled,omitempty"`
+	// FreshManBoost 待结算标：存储服取档时给没有 FreshManSettled 的旧档打上并回写，世界服装载
+	// 时消费（freshManLoginPrepare）——消费即清。
+	FreshManBoost bool `json:"freshmanBoost,omitempty"`
 	// Cards 风物志：Collected 已收集的卡号（持有卡牌道具即收集；CardRec 位图）、Equipped
 	// 穿戴中的卡号（按穿戴序；同部位后者覆盖前者；UseCardRec 一行一张）。
 	Cards Cards `json:"cards,omitempty"`

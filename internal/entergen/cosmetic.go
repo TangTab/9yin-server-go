@@ -30,9 +30,11 @@ package entergen
 // 手持武器，卡模型的动作集写 WeaponMode（如 blade_card_001 → blade1_1）。
 // 装饰卡：披风 / 腰饰写 Cloak / Waist，背饰 / 臂饰 / 擂台旗写 CardDecorates
 // （"back:m;Arm:m;Flag:m"——客户端 LinkCardDecorate 只认冒号后的模型）。
-// 发型：头模来自装饰层（卡牌 / 套装 / 分件）时 Hair 清空（这类头模自带发型，叠 Hair 皮肤会
-// 破相——参考服实测）；真实装备帽 / 图纸帽不动 Hair（官服戴帽只推 Hat）。头模撤掉后的
-// Hair 回推、卡武器撤掉后的 WeaponMode 回推由宿主发（pushEquipAppearance）。
+// 发型：Hair 恒为建角发型——头模来自装饰层（卡牌 / 套装 / 分件）时也不清空（2026-12-09 订正，
+// 用户裁决）：官服建档 Hair 恒发（戴卡牌 / 整套头模的也带）、运行期从不碰它（21 份线路流
+// 0x10 / 0x2D 里带 Hair 的帧 0 帧），头上戴什么只动 Hat。真实装备帽 / 图纸帽同理（官服戴帽
+// 只推 Hat）。此前「头模自带发型、叠 Hair 皮肤破相」是照参考服做的，没有官服样本。
+// 卡武器撤掉后的 WeaponMode 回推由宿主发（pushEquipAppearance）。
 //
 // 没有登记取面（单测 / 没有卡牌目录的进程）时外观与旧口径逐字节一致。
 
@@ -124,7 +126,7 @@ func CosmeticHidden(l CosmeticLayers, slot int) bool {
 		(l.Pieces["Cloth"] == cloth && l.PiecesHidden[name]))
 }
 
-// CosmeticHead 装饰层头模（卡牌 > 整套 > 分件；没有给空串）。在位时 Hair 清空。
+// CosmeticHead 装饰层头模（卡牌 > 整套 > 分件；没有给空串）。它只占帽位（Hat），不动 Hair。
 func CosmeticHead(l CosmeticLayers) string {
 	return cosmeticModel(l, EquipSlotHat)
 }

@@ -4,7 +4,7 @@ package fssoloworld
 //
 //   - 卡牌目录缓存（internal/carddata：读 <数据根>/share/rule/card.ini 与 share/item/
 //     tool_item.ini 的卡牌道具节）与帧层取面登记（entergen.SetCosmeticLayers /
-//     SetCardSkillIds：外观装饰层、0x0D 的 Hair / 装饰属性、View40 预留段）；
+//     SetCardSkillIds：外观装饰层、0x0D 的装饰属性、View40 预留段）；
 //   - 记录表（官方 0x0A 表按名取下标，entergen/cardframes.go）：CardRec 收集位图 /
 //     UseCardRec 穿戴 / CardSkillRec 生效技能 / FashionSuitRec 已激活服装——登录与
 //     切图重入往新建的玩家对象上整推（pushCardRecords），运行期变化按「倒序删旧行 →
@@ -18,9 +18,9 @@ package fssoloworld
 //   - 卡牌道具右键使用（msg31，itemclass.go 的 CardItem 族）＝获得对应风物志：收进收集
 //     集 → CardRec 重建 → 扣件（官方文案「右击可以使用，获得对应风物志」）；
 //   - 面具卡：m169 挂 / 摘 buf_fwz_{b,g}_faceNN（增量 diff；名义时长 3650 天）；
-//   - 外观收口：外观组组尾带非空的 WeaponMode / Cloak / Waist / CardDecorates，装饰头模在位
-//     带 Hair＝空；这些撤掉后显式回空 / 回推（cosmeticRestoreProps 按备忘发）；登录 / 重入
-//     时物化帧 0x0D 已按装饰层下发过，pushCardRecords 先按它记备忘；
+//   - 外观收口：外观组组尾带非空的 WeaponMode / Cloak / Waist / CardDecorates，这些撤掉后显式
+//     回空 / 回推（cosmeticRestoreProps 按备忘发）；登录 / 重入时物化帧 0x0D 已按装饰层下发过，
+//     pushCardRecords 先按它记备忘；Hair 不在其中——恒为建角发型，运行期从不推（官服形，2026-12-09）；
 //   - GM card <who> list | grantall | equip <卡号> | unequip [卡号] | give <卡号> | push。
 //
 // 显示跟人物面板的档位走（ShowEquipType，C2S 61；用户 2026-12-05 晚口径＋官服 大号 / 小号服装切换
@@ -70,11 +70,12 @@ type cosmeticSession struct {
 	tableSkills []string
 	// maskBuff 客户端当前挂着的面具 buff 名（空＝没挂）。
 	maskBuff string
-	// hairCleared / weaponModeSet 客户端当前的 Hair / WeaponMode 是否被装饰层顶过；deco
-	// 客户端当前挂着的装饰属性值（Cloak / Waist / CardDecorates 的上次非空值）。外观组只带
-	// 非空值，装饰层撤掉后这些都要显式回推 / 回空。
-	hairCleared, weaponModeSet bool
-	deco                       map[string]string
+	// weaponModeSet 客户端当前的 WeaponMode 是否被卡武器顶过；deco 客户端当前挂着的装饰属性值
+	// （Cloak / Waist / CardDecorates 的上次非空值）。外观组只带非空值，撤掉后这些都要显式回推 /
+	// 回空。（Hair 不在这里管：恒为建角发型、运行期从不推——2026-12-09 订正，此前有 hairCleared
+	// 备忘与回推。）
+	weaponModeSet bool
+	deco          map[string]string
 }
 
 // cosmeticDecoNames 外观组组尾的三个装饰属性（0x0D 与 0x10 同一份，cosmetic.go CosmeticProps）。
@@ -98,12 +99,11 @@ func decoValues(layers entergen.CosmeticLayers, has bool) map[string]string {
 }
 
 // cosmeticMemoFromMaterialize 登录 / 切图重入：物化帧 0x0D 先于记录整推下发，已按装饰层带了
-// Hair / WeaponMode / 装饰属性（装饰头模在位 Hair＝空、卡武器在位带 WeaponMode）——把客户端
-// 这一刻的状态记进 memo，之后头模 / 卡武器 / 装饰属性撤掉（脱卡、切档）才会回推。只靠武器卡
-// 的那次外观组补推来记，没带武器卡的号登录后第一次撤头模就回不了发型（2026-12-04 审查）。
+// WeaponMode / 装饰属性（卡武器在位带 WeaponMode）——把客户端这一刻的状态记进 memo，之后卡武器 /
+// 装饰属性撤掉（脱卡、切档）才会回推。只靠武器卡的那次外观组补推来记，没带武器卡的号登录后
+// 第一次撤装饰卡 / 卡武器就回不了空（2026-12-04 审查加的；当时还一并记 Hair，12-09 去掉）。
 func cosmeticMemoFromMaterialize(pl *Player) {
 	layers, has := entergen.CosmeticOf(&pl.roleState)
-	pl.cosmetic.hairCleared = has && entergen.CosmeticHead(layers) != ""
 	pl.cosmetic.weaponModeSet = has && layers.WeaponMode != ""
 	pl.cosmetic.deco = decoValues(layers, has)
 }
@@ -666,19 +666,14 @@ func (s *Server) syncMaskBuff(pl *Player) {
 
 // ---- 外观收口 ----
 
-// cosmeticRestoreProps 装饰层顶过客户端的 Hair / WeaponMode / 装饰属性撤掉之后要显式回推
-// （官服形态里这几项平时不随外观组下发，不推客户端就一直停在空串 / 卡动作集 / 旧披风上）：
-// 装饰头模在位时外观组带 Hair=""，撤掉回建号发型；卡武器在位带 WeaponMode=卡动作集，撤掉
-// 回空串；披风 / 腰饰 / 背饰臂饰旗在位时外观组带非空值，撤掉回空串（2026-12-04 审查：此前
-// 这三项只在 0x0D 里带，运行期穿脱装饰卡、切显示档位客户端看不到）。
+// cosmeticRestoreProps 装饰层顶过客户端的 WeaponMode / 装饰属性撤掉之后要显式回推（官服形态里
+// 这几项平时不随外观组下发，不推客户端就一直停在卡动作集 / 旧披风上）：卡武器在位带
+// WeaponMode=卡动作集，撤掉回空串；披风 / 腰饰 / 背饰臂饰旗在位时外观组带非空值，撤掉回空串
+// （2026-12-04 审查：此前这三项只在 0x0D 里带，运行期穿脱装饰卡、切显示档位客户端看不到）。
+// Hair 不在其列：官服运行期从不碰它（2026-12-09 订正——此前装饰头模撤掉时在这里回推发型）。
 func (s *Server) cosmeticRestoreProps(pl *Player) []entergen.IndexedProperty {
 	layers, has := entergen.CosmeticOf(&pl.roleState)
 	var props []entergen.IndexedProperty
-	head := has && entergen.CosmeticHead(layers) != ""
-	if pl.cosmetic.hairCleared && !head {
-		props = append(props, entergen.NamedProperty("Hair", entergen.StringValue(entergen.HairModel(&pl.roleState))))
-	}
-	pl.cosmetic.hairCleared = head
 	mode := has && layers.WeaponMode != ""
 	if pl.cosmetic.weaponModeSet && !mode {
 		props = append(props, entergen.NamedProperty("WeaponMode", entergen.StringValue("")))
@@ -694,16 +689,13 @@ func (s *Server) cosmeticRestoreProps(pl *Player) []entergen.IndexedProperty {
 	return props
 }
 
-// cosmeticSwitchProps 切档之后装饰属性 / 发型的收口（attire.go pushShowEquipSwitch 用）：装饰头模
-// 新在位带 Hair＝空串；装饰属性（Cloak / Waist / CardDecorates）与卡动作集只带此刻非空、且与
-// 客户端现值（上次下发的非空值）不同的——官服切档只发变化的属性；撤掉后的回推同帧
-// （cosmeticRestoreProps）。
+// cosmeticSwitchProps 切档之后装饰属性 / 卡动作集的收口（attire.go pushShowEquipSwitch 用）：
+// 装饰属性（Cloak / Waist / CardDecorates）与卡动作集只带此刻非空、且与客户端现值（上次下发的
+// 非空值）不同的——官服切档只发变化的属性；撤掉后的回推同帧（cosmeticRestoreProps）。
+// （此前装饰头模新在位时在这里推 Hair＝空串，2026-12-09 订正去掉。）
 func (s *Server) cosmeticSwitchProps(pl *Player) []entergen.IndexedProperty {
 	layers, has := entergen.CosmeticOf(&pl.roleState)
 	var props []entergen.IndexedProperty
-	if has && entergen.CosmeticHead(layers) != "" && !pl.cosmetic.hairCleared {
-		props = append(props, entergen.NamedProperty("Hair", entergen.StringValue("")))
-	}
 	if has && layers.WeaponMode != "" && !pl.cosmetic.weaponModeSet {
 		props = append(props, entergen.NamedProperty("WeaponMode", entergen.StringValue(layers.WeaponMode)))
 	}

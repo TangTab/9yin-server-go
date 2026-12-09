@@ -12,6 +12,9 @@ package gmpanel
 //     gm scene / gm tp 命令行、接口失败回退、坐标读数（迟到应答丢弃）、目标
 //     下拉的懒加载与过滤；
 //   - debug_subpage.mjs「调试工具」：怒气 / 移动参数的 gm rage / gm move 命令行；
+//   - role_subpage.mjs「角色状态」：快照格读 world 内存里此刻生效的值（gm state 的
+//     血蓝 / 怒气「当前 / 上限」、五维总量(基础+加成)）、战斗面板三表（基础 / 加成 /
+//     总量，行序跟 world 的 panel 段）、旧版 world 只回存档白板时的降级；
 //   - skill_subpage.mjs「武学与修炼」：重发 View40/43/46、内功点数的独立页入口、
 //     gm actratio；
 //   - ngpoint_page.mjs「内功点数」（独立功能，不属于 GM 控制台）：gm ngbooks 目录
@@ -53,6 +56,7 @@ func TestDataJS(t *testing.T)           { runSubpageJS(t, "data_test.mjs") }
 func TestGmCompleteJS(t *testing.T)     { runSubpageJS(t, "gmcomplete_test.mjs") }
 func TestSceneSubpageJS(t *testing.T)   { runSubpageJS(t, "scene_subpage.mjs") }
 func TestDebugSubpageJS(t *testing.T)   { runSubpageJS(t, "debug_subpage.mjs") }
+func TestRoleSubpageJS(t *testing.T)    { runSubpageJS(t, "role_subpage.mjs") }
 func TestSkillSubpageJS(t *testing.T)   { runSubpageJS(t, "skill_subpage.mjs") }
 func TestFeatureSubpageJS(t *testing.T) { runSubpageJS(t, "feature_subpage.mjs") }
 func TestShellJS(t *testing.T)          { runSubpageJS(t, "shell_test.mjs") }

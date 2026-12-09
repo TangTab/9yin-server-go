@@ -241,7 +241,8 @@ func (s *Server) pushEquipSlotModel(pl *Player, slot int) {
 
 // pushEquipAppearance op10 外观整刷（2433 参考端 appearanceFrame 方言：
 // ShowEquipType+已穿槽位模型+武器三属性恒写）。装饰层（卡牌 / 身份装 / 时装）顶过客户端的
-// Hair / WeaponMode 撤掉之后，回推帧并在同一帧里（card.go cosmeticRestoreProps）。
+// WeaponMode / 装饰属性撤掉之后，回推帧并在同一帧里（card.go cosmeticRestoreProps）；
+// Hair 不在外观组里（恒为建角发型，运行期从不推——官服形）。
 // 哪张武器卡生效取决于手持武器种类：生效卡牌技能表（CardSkillRec + View40 预留段）随每次
 // 外观变化对齐，没变零帧（card.go pushCardSkills）。
 func (s *Server) pushEquipAppearance(pl *Player) {

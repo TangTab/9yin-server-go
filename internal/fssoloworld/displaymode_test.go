@@ -87,13 +87,22 @@ func TestDisplayModes(t *testing.T) {
 	props := displayProps(t, st)
 	for name, value := range map[string]string{
 		"ShowEquipType": "0", "Cloth": cardTestCloth, "Pants": equipPants, "Shoes": equipShoes,
-		"Hat": cardTestHat, "Hair": "", "Weapon": cardTestSword, "WeaponMode": "sword1_1", "ActionSet": "2h",
+		"Hat": cardTestHat, "Weapon": cardTestSword, "WeaponMode": "sword1_1", "ActionSet": "2h",
 		"Cloak": cardTestCloak,
 	} {
 		if props[name] != value {
 			t.Fatalf("江湖装档 %s=%q want %q（外观=%v）", name, props[name], value, props)
 		}
 	}
+	// 外观组从不带 Hair（卡帽 / 整套头模 / 时装帽在位都只占 Hat；官服 Hair 恒为建角发型、运行期
+	// 从不推，2026-12-09 订正——此前头模在位带 Hair=""）。三档都查。
+	noHair := func(where string) {
+		t.Helper()
+		if _, has := props["Hair"]; has {
+			t.Fatalf("%s 外观组不该带 Hair：%v", where, props)
+		}
+	}
+	noHair("江湖装档")
 
 	// 身份装：整套声明的衣帽；suit_a 是整套（ItemType 180），缺列的裤 / 鞋不渲染（不是真实装备，
 	// 也不是江湖装的默认装），时装 / 卡牌 / 披风不显示；武器卡照旧。
@@ -105,12 +114,13 @@ func TestDisplayModes(t *testing.T) {
 	props = displayProps(t, st)
 	for name, value := range map[string]string{
 		"ShowEquipType": "1", "Cloth": cardTestSuitACloth, "Hat": cardTestSuitAHat,
-		"Hair": "", "Weapon": cardTestSword, "WeaponMode": "sword1_1",
+		"Weapon": cardTestSword, "WeaponMode": "sword1_1",
 	} {
 		if props[name] != value {
 			t.Fatalf("身份装档 %s=%q want %q（外观=%v）", name, props[name], value, props)
 		}
 	}
+	noHair("身份装档")
 	// 被整体装盖住的槽不进外观组（切档时单值帧显式回空串，见 TestDisplayModeSwitchFrames）。
 	for _, name := range []string{"Pants", "Shoes", "Cloak"} {
 		if _, has := props[name]; has {
@@ -129,12 +139,13 @@ func TestDisplayModes(t *testing.T) {
 	props = displayProps(t, st)
 	for name, value := range map[string]string{
 		"ShowEquipType": "2", "Cloth": fashionTestCoatCloth, "Shoes": fashionTestShoes, "Hat": fashionTestHat,
-		"Hair": "", "Weapon": cardTestSword, "WeaponMode": "sword1_1", "ActionSet": "2h",
+		"Weapon": cardTestSword, "WeaponMode": "sword1_1", "ActionSet": "2h",
 	} {
 		if props[name] != value {
 			t.Fatalf("时装档 %s=%q want %q（外观=%v）", name, props[name], value, props)
 		}
 	}
+	noHair("时装档")
 	for _, name := range []string{"Pants", "Cloak"} {
 		if _, has := props[name]; has {
 			t.Fatalf("时装档不应带 %s：%v", name, props)
@@ -192,8 +203,8 @@ func TestDisplayPerPartFallback(t *testing.T) {
 	}
 	props := displayProps(t, st)
 	want(props, equipCloth, equipPants, equipShoes, cardTestHatOnly)
-	if props["Hair"] != "" {
-		t.Fatalf("卡头模在位应顶掉发型：%v", props)
+	if _, has := props["Hair"]; has {
+		t.Fatalf("卡头模在位也不动 Hair——外观组不该带它（官服 Hair 恒为建角发型）：%v", props)
 	}
 	// 一张裤鞋卡：裤鞋是卡的，衣帽都是装备。
 	st.Cards.Equipped = []int32{42}
@@ -378,7 +389,8 @@ func TestDisplayModeSwitchFrames(t *testing.T) {
 // 腰饰 / 背饰装饰属性只在 0x0D 里带，运行期穿脱装饰卡、切档客户端看不到）。Weapon / ShotWeapon
 // 2026-12-06 起在列：0x0D 按当前穿戴带（此前不带——真武器登录后不显示，见
 // TestLoginMaterializeCarriesWeapon）。ActionSet 不在列：没穿武器时 0x0D 带 0h 基线、运行期
-// 脱武器回空串（官服线型），同义空手。
+// 脱武器回空串（官服线型），同义空手。Hair 在列是为了守「运行期从不碰它」：2026-12-09 起恒为
+// 建角发型，外观组与收口帧都不带，客户端手里的 Hair 只来自 0x0D（此前头模在位清空、撤掉回推）。
 var appearanceParityKeys = []string{"ShowEquipType", "Cloth", "Pants", "Shoes", "Hat", "Hair", "Weapon", "ShotWeapon", "WeaponMode", "Cloak", "Waist", "CardDecorates"}
 
 // decodePropsAt 按官方线型解一段属性区（名 → 值串；f32 / f64 / 对象给占符，宽串解成 UTF-16
@@ -492,13 +504,22 @@ func TestDisplayClientMatchesMaterialize(t *testing.T) {
 	act := func(label string, run func()) {
 		t.Helper()
 		where = label
-		applyPropFrames(t, client, cardCapture(t, pl, run))
+		frames := cardCapture(t, pl, run)
+		// 运行期从不碰 Hair（官服 21 份线路流的 0x10 / 0x2D 里带 Hair 的帧 0 帧）：客户端手里的 Hair
+		// 只来自 0x0D。切档 / 穿脱卡 / 卸穿身份装 / 脱穿真裤每一步都查。
+		if cardFramesCarryHair(t, frames) {
+			t.Fatalf("%s：运行期不该有 Hair 帧：%x", where, frames)
+		}
+		applyPropFrames(t, client, frames)
 		parity()
 	}
 	login := func(mode int32) {
 		t.Helper()
 		st.ShowEquipType = mode
 		client = materializeProps(t, s, pl)
+		if client["Hair"] != entergen.HairModel(st) {
+			t.Fatalf("档位 %d 登录的 0x0D Hair=%q want 建号发型 %q", mode, client["Hair"], entergen.HairModel(st))
+		}
 		act(fmt.Sprintf("档位 %d 登录的就绪簇", mode), func() { s.pushCardRecords(pl) })
 	}
 	switchTo := func(show int32) {
@@ -643,6 +664,9 @@ func TestDisplayWholeBodyNoDefaultOutfit(t *testing.T) {
 		t.Helper()
 		where = fmt.Sprintf("61 → %d", show)
 		frames := cardCapture(t, pl, func() { s.handleShowEquipType(pl, attireMsg(61, show, "")) })
+		if cardFramesCarryHair(t, frames) {
+			t.Fatalf("%s：运行期不该有 Hair 帧：%x", where, frames)
+		}
 		applyPropFrames(t, client, frames)
 		if len(frames) == 0 || frames[0][0] != 0x10 {
 			t.Fatalf("%s 首帧应是 ShowEquipType 单值帧：%x", where, frames)
@@ -655,6 +679,9 @@ func TestDisplayWholeBodyNoDefaultOutfit(t *testing.T) {
 		t.Helper()
 		where = label
 		frames := cardCapture(t, pl, run)
+		if cardFramesCarryHair(t, frames) {
+			t.Fatalf("%s：运行期不该有 Hair 帧：%x", where, frames)
+		}
 		applyPropFrames(t, client, frames)
 		models := cardSlotModelFrames(t, frames)
 		parity()
@@ -665,6 +692,9 @@ func TestDisplayWholeBodyNoDefaultOutfit(t *testing.T) {
 		where = fmt.Sprintf("档位 %d 登录", mode)
 		st.ShowEquipType = mode
 		client = materializeProps(t, s, pl)
+		if client["Hair"] != hair { // 整套头模在位的档位也照带建号发型
+			t.Fatalf("%s：0x0D Hair=%q want %q", where, client["Hair"], hair)
+		}
 		act(fmt.Sprintf("档位 %d 登录的就绪簇", mode), func() { s.pushCardRecords(pl) })
 		return client
 	}
@@ -680,9 +710,10 @@ func TestDisplayWholeBodyNoDefaultOutfit(t *testing.T) {
 	// → 江湖装：默认装回来。
 	expect(switchTo(0), bare)
 
-	// 身份装档登录：0x0D 不带被整体装盖住的裤 / 鞋（官服整体装建档裤 / 鞋 0 帧）。
+	// 身份装档登录：0x0D 不带被整体装盖住的裤 / 鞋（官服整体装建档裤 / 鞋 0 帧）；整套头模在位
+	// Hair 照带（官服建档 Hair 恒发——此前这里清空，2026-12-09 订正）。
 	props := login(1)
-	if props["Cloth"] != cardTestSuitACloth || props["Hat"] != cardTestSuitAHat || props["Hair"] != "" {
+	if props["Cloth"] != cardTestSuitACloth || props["Hat"] != cardTestSuitAHat || props["Hair"] != hair {
 		t.Fatalf("身份装档空身登录的 0x0D=%v", props)
 	}
 	for _, name := range []string{"Pants", "Shoes"} {
@@ -760,7 +791,7 @@ func TestDisplayOutfitPartStates(t *testing.T) {
 			if (want == invisible) == inGroup || (want != invisible && group[name] != want) {
 				t.Fatalf("%s：外观组 %s=%q（有=%v）want %q", where, name, group[name], inGroup, want)
 			}
-			// 0x0D：被盖住的帽 / 裤 / 鞋都不带（Hair 已带发型）；没被盖住的同单值帧。
+			// 0x0D：被盖住的帽 / 裤 / 鞋都不带（Hair 另发，恒为建号发型）；没被盖住的同单值帧。
 			if value, has := materialize[name]; (want == invisible) == has || (want != invisible && value != want) {
 				t.Fatalf("%s：0x0D %s=%q（有=%v）want %q", where, name, value, has, want)
 			}

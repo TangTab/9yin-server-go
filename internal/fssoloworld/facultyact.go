@@ -154,9 +154,10 @@ func facultyInFight(pl *Player) bool {
 	return facultyFightBusyLocked(st)
 }
 
-// facultyFightBusyLocked facultyInFight 的判定体（调用方持 combatState.mu）。
+// facultyFightBusyLocked facultyInFight 的判定体（调用方持 combatState.mu）。倒地的
+// 人（重伤 / 休克，pvp.go）同样按「不空闲」拒：演武姿态会把逻辑态改成 108。
 func facultyFightBusyLocked(st *combatState) bool {
-	return st.live.ready && st.live.logic == logicFighting
+	return st.live.down != 0 || (st.live.ready && st.live.logic == logicFighting)
 }
 
 // facultyInPose 玩家当前是否在演武姿态（会话态，不随档）。
@@ -508,6 +509,8 @@ func (s *Server) sendFacultyLevelUp(pl *Player, slot uint16, buffChanged bool) {
 		}
 	}
 	s.sendFacultyLevelUpNotice(pl, book.ConfigID, book.Level)
+	// 这一层的层数若到了脱离新手保护的门槛（freshman.go）：本人与旁观者的 FreshManProtect 跟着清。
+	s.syncFreshManProtect(pl)
 }
 
 // sendFacultyLevelUpNotice 升层通知收尾三帧（内功书 / 招式 / 轻功的升级簇共用）：

@@ -727,6 +727,11 @@ func TestBotBuildCarriesSex(t *testing.T) {
 			} else if _, has := got["Sex"]; has || got["BodyType"] != "2" || !strings.HasPrefix(got["Cloth"], `obj\char\b_`) {
 				t.Fatalf("男号克隆人建档不该带 Sex（官服男帧全不带）、BodyType=2：%v", got)
 			}
+			// 头发：建档带 Hair **和** Hat＝发型（没帽时帽位回填发型，官服无帽玩家的旁观者建档形；
+			// 只带 Hair 是光头——真机 2026-12-08「AI 玩家模型没有头发」，TestPresenceHatBackfillsHair）。
+			if got["Hair"] != tc.owner.Appearance[4] || got["Hat"] != tc.owner.Appearance[4] {
+				t.Fatalf("克隆人建档应带 Hair 与 Hat＝生成者的发型 %q：%v", tc.owner.Appearance[4], got)
+			}
 		})
 	}
 }

@@ -694,8 +694,10 @@ func (s *Server) dispatch(serial, msg uint32, payload []byte) {
 			s.logf("(CAccess::MessageLoad)len == sizeof(store_forw_load_t)=0xBC，得 %#x", len(payload))
 			return
 		}
-		_, meta, ok, err := b.LoadRole(cstrFixed(payload[0xC:0x2D]),
-			wideNulStr(payload[0x2D:0x2D+0x44]), int(sceneOf(payload[8:12])))
+		// 自愈回写按角色名、带着取出来的 save_data 原样写回（此前三处都误把账号槽当角色名：
+		// MySQL 侧 UPDATE 不中任何行、回写从未落库；内存库多出一条以账号命名的影子角）。
+		name := wideNulStr(payload[0x2D : 0x2D+0x44])
+		blob, meta, ok, err := b.LoadRole(cstrFixed(payload[0xC:0x2D]), name, int(sceneOf(payload[8:12])))
 		if err != nil {
 			s.logf("(CAccess::MessageLoad)connection error")
 			return
@@ -716,7 +718,7 @@ func (s *Server) dispatch(serial, msg uint32, payload []byte) {
 				st.EquipsSeeded = true
 				if js, jerr := rolestate.MarshalRoleState(st); jerr == nil {
 					meta.RoleStateJSON = js
-					_ = b.SaveRole(cstrFixed(payload[0xC:0x2D]), meta, nil)
+					_ = b.SaveRole(name, meta, blob)
 				}
 			}
 		}
@@ -730,7 +732,20 @@ func (s *Server) dispatch(serial, msg uint32, payload []byte) {
 				st.EquipsSeeded = true
 				if js, jerr := rolestate.MarshalRoleState(st); jerr == nil {
 					meta.RoleStateJSON = js
-					_ = b.SaveRole(cstrFixed(payload[0xC:0x2D]), meta, nil)
+					_ = b.SaveRole(name, meta, blob)
+				}
+			}
+		}
+		if ok && meta.RoleStateJSON != "" {
+			// 新手保护结算打标（freshmanSettled 闸上线前的存量档，rolestate/freshman.go）：
+			// 没有结算标记的旧档打上 FreshManBoost 并回写，世界服装载时消费——内功一次性抬到
+			// 脱离新手保护的层数（江湖模式的门按层数判），存量测试对战的号照常能切江湖。
+			// 新号建号即带结算标记，不进这里。
+			if st, uerr := rolestate.UnmarshalRoleState(meta.RoleStateJSON); uerr == nil && !st.FreshManSettled && !st.FreshManBoost {
+				st.FreshManBoost = true
+				if js, jerr := rolestate.MarshalRoleState(st); jerr == nil {
+					meta.RoleStateJSON = js
+					_ = b.SaveRole(name, meta, blob)
 				}
 			}
 		}
@@ -831,6 +846,10 @@ func (s *Server) dispatch(serial, msg uint32, payload []byte) {
 		state.Equips = rolestate.StarterEquips(state.Sex, uid, time.Now().Unix())
 		state.RoleUID = uid
 		state.EquipsSeeded = true
+		// 新手保护规则建号即生效（rolestate/freshman.go）：新号生下来就在保护里，修到
+		// 坐忘功十一层 / 其它内功五层才脱离；上面「旧档补建」那条路不打标——那是存量号，
+		// 登录准备会一次性把内功抬到达标（fssoloworld/freshman.go）。
+		state.FreshManSettled = true
 		stateJSON, err := rolestate.MarshalRoleState(state)
 		if err != nil {
 			s.logf("(CAccess::MessageCreate)marshal role state: %v", err)

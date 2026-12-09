@@ -63,6 +63,7 @@ func (s *Server) gmOfflineCommand(nc net.Conn, pl *Player, who string, fields []
 			return
 		}
 		s.offlineTrusteeFinalize(&online.roleState)
+		s.syncFreshManProtect(online) // 到了新手保护门槛就清 436（freshman.go；登录簇同）
 		if s.offlineSettle(online, time.Now()) {
 			s.offlinePrizeList(online, time.Now())
 			fmt.Fprintf(nc, ">gm offline %s settle: 折算完成，113 已推\r>end\r", who)

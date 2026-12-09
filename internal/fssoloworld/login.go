@@ -122,9 +122,11 @@ func (s *Server) accountLogoffReply(p []byte) bool {
 // nil inner 下 SendToAllEntry 静默，帧不可从出口侧观测）。
 var clientSendObserver func(pl *Player, frame []byte)
 
-// sendToClient 单客户端下行：entry id2=6（SoloForwSendClient），
-// 载荷 {ident, serial, 原始客户端帧}（BuildUpstreamData 布局）。
-func (s *Server) sendToClient(pl *Player, frame []byte) {
+// sendToClientRaw 单客户端下行（不带本人镜像）：entry id2=6（SoloForwSendClient），
+// 载荷 {ident, serial, 原始客户端帧}（BuildUpstreamData 布局）。下行帧一律经
+// sendToClient（peermirror.go：真人自己的公共战斗帧转给互见对端）；只有帧汇已经
+// 分发过对端的那一类走这里——再过镜像就是双份。
+func (s *Server) sendToClientRaw(pl *Player, frame []byte) {
 	if pl.State == PlShadow {
 		return // 离线化身没有连接：任何下行都是编码错误的信号，直接丢。
 	}

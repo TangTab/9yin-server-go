@@ -94,6 +94,10 @@ func (s *Server) botMirrorProps(bot *Player, send bool) {
 			entergen.NamedProperty("HPRatio", entergen.Int32Value(hpRatio(st.live.hp, st.live.maxHP))),
 			entergen.NamedProperty("LogicState", entergen.ByteValue(byte(logic))),
 			entergen.NamedProperty("CurSkillID", entergen.StringValue(skill)),
+			// 倒地态（pvp.go）：重伤 State=hurt_spitout / CantAttack=1，休克 Dead=1。
+			entergen.NamedProperty("Dead", entergen.ByteValue(byte(btoi(st.live.down == logicDied)))),
+			entergen.NamedProperty("CantAttack", entergen.ByteValue(byte(btoi(st.live.down == logicInjury)))),
+			entergen.NamedProperty("State", entergen.StringValue(downStateText(st.live.down, st.live.hurtShown))),
 		)
 		if st.mpReady {
 			props = append(props, entergen.NamedProperty("MPRatio",

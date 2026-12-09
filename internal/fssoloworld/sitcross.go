@@ -96,6 +96,12 @@ func (s *Server) handleSitcross(pl *Player, message entergen.CustomInbound) {
 		st.mu.Unlock()
 		s.trace("sitcross: 战斗/脱战过渡中拒绝进入 client=%d", pl.Conn1)
 		return
+	case enter && st.live.down != 0:
+		// 倒地（重伤 / 休克，pvp.go）进不了打坐：躺着的逻辑态会被 102 盖掉，血还会
+		// 从 0 坐回来。倒地时脱战计时已作废，上面那道门拦不住它。
+		st.mu.Unlock()
+		s.trace("sitcross: 倒地中拒绝进入 client=%d", pl.Conn1)
+		return
 	}
 	st.mu.Unlock()
 	// 准入通过后才关掉落箱：翻找态（104）与打坐态（102）互斥，关箱按服务端当前
@@ -150,7 +156,18 @@ func (s *Server) sitTickLocked(pl *Player, st *combatState, maxMP int) [][]byte 
 	b := newFrameBuilder(pl)
 	if hp := st.live.hp; hp < st.live.maxHP {
 		st.live.hp = min(hp+sitRecoveryPerSecond(st.live.maxHP), st.live.maxHP)
-		b.prop("HPRatio", entergen.Int32Value(hpRatio(st.live.hp, st.live.maxHP)))
+		if lifted := st.live.hp; st.live.hitHP < lifted {
+			// 打坐回血不看淤血线，并把淤血线抬到血量（队伍.pcapng：战后打坐 HitHP 跟着
+			// HP 一起涨；pvp.go）。
+			st.live.hitHP = lifted
+			if r, ok := st.live.hitRatioChange(); ok {
+				b.prop("HitHPRatio", entergen.Int32Value(r))
+			}
+			b.prop("HitHP", entergen.Int32Value(int32(lifted)))
+		}
+		if r, ok := st.live.hpRatioChange(); ok {
+			b.prop("HPRatio", entergen.Int32Value(r))
+		}
 		b.prop("HP", entergen.Int32Value(int32(st.live.hp)))
 		sitFloat(b, msg24HealHP, st.live.hp-hp, sitRecoveryPerSecond(st.live.maxHP)-(st.live.hp-hp), pl.Name)
 	}

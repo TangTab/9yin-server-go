@@ -16,6 +16,8 @@ package entergen
 //     不渲染，不是空槽；运行期显式回空串——官服切整体身份装 Hat / Pants / Shoes=''）；
 //   - Hat = Hair 同值（无帽回填发型）；被整体装盖住的帽也不带（官服档位 1 整套建档
 //     9 帧都没有 Hat、Hair 照带）；
+//   - Hair 恒为建角发型：装饰层头模（卡牌 / 身份装 / 时装）在位也不清空（2026-12-09 订正；
+//     官服建档 Hair 恒发、运行期从不碰它，此前「头模在位清空」是照参考服做的）；
 //   - Photo/Face/Hair 属建角自定义（存档 appearance 槽 [1]/[2]/[4]，
 //     捏脸二进制原样透传），档内缺席回退 captures/local 分支默认；
 //   - Weapon / ShotWeapon 非空才带、ActionSet 跟手持武器（2026-12-06，官服大号登陆 #302；
@@ -173,12 +175,11 @@ func appearanceProps(ctx Context) []IndexedProperty {
 	// 帽槽：槽上的件有模型（绑了梳妆阁图纸 / 外观数据）＝该模型；无帽回填发型
 	//（官服戴帽抓包：戴上帽后 op10 单推 Hat=帽模型，Hair 不动）。
 	hat := EquipSlotModel(&state, EquipSlotHat)
-	// 装饰层（风物志卡牌 / 身份装 / 时装，cosmetic.go）：头模来自装饰层时 Hair 清空
-	// （这类头模自带发型）；真实装备帽 / 图纸帽不动 Hair（官服戴帽只推 Hat）。
+	// Hair 恒为建角发型，装饰层头模（风物志卡牌 / 身份装 / 时装，cosmetic.go）在位也不清空
+	// （2026-12-09 订正，用户裁决）：官服建档 Hair 恒发——群战包 541 人全带，戴卡牌 / 整套头模的
+	// 也带；运行期从不碰它——资料包 21 份线路流的 0x10 / 0x2D 里带 Hair 的帧 0 帧。头上戴什么
+	// 只动 Hat。此前「头模自带发型、叠 Hair 皮肤破相」是照参考服做的，没有官服样本。
 	layers, hasLayers := CosmeticOf(&state)
-	if hasLayers && CosmeticHead(layers) != "" {
-		hair = ""
-	}
 	// 服装声明不渲染的帽 / 裤 / 鞋不带（cosmetic.go）：它们不渲染，不是空槽——带了空槽基线（裸身
 	// 000 族 / 发型）就是把江湖装的默认装并进身份装 / 时装档里显示。官服整体装建档裤 / 鞋 /
 	// 帽 0 帧（大号登陆包档位 1 整套 9 帧，群战包 §9.4）；运行期切档由宿主单值帧显式回空串。

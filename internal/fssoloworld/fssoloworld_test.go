@@ -1350,7 +1350,8 @@ func TestEchoGmCommands(t *testing.T) {
 			t.Fatalf("gm set 的面板后续帧 %#x（第 %d 帧）", f[0], i)
 		}
 	}
-	if lines = gm("gm state acct"); !strings.Contains(join(lines), "str=99") {
+	// 复核读的是实际总量：「总量(基础+加成)」，基础位正是刚设的 99（gmstate.go）。
+	if lines = gm("gm state acct"); !strings.Contains(join(lines), "str=99(") {
 		t.Fatalf("set not applied: %q", join(lines))
 	}
 

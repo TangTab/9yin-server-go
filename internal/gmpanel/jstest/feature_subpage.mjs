@@ -77,7 +77,7 @@ const acActive = (view) => acItems(view).find((n) => n._class.split(" ").include
   input.fire("keydown", { key: "Enter" });
   await settle();
   eq(w.posted.at(-1), "gm state 岳绮丝", "完整命令 Enter 发送");
-  ok(consoleHas(view, "gm state 岳绮丝", w.stateLines()), "应答（gm state 六行）进控制台");
+  ok(consoleHas(view, "gm state 岳绮丝", w.stateLines()), "应答（gm state 九行）进控制台");
   ok(input.value === "", "发送后清空");
   ok(acPop(view).hidden, "发送后收起补全");
 

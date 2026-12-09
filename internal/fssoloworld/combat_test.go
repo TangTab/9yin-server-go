@@ -101,8 +101,6 @@ func (f *combatFixture) pump(d time.Duration) []string {
 func combatText(s *Server, pl *Player, monster *npcFighter, frames [][]byte) []string {
 	me := pl.wireIdent().orFixed()
 	npcID := monster.spawn.ObjectID
-	le16 := func(b []byte) int { return int(binary.LittleEndian.Uint16(b)) }
-	le32 := func(b []byte) uint32 { return binary.LittleEndian.Uint32(b) }
 	label := func(obj, own uint32) string {
 		switch {
 		case obj == me.objectID && own == me.ownerID:
@@ -112,6 +110,23 @@ func combatText(s *Server, pl *Player, monster *npcFighter, frames [][]byte) []s
 		}
 		return fmt.Sprintf("o:%d/%d", obj, own)
 	}
+	return normalizeRelationText(framesText(label, frames))
+}
+
+// normalizeRelationText 关系表第 2 列是对钟取值（随夹具时钟变），归一为 T。
+func normalizeRelationText(out []string) []string {
+	relation := regexp.MustCompile(`(rec11[45](?:\+row\d+\{c0=[^,]*,c1=|\[\d+\.1\]=))\d+`)
+	for i, text := range out {
+		out[i] = relation.ReplaceAllString(text, "${1}T")
+	}
+	return out
+}
+
+// framesText 下行帧 → 可读串（对象号经 label 取名）。断言面的方言：本人属性帧
+// me:名=值、自定义消息 m<号>(对象,值…)，窄串 s:、宽串 w:。
+func framesText(label func(obj, own uint32) string, frames [][]byte) []string {
+	le16 := func(b []byte) int { return int(binary.LittleEndian.Uint16(b)) }
+	le32 := func(b []byte) uint32 { return binary.LittleEndian.Uint32(b) }
 	decodeProps := func(frame []byte, offset, count int) ([]string, int) {
 		var pairs []string
 		for i := 0; i < count && offset+2 <= len(frame); i++ {
@@ -234,8 +249,10 @@ func combatText(s *Server, pl *Player, monster *npcFighter, frames [][]byte) []s
 					parts = append(parts, "i:T64")
 				case 4:
 					parts = append(parts, fmt.Sprintf("f:%.3f", value.Float32))
-				case 6:
-					parts = append(parts, "s:"+value.Text)
+			case 6:
+				parts = append(parts, "s:"+value.Text)
+			case 7:
+				parts = append(parts, "w:"+value.Text)
 				case 8:
 					parts = append(parts, label(binary.LittleEndian.Uint32(value.Raw[:]), binary.LittleEndian.Uint32(value.Raw[4:])))
 				default:
@@ -273,11 +290,6 @@ func combatText(s *Server, pl *Player, monster *npcFighter, frames [][]byte) []s
 			out = append(out, fmt.Sprintf("op%02X", frame[0]))
 		}
 	}
-	// fight_relation_rec 第 2 列是对钟取值（随夹具时钟变），归一为 T。
-	relation := regexp.MustCompile(`(rec114(?:\+row\d+\{c0=[^,]*,c1=|\[\d+\.1\]=))\d+`)
-	for i, text := range out {
-		out[i] = relation.ReplaceAllString(text, "${1}T")
-	}
 	return out
 }
 
@@ -300,7 +312,7 @@ func recordCells(schema clientdata.RecordSchema, frame []byte, rows int) string 
 
 // cellValue 按 schema 列型读一格（时间类与对象列归一）。
 func cellValue(schema clientdata.RecordSchema, column int, frame []byte) (string, int) {
-	if column >= len(schema.ColumnTypes) || len(frame) < 2 {
+	if column >= len(schema.ColumnTypes) || len(frame) < 1 { // 末格字节值只剩 1 字节
 		return "?", 0
 	}
 	switch schema.ColumnTypes[column] {
@@ -326,6 +338,28 @@ func cellValue(schema clientdata.RecordSchema, column int, frame []byte) (string
 			break
 		}
 		return fmt.Sprintf("obj(%d/%d)", binary.LittleEndian.Uint32(frame), binary.LittleEndian.Uint32(frame[4:])), 8
+	case 7, 8:
+		// 窄串 / 宽串（宽串＝UTF-16LE、尾带 0）：长度前缀 u32。
+		if len(frame) < 4 {
+			break
+		}
+		n := int(binary.LittleEndian.Uint32(frame))
+		if n < 0 || len(frame) < 4+n {
+			break
+		}
+		raw := frame[4 : 4+n]
+		if schema.ColumnTypes[column] == 7 {
+			return strings.TrimRight(string(raw), "\x00"), 4 + n
+		}
+		units := make([]uint16, 0, n/2)
+		for p := 0; p+1 < n; p += 2 {
+			u := binary.LittleEndian.Uint16(raw[p:])
+			if u == 0 {
+				break
+			}
+			units = append(units, u)
+		}
+		return string(utf16.Decode(units)), 4 + n
 	}
 	return "?", 0
 }

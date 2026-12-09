@@ -4,7 +4,7 @@
 // 纯函数（parseCounts / parsePos / parseState / parseLogLine / groupScenes …）
 // 挂在 S 上，供页面与 Node 单测（jstest/*.mjs）直接调用；方言对照服务端：
 //   world echo players / plist = internal/fssoloworld/echo.go
-//   gm state 应答行            = internal/fssoloworld/gmcmd.go
+//   gm state 应答行            = internal/fssoloworld/gmstate.go（面板位读数「总量(基础+加成)」）
 //   gm clone list 应答行       = internal/fssoloworld/clonescene.go（gmCloneCommand list）
 //   gm ngbooks 应答行          = internal/fssoloworld/gmngbooks.go（内功点数计算器全目录）
 //   gm bot taolus / list 应答行 = internal/fssoloworld/botconfig.go / bot.go（AI 玩家）
@@ -133,6 +133,87 @@
       }
     }
     return kv;
+  }
+
+  // parseXAdd gm state 的面板位读数「总量(基础+加成)」（world gmstate.go gmXAdd；加成位
+  // 为负写成「基础-n」）→ {total, base, add}。纯数值（旧版 world 发的存档白板）→ 只有
+  // total；认不出回 null。纯函数。
+  function parseXAdd(text) {
+    const m = /^(-?[\d.]+)(?:\((-?[\d.]+)([+-])(-?[\d.]+)\))?$/.exec(String(text == null ? "" : text).trim());
+    if (!m) return null;
+    const out = { total: Number(m[1]) };
+    if (m[2] !== undefined) {
+      out.base = Number(m[2]);
+      out.add = Number(m[4]) * (m[3] === "-" ? -1 : 1);
+    }
+    return out;
+  }
+
+  // fmtXAdd 快照格的写法：加成位非 0 才带拆分「8(3+5)」，否则只有总量；没有读数「-」。
+  function fmtXAdd(text) {
+    if (text === undefined || text === null || text === "") return "-";
+    const v = parseXAdd(text);
+    return v && !v.add ? String(v.total) : String(text);
+  }
+
+  // parsePanel gm state 的 panel 段「属性:总量(基础+加成),…」→ [{name, total, base, add}]
+  // （world gmStatePanelNames 的序）；认不出的项跳过。纯函数。
+  function parsePanel(text) {
+    const out = [];
+    for (const item of String(text || "").split(",")) {
+      const i = item.indexOf(":");
+      const v = i > 0 ? parseXAdd(item.slice(i + 1)) : null;
+      if (v) out.push(Object.assign({ name: item.slice(0, i) }, v));
+    }
+    return out;
+  }
+
+  // statePanelRows gm state 读数 → 战斗面板行 [{name, total, base, add}]：五维（str /
+  // dex / ing / spi / sta 键）在前，其后是 panel 段的位。纯函数。
+  function statePanelRows(kv) {
+    const out = [];
+    for (const pair of [["Str", "str"], ["Ing", "ing"], ["Dex", "dex"], ["Spi", "spi"], ["Sta", "sta"]]) {
+      const v = kv && parseXAdd(kv[pair[1]]);
+      if (v) out.push(Object.assign({ name: pair[0] }, v));
+    }
+    return out.concat(kv ? parsePanel(kv.panel) : []);
+  }
+
+  // PROP_CN 战斗面板位的中文名（docs/guides/fight-prop-guide.md 协议表）；表外的位显示属性名。
+  const PROP_CN = {
+    Str: "臂力", Ing: "内息", Dex: "身法", Spi: "罡气", Sta: "体魄",
+    MaxHP: "气血上限", MaxMP: "内力上限", MaxParry: "招架耐力上限",
+    MeleePower: "近身威力", ShotPower: "远程威力", MagicPower: "内功威力",
+    MinMeleeDamage: "最小打击伤害", MaxMeleeDamage: "最大打击伤害", MinShotDamage: "最小内功伤害", MaxShotDamage: "最大内功伤害",
+    PhyHit: "外功命中", MagicHit: "内功命中", Dodge: "闪避", PhyVa: "外功暴击值", MagicVa: "内功暴击值",
+    PhyDef: "外功防御", MinMagicDef: "内功防御", VaDef: "封劲",
+    StiDef: "刚防御", JujDef: "柔防御", NegDef: "阴防御", MasDef: "阳防御",
+  };
+  // LOGIC_CN 逻辑态（share/logicstate_define.lua；服务端会话态会落的几种，其余显示原值）。
+  const LOGIC_CN = { 0: "常态", 1: "战斗", 2: "警戒", 102: "打坐", 108: "修炼" };
+  // PK_CN 攻击模式（world entergen/pkmode.go）。
+  const PK_CN = { 1: "和平", 2: "江湖", 3: "阵营", 4: "戕屠" };
+
+  // stateCells gm state 读数 → 快照格 [标签, 值, 占整行]（「角色状态」子页与在线角色抽屉
+  // 共用）。值是 world 内存里此刻生效的数（gmstate.go）：五维带加成位拆分、血蓝 / 内力 /
+  // 招架 / 怒气是「当前 / 上限」；旧版 world 没有的键显示「-」。纯函数。
+  function stateCells(kv) {
+    const num = (v) => (v === undefined || v === null || v === "" ? "-" : window.UI ? window.UI.fmtNum(v) : String(v));
+    const has = (v) => (v === undefined || v === "" ? "-" : v); // 空串（未进场的场景）也按没有读数
+    const pair = (a, b) => has(a) + " / " + has(b);
+    return [
+      ["臂力", fmtXAdd(kv.str)], ["身法", fmtXAdd(kv.dex)], ["内息", fmtXAdd(kv.ing)], ["罡气", fmtXAdd(kv.spi)], ["体魄", fmtXAdd(kv.sta)],
+      ["气血", has(kv.hp)], ["内力", has(kv.mp)], ["招架耐力", has(kv.parry)], ["怒气", has(kv.rage)], ["战意", has(kv.fp)],
+      ["碎银", num(kv.money)], ["官银", num(kv.official)], ["黄金", num(kv.gold)], ["修为", num(kv.faculty)], ["潜能", num(kv.hold)],
+      ["技能 / 内功", pair(kv.skills, kv.neigong)],
+      ["当前内功", kv.cur ? kv.cur + (kv.curLevel ? " L" + kv.curLevel : "") : "-"],
+      ["buff", has(kv.buffs)],
+      ["攻击模式", kv.pk === undefined ? "-" : kv.pk + " " + (PK_CN[kv.pk] || "")],
+      ["逻辑态", kv.logic === undefined ? "-" : kv.logic + " " + (LOGIC_CN[kv.logic] || "")],
+      ["场景", has(kv.scene)],
+      ["坐标", has(kv.pos), true],
+      ["会员", has(kv.vip), true],
+    ];
   }
 
   // 级别判定与服务端 lineLevel 同口径（只看关键字，宁可漏判不可误判）。
@@ -449,7 +530,8 @@
     env: null, // /api/env
 
     // ---- 词表 / 纯函数（页面与单测共用） ----
-    parseCounts, worldShort, alertTypeLabel, groupScenes, parsePos, parseState, levelOf, parseLogLine, fmtLogDT, appendedSince, parseRatioLines, parseLootLine, parseTaoluLines, parseJingmaiInfo, parseCloneList,
+    parseCounts, worldShort, alertTypeLabel, groupScenes, parsePos, parseState, parseXAdd, fmtXAdd, parsePanel, statePanelRows, stateCells,
+    PROP_CN, LOGIC_CN, PK_CN, levelOf, parseLogLine, fmtLogDT, appendedSince, parseRatioLines, parseLootLine, parseTaoluLines, parseJingmaiInfo, parseCloneList,
     parseNgBookLines, groupNgBooks, ngLevelState, ngAggregate, parseNgLearned,
     parseBotTaolus, parseBotList,
     SCENE_PRESETS, ALERT_TYPES,

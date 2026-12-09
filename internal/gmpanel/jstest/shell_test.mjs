@@ -85,7 +85,8 @@ function makePanel() {
       const line = JSON.parse(init.body || "{}").line;
       p.posted.push(line);
       if (p.gmGate) await p.gmGate;
-      return reply({ lines: line.startsWith("gm state ") ? ["account=test001 name=岳绮丝 state=Online", "str=3 dex=3 ing=3 spi=3 sta=3", "hp=70 mp=40 parry=100", "money=9999 official=0 gold=0", "scene=born01 pos=1,2,3,4", "skills=27 neigong=6 cur=ng_wd_001 facultySeed=0"] : ["ok"] });
+      // gm state 方言＝world gmstate.go（内存实际值；面板位读数「总量(基础+加成)」）
+      return reply({ lines: line.startsWith("gm state ") ? ["account=test001 name=岳绮丝 state=Online", "str=8(3+5) dex=3(3+0) ing=3(3+0) spi=3(3+0) sta=6(3+3)", "hp=150/162 mp=33/55 parry=98/100 rage=0/80 fp=0", "money=9999 official=0 gold=0 faculty=0 hold=0", "scene=born01 pos=1,2,3,4", "skills=27 neigong=6 cur=ng_wd_001 curLevel=1 facultySeed=0 buffs=0", "sex=2 pk=1 logic=0", "panel=MaxHP:162(122+40),PhyDef:18(18+0)"] : ["ok"] });
     }
     return fail(404);
   };
@@ -174,7 +175,8 @@ const buttonIn = (root, label) => root.collect("BUTTON").find((b) => b.textConte
     return cell ? cell.children[1].textContent : undefined;
   };
   eq(cellValue(drawer, "碎银"), "9,999", "快照显示碎银（千分位）");
-  eq(cellValue(drawer, "臂力"), "3");
+  eq(cellValue(drawer, "臂力"), "8(3+5)", "五维＝总量(基础+加成)，不是存档基础位");
+  eq(cellValue(drawer, "气血"), "150/162", "血蓝是 当前 / 上限");
   UI.closeDrawer();
   eq(Bus._m.tick.length, 1, "角色抽屉关闭后订阅归位");
 

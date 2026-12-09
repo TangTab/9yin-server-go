@@ -80,10 +80,16 @@ func PKProtectPropOf(index int) (PKProtectProp, bool) {
 }
 
 // pkProps 自己的 0x0D 属性区里的攻击模式与保护勾选：PKMode 恒带；勾着的保护项各一条
-// （值 1）——没勾的不带（官服 126 项登录形态只有 PKMode，官服零省）。与单帧 / 旁观者
-// 建档同一组编码（PKMode 字节、IsProtect* int32）。
+// （值 1）——没勾的不带（官服 126 项登录形态只有 PKMode，官服零省）。新手保护中的号在最
+// 前多一条 FreshManProtect=1（int32；官服旁观者建档里紧排 HasLearnExtSkill / PKMode 之前：
+// 战斗\npc.pcapng「公良佳雯」），不在保护里的号没有这一项（队伍.pcapng 新号首登 126 项）。
+// 与单帧 / 旁观者建档同一组编码（PKMode 字节、IsProtect* int32）。
 func pkProps(state *rolestate.RoleState) []IndexedProperty {
-	props := []IndexedProperty{ap("PKMode", ByteValue(PKModeOf(state)))}
+	props := make([]IndexedProperty, 0, 4)
+	if rolestate.FreshManProtected(state) {
+		props = append(props, FreshManProtectProp(true))
+	}
+	props = append(props, ap("PKMode", ByteValue(PKModeOf(state))))
 	for _, p := range pkProtectProps {
 		if state.PKProtect&(1<<uint(p.Index)) != 0 {
 			props = append(props, ap(p.Name, Int32Value(1)))
@@ -95,6 +101,16 @@ func pkProps(state *rolestate.RoleState) []IndexedProperty {
 // PKModeProp PKMode 一条（自己的单帧 0x10 与旁观者增量 0x2D 共用）。
 func PKModeProp(mode byte) IndexedProperty {
 	return ap("PKMode", ByteValue(mode))
+}
+
+// FreshManProtectProp 新手保护一条（int32）：on 为 1、否则 0。自己的 0x0D / 0x10 与旁观者
+// 0x2D 共用——客户端的江湖钮只认这个属性（fight:IsFreshman＝FreshManProtect>0）。
+func FreshManProtectProp(on bool) IndexedProperty {
+	v := int32(0)
+	if on {
+		v = 1
+	}
+	return ap("FreshManProtect", Int32Value(v))
 }
 
 // PKProtectPropValue 一条保护项的 IsProtect*（自己的单帧 0x10）：on 为 1、否则 0。

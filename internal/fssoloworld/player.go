@@ -147,6 +147,9 @@ type Player struct {
 	// skillCanUseSynced 客户端认定的 View40 技能行 CanUse（行号 → 可用；登录整推 / 切图重入 /
 	// 学会技能建，换装后按变化推——skillrows.go）。nil＝没推过。
 	skillCanUseSynced map[int]bool
+	// freshManProtect 客户端此刻认定的 FreshManProtect（1＝新手保护中；登录准备按档置位，
+	// 之后只由 syncFreshManProtect 改——改了就发帧，freshman.go）。进场帧带的就是这个值。
+	freshManProtect byte
 	// normalCanUseSynced 客户端认定的 View41 普攻容器行 CanUse（行号 → 可用；登录整推 /
 	// 切图重入建，换装后按变化推——normalattack.go）。nil＝没推过。
 	normalCanUseSynced map[int]bool
@@ -187,8 +190,8 @@ type Player struct {
 	// 数据、脚本写的非镜像记录表（StateTaskRec 等）、脚本开过的菜单。
 	lua luaSession
 	// cosmetic 风物志 / 身份装的会话态（card.go；连接生命周期，不落库）：客户端
-	// 对象上现挂的四张记录表行数、View40 预留段技能、面具 buff、被装饰层顶过的
-	// Hair / WeaponMode。
+	// 对象上现挂的四张记录表行数、View40 预留段技能、面具 buff、被卡武器顶过的
+	// WeaponMode、上次下发的装饰属性（Hair 恒为建角发型，不在这里管）。
 	cosmetic cosmeticSession
 	// offlineSh 离线化身会话态（offlineavatar.go；nil＝普通玩家。只在
 	// 事件循环上读写，不落库——重启即失效，A2）。

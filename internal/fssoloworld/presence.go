@@ -274,7 +274,9 @@ func (s *Server) relayPlayerStop(pl *Player, pos [4]float64) {
 	}
 }
 
-// presenceSend 发给看得到 pl 的全部客户端（锁外发）。
+// presenceSend 发给看得到 pl 的全部客户端（锁外发）。帧是关于 pl 的：真人对端直发、
+// 不再过它的本人镜像（镜像只转「主体是自己」的帧；同对象的测试夹具里不过镜像就会
+// 两个人互相转个不停）；机器人对端照走出口（主体不是它，出口丢弃——红线 R1）。
 func (s *Server) presenceSend(pl *Player, frame []byte) {
 	if len(frame) == 0 {
 		return
@@ -286,9 +288,14 @@ func (s *Server) presenceSend(pl *Player, frame []byte) {
 	}
 	presenceMu.Unlock()
 	for _, other := range peers {
-		if other.State == PlOnline {
-			s.sendToClient(other, frame)
+		if other.State != PlOnline {
+			continue
 		}
+		if other.bot != nil {
+			s.sendToClient(other, frame)
+			continue
+		}
+		s.sendToClientRaw(other, frame)
 	}
 }
 
@@ -306,6 +313,8 @@ func (s *Server) presenceRemember(pl *Player) {
 	presenceMu.Lock()
 	pl.presence.look = snapshot
 	presenceMu.Unlock()
+	// 公共生存值（血 / 怒 / 战意…）的镜像基线同样从建档帧之后起算（peermirror.go）。
+	s.vitalsRemember(pl)
 }
 
 // presenceAppearance 外观可能变了（穿脱 / 切档 / 装饰卡 / 上下马之后调）：与上次广播的

@@ -8,7 +8,8 @@
 //	          旁观者建档写死的 1 在这套编号里是「人人和平」。参考仓的 0 和平 / 1 江湖是旧一代
 //	          客户端的编号，不能照搬。
 //	291       [模式] → 落档；本人 0x10 PKMode、看得到我的人 0x2D PKMode（官服切模式后旁观者收
-//	          的就是单属性 0x2D）。阵营 / 戕屠按场景、状态自动切，不收客户端上行。
+//	          的就是单属性 0x2D）。阵营 / 戕屠按场景、状态自动切，不收客户端上行。两道门（保护
+//	          中切不了江湖、战斗中切不回和平）在 freshman.go，gm pk 不设。
 //	293       [项, 勾] → 落档；本人 0x10 IsProtect*。保护勾选只给自己（官服旁观者建档
 //	          0 帧带 IsProtect*），不广播。
 //	克隆人    跟生成者的模式：生成者切了，名下克隆人一并切、各推 0x2D（AI 玩家设计书 Q-B4
@@ -48,6 +49,15 @@ func (s *Server) handleSetPKMode(pl *Player, message entergen.CustomInbound) {
 		s.trace("pk: 291 不认的模式 client=%d values=%d", pl.Conn1, len(message.Values))
 		return
 	}
+	// 两道门（freshman.go pkModeSwitchBlocked）：保护中切不了江湖、战斗中切不回和平——
+	// 模式不动，只回一条系统提示（官服拒切的形）。
+	if tip := s.pkModeSwitchBlocked(pl, byte(mode)); tip != "" {
+		if frame, err := pkTipFrame(tip); err == nil {
+			s.sendToClient(pl, frame)
+		}
+		s.trace("pk: 291 切模式被拦 client=%d：m1 %s", pl.Conn1, tip)
+		return
+	}
 	s.setPKMode(pl, byte(mode), "291")
 }
 
@@ -78,12 +88,17 @@ func (s *Server) setPKMode(pl *Player, mode byte, source string) {
 
 // pushPKModeToPeers 给看得到 pl 的人推一帧 0x2D、只带 PKMode（官服切模式的形：n=1）。
 func (s *Server) pushPKModeToPeers(pl *Player, mode byte) {
+	s.pushPlayerPropsToPeers(pl, entergen.PKModeProp(mode))
+}
+
+// pushPlayerPropsToPeers 给看得到 pl 的人推一帧 0x2D、只带这几条属性（单对象增量，n=1）。
+func (s *Server) pushPlayerPropsToPeers(pl *Player, props ...entergen.IndexedProperty) {
 	id := pl.wireIdent()
 	frame, err := entergen.ServerAllPropFrame([]entergen.AllPropEntry{{
-		ObjectID: id.objectID, OwnerID: id.ownerID, Props: []entergen.IndexedProperty{entergen.PKModeProp(mode)},
+		ObjectID: id.objectID, OwnerID: id.ownerID, Props: props,
 	}})
 	if err != nil {
-		s.trace("pk: %s PKMode 增量编码失败: %v", pl.Name, err)
+		s.trace("pk: %s 单对象增量编码失败: %v", pl.Name, err)
 		return
 	}
 	s.presenceSend(pl, frame)
@@ -139,9 +154,11 @@ func pkProtectLabels(mask uint16) string {
 	return strings.Join(labels, "、")
 }
 
-// gmPKCommand gm pk <who> [和平|江湖|1|2]：读 / 设攻击模式（pkmode.go）。设走与 C2S 291 同一条链
-// （本人 0x10、旁观者 0x2D、克隆人跟着切）。客户端的江湖钮新手点不了（refresh_PK_mode：
-// fight:IsFreshman 时禁用），GM 不设这道门。
+// gmPKCommand gm pk <who> [和平|江湖|1|2]：读 / 设攻击模式（pkmode.go）。读数两行：攻击模式与
+// 保护项、新手保护（freshman.go freshManStateText——江湖钮为什么点不了看第二行）。设走与
+// C2S 291 同一条链（本人 0x10、旁观者 0x2D、克隆人跟着切）。客户端的江湖钮新手点不了
+// （refresh_PK_mode：fight:IsFreshman 时禁用），服务端的两道门（新手保护、战斗中切回和平）
+// GM 都不设。
 func (s *Server) gmPKCommand(nc net.Conn, pl *Player, who string, fields []string) {
 	if len(fields) == 3 {
 		var mode byte
@@ -162,4 +179,5 @@ func (s *Server) gmPKCommand(nc net.Conn, pl *Player, who string, fields []strin
 	mode := entergen.PKModeOf(&pl.roleState)
 	fmt.Fprintf(nc, ">gm pk %s: 攻击模式=%d（%s） 保护=%s\r", who, mode, entergen.PKModeName(mode),
 		pkProtectLabels(pl.roleState.PKProtect))
+	fmt.Fprintf(nc, ">gm pk %s: 新手保护=%s\r", who, freshManStateText(&pl.roleState))
 }

@@ -167,14 +167,18 @@ func (s *Server) armCalmLocked(st *combatState, pl *Player, now time.Time) {
 // resolveSkillHit 第 index 击（1 基）。帧序（抓包 208.229 / 357.896 /
 // 730.436 / 挑战包 442.392）：
 //
-//	[首击] 技能行 CurTargetCount=目标数 →
-//	       各目标：攻击者 FP → SP → [首次交手：NPC.LogicState=1 → 关系行
+//	[首击] 技能行 CurTargetCount=目标数（玩家 + NPC）→
+//	       玩家目标（pvp.go hitPlayer，帧直接进主汇，排在 NPC 之前）→
+//	       各 NPC 目标：攻击者 FP → SP → [首次交手：NPC.LogicState=1 → 关系行
 //	       加行 → 玩家 LogicState=1 → m24 37] → 关系行刷新 → m24 17 →
 //	       [受击动作 m18] → [m24 10 / MaxHits] → [m24 40]（击杀另见 hitNPC）→
 //	[末击] 收招
-//	m205[攻击者,技能,全部目标…]
+//	m205[攻击者,技能,全部目标…]（玩家排在 NPC 前面：官服范围技 3011.322）→
+//	生存值 0x2D（攻方与受击的玩家；官服在 m205 之后 ~0.3s）
 //
-// 单目标的帧序细节在 hitNPC；各目标先入各自的子汇，命中确定后按上次序合并。
+// 单目标的帧序细节在 hitNPC / hitPlayer；NPC 目标先入各自的子汇，命中确定后按上
+// 次序合并。玩家目标闪避也算有效（施放不收束、进 m205：官服 tjj07 七拍全被闪、招
+// 没断）；只有 NPC 目标、且全闪 / 已死亡才收束（抓包 220.371 / 226.276）。
 func (s *Server) resolveSkillHit(pl *Player, def skilldata.Definition, cast skillCast, plan hitPlan, index, seq int) {
 	st := &pl.combat
 	st.mu.Lock()
@@ -195,13 +199,23 @@ func (s *Server) resolveSkillHit(pl *Player, def skilldata.Definition, cast skil
 		}
 	}
 
-	targets := s.skillTargets(pl, def, cast)
+	players := s.skillPlayerTargets(pl, def, cast)
+	targets := s.skillTargetsLimit(pl, def, cast, hitRoom(def, len(players)))
 	sink := s.sinkFor(pl)
 	stagger := plan.staggers(index)
 	if index == 1 {
 		view, row := skillView(pl, def)
 		sink.pri(entergen.ObjectPropertyFrame(view, row, 1, []entergen.IndexedProperty{
-			entergen.NamedProperty("CurTargetCount", entergen.Int32Value(int32(len(targets))))}))
+			entergen.NamedProperty("CurTargetCount", entergen.Int32Value(int32(len(players)+len(targets))))}))
+	}
+	// 玩家目标：帧直接进主汇（排在 NPC 目标之前）；after 收帧汇冲掉之后才能做的事
+	//（松架 / 摘 buff / 自动起身）。
+	var after []func()
+	var struck []*Player
+	for _, victim := range players {
+		if s.hitPlayer(pl, def, victim, plan.hurt, len(players)+len(targets), skillObj, stagger, sink, &after) {
+			struck = append(struck, victim)
+		}
 	}
 	type landing struct {
 		f      *npcFighter
@@ -211,23 +225,31 @@ func (s *Server) resolveSkillHit(pl *Player, def skilldata.Definition, cast skil
 	var hit []landing
 	for _, f := range targets {
 		sub := s.sinkFor(pl)
-		if landed, killed := s.hitNPC(pl, def, f, plan.hurt, len(targets), skillObj, stagger, index, plan.action, sub); landed {
+		if landed, killed := s.hitNPC(pl, def, f, plan.hurt, len(players)+len(targets), skillObj, stagger, index, plan.action, sub); landed {
 			hit = append(hit, landing{f: f, sink: sub, killed: killed})
 		} else {
 			sink.absorb(sub) // 闪避等帧原位保留
 		}
 	}
-	if len(hit) == 0 {
+	if len(hit) == 0 && len(struck) == 0 {
 		// 本击无有效命中（目标闪避/已死亡）：施放就此收束，CurSkillID 与
 		// CurSkillTarget 同清（抓包 220.371 / 226.276）。
-		s.castEndFrames(pl, def, sink, true)
+		// 没带目标的招只清 CurSkillID（官服 B 线 3153.199：站在休克的人旁边空放
+		// 范围技，3153.575 只有 CurSkillID=""）。
+		s.castEndFrames(pl, def, sink, cast.hasTarget)
 		sink.flush()
+		for _, run := range after {
+			run()
+		}
 		return
 	}
 	for _, item := range hit {
 		sink.absorb(item.sink)
 	}
 	values := []entergen.CustomValue{sink.playerObject(), entergen.CustomString(def.ID)}
+	for _, victim := range struck {
+		values = append(values, playerValue(victim))
+	}
 	var killed []*npcFighter
 	for _, item := range hit {
 		values = append(values, sink.npcValue(item.f))
@@ -237,6 +259,12 @@ func (s *Server) resolveSkillHit(pl *Player, def skilldata.Definition, cast skil
 	}
 	sink.pubCustom(205, values...)
 	sink.npcDeathAllProps(killed)
+	// 生存值 0x2D：攻方与受击的玩家变了的那几项给对端（peermirror.go；机器人有自己的
+	// 属性镜像）。
+	s.vitalsMirror(pl, sink)
+	for _, victim := range struck {
+		s.vitalsMirror(victim, sink)
+	}
 
 	// 末击：收招（抓包 208.741：CurSkillID="" → [m169 挂 buff] →
 	// CurSkillTarget=None → m189；非锁定技只清 CurSkillID）。
@@ -262,6 +290,9 @@ func (s *Server) resolveSkillHit(pl *Player, def skilldata.Definition, cast skil
 		}
 	}
 	sink.flush()
+	for _, run := range after {
+		run()
+	}
 }
 
 // absorb 并入另一帧汇的帧与广播主体（保持次序）。
@@ -293,9 +324,19 @@ func (s *Server) fighterBySpawn(scene string, key uint64) *npcFighter {
 	return s.fighterFor(scene, spawn)
 }
 
-// skillTargets 本击的结算目标：单体技取 m211 目标；范围技以玩家当前位
+// skillTargets 本击的 NPC 结算目标：单体技取 m211 目标；范围技以玩家当前位
 // 为中心按作用范围包（HitShape）与高度差重索敌，上限 HitCount。
 func (s *Server) skillTargets(pl *Player, def skilldata.Definition, cast skillCast) []*npcFighter {
+	room := -1
+	if def.HitCount > 0 {
+		room = def.HitCount
+	}
+	return s.skillTargetsLimit(pl, def, cast, room)
+}
+
+// skillTargetsLimit 同 skillTargets；范围技的 NPC 名额由 room 定（-1 不限——pvp.go
+// hitRoom：人数上限先紧着玩家目标，余下的给 NPC）。
+func (s *Server) skillTargetsLimit(pl *Player, def skilldata.Definition, cast skillCast, room int) []*npcFighter {
 	pl.npcMu.Lock()
 	scene := pl.npcScene
 	pl.npcMu.Unlock()
@@ -326,7 +367,7 @@ func (s *Server) skillTargets(pl *Player, def skilldata.Definition, cast skillCa
 			continue
 		}
 		out = append(out, s.fighterFor(scene, spawn))
-		if def.HitCount > 0 && len(out) >= def.HitCount {
+		if room >= 0 && len(out) >= room {
 			break
 		}
 	}
@@ -533,12 +574,18 @@ func (s *Server) hitNPC(pl *Player, def skilldata.Definition, f *npcFighter, hur
 	return true, killed
 }
 
-// rollHit 一次命中的结算：技能脚本 get_damage（返回 5 系伤害）优先，否则
-// 伤害计算包 × 公式引擎（Lua），引擎回退时走 Go 面板×倍率。
+// rollHit 对 NPC 一次命中的结算：组好求值输入后与玩家目标共用 rollHitOn。
 func (s *Server) rollHit(pl *Player, def skilldata.Definition, f *npcFighter, hurt, count int, skillObj uint64) script.HitResult {
-	lua := s.combatLua()
 	ctx := s.hitContext(playerCombatProps(pl, s), f.combatProps(), hurt, count,
 		math.Hypot(pl.roleState.Position[0]-f.pos[0], pl.roleState.Position[2]-f.pos[2]), false)
+	return s.rollHitOn(s.combatLua(), pl, def, skillObj, npcHandle(f), ctx, hurt)
+}
+
+// rollHitOn 一次命中对任意目标的结算（NPC 与玩家同一条：pvp.go hitPlayer 也走这里）：
+// 技能脚本 get_damage（返回 5 系伤害）优先，否则伤害计算包 × 公式引擎（Lua），
+// 引擎回退时走 Go 面板×倍率。调用方不持任何战斗锁（要调脚本）。
+func (s *Server) rollHitOn(lua *combatLua, pl *Player, def skilldata.Definition, skillObj uint64, target script.Handle,
+	ctx script.HitContext, hurt int) script.HitResult {
 	// 兵录「增加伤害」：整招总量按段数分摊，防御后平加、不吃暴伤；一击只加一次（伤害
 	// 计算行有多条时不能每条都加）。娃娃位（攻方 <系>FinalDamageAdd − 守方 <系>FinalDamageReduce，
 	// 不为负）同为整招总量，同样分摊、同位平加；伤害系跟伤害计算行走（hitDamageSchool）。
@@ -551,7 +598,7 @@ func (s *Server) rollHit(pl *Player, def skilldata.Definition, f *npcFighter, hu
 	if hook := lua.vm.Function(def.LuaScript, "get_damage"); hook != nil {
 		if out, err := hook.Call(script.Ref(playerHandle(pl)),
 			script.Ref(script.Handle{Kind: script.KindHelper, Helper: script.HelperSkill, ID: skillObj}),
-			script.Ref(npcHandle(f))); err == nil && len(out) >= 5 {
+			script.Ref(target)); err == nil && len(out) >= 5 {
 			raw := 0.0
 			for _, v := range out[:5] {
 				raw += v.Number()
@@ -565,6 +612,9 @@ func (s *Server) rollHit(pl *Player, def skilldata.Definition, f *npcFighter, hu
 		return script.HitResult{}
 	}
 	total, crit, fallback := 0.0, false, false
+	// 招架（受击方在招架中，pvp.go hitPlayer）：引擎逐行判，聚合后要原样带回——此前
+	// 这里把 Parried 丢了，玩家目标挨的招架击走成了普通命中。
+	parried := ctx.Parrying
 	var last skilldata.DamageEntry
 	for _, entry := range entries {
 		last = entry
@@ -580,14 +630,24 @@ func (s *Server) rollHit(pl *Player, def skilldata.Definition, f *npcFighter, hu
 			return result
 		}
 		total += result.Damage
-		crit = crit || result.Crit
+		crit, parried = crit || result.Crit, parried || result.Parried
 	}
 	if fallback {
-		total += legacyDamage(ctx.Attacker, last, hurt)
+		// 引擎回退的那几行是没吃招架的面板值：招架只乘在它们身上（上面逐行的已乘过）。
+		legacy := legacyDamage(ctx.Attacker, last, hurt)
+		if parried {
+			legacy = math.Max(1, math.Floor(legacy*parryPenetration))
+		}
+		total += legacy
 	}
 	// 娃娃位与兵录一样在行循环之后只加一次：取差、不为负（与 Lua settle 的
-	// max(0, doll_add − doll_reduce) 同口径）。
-	return script.HitResult{Damage: total + binglu + math.Max(0, dollAdd-dollReduce), Crit: crit}
+	// max(0, doll_add − doll_reduce) 同口径）。招架是结算管线的最末一步（Lua settle：
+	// 平加之后才乘穿透比），这两处平加同样吃招架。
+	adds := binglu + math.Max(0, dollAdd-dollReduce)
+	if parried {
+		adds = math.Floor(adds * parryPenetration)
+	}
+	return script.HitResult{Damage: total + adds, Parried: parried, Crit: crit}
 }
 
 // hitContext 组装每击求值输入（随机数宿主预掷）。对抗值先按外功系预选，按伤害

@@ -9,9 +9,11 @@ package entergen
 //	外观变化 0x2D（ServerAllPropFrame）：只带变化的属性，不发 ShowEquipType
 //	离开视口 0x0E（SceneRemoveObjectFrame）
 //
-// 建档带的是已解析的逐部位外观（与自己的 0x0D 同源，appearanceProps）：Cloth 恒发；Hair 在
-// 没有装饰头模时带（装饰头模自带发型，Hair 清空后不带）；其余部位在显示才发——空槽、服装
-// 声明不渲染的帽 / 裤 / 鞋（cosmetic.go）不发；ShowEquipType 只在
+// 建档带的是已解析的逐部位外观（与自己的 0x0D 同源，appearanceProps）：Cloth / Hair 恒发
+// （Hair＝建角发型，装饰头模在位也不清，2026-12-09 订正）；其余部位在显示才发——空槽、服装
+// 声明不渲染的帽 / 裤 / 鞋（cosmetic.go）不发；**帽位照自己的 0x0D 发：无帽回填发型时也发
+// Hat＝发型**（官服无帽玩家的旁观者建档就是这个形；别人的对象只认 Hat 位——只带 Hair 是
+// 光头，2026-12-08 订正）；ShowEquipType 只在
 // 1 / 2 时发；WeaponMode / WeaponName 不进建档。**女性建档带 Sex=1**（Type 之后、Photo
 // 之前；男不带——客户端给别人配骨骼 / 动作集 / 头认这一位）。属性序是官服序的子集（bystanderOrder）：与
 // 群战包全部 1,592 帧玩家建档相容（任何一帧里都没有「本仓排在后的属性排在前面」）。
@@ -37,7 +39,10 @@ var bystanderOrder = []string{
 	"Name", "GuildKillLevel", "Mount", "CurRiderType", "Book", "Type", "Sex", "Photo", "Face", "Hair",
 	"PowerLevel", "ActionSpeed", "BodyType", "BodyScale", "TitleID", "InteractStatus", "DropHeightPub",
 	"Hat", "Cloth", "Pants", "Shoes", "Weapon", "ShotWeapon", "ActionSet", "ShowEquipType",
-	"Cloak", "Waist", "HasLearnExtSkill", "PKMode", "LogicState", "HPRatio", "MPRatio",
+	"Cloak", "Waist",
+	// 新手保护中的号才带（pkmode.go pkProps，与自己的 0x0D 同源）：官服建档里紧排 HasLearnExtSkill
+	// 之前（战斗\npc.pcapng「公良佳雯」FreshManProtect=1）。
+	"FreshManProtect", "HasLearnExtSkill", "PKMode", "LogicState", "HPRatio", "MPRatio",
 	"ParryRatio", "HitHPRatio", "FacultyState", "FacultyStyle", "FacultyName", "LevelTitle",
 	"CardDecorates", "OldCardDecorates", "CurMaskCard",
 }
@@ -55,7 +60,9 @@ func BystanderOrder() []string {
 }
 
 // BystanderProps 别的玩家的建档属性表：值与自己的 0x0D 同源（appearanceProps 按名索引，
-// 同名重出的后写覆盖），外观部位按「在显示才发」筛。
+// 同名重出的后写覆盖）。外观部位原样取 0x0D 的——「在显示才发」在 appearanceProps 里统一管
+// （空槽不发、服装声明不渲染的帽 / 裤 / 鞋不出），这里不另筛：2026-12-09 审查收掉了此处那张
+// hidden 表，它与 0x0D 用的是同一个判据，0x0D 不出的部位这里本来就取不到。
 func BystanderProps(ctx Context) []IndexedProperty {
 	state := ctx.State
 	own := map[string]IndexedProperty{}
@@ -63,21 +70,13 @@ func BystanderProps(ctx Context) []IndexedProperty {
 		own[p.Name] = p
 	}
 	layers, hasLayers := CosmeticOf(&state)
-	hair := HairModel(&state)
-	// 没帽（帽位回落发型）或服装声明不渲染的帽位都不发：Hair 已带发型。裤 / 鞋只在服装
-	// 盖住不渲染时不发（0x0D 也不带；空槽仍是裸身 000 族）。
-	hidden := map[string]bool{}
-	for _, slot := range []int{EquipSlotHat, EquipSlotPants, EquipSlotShoes} {
-		hidden[EquipSlotPropName(slot)] = CosmeticHidden(layers, slot)
-	}
-	hidden["Hat"] = hidden["Hat"] || EquipSlotModel(&state, EquipSlotHat) == hair
+	// 帽位无帽回填的发型**照发**（取的就是 0x0D 的 Hat）：官服无帽玩家的旁观者建档带 Hat＝发型
+	// 模型（建号-03、npc、江湖禁地-暮色等 21 份流 70 人，含建号外观的
+	// `Hair=g_hair1 Hat=g_hair1`），这一版客户端别人的对象只认 Hat 位。此前「帽位＝发型就不发、
+	// Hair 已带发型」是推的，真机＝克隆人 / 别的玩家光头（2026-12-08 订正）。
 	weapon, shot := weaponLooks(&state, layers, hasLayers)
 	fixed := func(name string, value PropertyValue) (IndexedProperty, bool) {
 		return IndexedProperty{Index: playerIdx(name), Name: name, Value: value}, true
-	}
-	keep := func(name string) (IndexedProperty, bool) {
-		p, ok := own[name]
-		return p, ok && !hidden[name]
 	}
 	pick := map[string]func() (IndexedProperty, bool){
 		"GuildKillLevel":   func() (IndexedProperty, bool) { return fixed("GuildKillLevel", Int32Value(1)) },
@@ -87,10 +86,8 @@ func BystanderProps(ctx Context) []IndexedProperty {
 		"InteractStatus":   func() (IndexedProperty, bool) { return fixed("InteractStatus", Int64Value(-1)) },
 		"HasLearnExtSkill": func() (IndexedProperty, bool) { return fixed("HasLearnExtSkill", ByteValue(1)) },
 		// PKMode 取档（与自己的 0x0D 同源）：官服建档恒带、紧跟 HasLearnExtSkill；此前这里写死 1
-		// ——在这套编号里是「人人和平」（pkmode.go）。
-		"Hat":              func() (IndexedProperty, bool) { return keep("Hat") },
-		"Pants":            func() (IndexedProperty, bool) { return keep("Pants") },
-		"Shoes":            func() (IndexedProperty, bool) { return keep("Shoes") },
+		// ——在这套编号里是「人人和平」（pkmode.go）。Hat / Cloth / Pants / Shoes 不设 pick：原样取
+		// 0x0D 的（见上）。
 		"Weapon":           func() (IndexedProperty, bool) { return fixed("Weapon", StringValue(weapon)) },
 		"ShotWeapon":       func() (IndexedProperty, bool) { return fixed("ShotWeapon", StringValue(shot)) },
 		"ActionSet":        func() (IndexedProperty, bool) { return fixed("ActionSet", StringValue(weaponActionSet(&state))) },

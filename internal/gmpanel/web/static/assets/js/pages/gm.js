@@ -8,7 +8,7 @@
   const GMC = window.GMComplete;
 
   const SUBS = [
-    { id: "role", title: "角色状态", icon: "user", desc: "gm state 快照 + 五维 / 资源热更（0x10）" },
+    { id: "role", title: "角色状态", icon: "user", desc: "gm state 实际值快照 + 五维 / 资源热更（0x10）" },
     { id: "item", title: "货币与物品", icon: "coins", desc: "三币设置 + 物品目录检索发放（gm items / gm item）" },
     { id: "equip", title: "定制装备", icon: "package", desc: "60501 家族金装模板生成（gm equiptmpl：武器 / 防具 / 护腕）" },
     { id: "treasure", title: "火浣台", icon: "layers", desc: "宝物发放（gm treasure give）+ 免格位开窗（window：精炼 / 属性值重制 / 洗炼 / 兑换）" },
@@ -33,6 +33,7 @@
   let targetName = ""; // 已选目标角色名（切子页保持）
   let posRefresh = null; // 「传送与场景」子页挂的坐标静默重读
   let botRefresh = null; // 「AI 玩家」子页挂的机器人清单静默重读
+  let panelOpen = false; // 「角色状态」的战斗面板表是否展开（默认收起；切子页 / 切页不丢）
   // 应答输出控制台的当前节点与贴底开关：切页再回来会重建，迟到的应答要写进新节点
   //（不能闭包在挂载时的旧节点上——那已脱离 DOM，看起来像没回包）
   let consoleBox = null, consoleCount = null, stick = true;
@@ -299,21 +300,53 @@
         h("div", { class: "console-in" }, [h("span", { class: "ps" }, ["gm ›"]), input, acPop, btn("发送", { icon: "send", cls: "btn-primary", title: "发送（不补全）", onClick: submit })]),
       ]));
 
-      /* ---- 状态快照（role / item / archive 共用） ---- */
+      /* ---- 状态快照（role / archive 共用）：读的是 world 内存里此刻生效的值（data.js
+       * stateCells；world gmstate.go）——五维带加成位拆分、血蓝 / 内力 / 招架 / 怒气是
+       * 「当前 / 上限」。 ---- */
       const stateBox = h("div", { class: "state-grid" });
+      /* ---- 战斗面板位（role 子页）：基础 / 加成 / 总量 三列，分「五维与资源 / 攻击 / 防御」
+       * 三张表并排（窄屏折行）。行跟着 world 的 panel 段走（gmstate.go gmStatePanelNames
+       * 的序），这里只认属性名、给中文名（属性名在悬浮提示里）；world 以后加的位排在
+       * 最后一组的末尾。默认收起——状态快照才是常看的，这组表要跟客户端人物面板逐位
+       * 对时再展开（展开状态记在模块级，切子页不丢）。 */
+      const panelCols = [{ title: "属性" }, { title: "基础", cls: "num" }, { title: "加成", cls: "num" }, { title: "总量", cls: "num" }];
+      const PANEL_TABLES = [
+        { title: "五维与资源", names: ["Str", "Ing", "Dex", "Spi", "Sta", "MaxHP", "MaxMP", "MaxParry"] },
+        { title: "攻击", names: ["MeleePower", "ShotPower", "MagicPower", "MinMeleeDamage", "MaxMeleeDamage", "MinShotDamage", "MaxShotDamage", "PhyHit", "MagicHit", "Dodge", "PhyVa", "MagicVa"] },
+        { title: "防御", names: ["PhyDef", "MinMagicDef", "VaDef", "StiDef", "JujDef", "NegDef", "MasDef"] },
+      ].map((g) => Object.assign({}, g, { table: UI.table(panelCols) }));
+      const panelNote = h("span", { class: "hint" });
+      const panelBox = h("div", { class: "panel-cols" }, PANEL_TABLES.map((g) => h("div", { class: "panel-col" }, [h("div", { class: "hint", style: "margin-bottom:4px" }, [g.title]), g.table.el])));
+      const panelToggle = btn(panelOpen ? "收起" : "展开", { sm: true, cls: "btn-ghost", title: "展开 / 收起战斗面板", onClick: () => {
+        panelOpen = !panelOpen;
+        panelBox.hidden = !panelOpen;
+        panelToggle.textContent = panelOpen ? "收起" : "展开";
+      } });
+      panelBox.hidden = !panelOpen;
+      const panelCell = (v, signed) => (v === undefined ? h("span", { class: "dim" }, ["-"]) : (signed && v > 0 ? "+" : "") + String(v));
+      const panelKnown = PANEL_TABLES.flatMap((g) => g.names);
+      function renderPanel(kv) {
+        const rows = S.statePanelRows(kv);
+        panelNote.textContent = !kv || kv.panel === undefined ? "world 没给面板读数（旧版 world 只回存档白板）" : "";
+        PANEL_TABLES.forEach((g, i) => {
+          const list = rows.filter((r) => g.names.includes(r.name)).concat(i === PANEL_TABLES.length - 1 ? rows.filter((r) => !panelKnown.includes(r.name)) : []);
+          g.table.setRows(list.map((r) => h("tr", { title: r.name }, [ // 属性名在悬浮提示里：列里只放中文名，表才不横向出滚条
+            h("td", {}, [S.PROP_CN[r.name] || r.name]),
+            h("td", { class: "num" }, [panelCell(r.base)]),
+            h("td", { class: "num" }, [panelCell(r.add, true)]),
+            h("td", { class: "num" }, [String(r.total)]),
+          ])));
+        });
+      }
       function renderState(kv, lines) {
         if (!kv || kv.str === undefined) {
           stateBox.replaceChildren(h("div", { class: "hint" }, [(lines && lines[0]) || "（无状态数据——world 不可达或玩家未进场）"]));
+          renderPanel(null);
           return;
         }
-        const cells = [
-          ["臂力 str", kv.str], ["身法 dex", kv.dex], ["内息 ing", kv.ing], ["气血 spi", kv.spi], ["体魄 sta", kv.sta],
-          ["HP", kv.hp], ["MP", kv.mp], ["招架 parry", kv.parry],
-          ["碎银 money", UI.fmtNum(kv.money)], ["官银 official", UI.fmtNum(kv.official)], ["黄金 gold", UI.fmtNum(kv.gold)],
-          ["技能 / 内功", kv.skills + " / " + kv.neigong], ["当前内功", kv.cur], ["修为种子", kv.facultySeed],
-          ["场景", kv.scene], ["坐标 pos", kv.pos], ["会员 vip", kv.vip],
-        ];
-        stateBox.replaceChildren(...cells.map(([k, v]) => h("div", { class: "state-cell", style: k === "坐标 pos" ? "grid-column:1/-1" : "" }, [h("div", { class: "k" }, [k]), h("div", { class: "v" }, [v === undefined ? "-" : String(v)])])));
+        stateBox.replaceChildren(...S.stateCells(kv).map(([k, v, wide]) =>
+          h("div", { class: "state-cell", style: wide ? "grid-column:1/-1" : "" }, [h("div", { class: "k" }, [k]), h("div", { class: "v" }, [String(v)])])));
+        renderPanel(kv);
       }
       let stateSeq = 0; // 最新一次状态请求序：换目标后迟到的旧应答丢弃（同坐标读数的 posSeq）
       async function refreshState() {
@@ -422,9 +455,11 @@
             if (!need() || !val.value) return;
             await send("gm set " + who() + " " + propSel.value + " " + val.value);
             refreshState();
-          }, "btn-primary"), hint("白名单 str dex ing spi sta hp mp parry money official gold；设置后 gm save / 下线自动存。")]),
-          title("user", "状态快照", h("span", { class: "grow" }), act("读状态", refreshState)),
+          }, "btn-primary"), hint("白名单属性；五维 / hp / mp / parry 设的是存档基础位（实际值＝基础位＋加成位，见下方读数）；设置后 gm save / 下线自动存。")]),
+          title("user", "状态快照", h("span", { class: "hint", style: "margin-left:8px" }, ["world 内存里此刻生效的值（gm state）"]), h("span", { class: "grow" }), act("读状态", refreshState)),
           stateBox,
+          title("shield", "战斗面板", h("span", { class: "hint", style: "margin-left:8px" }, ["基础＋加成＝总量，同客户端人物面板的黄字 / 绿字"]), panelNote, h("span", { class: "grow" }), panelToggle),
+          panelBox,
         );
         refreshState();
       }

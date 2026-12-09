@@ -105,7 +105,7 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		return
 	}
 	if len(fields) < 2 {
-		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|equiptmpl|treasure|mail|dummy|bot|scene|guide|rage|move|livepoint|faculty|holdfaculty|livespeed|actratio|five|pk|jingmai|title|origin|ngpoint|binglu|trigger|vip|save> <who> [args]\r>gm ratio [key [倍率|reset]] / gm loot [normal|always|off|reset] / gm items <query> [viewID] [limit] / gm taolu <type> / gm ngbooks / gm bot taolus：无目标玩家\r>end\r")
+		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|equiptmpl|treasure|mail|dummy|bot|scene|guide|rage|move|livepoint|faculty|holdfaculty|livespeed|actratio|five|pk|jingmai|title|origin|ngpoint|binglu|trigger|vip|relive|save> <who> [args]\r>gm ratio [key [倍率|reset]] / gm loot [normal|always|off|reset] / gm items <query> [viewID] [limit] / gm taolu <type> / gm ngbooks / gm bot taolus：无目标玩家\r>end\r")
 		return
 	}
 	sub, who := fields[0], fields[1]
@@ -168,8 +168,8 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 	}
 	// AI 玩家：档是克隆的、不落库，别的 GM 命令对它没有意义（切图类还会让它的
 	// 位移上报停摆）——只放行只读的 state 与它自己的 bot 命令族。
-	if pl.bot != nil && sub != "bot" && sub != "state" {
-		fmt.Fprintf(nc, ">gm %s: %q 是 AI 玩家（克隆档、不落库）——只支持 gm bot / gm state\r>end\r", sub, who)
+	if pl.bot != nil && sub != "bot" && sub != "state" && sub != "relive" {
+		fmt.Fprintf(nc, ">gm %s: %q 是 AI 玩家（克隆档、不落库）——只支持 gm bot / gm state / gm relive\r>end\r", sub, who)
 		return
 	}
 	send := func(frame []byte, err error) bool {
@@ -183,21 +183,9 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 	defer fmt.Fprint(nc, ">end\r")
 	switch sub {
 	case "state":
-		st := pl.roleState
-		fmt.Fprintf(nc, ">account=%s name=%s state=%s\r", pl.Account, pl.Name, pl.State)
-		fmt.Fprintf(nc, ">str=%d dex=%d ing=%d spi=%d sta=%d\r", st.Str, st.Dex, st.Ing, st.Spi, st.Sta)
-		// 资源行不含怒气：那是会话值（gm rage 读）。货币三币各占一段
-		//（碎银/官银/黄金——currency.go）。
-		fmt.Fprintf(nc, ">hp=%d mp=%d parry=%d\r", st.HP, st.MP, st.Parry)
-		fmt.Fprintf(nc, ">money=%d official=%d gold=%d\r", st.Money, st.OfficialSilver, st.Gold)
-		fmt.Fprintf(nc, ">scene=%s pos=%.3f,%.3f,%.3f,%.3f\r", st.Scene,
-			st.Position[0], st.Position[1], st.Position[2], st.Position[3])
-		fmt.Fprintf(nc, ">skills=%d neigong=%d cur=%s facultySeed=%d\r",
-			len(st.Skills), len(st.NeiGong), st.CurNeiGong, st.FacultySeed)
-		// 名俊 / 精修概览（vip.go；面板「角色状态」子页可读）。
-		now := combatNow().Unix()
-		fmt.Fprintf(nc, ">vip=%s;%s\r", vipBrief(&st, rolestate.VipTypeNormal, now),
-			vipBrief(&st, rolestate.VipTypeJingXiu, now))
+		// 内存里此刻生效的值（统一面板的总量、会话态的当前血蓝 / 怒气），不是存档
+		// 白板——gmstate.go。
+		s.gmStateCommand(nc, pl)
 	case "set":
 		if len(fields) < 4 {
 			fmt.Fprint(nc, ">usage: gm set <who> <prop> <value>\r")
@@ -460,6 +448,9 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		// gm pk <who> [和平|江湖|1|2]：读 / 设攻击模式（pkmode.go；客户端面板
 		// 的江湖钮新手点不了，GM 不设这道门）。
 		s.gmPKCommand(nc, pl, who, fields)
+	case "relive":
+		// gm relive <who>：倒地（重伤 / 休克）的玩家直接起身（pvp.go）。
+		s.gmReliveCommand(nc, pl, who)
 	case "jingmai":
 		// gm jingmai <who> …：经脉系统的读数与测试动作（开通/修炼/激活/
 		// 开穴/设层/条数/珍宝/真气/复位，jingmai.go）。

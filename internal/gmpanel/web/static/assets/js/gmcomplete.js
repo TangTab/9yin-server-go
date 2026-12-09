@@ -24,8 +24,9 @@
   const SCENE = { kind: "scene" };
   const ITEM = { kind: "item", hint: "物品 configID（可用 gm items 检索）" };
 
-  // 词表（表单页与补全共用一份）
-  const PROPS = [["str", "臂力"], ["dex", "身法"], ["ing", "内息"], ["spi", "气血"], ["sta", "体魄"], ["hp", "HP（含上限）"], ["mp", "MP（含上限）"], ["parry", "招架"], ["money", "碎银"], ["official", "官银"], ["gold", "黄金"]];
+  // 词表（表单页与补全共用一份）。hp / mp / parry 设的是存档里的上限白板（基础位），
+  // 实际上限＝基础位＋加成位——读数看 gm state。
+  const PROPS = [["str", "臂力"], ["dex", "身法"], ["ing", "内息"], ["spi", "罡气"], ["sta", "体魄"], ["hp", "气血上限（白板）"], ["mp", "内力上限（白板）"], ["parry", "招架耐力上限（白板）"], ["money", "碎银"], ["official", "官银"], ["gold", "黄金"]];
   const RATIO_KEYS = [["act", "演武收益"], ["livepoint", "历练转化速度"], ["faculty", "内修转化"], ["zhenqi", "真气获取"], ["respawn", "怪物重生间隔"], ["drop", "怪物掉落"]];
   // world equiptmpl.go：武器 ItemType（60501 家族）/ 防具八部位 / 制作口径
   const WEAPONS = [["101", "单刀"], ["102", "单剑"], ["103", "匕首"], ["104", "双刀"], ["105", "双剑"], ["106", "双刺"], ["107", "长棍"], ["108", "短棍"], ["122", "重剑"]];
@@ -36,7 +37,7 @@
   const COMMANDS = [
     { name: "ratio", target: false, usage: "gm ratio [key [倍率|reset]]", desc: "全服倍率读 / 设（演武 / 历练转化 / 内修 / 真气 / 怪物重生间隔 / 怪物掉落）；裸命令列全部，热值重启回 env", args: [ENUM(RATIO_KEYS), RATIO_VALUE] },
     { name: "loot", target: false, usage: "gm loot [normal|always|off|reset]", desc: "怪物掉落策略热切（normal 适中偏保守 / always 必掉 / off 关闭 / reset 回 env 缺省）", args: [ENUM([["normal", "适中偏保守"], ["always", "必掉"], ["off", "关闭"], ["reset", "回 env 缺省"]])] },
-    { name: "state", usage: "gm state <who>", desc: "读角色状态快照（五维 / 资源 / 货币 / 场景坐标 / 武学）", args: [WHO] },
+    { name: "state", usage: "gm state <who>", desc: "读角色状态快照（内存实际值：五维总量 / 当前血蓝怒气 / 战斗面板 / 货币 / 场景坐标 / 武学）", args: [WHO] },
     { name: "set", usage: "gm set <who> <prop> <value>", desc: "热改角色属性（0x10 单属性帧即时生效；白名单属性）", args: [WHO, ENUM(PROPS), NUM("数值 ≥ 0", 0)] },
     { name: "money", usage: "gm money <who> <value>", desc: "设置碎银（CapitalType1）", args: [WHO, NUM("数额 ≥ 0", 0)] },
     { name: "tp", usage: "gm tp <who> <x> <y> <z> [orient]", desc: "场景内瞬移（0x1F LocationFrame）", args: [WHO, NUM("x"), NUM("y"), NUM("z"), OPT(NUM("朝向 弧度，缺省 1"))] },
@@ -103,6 +104,7 @@
     { name: "vip", usage: "gm vip <who> [mingjun|jingxiu] [days 1-3650|off]", desc: "名俊 / 精修：裸命令读两型到期 / 剩余 / 累计；带型与天数＝开通续期，off＝关闭（落档并推 vip_info_rec 改格）", args: [WHO, OPT(ENUM([["mingjun", "江湖名俊"], ["jingxiu", "精修"]])), OPT(ANY(NUM("天数 1–3650", 1, 3650), ENUM([["off", "关闭"]]))) ] },
     { name: "mail", usage: "gm mail <who> <title> <content> [itemConfig[:amount]]", desc: "GM 系统邮件（下划线转空格；离线走 store 投递）", args: [WHO, TEXT("标题（_ 转空格）"), TEXT("正文（_ 转空格）"), OPT(TEXT("附件 configID[:数量]，- = 无"))] },
     { name: "dummy", usage: "gm dummy <who> [hp|clear] [count]", desc: "面前生成训练木桩 / 清除", args: [WHO, ANY(NUM("血量 ≥ 1", 1), ENUM([["clear", "清除全部"]])), OPT(NUM("数量", 1, 20))] },
+    { name: "relive", usage: "gm relive <who>", desc: "倒地（重伤 / 休克）的人立即起身：血 / 淤血线回满，休克起身后蓝也回满", args: [WHO] },
     { name: "bot", usage: "gm bot <who> [spawn [name=<X>] [mode=follow|assist] [n=1..5] [taolu=<套路>] [skills=<招式…>] [level=<N>] [neigong=<内功>] [nglevel=<N>] [hp=<N>] [dmg=<N>]] | clear | list | follow [<队长>] | assist [<队长>] | dismiss <名> | foe", desc: "AI 玩家：按 <who> 的档案克隆出机器人（跟随 / 陪打，同场景所有人可见）；套路 / 招式 / 内功 / 层数 / 血量 / 每击伤害可配（清单 gm bot taolus；面板「AI 玩家」子页有表单）；性别与 <who> 一致、不可配；不带子动作＝生成", args: [WHO, SUB({
       spawn: { label: "生成（不带子动作也是它）", args: [REST("选项，空格分隔：name=<名字>（下划线转空格） mode=follow|assist n=<1..5> taolu=<键|名|random>（gm bot taolus 列出） skills=<configID|招式名,…>（只出列出的） level=<N|max> neigong=<号|名>（gm ngbooks 列出） nglevel=<N|max> hp=<血上限白板> dmg=<每击固定伤害>")] },
       clear: { label: "清除其全部机器人（下线 / 切场景时也会自动清除）", args: [] },

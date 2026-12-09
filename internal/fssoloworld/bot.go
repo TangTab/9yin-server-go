@@ -119,6 +119,12 @@ func (s *Server) botTick(bot *Player) {
 		return // 已下场：心跳就此停
 	}
 	s.after(botTickStep, func() { s.botTick(bot) })
+	if playerDownState(bot) != 0 {
+		// 倒地（重伤 / 休克，pvp.go）：不走导航与行为树，只镜像属性（对端看得到倒地
+		// 态）；到点自动起身（hitPlayer 排的定时器）。
+		s.botMirrorProps(bot, true)
+		return
+	}
 	brain := &botBrain{s: s, bot: bot, b: b}
 	s.botNavTick(bot, b, combatNow(), brain.botCasting())
 	b.tree.Tick(brain)

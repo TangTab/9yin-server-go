@@ -73,6 +73,8 @@ type selfBuffSpec struct {
 var hitSpecs = map[string]hitSpec{
 	"CS_jh_cqgf04": {effect: "body_hit_3_self", firstOnly: true},
 	"CS_jh_cqgf06": {effect: "body_hit_3_self", firstOnly: true},
+	// 队伍.pcapng 2921.347：打玩家 tjj05 每击 body_hit_3_self（pvp.go）。
+	"CS_wd_tjj05": {effect: "body_hit_3_self"},
 	"skill_musejuben_4": {deathMark: true,
 		selfBuff: &selfBuffSpec{id: "buf_fixed_red", props: []string{"CantBeSkillLocked", "CantBeSkillMustLocked"}},
 		control:  &hitControl{buffs: []string{"buf_skill_musejuben_41", "buf_skill_musejuben_42"}, knock: true}},
@@ -112,6 +114,10 @@ type npcHitSpec struct {
 //	表不会触发，现有覆盖只有测试注入的战斗行。
 var npcHitSpecs = map[string]npcHitSpec{
 	"default_break_parry_skill": {buffs: []string{"buf_CantParry"}, life: 3 * time.Second, breakParry: true},
+	// 玩家对玩家的破架技（队伍.pcapng 2921.338 / 2921.347，pvp.go hitPlayer）：命中后
+	// 给受击者挂 buf_CantParry（施法者＝攻方；2921.338 挂、2924.337 摘，3.0s）→ 摘
+	// BuffInParry 踢出格挡态；另发破架提示 m24[受击者,12,…]。
+	"CS_wd_tjj05": {buffs: []string{"buf_CantParry"}, life: 3 * time.Second, breakParry: true},
 }
 
 func npcHitSpecOf(skill string) npcHitSpec {

@@ -2054,6 +2054,30 @@ body.collapsed .conn {
   overflow-wrap: anywhere;
 }
 
+/* GM「角色状态」的战斗面板：基础 / 加成 / 总量 三张表并排（窄屏折行），行距与留白比列表表紧凑 */
+.panel-cols {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  align-items: flex-start;
+}
+
+/* 类上的 display 会盖掉 hidden 属性的 UA 样式：收起要显式写 */
+.panel-cols[hidden] {
+  display: none;
+}
+
+.panel-col {
+  flex: 1 1 280px;
+  min-width: 280px; /* 最宽的行（六字中文名 + 三列数）摆得下，不出横向滚条 */
+}
+
+.panel-col .tbl th,
+.panel-col .tbl td {
+  height: 26px;
+  padding: 0 8px;
+}
+
 .console {
   display: flex;
   flex-direction: column;

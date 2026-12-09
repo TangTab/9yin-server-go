@@ -110,7 +110,8 @@ func (s *Server) npcThink(f *npcFighter) {
 		f.mu.Unlock()
 		return
 	}
-	valid := pl != nil && pl.State == PlOnline
+	// 倒地（重伤 / 休克，pvp.go）的目标视同不在：NPC 脱战归位，不再追打。
+	valid := pl != nil && pl.State == PlOnline && playerDownState(pl) == 0
 	if valid {
 		pl.npcMu.Lock()
 		valid = pl.npcScene == f.scene
@@ -233,7 +234,9 @@ func (s *Server) npcResolveHit(f *npcFighter, seq int, ref npcSkillRef, plan hit
 	pl.npcMu.Lock()
 	sceneOK := pl.npcScene == f.scene
 	pl.npcMu.Unlock()
-	if !sceneOK {
+	if !sceneOK || playerDownState(pl) != 0 {
+		// 倒地的人不挨 NPC 的打（在途的起手落到空处：官服只有 PvP 打倒的样本，
+		// PvE 致死仍是 1 点保命，见下 applyHit）。
 		return
 	}
 
@@ -297,9 +300,12 @@ func (s *Server) npcResolveHit(f *npcFighter, seq int, ref npcSkillRef, plan hit
 		}
 	}
 	applyHit := func() {
-		// 玩家死亡流程未接：致命伤钳到 1 点。
+		// PvE 不把玩家打倒：致命伤钳到 1 点（重伤 / 休克只有 PvP，pvp.go）；淤血线不下移
+		// （官服淤血样本全是玩家打的）。
 		st.live.hp = max(st.live.hp-int(result.Damage), 1)
-		sink.priv("HPRatio", entergen.Int32Value(hpRatio(st.live.hp, st.live.maxHP)))
+		if r, ok := st.live.hpRatioChange(); ok {
+			sink.priv("HPRatio", entergen.Int32Value(r))
+		}
 		sink.priv("HP", entergen.Int32Value(int32(st.live.hp)))
 	}
 	switch {

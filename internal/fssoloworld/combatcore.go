@@ -114,7 +114,11 @@ func (s *Server) ensureLiveLocked(st *combatState, pl *Player) {
 		maxSP = 50
 	}
 	st.live = playerLive{ready: true, hp: hp, maxHP: maxHP, maxSP: maxSP,
-		parry: int(s.parryValueTotal(pl)), logic: logicNormal}
+		parry: int(s.parryValueTotal(pl)), logic: logicNormal, hitHP: maxHP,
+		hpShown: hpRatio(hp, maxHP), hitShown: hpRatio(maxHP, maxHP)}
+	// 公共生存值的镜像基线从这一刻起算（peermirror.go：建档帧已带过血蓝比值，之后变了
+	// 才推 0x2D）。
+	st.live.peerSeen = vitalsBaseline(nil, s.vitalsProps(pl, st))
 }
 
 // playerPanel 玩家登录面板的数值属性视图（进场帧同源：换书 / 书升级 / 经脉
@@ -315,6 +319,76 @@ func (k *frameSink) subject(f *npcFighter) {
 func (k *frameSink) priv(name string, value entergen.PropertyValue) {
 	k.pri(entergen.ObjectPropertyFrame(k.ident.objectID, k.ident.ownerID, 0,
 		[]entergen.IndexedProperty{entergen.NamedProperty(name, value)}))
+}
+
+// ---- 玩家主体的帧（pvp.go）----
+
+// player 公共帧，主体是玩家 who（受击的人）：本人、who 自己、互见对端都收。
+func (k *frameSink) player(who *Player, frame []byte, err error) {
+	k.addFor(who, frame, err, false, true, true)
+}
+
+// playerPrivate 只给主体 who 自己的帧（受击者的私有属性位）：不进 audience 的线路。
+// who 就是 audience 时等同 priv。
+func (k *frameSink) playerPrivate(who *Player, frame []byte, err error) {
+	k.addFor(who, frame, err, true, true, false)
+}
+
+// peerProps 只给对端、主体本人不收的 who 的帧：官服 ~0.4s 后跟上的 0x2D 生存值（who 自己
+// 已收过私有帧，不再收这一份；audience 是它的对端，照收）；破架提示 m24 12 给「其余人」的
+// 那一份同走这里（pvp.go）。
+func (k *frameSink) peerProps(who *Player, frame []byte, err error) {
+	k.addFor(who, frame, err, false, false, true)
+}
+
+func (k *frameSink) addFor(who *Player, frame []byte, err error, private, toSelf, toPeers bool) {
+	if err != nil {
+		k.s.trace("combat: 帧编码失败: %v", err)
+		return
+	}
+	k.frames = append(k.frames, combatFrame{data: frame, private: private, who: who, toSelf: toSelf, toPeers: toPeers})
+}
+
+// playerProp 玩家主体的公共属性帧（带 who 的对象号：官服给旁人看的 LogicState /
+// InParry 就是这样的 0x10）。
+func (k *frameSink) playerProp(who *Player, name string, value entergen.PropertyValue) {
+	id := who.wireIdent()
+	frame, err := entergen.ObjectPropertyFrame(id.objectID, id.ownerID, 0,
+		[]entergen.IndexedProperty{entergen.NamedProperty(name, value)})
+	k.player(who, frame, err)
+}
+
+// playerPriv 玩家主体的私有属性帧（只给 who 自己）。
+func (k *frameSink) playerPriv(who *Player, name string, value entergen.PropertyValue) {
+	id := who.wireIdent()
+	frame, err := entergen.ObjectPropertyFrame(id.objectID, id.ownerID, 0,
+		[]entergen.IndexedProperty{entergen.NamedProperty(name, value)})
+	k.playerPrivate(who, frame, err)
+}
+
+// playerCustom 玩家主体的公共自定义帧。
+func (k *frameSink) playerCustom(who *Player, messageID int32, values ...entergen.CustomValue) {
+	frame, err := entergen.CustomMessageFrame(messageID, values...)
+	k.player(who, frame, err)
+}
+
+// playerObject 玩家 who 的对象值（自定义消息里）。
+func playerValue(who *Player) entergen.CustomValue {
+	id := who.wireIdent()
+	return entergen.CustomObject(id.objectID, id.ownerID)
+}
+
+// deliver 帧汇的投递：机器人走它的出口（白名单内的自己帧会转给对端）；真人直发
+// ——不再过本人的镜像，带主体的公共帧由帧汇自己分发给对端，过镜像就是双份。私有帧
+// 例外（mirror=true）：受击者的私有帧里夹着公开状态位（倒地清招的 CurSkillTarget /
+// CurSkillCanNoLimit、摘 buff 的 CantBeSkillLocked，pvp.go cancelCastOnFall），私有帧
+// 不经别的路径到对端，只这一条路能把它们带过去——与攻方自己的收招帧同一口径。
+func (k *frameSink) deliver(pl *Player, frame []byte, mirror bool) {
+	if pl.bot != nil || mirror {
+		k.s.sendToClient(pl, frame)
+		return
+	}
+	k.s.sendToClientRaw(pl, frame)
 }
 
 // autoSelectCombatTarget 战斗自动选中目标：仅在玩家被攻击后或主动释放非锁定技打中目标、
@@ -566,21 +640,58 @@ func fightRelationWord(now time.Time) uint16 {
 	return uint16(int64(now.UnixMilli()+fightRelationLeadMS) & 0xFFFF)
 }
 
-// flush 依序下发：本人收全部；其它看得见相关 NPC 的玩家只收公共帧。无
-// 本人（纯广播）时公共帧发给全部看得见相关 NPC 的玩家。
+// flush 依序下发。没有主体（who 为空）的帧是老口径：本人收全部（私有帧只发本人），公共帧
+// 另随 NPC 主体广播。带玩家主体的帧（pvp.go）由帧汇自己分发：
+//
+//	主体是本人     只收 toSelf 的（本人的私有帧；peerProps 的 0x2D 不给本人——本人收过
+//	               私有帧）；
+//	主体是别人     公共帧发本人（受击者的 m24 17 / m18），私有帧不发本人、只到主体；
+//	主体本人       收 toSelf 的（它才是受击者；私有帧走 deliver 的镜像）；
+//	互见对端       收 toPeers 的（跳过 audience），机器人主体不转（出口 botmirror.go 自己会转）。
+//
+// 本人那一份走 sendToClient：它自己的 m19 / m20 / m205、公开状态位由那里的镜像转给对端，
+// 这些帧就不再随 NPC 的可见性广播（同一批人，否则双份）。
 func (k *frameSink) flush() {
 	if len(k.frames) == 0 {
 		return
 	}
+	mirror := k.audience != nil && k.s.selfMirrorOn(k.audience)
 	var public [][]byte
 	for _, frame := range k.frames {
-		if !frame.private {
+		if frame.who == nil {
+			// 老口径：本人收全部（私有帧也只到本人）。
+			if k.audience != nil {
+				k.s.sendToClient(k.audience, frame.data)
+			}
+			if frame.private || (mirror && mirrorSelfFrame(k.audience, frame.data)) {
+				continue
+			}
 			public = append(public, frame.data)
+			continue
 		}
-	}
-	for _, frame := range k.frames {
-		if k.audience != nil {
-			k.s.sendToClient(k.audience, frame.data)
+		if frame.who == k.audience {
+			if frame.toSelf && k.audience != nil {
+				k.s.sendToClient(k.audience, frame.data)
+				if mirror && mirrorSelfFrame(k.audience, frame.data) {
+					// 主体是本人的公共状态位：sendToClient 的本人镜像已转给对端，下面不再发一遍
+					//（只给对端的帧——0x2D 生存值——不经镜像，照走下面）。
+					continue
+				}
+			}
+		} else {
+			if !frame.private && k.audience != nil {
+				k.s.sendToClient(k.audience, frame.data)
+			}
+			if frame.toSelf {
+				k.deliver(frame.who, frame.data, frame.private)
+			}
+		}
+		if frame.toPeers && frame.who.bot == nil {
+			for _, other := range k.s.peersOf(frame.who) {
+				if other != k.audience && other.State == PlOnline {
+					k.deliver(other, frame.data, false)
+				}
+			}
 		}
 	}
 	for _, f := range k.subjects {
@@ -589,6 +700,17 @@ func (k *frameSink) flush() {
 		}
 	}
 	k.frames = nil
+}
+
+// peersOf 看得到 pl 的玩家（互见对端的快照）。
+func (s *Server) peersOf(pl *Player) []*Player {
+	presenceMu.Lock()
+	peers := make([]*Player, 0, len(pl.presence.peers))
+	for _, other := range pl.presence.peers {
+		peers = append(peers, other)
+	}
+	presenceMu.Unlock()
+	return peers
 }
 
 // broadcastNPC 把 NPC 相关帧广播给同场景其它看得见该 NPC 的玩家。
@@ -665,6 +787,10 @@ func (s *Server) parryRegen(pl *Player) [][]byte {
 // calmAt 记本条计时最近排到的那一拍（活动后 3s / 等关系行超时的 5s / 删行后的
 // 7s），同一条计时的重复到点靠它去重。击杀后 3.0s 进警戒态的那批之外，官服
 // 还有 4.0s 的一小批（击杀后招式还在收尾），帧里看不到续计时的锚，未建模。
+//
+// 玩家对手（pvp.go）：关系行的超时是 10s 而不是 5s（官服队伍.pcapng 10.04s / 9.96s
+// 删行、12.0～13.1s 进警戒态），删行后照例再等 npcCalmDelay；在场的玩家当作还在打
+// 的对手（calmDelayLocked / relationIsPlayer）。
 func (s *Server) playerCalm(pl *Player) {
 	st := &pl.combat
 	st.mu.Lock()
@@ -674,44 +800,53 @@ func (s *Server) playerCalm(pl *Player) {
 		return
 	}
 	fightAt := st.live.fightAt
+	delay := s.calmDelayLocked(pl, st)
 	idle := combatNow().Sub(fightAt)
-	if idle < playerLeaveFight || st.calmAt.Equal(fightAt.Add(playerCalmDelay+npcCalmDelay)) {
+	if idle < playerLeaveFight || st.calmAt.Equal(fightAt.Add(delay+npcCalmDelay)) {
 		// 更晚的活动已另排检查（calmAt 记的是那一次），或关系行已删、归位那一拍
 		// 已排（relationCalm 收尾）——本次作废。
 		st.mu.Unlock()
 		return
 	}
 	b := newFrameBuilder(pl)
-	// 活动停满 playerCalmDelay → 关系行全删；否则只清对手已死（别人击杀）的行。
+	// 活动停满关系行超时 → 关系行全删；否则只清对手已死（别人击杀）的行——玩家
+	// 对手的行等到超时（不在场的玩家对手视同已走）。
 	dropped := dropRelationsLocked(pl, st, b, func(row fightRelation) bool {
-		if idle >= playerCalmDelay {
+		if idle >= delay {
 			return true
+		}
+		if s.relationIsPlayer(pl, row.target) {
+			return false
 		}
 		f := s.npcByKey(row.target)
 		return f == nil || f.isDead()
 	})
-	if idle < playerCalmDelay && len(st.live.relations) > 0 {
+	if idle < delay && len(st.live.relations) > 0 {
 		// 对手还在：保持战斗态，等关系行超时（排到名义时刻，检查晚到不顺延）。
-		if at := fightAt.Add(playerCalmDelay); !st.calmAt.Equal(at) {
-			st.calmAt = at
+		if at := fightAt.Add(delay); !st.calmAt.Equal(at) {
+			st.calmAt, st.live.calmDelay = at, delay
 			s.after(at.Sub(combatNow()), func() { s.playerCalm(pl) })
 		}
 		st.mu.Unlock()
 		s.sendFrames(pl, b.frames)
 		return
 	}
-	if idle >= playerCalmDelay && len(dropped) > 0 {
+	if idle >= delay && len(dropped) > 0 {
 		// 删行后 npcCalmDelay：还在追打本人的对手归位、玩家同刻进警戒态
 		// （relationCalm）。没有这样的对手（已自行脱战、或转去追打别人）就没有
 		// 要等的归位，删行同刻进警戒态。
 		targets := make([]uint64, 0, len(dropped))
 		for _, row := range dropped {
+			if s.relationIsPlayer(pl, row.target) {
+				targets = append(targets, row.target)
+				continue
+			}
 			if f := s.npcByKey(row.target); f != nil && f.fights(persistKey(pl.Conn1, pl.Conn2)) {
 				targets = append(targets, row.target)
 			}
 		}
 		if len(targets) > 0 {
-			st.calmAt = fightAt.Add(playerCalmDelay + npcCalmDelay)
+			st.calmAt, st.live.calmDelay = fightAt.Add(delay+npcCalmDelay), delay
 			// 排到名义时刻（不是「此刻 + 2s」）：检查晚到时归位拍不跟着顺延。
 			s.after(st.calmAt.Sub(combatNow()), func() { s.relationCalm(pl, targets) })
 			st.mu.Unlock()
@@ -724,11 +859,29 @@ func (s *Server) playerCalm(pl *Player) {
 	s.warnPlayer(pl, b)
 }
 
+// calmDelayLocked 这场战斗关系行的超时时长：有在场玩家对手 10s（pvp.go
+// playerPvPCalmDelay），只有 NPC 对手 playerCalmDelay。调用方持 combatState.mu。
+func (s *Server) calmDelayLocked(pl *Player, st *combatState) time.Duration {
+	for _, row := range st.live.relations {
+		if s.relationIsPlayer(pl, row.target) {
+			return playerPvPCalmDelay
+		}
+	}
+	return playerCalmDelay
+}
+
+// relationIsPlayer 关系行的对手是不是在场的玩家（pvp.go）。
+func (s *Server) relationIsPlayer(pl *Player, target uint64) bool {
+	return s.playerTargetByKey(pl, target) != nil
+}
+
 // warnPlayer 脱战 → 警戒态的帧下发，并摘掉 EndFightClear 的 buff（进警戒态＝
 // 脱战；buff_static 标志表驱动，设计书 §2.8；buffpanel.go）。
 func (s *Server) warnPlayer(pl *Player, b *frameBuilder) {
 	s.sendFrames(pl, b.frames)
 	s.detachPlayerBuffsWhere(pl, func(buff combatBuff) bool { return buff.endFightClear })
+	// 战意 / 怒归零、掉架之后变了的那几项给对端（0x2D；peermirror.go）。
+	s.vitalsMirror(pl, nil)
 }
 
 // endFightSession 这场战斗到此为止、不发脱战帧——本人离场（切图 / 下线）或
@@ -792,8 +945,12 @@ func (s *Server) relationCalm(pl *Player, targets []uint64) {
 	}
 	st := &pl.combat
 	st.mu.Lock()
+	delay := st.live.calmDelay
+	if delay <= 0 {
+		delay = playerCalmDelay
+	}
 	pending := st.live.ready && !st.live.fightAt.IsZero() &&
-		st.calmAt.Equal(st.live.fightAt.Add(playerCalmDelay+npcCalmDelay)) && len(st.live.relations) == 0
+		st.calmAt.Equal(st.live.fightAt.Add(delay+npcCalmDelay)) && len(st.live.relations) == 0
 	if !pending {
 		st.mu.Unlock()
 		s.playerCalm(pl) // 更晚的活动：它的检查若恰与本拍同刻（armCalmLocked 去重），由这里补跑

@@ -77,7 +77,15 @@ func (s *Server) skillUsable(state *rolestate.RoleState, useLimit string) bool {
 	if useLimit == "" || useLimit == "0" {
 		return true
 	}
-	return s.useLimitCatalog().Satisfied(useLimit, skillUseLimitView{itemTypes: s.weaponItemTypes(state)})
+	return s.useLimitCatalog().Satisfied(useLimit, skillUseLimitView{itemTypes: s.weaponItemTypes(state), freshMan: freshManFlag(state)})
+}
+
+// freshManFlag 新手保护位的取值串（UseLimit 的 FreshManProtect 行）：保护中 "1"，否则 "0"。
+func freshManFlag(state *rolestate.RoleState) string {
+	if rolestate.FreshManProtected(state) {
+		return "1"
+	}
+	return "0"
 }
 
 // weaponItemTypes 已穿武器 / 暗器的 ItemType（多值 | 连接，如 "102|113"）。存档行没记
@@ -99,11 +107,13 @@ func (s *Server) weaponItemTypes(state *rolestate.RoleState) string {
 // 本服没有的状态按「空」给，方向要对：阵法（CurZhenFaID / BelongZhenFa / UseZhenFaSkill）
 // 空值让「在某阵法里」的 == 行不成立、「不在」的 != 行成立（官服大号 zf_jh_03_02 行
 // UseLimit=96 不带 CanUse）；坐骑（Mount）空值让「马上使用」的 != 行不成立；新手保护
-// FreshManProtect=0 让「不在保护中」的 != 行成立。其余（LogicState、GroupID、CurQingGongType…）
+// FreshManProtect 按档给真值（rolestate.FreshManProtected，freshman.go）——保护中「不在
+// 保护中」的 != 行不成立，脱离保护时 CanUse 跟着重推。其余（LogicState、GroupID、CurQingGongType…）
 // 这里不给——建行在登录 / 切图 / 学会簇，不在战斗中；给了反而要把战斗会话态带进建帧侧。
 // 求不了的按成立（skilldata.Satisfied）。
 type skillUseLimitView struct {
 	itemTypes string
+	freshMan  string // FreshManProtect：新手保护中 "1"，否则 "0"
 }
 
 func (v skillUseLimitView) SelfProp(name string) (string, bool) {
@@ -115,7 +125,7 @@ func (v skillUseLimitView) SelfProp(name string) (string, bool) {
 	case "Mount":
 		return "", true // 骑乘中回模型路径留给运行期（View40 建帧不在上下马点，不跟骑乘态刷新）
 	case "FreshManProtect":
-		return "0", true // 本服没有新手保护状态
+		return v.freshMan, true // 新手保护（rolestate.FreshManProtected）
 	}
 	return "", false
 }

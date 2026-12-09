@@ -60,6 +60,11 @@ const (
 	// logicSitcross LS_SITCROSS 原生打坐（sitcross.go）：坐姿动画由客户端
 	// 负责，何时允许进入由服务端决定。
 	logicSitcross = 102
+	// logicInjury LS_SERIOUS_INJURY 重伤：气血被打空的玩家（pvp.go；官服
+	// 队伍.pcapng 3115.148：LogicState=121、State=hurt_spitout、CantAttack=1）。
+	logicInjury = 121
+	// logicDied LS_DIED 休克：重伤后再中一招（3131.832：Dead=1、LogicState=120）。
+	logicDied = 120
 )
 
 // 战斗节拍常量（抓包观测；标注推断处无直接帧证）。时长一律是
@@ -151,12 +156,35 @@ type fightRelation struct {
 
 // playerLive 玩家战斗生存态（combatState.mu 护；连接生命周期，不落库）。
 type playerLive struct {
-	ready        bool
-	hp, maxHP    int
-	sp, maxSP    int
-	fp           int
-	parry        int     // 格挡值（当前招架耐力）
-	parryCredit  float64 // 持架持续消耗的小数累积（parryvalue.go）
+	ready       bool
+	hp, maxHP   int
+	sp, maxSP   int
+	fp          int
+	parry       int     // 格挡值（当前招架耐力）
+	parryCredit float64 // 持架持续消耗的小数累积（parryvalue.go）
+	// hitHP 淤血线（HitHP）：回血的上限，等于上限＝没有淤血。被玩家打中按实际掉血的
+	// 一半下移（队伍.pcapng：6→3、9→4、4→2、2→1），脱战后随回血一起退回上限，
+	// 打坐把它抬到血量（pvp.go / skill.go combatTick / sitcross.go）。
+	// down：0 正常 / logicInjury 重伤 / logicDied 休克；downSeq 每次倒地 / 起身递增
+	//（作废前一次的自动起身定时器）。
+	hitHP   int
+	down    int
+	downSeq int
+	// hpShown / hitShown 最近一次下发的血 / 淤血线比值：官服只在比值跨档时发 HPRatio /
+	// HitHPRatio，数值帧（HP / HitHP）每次变化都发（队伍.pcapng 2916.118 / 2918.842 /
+	// 2919.312 / 2921.646；pvp.go hpRatioChange / hitRatioChange）。
+	hpShown, hitShown int32
+	// hurtShown 重伤后的受击状态（State=hurt_spitout）还在身上：到点清空（pvp.go
+	// injuryLingerEnd）；休克 / 起身也清。
+	hurtShown bool
+	// peerSeen 上次镜像给对端的公共生存值（线型字节；peermirror.go）。
+	peerSeen map[string]string
+	// attackBack 还击关系表（attack_back_rec）：打过我和最近一次的时刻，正当防卫的凭据
+	//（pvp.go）。
+	attackBack []attackBack
+	// calmDelay 本场关系行的超时时长（玩家对手 10s / NPC 对手 5s；combatcore.go
+	// playerCalm 排归位拍时记下，relationCalm 对拍用）。
+	calmDelay    time.Duration
 	logic        int
 	fightAt      time.Time // 最近一次战斗活动（零值 = 非战斗）
 	relations    []fightRelation
@@ -220,9 +248,18 @@ type npcFighter struct {
 
 // combatFrame 带可见性标记的下行帧：private 只发攻击者本人，public 同时
 // 广播给同场景看得见该 NPC 的其它玩家。
+//
+// who / toSelf / toPeers 是玩家主体的帧（pvp.go：受击的玩家、官服给旁人看的
+// 状态帧）：本人（audience）照收，主体 who 自己也收（toSelf——它才是受击者，
+// m24 17 / m18 这些关于它的公共帧要进它自己的线路），互见的对端收（toPeers，
+// 跳过 audience 与主体本人）。机器人主体不转对端（它的出口 botmirror.go 自己
+// 会转）。who 为空＝老口径：公共帧只随 NPC 主体的可见性广播。
 type combatFrame struct {
 	data    []byte
 	private bool
+	who     *Player
+	toSelf  bool
+	toPeers bool
 }
 
 // damageSource 一次伤害的来源描述（m24 17 的技能段）。
@@ -403,7 +440,11 @@ func (o *playerObject) Query(name string) (script.Value, bool) {
 	case "Name":
 		return script.String(o.pl.Name), true
 	case "Dead":
-		return script.Int(0), true // 玩家死亡未接（致命伤钳到 1 点，见 damagePlayer）
+		// 休克（pvp.go）；重伤不算 Dead。
+		st := &o.pl.combat
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		return script.Int(int64(btoi(st.live.ready && st.live.down == logicDied))), true
 	}
 	if v, ok := o.condProp(name); ok {
 		return v, true
@@ -450,19 +491,35 @@ func (o *playerObject) Set(name string, v script.Value) bool {
 	b := newFrameBuilder(o.pl)
 	switch name {
 	case "HP":
-		live.hp = clampInt(int(v.Number()), 0, live.maxHP)
-		b.prop("HPRatio", entergen.Int32Value(hpRatio(live.hp, live.maxHP)))
+		if live.down != 0 {
+			// 倒地的人（重伤 / 休克，pvp.go）不掉血也不回血：脚本回血（buff / 物品）不改它，
+			// 免得出现「血回上来了、人还躺着」。
+			st.mu.Unlock()
+			return true
+		}
+		// 回血吃淤血线（pvp.go）：脚本回血最多回到线上。
+		live.hp = clampInt(int(v.Number()), 0, bruiseLine(live))
+		if r, ok := live.hpRatioChange(); ok {
+			b.prop("HPRatio", entergen.Int32Value(r))
+		}
 		b.prop("HP", entergen.Int32Value(int32(live.hp)))
 	case "MP":
 		st.mp = clampInt(int(v.Number()), 0, playerMaxMP(o.pl))
 		b.prop("MPRatio", entergen.Int32Value(mpRatio(st.mp, playerMaxMP(o.pl))))
 		b.prop("MP", entergen.Int32Value(int32(st.mp)))
-	case "SP":
-		live.sp = clampInt(int(v.Number()), 0, live.maxSP)
-		b.prop("SP", entergen.Int32Value(int32(live.sp)))
-	case "FP":
-		live.fp = clampInt(int(v.Number()), 0, live.maxSP)
-		b.prop("FP", entergen.Int32Value(int32(live.fp)))
+	case "SP", "FP":
+		if live.down == logicDied {
+			// 休克的人血 / 蓝 / 怒归零（官服 3132.010：SP=0 MPRatio=0）：脚本加不回来。
+			st.mu.Unlock()
+			return true
+		}
+		if name == "SP" {
+			live.sp = clampInt(int(v.Number()), 0, live.maxSP)
+			b.prop("SP", entergen.Int32Value(int32(live.sp)))
+		} else {
+			live.fp = clampInt(int(v.Number()), 0, live.maxSP)
+			b.prop("FP", entergen.Int32Value(int32(live.fp)))
+		}
 	case "ParryValue":
 		live.parry = clampInt(int(v.Number()), 0, int(o.s.parryValueTotal(o.pl)))
 		b.prop("ParryValue", entergen.Int32Value(int32(live.parry)))

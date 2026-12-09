@@ -34,17 +34,24 @@ export function makeWorld(opts = {}) {
     ratioDescs: { act: "每张卡收益与等额修为消耗，费用不变", livepoint: "每 100s 一步的历练转化量", faculty: "内修每分钟进度（修为等额消耗）", zhenqi: "经脉修炼真气累积速度（今日配额不变）", respawn: "怪死亡到重生的间隔（尸体停留不变）", drop: "缩放兜底与数据表掉落概率（1=标准，对之后死亡的怪生效）" },
     lootMode: "normal",
     answer: (line) => ["ok"],
-    // gm state 方言桩（gmcmd.go state 分支六行）；应答内容在请求时刻定格
-    //（迟到应答仍是旧值）
+    // gm state 方言桩（world gmstate.go：内存实际值九行，面板位读数「总量(基础+加成)」）；
+    // 应答内容在请求时刻定格（迟到应答仍是旧值）
     stateLines: () =>
       w.stateError ? [w.stateError] : [
         "account=test001 name=岳绮丝 state=Online",
-        "str=3 dex=3 ing=3 spi=3 sta=3",
-        "hp=70 mp=40 parry=100",
-        "money=9999 official=0 gold=0",
+        "str=8(3+5) dex=3(3+0) ing=3(3+0) spi=3(3+0) sta=6(3+3)",
+        "hp=150/162 mp=33/55 parry=98/100 rage=0/80 fp=0",
+        "money=9999 official=0 gold=0 faculty=123456 hold=0",
         "scene=" + w.stateScene + " pos=" + w.statePos,
-        "skills=27 neigong=6 cur=ng_wd_001 facultySeed=0",
+        "skills=27 neigong=6 cur=ng_wd_001 curLevel=1 facultySeed=0 buffs=2",
+        "sex=2 pk=1 logic=0",
+        "panel=" + w.panelText,
       ],
+    // panel 段（world gmStatePanelNames 的序）：属性:总量(基础+加成)
+    panelText: "MaxHP:162(122+40),MaxMP:55(40+15),MaxParry:100(100+0),MeleePower:8(3+5),ShotPower:3(3+0),MagicPower:3(3+0)," +
+      "MinMeleeDamage:20(20+0),MaxMeleeDamage:35(35+0),MinShotDamage:20(20+0),MaxShotDamage:35(35+0)," +
+      "PhyHit:3(3+0),MagicHit:3(3+0),Dodge:3(3+0),PhyVa:3(3+0),MagicVa:3(3+0)," +
+      "PhyDef:18(18+0),MinMagicDef:1(1+0),VaDef:3(3+0),StiDef:13(0+13),JujDef:0(0+0),NegDef:0(0+0),MasDef:0(0+0)",
     // gm jingmai info 的读数行（world jingmai.go 方言）
     jingmaiInfo: 'gm jingmai %WHO%: cur=jm_a active=[jm_a,jm_b]/3 totalLevel=5 zhenqi=today 120/500 last 380 extra 20 bank 0 xuewei=7 tonics=2 wuji=81/95 bonus=StaAdd,MaxHPAdd',
   };

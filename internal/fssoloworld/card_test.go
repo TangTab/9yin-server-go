@@ -309,6 +309,18 @@ func cardFrameHas(t *testing.T, frame []byte, name string) bool {
 	return ok
 }
 
+// cardFramesCarryHair 这簇下行帧里有没有 0x10 帧带 Hair。官服运行期从不碰 Hair（21 份线路流 0 帧；
+// 2026-12-09 订正）：穿脱卡 / 切档 / 换装的每一簇都该是 false。
+func cardFramesCarryHair(t *testing.T, frames [][]byte) bool {
+	t.Helper()
+	for _, f := range frames {
+		if len(f) >= 12 && f[0] == 0x10 && cardFrameHas(t, f, "Hair") {
+			return true
+		}
+	}
+	return false
+}
+
 // cardDelRows 下行帧里某张记录表的 0x12 删行行号序。
 func cardDelRows(frames [][]byte, record uint16) []uint16 {
 	var out []uint16
@@ -382,15 +394,19 @@ func TestCardCatalogAndLayers(t *testing.T) {
 	if layers.Cloak != cardTestCloak || layers.Waist != cardTestWaist || layers.Decorates != cardTestDecorates {
 		t.Fatalf("装饰卡=%q %q %q", layers.Cloak, layers.Waist, layers.Decorates)
 	}
-	// 帧层：外观组带卡模型、Hair 清空、ShowEquipType=0（回显档位）、WeaponMode=卡动作集；卡没声明的
-	// 部位落到真实装备（夹具没穿裤＝裸身）。
+	// 帧层：外观组带卡模型、ShowEquipType=0（回显档位）、WeaponMode=卡动作集；卡没声明的部位落到
+	// 真实装备（夹具没穿裤＝裸身）。卡帽在位只占 Hat：外观组里没有 Hair（官服 Hair 恒为建角发型、
+	// 运行期从不推，2026-12-09 订正——此前卡帽在位带 Hair=""）。
 	if got := entergen.EquipSlotModel(st, entergen.EquipSlotPants); got != `obj\char\b_jianghu000\b_pants000` {
 		t.Fatalf("卡没声明裤=%q", got)
 	}
 	props := displayProps(t, st)
-	if props["Cloth"] != cardTestCloth || props["Hat"] != cardTestHat || props["Hair"] != "" ||
+	if props["Cloth"] != cardTestCloth || props["Hat"] != cardTestHat ||
 		props["ShowEquipType"] != "0" || props["Weapon"] != cardTestSword || props["WeaponMode"] != "sword1_1" {
 		t.Fatalf("外观组=%v", props)
+	}
+	if _, has := props["Hair"]; has {
+		t.Fatalf("卡帽在位外观组也不该带 Hair：%v", props)
 	}
 	if props["ActionSet"] != "2h" {
 		t.Fatalf("ActionSet 仍跟手持武器：%q", props["ActionSet"])
@@ -408,7 +424,7 @@ func TestCardCatalogAndLayers(t *testing.T) {
 		t.Fatalf("时装档外观组=%v", props)
 	}
 	if _, has := props["Hair"]; has {
-		t.Fatalf("装饰头模不在显示，Hair 不该进外观组：%v", props)
+		t.Fatalf("外观组从不带 Hair（装饰头模在不在显示都一样）：%v", props)
 	}
 	// 没穿武器 → 武器卡不生效；刀卡（种类 101）与手持剑不符也不生效。
 	st.ShowEquipType = 0
@@ -475,8 +491,14 @@ func TestCardEquip180(t *testing.T) {
 	}
 	appearance, at := cardAppearanceOf(t, frames)
 	if appearance["ShowEquipType"] != "0" || appearance["Cloth"] != cardTestCloth || appearance["Hat"] != cardTestHat ||
-		appearance["Hair"] != "" || appearance["Weapon"] != cardTestWeapon {
+		appearance["Weapon"] != cardTestWeapon {
 		t.Fatalf("外观=%v", appearance)
+	}
+	if _, has := appearance["Hair"]; has {
+		t.Fatalf("穿上卡帽也不动 Hair——外观组不该带它（官服运行期零 Hair 帧）：%v", appearance)
+	}
+	if cardFramesCarryHair(t, frames) {
+		t.Fatalf("穿衣卡这一簇里不该有任何 Hair 帧：%x", frames)
 	}
 	if _, has := appearance["WeaponMode"]; has {
 		t.Fatalf("没有卡武器不应带 WeaponMode：%v", appearance)
@@ -528,11 +550,11 @@ func TestCardEquip180(t *testing.T) {
 	if appearance["Weapon"] != cardTestSword || appearance["WeaponMode"] != "sword1_1" || appearance["ActionSet"] != "2h" {
 		t.Fatalf("卡武器外观=%v", appearance)
 	}
-	if !pl.cosmetic.hairCleared || !pl.cosmetic.weaponModeSet {
-		t.Fatal("顶过 Hair / WeaponMode 的 memo 应置位")
+	if !pl.cosmetic.weaponModeSet {
+		t.Fatal("顶过 WeaponMode 的 memo 应置位")
 	}
 	// 全脱：UseCardRec 倒序删；CardSkillRec 清表只发一张 0x14 挂载帧、不跟行（官服形态）；外观回真实
-	// 武器，同帧回推 Hair / WeaponMode。
+	// 武器，同帧回推 WeaponMode。Hair 全程不动（官服运行期零 Hair 帧）。
 	frames = cardCapture(t, pl, func() { s.handleCard(pl, cardMsg(cardInt(180), cardInt(1))) })
 	if len(st.Cards.Equipped) != 0 {
 		t.Fatalf("全脱后=%v", st.Cards.Equipped)
@@ -556,10 +578,13 @@ func TestCardEquip180(t *testing.T) {
 		t.Fatalf("View40 预留段应清 2 行：%d", removes)
 	}
 	appearance, _ = cardAppearanceOf(t, frames)
-	if appearance["Weapon"] != cardTestWeapon || appearance["WeaponMode"] != "" || appearance["Hair"] == "" {
-		t.Fatalf("全脱后外观（Weapon 回真实、WeaponMode/Hair 回推）=%v", appearance)
+	if appearance["Weapon"] != cardTestWeapon || appearance["WeaponMode"] != "" {
+		t.Fatalf("全脱后外观（Weapon 回真实、WeaponMode 回推）=%v", appearance)
 	}
-	if pl.cosmetic.hairCleared || pl.cosmetic.weaponModeSet {
+	if _, has := appearance["Hair"]; has || cardFramesCarryHair(t, frames) {
+		t.Fatalf("全脱（卡帽撤掉）不该回推 Hair——官服从不碰它：%v", appearance)
+	}
+	if pl.cosmetic.weaponModeSet {
 		t.Fatal("回推后 memo 应复位")
 	}
 	// 保存形象：整表替换，未收集的丢、重复去重；同表再存零帧。

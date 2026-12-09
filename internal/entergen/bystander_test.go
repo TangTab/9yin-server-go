@@ -20,13 +20,15 @@ import (
 // officialBystanderOrder 官服玩家建档的属性序（群战包 1,592 帧里出现过的属性名按相容序；
 // 只留名，不带值）。bystanderOrder 必须是它的子序列。Sex 只在女性建档里出现（女 441 帧全带、
 // 男 1,151 帧全不带），恒在 Type 之后、Photo 之前（2026-12-08 `tmp/botsex` 的 sextab 交叉）。
+// FreshManProtect 只在处于新手保护的号上出现，紧排 HasLearnExtSkill 之前（战斗\npc.pcapng
+// 「公良佳雯」建档；2026-12-08 补）。
 var officialBystanderOrder = []string{
 	"Name", "GuildKillLevel", "GuildName", "GuildTitle", "GuildMemberAuthStep", "GuildMemberAuthSubStep",
 	"Mount", "CurRiderType", "NewTerritoryCampIndex", "NewTerritoryPKVal", "Book", "NLBOriginLevel", "Type",
 	"Sex", "Photo", "Face", "Hair", "School", "LeaveSchoolType", "LastSchool", "PowerLevel", "ActionSpeed",
 	"OperateMode", "Saddle", "BodySize", "BodyType", "BodyScale", "BodyFace", "CharacterFlag",
 	"CharacterValue", "TitleID", "InteractStatus", "DropHeightPub", "Hat", "Cloth", "Pants", "Shoes",
-	"Weapon", "ShotWeapon", "ActionSet", "ShowEquipType", "Cloak", "Waist", "HasLearnExtSkill", "PKMode",
+	"Weapon", "ShotWeapon", "ActionSet", "ShowEquipType", "Cloak", "Waist", "FreshManProtect", "HasLearnExtSkill", "PKMode",
 	"ArenaSide", "LogicState", "HPRatio", "MPRatio", "InParry", "ParryRatio", "HitHPRatio", "MoraleLevel",
 	"HasLearnJob", "FacultyState", "FacultyStyle", "FacultyName", "ExtFacultyName", "LevelTitle",
 	"CardDecorates", "OldCardDecorates", "CurMaskCard",
@@ -190,12 +192,17 @@ func TestBystanderFrameShape(t *testing.T) {
 			t.Fatalf("%s 编码不对：%v", name, names)
 		}
 	}
-	// 没穿武器 / 没有装饰层：Weapon / ActionSet 不发；没帽不发 Hat（Hair 已带发型）；档位 0
-	// 不发 ShowEquipType；WeaponMode 不进建档。
-	for _, name := range []string{"Hat", "Weapon", "ActionSet", "ShotWeapon", "ShowEquipType", "CurMaskCard", "Cloak", "Waist", "CardDecorates", "WeaponMode"} {
+	// 没穿武器 / 没有装饰层：Weapon / ActionSet 不发；档位 0 不发 ShowEquipType；WeaponMode
+	// 不进建档。没帽时 Hat **发**（＝回填的发型，与 0x0D 同源——官服无帽玩家的旁观者建档就
+	// 是这个形，TestBystanderHatBackfillsHair）。
+	for _, name := range []string{"Weapon", "ActionSet", "ShotWeapon", "ShowEquipType", "CurMaskCard", "Cloak", "Waist", "CardDecorates", "WeaponMode"} {
 		if slices.Contains(names, name) {
 			t.Fatalf("没穿武器 / 没有装饰层时不该有 %s：%v", name, names)
 		}
+	}
+	hat := slices.Index(names, "Hat")
+	if hat < 0 || PropWire(props[hat]) != PropWire(ownProps["Hat"]) {
+		t.Fatalf("没帽时建档的 Hat 应＝0x0D 的 Hat（回填发型）：建档=%v", names)
 	}
 
 	// 整套声明帽裤鞋都不渲染＋档位 1：ShowEquipType=1、衣＝整套，裤 / 鞋 / 帽不发。
@@ -253,8 +260,8 @@ func TestBystanderFrameShape(t *testing.T) {
 		"OldCardDecorates": StringValue("back:back_1;Arm:arm_5"),
 		"CurMaskCard":      Int64Value(310),
 	} {
-		i := slices.Index(names, name)
-		if i < 0 || PropWire(props[i]) != PropWire(IndexedProperty{Index: playerIdx(name), Name: name, Value: want}) {
+		k := slices.Index(names, name)
+		if k < 0 || PropWire(props[k]) != PropWire(IndexedProperty{Index: playerIdx(name), Name: name, Value: want}) {
 			t.Fatalf("时装档 %s 不对：%v", name, names)
 		}
 	}
@@ -381,6 +388,133 @@ func TestBystanderFemaleCarriesSex(t *testing.T) {
 	check(t, ctx, true)
 	ctx.Shadow = &ShadowInfo{LogicState: 106, JobID: "LX_001_001", JobStep: 2, OffLineState: 21}
 	check(t, ctx, true)
+}
+
+// TestBystanderHatBackfillsHair 没帽时旁观者建档带 Hat＝回填的发型（与自己的 0x0D 同源）。官服形：
+// 无帽玩家的旁观者建档 `Hair=g_hair1 Hat=g_hair1`（建号-03、npc、江湖禁地-暮色等 21 份线路流
+// 70 人，tmp/botsex/tools/hatscan），帽位被整体装盖住才不带。此前「帽位＝发型就不发、Hair 已带
+// 发型」是推的——这一版客户端别人的对象只认 Hat 位，真机＝克隆人 / 别的玩家光头（2026-12-08
+// 20:55 会话：克隆人建档有 Hair 没 Hat，本人的 0x0D 两项都有、只有本人有头发）。离线化身同链。
+func TestBystanderHatBackfillsHair(t *testing.T) {
+	const (
+		hairG    = `obj\char\g_hair\g_hair1`
+		hatModel = `obj\char\g_festival_1_62\g_helmet_1_62`
+	)
+	cardLayers(t, nil)
+	state, err := rolestate.BuildRoleState(rolestate.DefaultBook, 2, `icon\players\girl01_create.png`, 0)
+	if err != nil {
+		t.Fatalf("build female role state: %v", err)
+	}
+	for len(state.Appearance) < 5 { // 外观槽 [4]＝发型
+		state.Appearance = append(state.Appearance, "")
+	}
+	state.Appearance[4] = hairG
+	ctx := testContext(t)
+	ctx.State = state
+	// hatProps 建档里的 Hair / Hat：两项都得在、Hair 在前且恒为建号发型（装饰头模在位也不清——官服
+	// 建档 Hair 恒发）、Hat 同 want 且与自己的 0x0D 逐字节同。
+	hatProps := func(t *testing.T, ctx Context, wantHat string) {
+		t.Helper()
+		_, _, _, _, props := decodeBystanderFrame(t, mustBystanderFrame(t, ctx))
+		names := propNames(props)
+		order := officialBystanderOrder
+		if ctx.Shadow != nil { // 离线化身的尾段属性官服序夹具里没有：按本仓的全序查
+			order = append(append([]string(nil), BystanderOrder()...), "OfflineJobStep", "OfflineJobId", "OffLineState", "TrusteeTime", "IsAbducted")
+		}
+		i, j := slices.Index(names, "Hair"), slices.Index(names, "Hat")
+		if j < 0 || props[j].Value.Text != wantHat {
+			t.Fatalf("建档的 Hat=%q，want %q：%v", propTextOf(props, "Hat"), wantHat, names)
+		}
+		if !inOrder(names, order) || j < i {
+			t.Fatalf("建档属性序乱了（Hair 应在 Hat 前）：%v", names)
+		}
+		if hair := HairModel(&ctx.State); i < 0 || props[i].Value.Text != hair {
+			t.Fatalf("建档的 Hair=%q，want 建号发型 %q：%v", propTextOf(props, "Hair"), hair, names)
+		}
+		same := false
+		for _, p := range appearanceProps(ctx) {
+			if p.Name == "Hat" {
+				same = PropWire(p) == PropWire(props[j])
+			}
+		}
+		if !same {
+			t.Fatalf("建档的 Hat 与 0x0D 不同源（或 0x0D 没有 Hat）：建档=%s", PropWire(props[j]))
+		}
+	}
+	lookHat := func(ctx Context) (IndexedProperty, bool) {
+		for _, p := range BystanderLook(ctx) {
+			if p.Name == "Hat" {
+				return p, true
+			}
+		}
+		return IndexedProperty{}, false
+	}
+	// 没帽、宿主没登记装饰层：Hat＝发型。
+	hatProps(t, ctx, hairG)
+	if p, ok := lookHat(ctx); !ok || p.Value.Text != hairG {
+		t.Fatalf("没帽时 BystanderLook 的 Hat 应＝发型（脱帽后 diff 推的就是它）：ok=%v %+v", ok, p)
+	}
+	// 登记了装饰层但没给头模：不变。
+	cardLayers(t, func(*rolestate.RoleState) CosmeticLayers { return CosmeticLayers{} })
+	hatProps(t, ctx, hairG)
+	// 帽件没有外观数据：仍显发型。
+	t.Cleanup(func() { SetEquipLooks(nil) })
+	SetEquipLooks(func(configID string, sex int) (EquipLook, bool) { return EquipLook{}, false })
+	ctx.State.Equips = append(ctx.State.Equips, rolestate.EquipItem{Slot: EquipSlotHat, ConfigID: "helmet_60501"})
+	hatProps(t, ctx, hairG)
+	// 帽件有外观数据：Hat＝帽模型，Hair 不动（官服戴帽抓包：op10 单推 Hat=帽模型、Hair 不动）。
+	SetEquipLooks(func(configID string, sex int) (EquipLook, bool) {
+		if configID == "helmet_60501" {
+			return EquipLook{Model: hatModel}, true
+		}
+		return EquipLook{}, false
+	})
+	hatProps(t, ctx, hatModel)
+	if p, ok := lookHat(ctx); !ok || p.Value.Text != hatModel {
+		t.Fatalf("戴帽时 BystanderLook 的 Hat 应＝帽模型：ok=%v %+v", ok, p)
+	}
+	// 脱帽：回到 Hat＝发型——非空值，不走清空值（清空值是给「被整体装盖住」的）。
+	ctx.State.Equips = ctx.State.Equips[:len(ctx.State.Equips)-1]
+	hatProps(t, ctx, hairG)
+	if p, ok := lookHat(ctx); !ok || p.Value.Text != hairG {
+		t.Fatalf("脱帽后 BystanderLook 的 Hat 应＝发型：ok=%v %+v", ok, p)
+	}
+	if clear, ok := BystanderClear("Hat"); !ok || clear.Value.Text != "" {
+		t.Fatalf("BystanderClear(Hat) 应仍是空串（只给被服装盖住的帽位用）：%+v", clear)
+	}
+	// 头模卡在位：Hat＝头模，**Hair 照带**（建号发型）——官服建档 Hair 恒发（群战包 541 人全带，戴
+	// 卡牌 / 整套头模的也带）、运行期从不碰它（21 份线路流 0 帧）；2026-12-09 用户裁决「改」，此前
+	// 这里清 Hair（12-03 照参考服做的）。
+	const headCard = `obj\char\g_card\g_card_hat01`
+	cardLayers(t, func(*rolestate.RoleState) CosmeticLayers {
+		return CosmeticLayers{Cards: map[string]string{"Hat": headCard}}
+	})
+	hatProps(t, ctx, headCard)
+	// 帽位被整体装盖住：Hat 不发、Hair 照带（官服档位 1 整套建档没有 Hat、Hair 照带）。
+	cardLayers(t, func(*rolestate.RoleState) CosmeticLayers {
+		return CosmeticLayers{Suit: map[string]string{"Cloth": `obj\char\g_wudang09\g_wudang09`}, SuitHidden: map[string]bool{"Hat": true}}
+	})
+	if _, _, _, _, props := decodeBystanderFrame(t, mustBystanderFrame(t, ctx)); slices.Contains(propNames(props), "Hat") ||
+		propTextOf(props, "Hair") != hairG {
+		t.Fatalf("整体装盖住的 Hat 不该进建档、Hair 照带：%v", propNames(props))
+	}
+	// 男号同一条规则；离线化身同一条链。
+	cardLayers(t, nil)
+	male := testContext(t)
+	hairB := HairModel(&male.State)
+	hatProps(t, male, hairB)
+	ctx.Shadow = &ShadowInfo{LogicState: 106, JobID: "LX_001_001", JobStep: 2, OffLineState: 21}
+	hatProps(t, ctx, hairG)
+}
+
+// propTextOf 属性表里某一项的串值（没有给空串；断言消息用）。
+func propTextOf(props []IndexedProperty, name string) string {
+	for _, p := range props {
+		if p.Name == name {
+			return p.Value.Text
+		}
+	}
+	return ""
 }
 
 // 0x2D 编码器对官服抓包样本逐字节对拍：解出属性表再编码，应还原原帧（串 / 空串 /
