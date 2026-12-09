@@ -309,8 +309,8 @@ func cardFrameHas(t *testing.T, frame []byte, name string) bool {
 	return ok
 }
 
-// cardFramesCarryHair 这簇下行帧里有没有 0x10 帧带 Hair。官服运行期从不碰 Hair（21 份线路流 0 帧；
-// 2026-12-09 订正）：穿脱卡 / 切档 / 换装的每一簇都该是 false。
+// cardFramesCarryHair 这簇下行帧里有没有 0x10 帧带 Hair。官服运行期从不碰 Hair（36 份线路流的 0x10 /
+// 0x2D / 0x2E 里 0 条；2026-12-09 订正）：穿脱卡 / 切档 / 换装的每一簇都该是 false。
 func cardFramesCarryHair(t *testing.T, frames [][]byte) bool {
 	t.Helper()
 	for _, f := range frames {

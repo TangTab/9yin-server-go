@@ -176,8 +176,9 @@ func appearanceProps(ctx Context) []IndexedProperty {
 	//（官服戴帽抓包：戴上帽后 op10 单推 Hat=帽模型，Hair 不动）。
 	hat := EquipSlotModel(&state, EquipSlotHat)
 	// Hair 恒为建角发型，装饰层头模（风物志卡牌 / 身份装 / 时装，cosmetic.go）在位也不清空
-	// （2026-12-09 订正，用户裁决）：官服建档 Hair 恒发——群战包 541 人全带，戴卡牌 / 整套头模的
-	// 也带；运行期从不碰它——资料包 21 份线路流的 0x10 / 0x2D 里带 Hair 的帧 0 帧。头上戴什么
+	// （2026-12-09 订正，用户裁决）：官服建档 Hair 恒发——资料包 36 份线路流按帧计 3,956 帧玩家建档
+	// 全带（戴卡牌 / 整套头模的也带）；运行期从不碰它——0x10 / 0x2D 连同压缩包装的 0x2E 共 24.6 万
+	// 条对象条目里带 Hair 的 0 条（tmp/botsex/tools/propfam）。头上戴什么
 	// 只动 Hat。此前「头模自带发型、叠 Hair 皮肤破相」是照参考服做的，没有官服样本。
 	layers, hasLayers := CosmeticOf(&state)
 	// 服装声明不渲染的帽 / 裤 / 鞋不带（cosmetic.go）：它们不渲染，不是空槽——带了空槽基线（裸身

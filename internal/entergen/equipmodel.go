@@ -231,7 +231,8 @@ func appearanceConfigOf(equip rolestate.EquipItem) string {
 	return equip.ConfigID
 }
 
-// HairModel 当前发型模型（建角外观槽 [4]，缺席回退分支默认）。
+// HairModel 当前发型模型（建角外观槽 [4]，缺席回退分支默认）。它只在建角时定、没有运行期改它的
+// 入口；外观组与切档收口都不带 Hair（官服运行期零 Hair 帧）——以后加运行期改发型的功能要自己推。
 func HairModel(state *rolestate.RoleState) string {
 	if len(state.Appearance) > 4 && state.Appearance[4] != "" {
 		return state.Appearance[4]

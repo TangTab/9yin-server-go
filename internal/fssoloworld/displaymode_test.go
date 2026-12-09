@@ -505,7 +505,7 @@ func TestDisplayClientMatchesMaterialize(t *testing.T) {
 		t.Helper()
 		where = label
 		frames := cardCapture(t, pl, run)
-		// 运行期从不碰 Hair（官服 21 份线路流的 0x10 / 0x2D 里带 Hair 的帧 0 帧）：客户端手里的 Hair
+		// 运行期从不碰 Hair（官服 36 份线路流的 0x10 / 0x2D / 0x2E 里带 Hair 的 0 条）：客户端手里的 Hair
 		// 只来自 0x0D。切档 / 穿脱卡 / 卸穿身份装 / 脱穿真裤每一步都查。
 		if cardFramesCarryHair(t, frames) {
 			t.Fatalf("%s：运行期不该有 Hair 帧：%x", where, frames)

@@ -483,8 +483,8 @@ func TestBystanderHatBackfillsHair(t *testing.T) {
 		t.Fatalf("BystanderClear(Hat) 应仍是空串（只给被服装盖住的帽位用）：%+v", clear)
 	}
 	// 头模卡在位：Hat＝头模，**Hair 照带**（建号发型）——官服建档 Hair 恒发（群战包 541 人全带，戴
-	// 卡牌 / 整套头模的也带）、运行期从不碰它（21 份线路流 0 帧）；2026-12-09 用户裁决「改」，此前
-	// 这里清 Hair（12-03 照参考服做的）。
+	// 卡牌 / 整套头模的也带）、运行期从不碰它（0x10 / 0x2D / 0x2E 共 24.6 万条对象条目 0 条）；
+	// 2026-12-09 用户裁决「改」，此前这里清 Hair（12-03 照参考服做的）。
 	const headCard = `obj\char\g_card\g_card_hat01`
 	cardLayers(t, func(*rolestate.RoleState) CosmeticLayers {
 		return CosmeticLayers{Cards: map[string]string{"Hat": headCard}}

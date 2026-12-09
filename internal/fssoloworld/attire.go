@@ -540,7 +540,7 @@ func (s *Server) handleShowEquipType(pl *Player, message entergen.CustomInbound)
 //
 //	ShowEquipType 单值帧 → 生效卡牌技能表对齐（离开江湖装档 op=14 清表、回来 op=11 加行；
 //	  View40 技能行不动）→ 与切档前相比变了的身体部位各一帧模型单值帧，序 帽 / 衣 / 裤 / 鞋
-//	  （没变的不发：大号时装档 ↔ 江湖装档帽相同，官服不发 Hat）→ 装饰属性 / 发型收口（同帧）。
+//	  （没变的不发：大号时装档 ↔ 江湖装档帽相同，官服不发 Hat）→ 装饰属性 / 卡动作集收口（同帧；Hair 不发——恒为建角发型，2026-12-09 订正）。
 //
 // 武器不动：官服切档从不发 Weapon / ActionSet（武器卡三档都在）；面具也不动（三档都戴）。
 // 整刷外观组（pushEquipAppearance）不走——那一组会把武器三属性和全部在穿的槽位重发一遍。
