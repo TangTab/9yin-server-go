@@ -35,7 +35,6 @@ DeadClear：玩家死亡流程未接，没有触发点。
 
 
 神行要抓包
-高级轻功心法抓包
 
 
 还没做的
@@ -373,30 +372,77 @@ S2C 命中 3 个目标：CurTargetCount=3 → 每目标 [FP/SP → m24 17 伤害
 
 
 
+需要完善
 
-2026-12-07 01:28:49.391 public role protect base = 0
-panic: runtime error: index out of range [-15]
 
-goroutine 68 [running]:
-github.com/lizhanyin/9yin-server-go/internal/fssoloworld.(*Server).shadowArmJob(0x334cee1c2108, 0x334cf50f4008)
-        github.com/lizhanyin/9yin-server-go/internal/fssoloworld/offlineavatar.go:308 +0x890
-github.com/lizhanyin/9yin-server-go/internal/fssoloworld.(*Server).offlineSpawn(0x334cee1c2108, 0x7e000001, {0x334cfe9b800c, 0xee3f, 0xee3f})
-        github.com/lizhanyin/9yin-server-go/internal/fssoloworld/offlineavatar.go:220 +0x5c5
-github.com/lizhanyin/9yin-server-go/internal/fssoloworld.(*Server).storeLoadEnter(0x334cee1c2108, 0x411225e0?, {0x334cfe9b8000, 0xee4b, 0xee4b})
-        github.com/lizhanyin/9yin-server-go/internal/fssoloworld/enter.go:275 +0x23f
-github.com/lizhanyin/9yin-server-go/internal/fssoloworld.(*Server).ProcessStoreMsg(0x334d02233d38?, 0xfe9c8000?, 0x334c?, {0x334cfe9b8000?, 0x334d02233d90?, 0x7ff6401ed72a?})
-        github.com/lizhanyin/9yin-server-go/internal/fssoloworld/msg.go:363 +0x65
-github.com/lizhanyin/9yin-server-go/internal/fssoloworld.(*Server).onInnerMessage(0x2a17d369248?, 0x76c198a8?, 0x2a1?, 0x10000?, {0x334cfe9b8000?, 0x334cfe9b8000?, 0x334cee62c808?})
-        github.com/lizhanyin/9yin-server-go/internal/fssoloworld/server.go:504 +0x107
-github.com/lizhanyin/9yin-server-go/internal/fssoloworld.(*InnerLink).onInput.func2(0xcc85267?, 0x334d?, 0x408776b0?, {0x334cfe9b8000?, 0x2?, 0x334cf69a4e60?})
-        github.com/lizhanyin/9yin-server-go/internal/fssoloworld/inner.go:241 +0x1eb
-github.com/lizhanyin/9yin-server-go/internal/fssoloworld.(*frameAcc).feed(0x334cee35a0d8, {0x334cfe998000?, 0xee5b?, 0x0?}, 0x334d02233ea0)
-        github.com/lizhanyin/9yin-server-go/internal/fssoloworld/wire.go:96 +0x103
-github.com/lizhanyin/9yin-server-go/internal/fssoloworld.(*InnerLink).onInput(0x334ceff6a880, 0x3, {0x334cfe998000, 0xee5b, 0x10000})
-        github.com/lizhanyin/9yin-server-go/internal/fssoloworld/inner.go:228 +0x6f
-github.com/lizhanyin/9yin-server-go/internal/reactor.(*rconn).readLoop.func1()
-        github.com/lizhanyin/9yin-server-go/internal/reactor/reactor.go:373 +0x33
-github.com/lizhanyin/9yin-server-go/internal/reactor.(*Reactor).eventLoop(0x334cee432150)
-        github.com/lizhanyin/9yin-server-go/internal/reactor/reactor.go:166 +0x66
-created by github.com/lizhanyin/9yin-server-go/internal/reactor.(*Reactor).Start in goroutine 1
-        github.com/lizhanyin/9yin-server-go/internal/reactor/reactor.go:120 +0x85
+基本是这样，但有两点要修正：Skill_Formula.xml 单独算不出伤害，要和伤害计算包联查；之后也不只是“扩大”，而是一条次序固定的结算管线，放大和减免交替。
+
+1. 基础伤害（公式原值）
+链路是：技能逐级行的 DamageCalculate → Skill_DamageCalculate.xml 的 r 行（公式号， 伤害系， 位置实参…）→ Skill_Formula.xml 行（Src/Prop 给每个 P<n> 绑定来源，Formula 是表达式）。
+
+例：长拳 CS_jh_cqgf01 → 包 2998 → r="237,PhyDamage,25,1,3," → 公式 237 (P1+((P4+P5)*P2*0.3))/P3。新号近战强度 3 时为 (25 + 3×1×0.3)/3 = 8.63。
+
+面板的近战/内功强度、武器伤害区间、击数分摊都已经算在原值里。表达式在装载时转译成 Lua 闭包（
+damage.go
+ 的 Transpile），文档记录现产物 1,275 条全部可装载。
+
+2. 结算管线
+每击×每目标跑一次，代码在 
+combat_formula.lua
+ 的 settle（173 行）：
+
+
+原值 raw      = 公式求值
+pre           = (raw × (1＋Σ招式威力) ＋ 每击伤害) × 伤害倍率 × (1＋匹配乘区)
+pre           = pre × (1−防御减免(外防−破防)) × (1−Σ减伤)
+未命中        → 伤害 0
+d             = floor(pre)
+暴击          → d = floor(d × (2 ＋ 爆伤加成 − 暴伤减免))
+d             = floor(d ＋ 兵录/段数 ＋ max(0, 娃娃加成 − 娃娃抵消))
+d             = floor(d × (1−最终减伤))
+招架          → d = floor(d × 0.10)
+保底          → 至少 1
+放大项的来源：
+
+项	来源
+Σ招式威力、每击伤害	skillpack 招式行的 <系>DamageMul / <系>DamageAdd（装备＋buff），加宝物招式行
+伤害倍率	面板 <系>DamageMul 两位之和，没有则按 1
+匹配乘区	运行内功 × 招式五行：同阵 +20%，任一方太极 +16%
+兵录	武器兵录「增加伤害」÷ 段数
+娃娃	<系>FinalDamageAdd − <系>FinalDamageReduce ÷ 段数
+这些在 
+combathit.go
+ 的 rollHitOn（588 行）和 
+combatgroups.go
+ 的 applySkillBonus（88 行）里填进上下文。
+
+3. 需要知道的几处
+技能脚本旁路：技能脚本定义了 get_damage 时，跳过 Skill_Formula.xml，直接把返回的 5 系伤害之和当原值，仍走同一条结算管线。
+buff 伤害不走管线：nx_damage_target 调 buff 脚本的 get_damage，求和后直接落地，不过防御、未命中、暴击、招架（
+combatbuff.go
+ 的 damageByBuffer）。
+两个减伤位是空的：DamageReduction 和 FinalReduction 在非测试代码里没有任何赋值，恒为 0，这两个乘法位目前不生效。
+NPC 攻击只有半条管线：npcRoll（
+combatnpc.go
+ 386 行）只做公式原值 × 倍率 → 防御 → 未命中 → 暴击 → 招架，没有招式威力、匹配、兵录、娃娃。
+引擎回退：引擎不可用或公式缺席时走 legacyDamage（combathit.go 752 行），即 基值 + 倍率 × 面板攻击区间 × 0.15，再除以击数。
+属性面板也用这份公式：属性包的公式行（attrformula.go）只取公式原值来算属性，不进结算管线。
+对抗项系数没有抓包印证：防御减免、未命中率、暴击率的系数来自攻略资料；官服对拍只覆盖了新号原值取整这一段（公式原值和取整对上了）。
+
+轻功心法加成没吃到＋神行无踪按住没反应——心法属性包进面板、按住型轻功状态机（2026-12-10，用户「1、轻功需要处理，目前修了轻功的心法，但这个数据加成没有吃到 2、还有轻功 神行无踪 按住触发键不放没有正常释放 参考：9yin-go-server2」；设计书 §二十、进度 §146）
+根因两条：① 心法逐层行的 @PropModifyPackRec 只喂了 View46 卡面，面板没有轻功这一类来源（attrspace.KindQingGong 空着）——学了、升了层速度位都是 0。② 216 的 marker 1 只认急降，神行无踪这类 UseType=1 的按下上报被丢——不扣点、不挂 buff。
+数据面（部署根）：带属性包的轻功技能 50 个（江湖六个 5 层心法满层 DriftSpeedAdd 2.5 / DriftJumpSpeedAdd 3 / SndJumpSpeedAdd 3 / ThdJumpSpeedAdd 3 / AirRushDistAdd 5 / MaxGJQingGongPointAdd 100；门派 44 个单层），只取当前层；DropHeightAdd 不在官服属性表，推不了。按住型动作（UseType=1 带 BufferID）五个：踏波行 / 神行无踪 / 壁虎游墙 / 上天梯 / 遁沙行，状态 buff 的 1 级行 CCQGP −7（遁沙 −1）/ 1000ms；buffpack.ini 里「爬墙 / 踏水 / 神行消耗减」三族心法包按目标 buff 各减各的——没有逐拍扣点，这组心法等于没有效果。
+改了什么：entergen 登记面 SetQingGongPacks（PanelOf 每个已学技能一个来源）；fssoloworld 取面 qingGongPacksOf 随大轻功目录登记，学会 / 升层后 pushQingGongPanel 重推（不在可推面的速度位显式补）；qinggonghold.go 新——按下扣 Consume＋挂状态 buff、连发不重复扣、按 CCQGP＋心法减耗逐拍扣点、松开摘、见底停、离场收态。
+自查补修两处：按住态在身时不再拦掉「非链动作松开＝清链」（否则按住神行时松开跳跃键不清高阶链）；playerLeave 里显式收按住态（零帧）。
+验证：新增 entergen 2 条、fssoloworld 15 条（含部署根对拍：面板逐行、扣点锚点）；变异 28 处全钉住（一条首轮存活：离场后 qgHasBuff 查不到人恒为 false，断言是空话，改读账本）；整包首跑 12 条既有用例变红，全是 equipFixture 用全等比面板登记面、新增字段让等式不成立，改成比之前抹掉这一位。回归：build / vet / gofmt 干净；非世界包 8 个整包全 ok；世界包整包（带真数据根）重跑 480.8s 全绿。
+〔假设〕与边界：拍长 / 每拍点数取自数据表，官服没抓包（参考仓只扣 Consume 不逐拍扣）；轻身术 9、纤云步法 14..19 没接；DropHeightAdd 推不了。
+没做的：未提交、未部署、未真机。真机清单见设计书 §二十。
+
+§146 同日审查——撤掉投机的离场清理、补推名单收准、会话态少查目录，另暴露一处没摆上台的取舍（2026-12-10，用户「审查代码」；设计书 §二十一、进度 §147）
+审查方式：四条原则（不藏假设 / 最简 / 只动该动的 / 目标可验证）逐文件人工审。技能自带工具：复杂度检查器不支持 Go（扫到 0 个文件）；噪声检查器报 21%，逐条看全是注释行与空行。
+订正 5 处：① 撤掉 qgHoldLeave（playerLeave 里离场收按住态）——离场即出表，在途的扣点拍本来就自收，它没有任何可观测效果，还多动了 server.go；用例改成钉实际依赖的性质（TestQingGongHoldTickSelfEndsAfterLeave）。② qgPackProps 从 9 位收到实测的 4 位（另 5 位通用 delta 本来就推），新增 TestQingGongPackPropsRealRoot 双向钉住。③ 会话态存 holdBuff，扣点拍 / 收态不再查目录、去掉不可能的分支。④ 去掉生命期兜底常量 qgHoldBuffMS。⑤ Registrations 恢复单行、删死分支、订正 qgArmHoldDrain 注释。
+保留并如实记：qgHoldDrainOf 的等级行筛选（真实数据里没有等级行）；equippanel_test.go 旧注释「六个取面」→「八个」的顺手改动。
+没摆上台的取舍（待裁决）：显式补推的 4 个速度位在部署根 property_flags.xml 里没有行，属于裁决 #3「未知号只入面板不下发」的范围。选项：保持 / 改走标志文件加 realtime 行 / 严格按裁决不推。
+验证：变异 26/26 钉住、0 条跳过；世界包整包（带真数据根）410.8s 全绿；非世界包 8 个整包全 ok；build / vet / gofmt 干净，server.go 恢复未改动。
+教训：① 看起来天经地义的清理代码也先问「不写它会怎样」。② 变异验证揭穿断言后，除了改断言，还要回头问被断言的行为本身需不需要存在。③ 改属性位的下发方式之前先翻本仓有没有裁决，有就摆出来让人定。
+没做的：照旧未提交、未部署、未真机。

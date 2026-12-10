@@ -358,8 +358,9 @@ func (s *Server) qgPoolStepLocked(pl *Player, st *combatState, now time.Time) []
 			gliding = true
 		}
 	}
-	// 普通池：+5/秒（无滑翔语义）。
-	if st.qinggong < qgPoolBaseMax {
+	// 普通池：+5/秒（无滑翔语义）。按住型轻功逐拍扣点期间（神行在身）不回复——状态
+	// 在身＝净消耗，与滑翔中的高阶池同口径（扣点在 qinggonghold.go 的定时拍上）。
+	if st.qinggong < qgPoolBaseMax && pl.qinggong.holdDrain == 0 {
 		st.qinggong = min(st.qinggong+steps*qgRegenPerSecond/5, qgPoolBaseMax)
 	}
 	// 高阶池：滑翔在身净 −5/秒，否则 +5/秒。

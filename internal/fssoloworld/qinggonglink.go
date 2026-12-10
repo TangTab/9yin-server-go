@@ -48,6 +48,12 @@ type qinggongLink struct {
 	headPos  [3]float64
 	headSeen bool
 	heading  float64
+	// ---- 按住型初级轻功（qinggonghold.go：神行无踪等 UseType=1 的动作）----
+	hold      string // 在身的按住型动作名（qinggong_8…；空＝没按）
+	holdBuff  string // 它的状态 buff 名（受理时从动作定义取，之后不再查目录）
+	holdSeq   int    // 代次：每受理＋1，上一轮在途的扣点定时器按它作废
+	holdDrain int    // 每拍扣的轻功值（buff 逐级行 CCQGP 叠心法 buff 包；0＝状态不耗点）
+	holdTick  int    // 扣点拍长毫秒（buff 的 EffectTimer）
 }
 
 // qgActive 链是否活跃（腾跃起到链清空——飞行窗口判定共用）。
@@ -137,9 +143,20 @@ func (s *Server) handleQingGongAction(pl *Player, message entergen.CustomInbound
 		}
 		return
 	case marker != 0:
-		return // 链动作的 marker 1 只有急降「按住」一种语义，其余忽略
+		// 按住型初级轻功（UseType=1 带状态 buff：神行无踪 / 踏波行 / 壁虎游墙 / 上天梯 /
+		// 遁沙行）的「按下」＝开始（qinggonghold.go；按住期间客户端连发同一条，状态在身时
+		// 不重复扣点）。其余的 marker 1 只有急降「按住」一种语义，忽略。
+		if def, ok := qgHoldDef(num, name); ok {
+			s.qgAcceptHold(pl, def)
+		}
+		return
 	case !qinggong.IsAdvancedType(num):
-		// 非链动作（qinggong_9 等）marker 0＝结束＝初级轻功开始：清链。
+		// 非链动作的 marker 0＝结束。在身的按住型动作正是它 → 结束按住状态（不是它
+		// ＝迟到上报 / 别的动作的松开，按住态不动——按住神行时松开跳跃键就是这种）；
+		// 随后照旧＝初级轻功开始：清链（有没有按住态在身都清，不能被它拦掉）。
+		if link.hold != "" && link.hold == name {
+			s.qgEndHold(pl, "松开", true)
+		}
 		if link.qgActive() {
 			s.qgClearChain(pl, "初级轻功开始")
 		}

@@ -234,13 +234,15 @@ func (s *Server) sendFacultyLevelUpRow(pl *Player, t facultyTarget, before facul
 }
 
 // facultyLevelUpExtras 升层后按类型的补推：招式＝技能行参数差分（威力 / 冷却按新层重算），
-// 轻功＝高阶池上限加成（秘策层）；内功书没有（面板族在升级簇里）。
+// 轻功＝高阶池上限加成（秘策层）＋心法新层的属性效果（速度族加成位重推，qinggong.go
+// pushQingGongPanel）；内功书没有（面板族在升级簇里）。
 func (s *Server) facultyLevelUpExtras(pl *Player, t facultyTarget) {
 	switch t.kind {
 	case facultyKindSkill:
 		s.sendFrames(pl, s.skillParamDeltaFrames(pl))
 	case facultyKindQingGong:
 		s.pushQingGongVitals(pl)
+		s.pushQingGongPanel(pl)
 	}
 }
 

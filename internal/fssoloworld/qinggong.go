@@ -23,6 +23,7 @@ import (
 
 	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
+	"github.com/lizhanyin/9yin-server-go/internal/modifypack"
 	"github.com/lizhanyin/9yin-server-go/internal/qinggong"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 )
@@ -112,6 +113,9 @@ const qgEntry228Default = false
 var (
 	qingGongCatalogOnce sync.Once
 	qingGongCatalogSet  *qinggong.Set
+	// qgBuffPacksCached 大轻功目录数据根的 buff 参数包集（qinggonghold.go：按住型
+	// 轻功每拍扣点时叠心法的 @BuffModifyPackRec）。
+	qgBuffPacksCached *modifypack.Set
 )
 
 // qingGongCatalogOf 进程级大轻功目录（首个有产物的数据根胜出；缺席 nil 只
@@ -138,8 +142,40 @@ func (s *Server) qingGongCatalogOf() *qinggong.Set {
 		entergen.SetQingGongActiveSource(qingGongActiveRowsOf)
 		// 轻功的层需求（View46 行的本层所需 / 主修炼位内修）同内功书、招式一张表。
 		entergen.SetQingGongTotalSource(qingGongTotalOf)
+		// 心法逐层效果（属性包）进面板：与 View46 行、QingGongRec 同一次登记——
+		// 进场 0x0D 的速度族加成位按快照取，晚登记的话进程重启后第一个登录的号吃不到。
+		entergen.SetQingGongPacks(qingGongPacksOf)
+		// 心法的 buff 参数包（@BuffModifyPackRec → modifypack/buffpack.ini，按住型轻功
+		// 的每拍轻功值消耗走它）；缺表＝空集（扣点只按 buff 逐级行的 CCQGP）。
+		if packs, err := modifypack.Load(qingGongCatalogSet.Source(), modifypack.Buff); err == nil {
+			qgBuffPacksCached = packs
+		}
 	})
 	return qingGongCatalogSet
+}
+
+// qingGongPacksOf 已学轻功的属性包取面（entergen 登记面）：每个已学实例按存档层取
+// qgskillprop 该层行的 @PropModifyPackRec——踏波行 DriftSpeedAdd、八步登空
+// SndJumpSpeedAdd、追云赶月 AirRushDistAdd…都是速度族的加成位。目录里没有的实例、
+// 该层没有属性包的（大轻功本体）不给。
+func qingGongPacksOf(state rolestate.RoleState) []entergen.QingGongPackSource {
+	set := qingGongCatalogSet
+	if set == nil {
+		return nil
+	}
+	var out []entergen.QingGongPackSource
+	for _, id := range state.QingGongSkills {
+		skill, ok := set.Skill(id)
+		if !ok {
+			continue
+		}
+		packs := skill.ModifyPacksAt(skill.LevelOf(state.QingGongLevel[id])).Prop
+		if len(packs) == 0 {
+			continue
+		}
+		out = append(out, entergen.QingGongPackSource{ID: id, Packs: packs})
+	}
+	return out
 }
 
 // qingGongTotalOf 轻功某层的本层修炼度需求（wuxuelevelinfo.ini 当前级一行——
@@ -340,6 +376,10 @@ func (s *Server) qgLearnSkill(pl *Player, id string, skill qinggong.Skill, known
 			frames = append(frames, add)
 		}
 	}
+	if known {
+		// 心法的逐层效果当刻进面板（初始层的属性包：速度族加成位），帧排在行帧之后。
+		frames = append(frames, s.collectFrames(pl, func() { s.pushQingGongPanel(pl) })...)
+	}
 	return frames
 }
 
@@ -441,6 +481,36 @@ func (s *Server) qgGJMaxAdd(state *rolestate.RoleState) int32 {
 // qgGJMax 高阶池上限（150 ＋ 加成）。
 func (s *Server) qgGJMax(state *rolestate.RoleState) int32 {
 	return qgPoolBaseMax + s.qgGJMaxAdd(state)
+}
+
+// qgPackProps 心法属性包落到、又不在可推面的速度位（部署根实测就这四位：跳跃 / 踏波 /
+// 冲刺速度 / 冲刺距离）。其余落点都在可推面，panelDeltaFrames 自己会推；
+// MaxGJQingGongPointAdd 另走 pushQingGongVitals；DropHeightAdd 不在官服属性表里（只有
+// DropHeightPub），容器解析不了、照旧跳过——它是客户端本地量。真数据根对拍钉住这个面
+// （TestQingGongPackPropsRealRoot）：包里多出别的位要过目。
+var qgPackProps = []string{"JumpSpeedAdd", "DriftSpeedAdd", "AirRushSpeedAdd", "LandRushDistAdd"}
+
+// pushQingGongPanel 轻功心法的效果变了（学会 / 升层）之后重推面板。可推面走
+// panelDeltaFrames（RunSpeedAdd 连带合速度 MoveSpeed）；qgPackProps 这几位只在 0x0D
+// 物化帧里带、官服 0x10 没抓到过，在这里显式补变化的位——不补的话登录后升一层，
+// 客户端的跳跃速度还停在旧值，重登才对。没有基线（pl.panelSynced 为 nil：没经过登录 /
+// 切图整推的会话）不推——客户端还没有面板，随后的整推自带新来源。
+func (s *Server) pushQingGongPanel(pl *Player) {
+	synced := pl.panelSynced
+	if synced == nil {
+		return
+	}
+	frames := s.panelDeltaFrames(pl, false)
+	for _, name := range qgPackProps {
+		if synced.Slot(name) == pl.panelSynced.Slot(name) {
+			continue
+		}
+		value := pl.panelSynced.Slot(name)
+		if frame, err := playerPropertyFrame(pl, entergen.NamedProperty(name, entergen.ChangeProperty(name, value))); err == nil {
+			frames = append(frames, frame)
+		}
+	}
+	s.sendFrames(pl, frames)
 }
 
 // ---- C2S 217：激活 / 关闭 / 遗忘 ----

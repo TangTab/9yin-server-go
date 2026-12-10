@@ -102,9 +102,33 @@ func SetBuffPacks(fn BuffPacksFunc) {
 	buffPacks.Store(&fn)
 }
 
+// QingGongPackSource 一个已学轻功技能在当前层的属性包：轻功心法的逐层效果
+// （qgskillprop 该层行的 @PropModifyPackRec——踏波 / 二三段跳跃 / 冲刺距离这些
+// 速度族的加成位、高阶轻功值上限）。ID 是技能 ConfigID，Packs 是属性包 ID
+// （源表序；同一包重复引用按次数累加）。
+type QingGongPackSource struct {
+	ID    string
+	Packs []string
+}
+
+// QingGongPacksFunc 已学轻功的属性包取面：宿主按存档（已学实例 × 当前层）从目录
+// 取。卡面的效果行也是这几张包——面板与卡面同源，学会 / 升层后速度才跟着变。
+type QingGongPacksFunc func(state rolestate.RoleState) []QingGongPackSource
+
+var qingGongPacks atomic.Pointer[QingGongPacksFunc]
+
+// SetQingGongPacks 登记已学轻功属性包取面（nil＝撤销：已学轻功不给属性）。
+func SetQingGongPacks(fn QingGongPacksFunc) {
+	if fn == nil {
+		qingGongPacks.Store(nil)
+		return
+	}
+	qingGongPacks.Store(&fn)
+}
+
 // Registrations 面板各取面的登记情况（诊断 / 测试用）。
 type Registrations struct {
-	NeiGongPacks, NeiGongEquipPacks, FormulaEval, BuffPacks, EquipItems, EquipBuffs, CondEval, EquipLooks bool
+	NeiGongPacks, NeiGongEquipPacks, FormulaEval, BuffPacks, EquipItems, EquipBuffs, CondEval, EquipLooks, QingGongPacks bool
 }
 
 // Registered 面板各取面是否已登记。
@@ -114,6 +138,7 @@ func Registered() Registrations {
 		FormulaEval: formulaEval.Load() != nil,
 		BuffPacks:   buffPacks.Load() != nil, EquipItems: equipItems.Load() != nil,
 		EquipBuffs: equipBuffs.Load() != nil, CondEval: condEval.Load() != nil, EquipLooks: equipLooks.Load() != nil,
+		QingGongPacks: qingGongPacks.Load() != nil,
 	}
 }
 
@@ -225,6 +250,7 @@ func bookResourceAdds(book rolestate.NeiGongBook) ResourceAdds {
 //	       mode 0 / 1 归集，公式行 / 值表达式行延后求值）
 //	装备   fivedim 的装备分量（占位，装备属性未建模时恒 0）
 //	经脉   fivedim 的经脉五维分量＋经脉加成里落在五维以外的槽（jingmai.Bonus）
+//	轻功   已学轻功技能当前层的属性包（取面 QingGongPacksFunc；每个技能一个来源）
 //	buff   state.Buffs 里每个在效 buff 的两层属性包（设计书 §4.3；giveBuffPackRows）
 //
 // 经脉落在五维上的那一份只从五维模型取——它已经在经脉来源的五维分量里，
@@ -267,6 +293,11 @@ func PanelOf(state rolestate.RoleState, book rolestate.NeiGongBook) Panel {
 			})
 		}),
 	}
+	if fn := qingGongPacks.Load(); fn != nil {
+		for _, source := range (*fn)(state) {
+			sources = append(sources, qingGongSource(source))
+		}
+	}
 	for _, equip := range state.Equips {
 		sources = append(sources, equipSource(equip))
 	}
@@ -279,6 +310,22 @@ func PanelOf(state rolestate.RoleState, book rolestate.NeiGongBook) Panel {
 		sources = append(sources, buffSource(buff))
 	}
 	return Panel{snapshot: attrspace.Compute(panelBase(&state), eval, sources...), bonus: bonus}
+}
+
+// qingGongSource 一个已学轻功技能的来源：当前层属性包的全部修改行交给容器（与装备
+// 模板包、内功常驻 buff 档包同一条行通路：直加 / 百分比归集，公式行 / 值表达式 /
+// 带条件的行延后）。包集缺席、包集里查不到的包 ID 都跳过（Set 的查询对 nil 安全）。
+func qingGongSource(source QingGongPackSource) attrspace.Source {
+	return attrspace.NewFuncSource(attrspace.SourceID{Kind: attrspace.KindQingGong, Key: source.ID}, func(out *attrspace.Mutations) {
+		packs := modifypack.Default()
+		for _, pid := range source.Packs {
+			if pack, found := packs.Prop(pid); found {
+				for _, row := range pack.Rows {
+					out.Row(row)
+				}
+			}
+		}
+	})
 }
 
 // equipSource 一件已穿装备的来源（装备系统模型设计书 §3.2）：直列属性落在属性的 X 位

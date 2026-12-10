@@ -87,6 +87,7 @@ func qgRealRoot(t *testing.T) {
 		entergen.SetQingGongRowSource(nil)
 		entergen.SetQingGongHighLearned(nil)
 		entergen.SetQingGongActiveSource(nil)
+		entergen.SetQingGongPacks(nil)
 	})
 }
 

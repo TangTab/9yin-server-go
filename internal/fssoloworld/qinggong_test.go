@@ -124,6 +124,8 @@ func writeQingGongWorldTree(t *testing.T) string {
 func qgResetCatalogs() {
 	qingGongCatalogOnce = sync.Once{}
 	qingGongCatalogSet = nil
+	qgBuffPacksCached = nil
+	entergen.SetQingGongPacks(nil)
 	cardResetSkillCatalog()
 }
 
@@ -137,6 +139,7 @@ func qgFixture(t *testing.T) (*Server, *Player) {
 		entergen.SetQingGongRowSource(nil)
 		entergen.SetQingGongHighLearned(nil)
 		entergen.SetQingGongActiveSource(nil)
+		entergen.SetQingGongPacks(nil)
 		entergen.SetSkillRowSource(nil)
 		entergen.SetNormalAttackRowSource(nil)
 	})

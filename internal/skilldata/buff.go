@@ -57,6 +57,10 @@ type BuffDefinition struct {
 	OverlayCount  int // 叠加上限
 	HitCount      int
 	EffectRange   int
+	// CCQGP 每拍持续修改的轻功点（逐级行；官方 Buffer 对象的「持续修改轻功点」）：
+	// 轻功状态 buff 在身时每 EffectTimer 按它扣（负）／回（正）轻功值——神行
+	// buf_qg_fast L1 是 −7 / 1000ms，轻身 buf_qg_light 是 −10。0＝不碰轻功值。
+	CCQGP float64
 }
 
 type buffKey struct {
@@ -149,6 +153,7 @@ func (c *Catalog) compileBuff(id string, level int) (def BuffDefinition, err err
 		def.OverlayCount = properties.int("OverlayCount", 0)
 		def.HitCount = properties.int("HitCount", 0)
 		def.EffectRange = properties.int("EffectRange", 0)
+		def.CCQGP = properties.float("CCQGP", 0)
 		// 事件包逐级行才带（真实树 Buff_VarProp 20,186 行、buff_static 全表
 		// 0 行），静态行的值作回落。
 		def.EventProcess = properties.int("EventProcess", def.EventProcess)

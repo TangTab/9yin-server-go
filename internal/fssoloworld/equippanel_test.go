@@ -27,9 +27,12 @@ func equipFixture(t *testing.T) *combatFixture {
 		t.Fatal("storeLoadEnter rejected")
 	}
 	// 面板的取面登记跟着内功目录的首次装载走；战斗夹具的进场不一定走到那一步，
-	// 这里显式触发一次并核对六个取面都在。
+	// 这里显式触发一次并核对八个取面都在。（轻功心法取面随大轻功目录另一次登记，
+	// 数据根没有轻功目录时它就是没登记——与这里核对的面无关，比之前抹掉。）
 	f.s.neiGongCatalogOf()
-	if reg := entergen.Registered(); reg != (entergen.Registrations{NeiGongPacks: true, NeiGongEquipPacks: true, FormulaEval: true,
+	reg := entergen.Registered()
+	reg.QingGongPacks = false
+	if reg != (entergen.Registrations{NeiGongPacks: true, NeiGongEquipPacks: true, FormulaEval: true,
 		BuffPacks: true, EquipItems: true, EquipBuffs: true, CondEval: true, EquipLooks: true}) {
 		t.Fatalf("面板取面没登记全: %+v", reg)
 	}
