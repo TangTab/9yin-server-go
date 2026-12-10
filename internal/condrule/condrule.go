@@ -13,6 +13,10 @@
 //
 // 经脉域另有一套（internal/jingmaidata/condition.go，多了经脉容器的条件类型）；这里
 // 不动它，两边公式语法相同。
+//
+// 恒真条件：Load 的 allow 参数登记的条件（通常是本服没有的玩法开关，如倚天剑词条
+// 的华山论剑开关）不论类型一律按满足算——Satisfied 真、Known 可求、Blocked 不拦；
+// 按叶子对待，它的公式不展开；公式里引用它的那一支跟着成立，同一支里的其它条件照常求值。
 package condrule
 
 import (
@@ -44,6 +48,8 @@ type Evaluator struct {
 	formulas map[string]string
 	nodes    map[string]*node
 	bad      map[string]bool // 已计入 Stats 的求不了的条件
+	// allowed 登记为恒真的条件 ID（Load 的 allow 参数）。
+	allowed map[string]bool
 	// Stats 装载统计。
 	Stats Stats
 }
@@ -69,12 +75,21 @@ type node struct {
 	kids []*node
 	// unknown 含求不了的叶子（整支可建但那一支恒假）——求值照旧，Known 不认它可求。
 	unknown bool
+	// always 恒真叶子（登记为恒真的条件）：不看 leaf，求值恒真、不拦。
+	always bool
 }
 
 // Load 装两张规则表，只为 direct（及其公式闭包）建求值树；direct 为 nil 是全量模式
-// （基础条件全收、建树按需，Stats 不预先统计）。规则表缺席返回错误。
-func Load(root string, direct []string) (*Evaluator, error) {
-	e := &Evaluator{rows: map[string]*row{}, formulas: map[string]string{}, nodes: map[string]*node{}, bad: map[string]bool{}}
+// （基础条件全收、建树按需，Stats 不预先统计）。allow 是登记为恒真的条件 ID（见包
+// 注释）。规则表缺席返回错误。
+func Load(root string, direct []string, allow ...string) (*Evaluator, error) {
+	e := &Evaluator{rows: map[string]*row{}, formulas: map[string]string{}, nodes: map[string]*node{}, bad: map[string]bool{},
+		allowed: map[string]bool{}}
+	for _, id := range allow {
+		if id = strings.TrimSpace(id); id != "" {
+			e.allowed[id] = true
+		}
+	}
 	e.Stats.UnsupportedByKey = map[string]int{}
 	if err := e.load(filepath.Join(root, "share", "rule", "condition_formula.ini"), func(section, key, value string) error {
 		if key == "Formula" {
@@ -98,7 +113,8 @@ func Load(root string, direct []string) (*Evaluator, error) {
 			continue
 		}
 		need[id] = true
-		if formula, ok := e.formulas[id]; ok {
+		// 恒真的条件按叶子对待：公式不展开——求值在它那里就停了，里面引用的条件走不到。
+		if formula, ok := e.formulas[id]; ok && !e.allowed[id] {
 			queue = append(queue, formulaIDs(formula)...)
 		}
 	}
@@ -159,6 +175,11 @@ func (e *Evaluator) load(path string, cb func(section, key, value string) error)
 // compile 为一个条件建树；求不了的记入 Stats（每个 ID 只记一次）。
 func (e *Evaluator) compile(id string, stack map[string]bool) *node {
 	if n, ok := e.nodes[id]; ok {
+		return n
+	}
+	if e.allowed[id] {
+		n := &node{id: id, always: true}
+		e.nodes[id] = n
 		return n
 	}
 	if stack[id] || e.bad[id] { // 公式自引用 / 已知求不了
@@ -243,6 +264,46 @@ func (e *Evaluator) Desc(id string) string {
 	return ""
 }
 
+// Props 条件闭包里出现的玩家属性名（去重、升序）——调用方据此认「这个条件只看某几个
+// 属性」（如倚天剑 / 镇派兵器词条的波段条件只看 PowerLevel）。求不了的叶子与恒真条件
+// 不带属性名——「只看得到的那几个属性」要配 Known 一起问，否则求不了的部分被漏数。
+// 空条件与占位 "0" 不建树、给空；全树没有属性比较的也给空。
+func (e *Evaluator) Props(id string) []string {
+	if e == nil {
+		return nil
+	}
+	id = strings.TrimSpace(id)
+	if id == "" || id == "0" { // 空条件与占位 "0"：没有属性比较，也不去建树
+		return nil
+	}
+	set := map[string]bool{}
+	var walk func(n *node)
+	walk = func(n *node) {
+		if n == nil {
+			return
+		}
+		if n.op == 0 {
+			if n.leaf != nil && n.leaf.name != "" {
+				set[n.leaf.name] = true
+			}
+			return
+		}
+		for _, kid := range n.kids {
+			walk(kid)
+		}
+	}
+	walk(e.compile(id, map[string]bool{}))
+	if len(set) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(set))
+	for name := range set {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
 // Blocked 门槛口径：只认「求得了、且确实不满足」的那部分，求不了的不拦。给客户端
 // 先替玩家判过一遍的条件用（穿戴：60501 家族的 EquipConditionID=200202 是 Type 19
 // 活动函数门，全树带穿戴条件的 5267 件里 5215 件是它）——这种门服务端求不了，
@@ -261,8 +322,9 @@ func (e *Evaluator) Blocked(view View, id string) bool {
 	return n != nil && n.blocked(view)
 }
 
-// blocked 求值树的「只拦可求部分」：叶子＝求不了 / 属性取不到不拦，否则取 eval 的反；
-// & 任一支被拦即拦；| 每一支都被拦才拦（求不了的那支恒放行）。
+// blocked 求值树的「只拦可求部分」：叶子＝求不了 / 属性取不到不拦（恒真的叶子不挂
+// 条件行，同样落在这里），否则取 eval 的反；& 任一支被拦即拦；| 每一支都被拦才拦
+// （求不了的那支恒放行）。
 func (n *node) blocked(view View) bool {
 	switch n.op {
 	case 0:
@@ -293,7 +355,7 @@ func (n *node) blocked(view View) bool {
 func (n *node) eval(view View) bool {
 	switch n.op {
 	case 0:
-		return n.leaf != nil && n.leaf.eval(view)
+		return n.always || n.leaf != nil && n.leaf.eval(view)
 	case '&':
 		for _, kid := range n.kids {
 			if !kid.eval(view) {

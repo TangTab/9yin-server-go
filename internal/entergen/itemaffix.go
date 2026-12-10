@@ -12,9 +12,46 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
 )
+
+// SpecialWeaponPacks 特殊武器（镇派兵器 / 倚天剑——词条按角色实力等级分档）的模板面：
+// Props 是 @PropModifyPackRec、Skills 是 @SkillModifyPackRec（源表序），EffectPack
+// 是模板的 EffectPackID（0＝没有）。
+type SpecialWeaponPacks struct {
+	Props, Skills []string
+	EffectPack    int
+}
+
+// SpecialWeaponPacksFunc 特殊武器的判定与模板包取面：宿主按数据认（模板的属性包里
+// 有一个每一行都按实力等级分档的包——fssoloworld/specialweapon.go）。ok=false＝不是
+// 特殊武器。
+type SpecialWeaponPacksFunc func(configID string) (SpecialWeaponPacks, bool)
+
+var specialWeaponPacks atomic.Pointer[SpecialWeaponPacksFunc]
+
+// SetSpecialWeaponPacks 登记特殊武器模板包取面（nil＝撤销）。登记后，实例没有词条
+// 的特殊武器行：模板包走与实例词条同一条记录行通道（PropModifyPackRec /
+// SkillModifyPackRec，官服方言——官服装备行的词条只有这一条通道、不发 PropBuilt），
+// 行上带模板的 EffectPackID（与 PropBuilt 互斥）。
+func SetSpecialWeaponPacks(fn SpecialWeaponPacksFunc) {
+	if fn == nil {
+		specialWeaponPacks.Store(nil)
+		return
+	}
+	specialWeaponPacks.Store(&fn)
+}
+
+// specialWeaponPacksOf 一件物品是不是特殊武器、模板包是什么；没登记 / 不是 → false。
+func specialWeaponPacksOf(configID string) (SpecialWeaponPacks, bool) {
+	fn := specialWeaponPacks.Load()
+	if fn == nil {
+		return SpecialWeaponPacks{}, false
+	}
+	return (*fn)(configID)
+}
 
 // recordPropModifyPack / recordSkillModifyPack 属性/招式词条记录行索引
 // （schema 走 0x0A 全表自足，RuleModifyPack 单列 DWORD）。
@@ -25,7 +62,8 @@ var (
 
 // ItemAffixRecordFrames 一件物品的词条记录行集：属性词条逐条 PropModifyPackRec、
 // 招式词条逐条 SkillModifyPackRec（都倒序发射）。objectID=线视图（装备页 121）、
-// ownerID=槽位。空词条返回空集。入包/穿脱后紧跟行帧（0x18）补发。
+// ownerID=槽位。空词条返回空集。入包/穿脱后紧跟行帧（0x18）补发。特殊武器的模板包
+// （实例没有词条时）也走这里。
 func ItemAffixRecordFrames(objectID uint32, slot uint16, props, skills []string) ([][]byte, error) {
 	var frames [][]byte
 	emit := func(record uint16, ids []string) error {

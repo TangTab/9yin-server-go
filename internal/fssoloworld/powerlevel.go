@@ -83,7 +83,8 @@ func (s *Server) syncPowerLevel(pl *Player) {
 }
 
 // applyPowerLevel 实力点数落档并下发：写回 JingMaiState.PowerLevel → 实力 /
-// 称号两帧 → 配额变了再推 ZQPLValue 与今日剩余。
+// 称号两帧 → 配额变了再推 ZQPLValue 与今日剩余 → 穿着按实力分档的特殊武器
+// （镇派兵器 / 倚天剑）时它的动态词条跟着换波段，面板变了补推。
 func (s *Server) applyPowerLevel(pl *Player, level int32, title string) {
 	st := &pl.roleState
 	before := jingmai.PropsOf(st).PLValue
@@ -97,6 +98,25 @@ func (s *Server) applyPowerLevel(pl *Player, level int32, title string) {
 		s.jingMaiProp(pl, "ZQPLValue", entergen.Int32Value(int32(props.PLValue)))
 		s.jingMaiProp(pl, "ZhenQiDayLast", entergen.Int32Value(int32(props.DayLast)))
 	}
+	s.pushPowerLevelPanel(pl)
+}
+
+// pushPowerLevelPanel 实力点数变了之后的面板补推：穿着按实力分档的特殊武器时，它的
+// 四条动态词条跟着换波段（specialweapon.go）——面板确实变了才推，次序同升层的
+// pushLevelUpPanel（先对齐血蓝上限，再推变化的位）。没有基线（pl.panelSynced 为 nil：
+// 没经过登录 / 切图整推的会话）不推——客户端还没有面板，随后的整推自带新值，只作废
+// 战斗侧的面板视图。升层流程里随后的 pushLevelUpPanel 会把血蓝帧再发一遍（值相同）。
+func (s *Server) pushPowerLevelPanel(pl *Player) {
+	if pl.panelSynced == nil {
+		pl.panel = nil
+		return
+	}
+	frames := s.panelDeltaFrames(pl, false)
+	if len(frames) == 0 {
+		return
+	}
+	s.sendFrames(pl, s.syncVitals(pl))
+	s.sendFrames(pl, frames)
 }
 
 // gmJingMaiPower gm jingmai power <who> [实力等级|auto]：实力点数（PowerLevel）

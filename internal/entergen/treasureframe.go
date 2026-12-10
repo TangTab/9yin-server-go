@@ -93,11 +93,19 @@ func SetDollPropName(fn DollPropNameFunc) {
 // itemRecordFrames 一件物品的记录行集——宝物 / 翡翠娃娃走 RandomPropRec /
 // RandomSkillRec / TempTersureRec（权威显示轨），且**不再**发 PropModifyPackRec /
 // SkillModifyPackRec（两套同发客户端 tooltip 会把词条渲染两遍）；普通装备照旧。
+// 实例没有词条的特殊武器（镇派兵器 / 倚天剑）：词条在模板上，模板包走同一条记录行
+// 通道（实例已烙词条的仍以实例为准，与面板的「实例权威」同规则）。
 func itemRecordFrames(objectID uint32, slot uint16, configID, equipType string, itemType int, traits rolestate.ItemTraits) ([][]byte, error) {
 	if traits.Treasure != nil && (IsTreasureRow(configID, equipType, itemType) || IsDollRow(configID, equipType, itemType)) {
 		return TreasureRecordFrames(objectID, slot, traits.Treasure)
 	}
-	return ItemAffixRecordFrames(objectID, slot, traits.Props, traits.Skills)
+	props, skills := traits.Props, traits.Skills
+	if len(props)+len(skills) == 0 {
+		if packs, ok := specialWeaponPacksOf(configID); ok {
+			props, skills = packs.Props, packs.Skills
+		}
+	}
+	return ItemAffixRecordFrames(objectID, slot, props, skills)
 }
 
 // treasureViewProps 宝物行的专属视图属性；只对宝物调用（普通装备多发会让

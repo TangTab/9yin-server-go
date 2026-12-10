@@ -65,7 +65,7 @@ var (
 
 // equipCatalogOf 装备目录（进程级缓存，数据根锚定与内功目录同款；全缺返回 nil——
 // 面板回退「布衣族每件 +6」）。连带装一次招式包（modifypack/skillpack.ini）与条件
-// 求值器（全量模式，建树按需）。
+// 求值器（全量模式，建树按需；倚天剑的华山论剑开关族登记为恒真——specialweapon.go）。
 func (s *Server) equipCatalogOf() *equipdata.Catalog {
 	roots := skillDataRoots()
 	if len(roots) == 0 {
@@ -88,7 +88,7 @@ func (s *Server) equipCatalogOf() *equipdata.Catalog {
 		if packs, err := modifypack.Load(root, modifypack.Skill); err == nil {
 			skillPacksCached = packs
 		}
-		if evaluator, err := condrule.Load(root, nil); err == nil {
+		if evaluator, err := condrule.Load(root, nil, specialWeaponSwitchCond); err == nil {
 			condEvalCached = evaluator
 		}
 		break
@@ -112,8 +112,9 @@ func resetEquipCatalog() {
 	resetDollTables()
 }
 
-// registerEquipPanel 给面板登记装备的三个取值面：装备属性、套装 / 特效 buff、行级条件。
-// 数据根里没有装备目录时全部撤销（面板回退 EquipPhyDef，带条件的行不计入）。
+// registerEquipPanel 给面板登记装备的三个取值面：装备属性、套装 / 特效 buff、行级条件
+// （另登记特殊武器的模板包取面——specialweapon.go）。数据根里没有装备目录时全部撤销
+// （面板回退 EquipPhyDef，带条件的行不计入）。
 func (s *Server) registerEquipPanel() {
 	if s.equipCatalogOf() == nil {
 		entergen.SetEquipItems(nil)
@@ -121,8 +122,10 @@ func (s *Server) registerEquipPanel() {
 		entergen.SetCondEval(nil)
 		entergen.SetEquipLooks(nil)
 		entergen.SetItemArtPack(nil)
+		entergen.SetSpecialWeaponPacks(nil)
 		return
 	}
+	entergen.SetSpecialWeaponPacks(specialWeaponPacksOf)
 	entergen.SetEquipItems(func(configID string) (entergen.EquipItemAttrs, bool) {
 		item, ok := equipCatalogCached.Item(configID)
 		if !ok {

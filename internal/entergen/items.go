@@ -214,12 +214,23 @@ func bagItemViewRow(item rolestate.BagItem) []ViewProperty {
 			ViewProperty{playerIdx("Level"), ByteValue(byte(level))},
 		)
 		props = appendPhoto(props, item.Photo, blendArt)
-		if built := propBuiltOf(item.ItemTraits); built != "" {
-			props = append(props, ViewProperty{playerIdx("PropBuilt"), StringValue(built)})
-		}
+		props = appendAffixProp(props, item.ConfigID, item.ItemTraits)
 		if item.Treasure != nil && IsTreasureRow(item.ConfigID, item.EquipType, item.ItemType) {
 			props = append(props, treasureViewProps(item.ConfigID, item.Treasure)...)
 		}
+	}
+	return props
+}
+
+// appendAffixProp 装备行的词条位：实例词条发 PropBuilt 串；实例没有词条的特殊武器
+// （镇派兵器 / 倚天剑）发模板的 EffectPackID（特效行）——两者互斥，词条本身都在记录
+// 行上（itemRecordFrames）。别的件两位都不带。
+func appendAffixProp(props []ViewProperty, configID string, traits rolestate.ItemTraits) []ViewProperty {
+	if built := propBuiltOf(traits); built != "" {
+		return append(props, ViewProperty{playerIdx("PropBuilt"), StringValue(built)})
+	}
+	if packs, ok := specialWeaponPacksOf(configID); ok && packs.EffectPack > 0 {
+		return append(props, ViewProperty{playerIdx("EffectPackID"), Int32Value(int32(packs.EffectPack))})
 	}
 	return props
 }
@@ -414,9 +425,7 @@ func equipItemViewRow(item rolestate.EquipItem) []ViewProperty {
 		ViewProperty{playerIdx("MaxHardiness"), Int32Value(maxHardiness)},
 		ViewProperty{playerIdx("Level"), ByteValue(byte(level))},
 	)
-	if built := propBuiltOf(item.ItemTraits); built != "" {
-		props = append(props, ViewProperty{playerIdx("PropBuilt"), StringValue(built)})
-	}
+	props = appendAffixProp(props, item.ConfigID, item.ItemTraits)
 	if item.Treasure != nil && IsTreasureRow(item.ConfigID, item.EquipType, item.ItemType) {
 		props = append(props, treasureViewProps(item.ConfigID, item.Treasure)...)
 	}
