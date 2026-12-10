@@ -175,11 +175,28 @@ func (s *Server) npcTaskLines(catalog *taskdata.Catalog, pl *Player, configID st
 		if pl.taskCompletedContains(tid) {
 			continue
 		}
-		if task.AcceptMenuKey != "" {
+		if task.AcceptMenuKey != "" && npcTaskPreTasksDone(pl, task) {
 			lines = append(lines, npcTaskLine{TaskID: task.ID, AcceptKey: task.AcceptMenuKey})
 		}
 	}
 	return lines
+}
+
+// npcTaskPreTasksDone 前置任务（主表 PreTaskLimit）是否满足。列了多个的是「任一完成」
+// ——官服实证（2026-11 抓包 19 份的已完成任务位图，tmp/sys16/pcap/all_*.bin）：大号做完
+// 821 时前置 820 / 827 只做了 820，1313 / 1587 ← 1685 / 1432 只做了 1432，1477 ←
+// 1571 / 1772 只做了 1571；入门 2 的小号 1309 / 1588 ← 1680 / 1408 只做了 1680。数据面
+// 同此：真表 15434 个任务里 88 个多前置，全是分支写法、没有一个是把一条线性链的祖先
+// 一次列全的——1151 的三个前置（41 / 45538 / 51630，三条入少林的路线）各自的
+// NextTaskLimit 都指回 1151，2101「掌柜的女儿」的前置是八大门派的入门任务各一条。按
+// 「全部完成」判（参考服的写法），这些任务永远接不到。单个就是那一个。
+func npcTaskPreTasksDone(pl *Player, task taskdata.Task) bool {
+	for _, pre := range task.PreTasks {
+		if pl.taskCompletedContains(uint32(pre)) {
+			return true
+		}
+	}
+	return len(task.PreTasks) == 0
 }
 
 // autoAcceptChainStarts 链根任务的「首谈即接」：绑定到该 NPC、无接取文案、
@@ -312,6 +329,12 @@ func (s *Server) handleNPCTaskMark(pl *Player, menu *npcActiveMenu, mark int32) 
 		if menu != nil && menu.pendingTask == taskID && !pl.taskAcceptedContains(uint32(taskID)) {
 			menu.pendingTask = 0 // 二次确认：真接取
 			s.npcTaskLocked(pl, func() {
+				// 前置任务闸只管这一条玩家自己点的接取路径：链式 / 链根的服务端
+				// 自动接取不设闸（没有东西会在前置完成后重新触发它）。
+				if task, inCatalog := catalog.TaskByID(taskID); inCatalog && !npcTaskPreTasksDone(pl, task) {
+					s.trace("npc task: 接取 %d 被拒（前置任务 %v 一个都没完成）client=%d", taskID, task.PreTasks, pl.Conn1)
+					return
+				}
 				if s.npcTaskAccept(pl, taskID, "对话接取") {
 					s.refreshNPCTalkMenu(pl, menu)
 				}

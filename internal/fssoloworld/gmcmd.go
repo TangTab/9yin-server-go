@@ -105,7 +105,7 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		return
 	}
 	if len(fields) < 2 {
-		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|equiptmpl|treasure|mail|dummy|bot|scene|guide|rage|move|livepoint|faculty|holdfaculty|livespeed|actratio|five|pk|jingmai|title|origin|ngpoint|binglu|trigger|vip|relive|save> <who> [args]\r>gm ratio [key [倍率|reset]] / gm loot [normal|always|off|reset] / gm items <query> [viewID] [limit] / gm taolu <type> / gm ngbooks / gm bot taolus：无目标玩家\r>end\r")
+		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|equiptmpl|treasure|mail|dummy|bot|scene|guide|rage|move|livepoint|faculty|holdfaculty|livespeed|actratio|five|pk|jingmai|title|origin|ngpoint|binglu|trigger|vip|relive|weather|chat|shop|body|chest|life|jyz|wuji|companion|tiguan|save> <who> [args]\r>gm ratio [key [倍率|reset]] / gm loot [normal|always|off|reset] / gm items <query> [viewID] [limit] / gm taolu <type> / gm ngbooks / gm bot taolus：无目标玩家\r>end\r")
 		return
 	}
 	sub, who := fields[0], fields[1]
@@ -489,6 +489,46 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 	case "vip":
 		// gm vip <who> [mingjun|jingxiu] [days|off]：名俊 / 精修读数与开关（vip.go）。
 		s.gmVipCommand(nc, pl, who, fields)
+	case "weather":
+		// gm weather <who> <key|set <key>|roll|list|status|auto [秒|off]>：场景天气
+		// 读数、切换与随机轮换开关（weather.go）。
+		s.gmWeatherCommand(nc, pl, who, fields)
+	case "chat":
+		// gm chat <who> [say [频道] <文本…>|mute [分钟|off]|range [米]]：聊天
+		// 读数、代说、禁言与附近频道可视半径（chat.go）。
+		s.gmChatCommand(nc, pl, who, fields)
+	case "shop":
+		// gm shop <who> <open <shopID>|info <shopID>|find <configID 子串>|exchange
+		// <兑换号>>：开任意店铺窗、看货架、找店、看兑换节（npcexchange.go）。
+		s.gmShopCommand(nc, pl, who, fields)
+	case "body":
+		// gm body <who> [status|set <体型 1-6> [体型值]|size <-100..0>|reset|list]：
+		// 小体格读数与测试动作（bodysize.go）。
+		s.gmBodyCommand(nc, pl, who, fields)
+	case "chest":
+		// gm chest <who> [spawn [模板ID]|near [米]]：面前生成一只宝箱 / 列出
+		// 附近的宝箱（worldchest.go）。
+		s.gmChestCommand(nc, pl, who, fields)
+	case "life":
+		// gm life <who> [status|learn <职业>|giveup <职业>|exp <职业> <熟练度>|
+		// level <职业> <等级>|ene <体力>]：生活职业读数与测试动作（lifejob.go）。
+		s.gmLifeCommand(nc, pl, who, fields)
+	case "jyz":
+		// gm jyz <who> [status|stage <阶段>|active <章>]：九阴志全服阶段的读数与
+		// 测试动作（jiuyinzhi.go）。
+		s.gmJyzCommand(nc, pl, who, fields)
+	case "wuji":
+		// gm wuji <who> [status|learn <武技号>|open [栏 [格数]]|reset]：武技面板读数
+		// 与测试动作（wuji.go）。
+		s.gmWuJiCommand(nc, pl, who, fields)
+	case "companion":
+		// gm companion <who> [status|follow|stop|home]：江湖伙伴的读数与测试动作
+		//（companionteam.go）。
+		s.gmCompanionCommand(nc, pl, who, fields)
+	case "tiguan":
+		// gm tiguan <who> [status|list|start <馆ID>|roll|stop|kill <ConfigID>|settle|leave]：
+		// 踢馆的读数与测试动作（tiguan.go）。
+		s.gmTiguanCommand(nc, pl, who, fields)
 	case "save":
 		if !s.sendRoleSave(pl) {
 			fmt.Fprint(nc, ">gm save: store not connected, save not sent\r")

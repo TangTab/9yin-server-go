@@ -288,20 +288,39 @@ func TestInstallExitSubprocess(t *testing.T) {
 	if !errors.As(err, &ee) || ee.ExitCode() != 3 {
 		t.Fatalf("退出码：err=%v（要 3）\n%s", err, raw)
 	}
+	wantExitOutput(t, raw)
+}
 
+// wantExitOutput 子进程输出的断言：2000 行 stdout、1 行带标签、1 行 stderr
+// 末行——同一路内保序、不半行交错、一行不丢。stderr 那行不断言位置：两路
+// 各由一个转发协程排，stdout 那路积压没排完时，后写的 stderr 行会先落到
+// 合流目的地（CombinedOutput 与面板托管一样两路同一个去处）。旧版断言它
+// 在末尾，负载高时会翻。
+func wantExitOutput(t *testing.T, raw []byte) {
+	t.Helper()
 	var buf bytes.Buffer
 	buf.Write(raw)
-	got := parse(t, &buf)
-	if len(got) != 2002 {
-		t.Fatalf("行数：得 %d 要 2002（丢了 %d 行）", len(got), 2002-len(got))
+	fatal, got := 0, []line{}
+	for _, l := range parse(t, &buf) {
+		if l == (line{"world", "fatal thing"}) {
+			fatal++
+			continue
+		}
+		got = append(got, l)
+	}
+	if n := len(got) + fatal; n != 2002 {
+		t.Fatalf("行数：得 %d 要 2002（丢了 %d 行）", n, 2002-n)
+	}
+	if fatal != 1 {
+		t.Fatalf("stderr 末行：得 %d 行，要 1 行（不排空必丢）", fatal)
 	}
 	for i := 0; i < 2000; i++ {
 		if want := (line{"world", fmt.Sprintf("line %d", i)}); got[i] != want {
 			t.Fatalf("第 %d 行：得 %+v 要 %+v", i, got[i], want)
 		}
 	}
-	if got[2000] != (line{"store", "tagged 1"}) || got[2001].msg != "fatal thing" {
-		t.Fatalf("尾行：%+v %+v", got[2000], got[2001])
+	if got[2000] != (line{"store", "tagged 1"}) {
+		t.Fatalf("尾行：得 %+v 要 %+v", got[2000], line{"store", "tagged 1"})
 	}
 }
 

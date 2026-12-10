@@ -9,12 +9,12 @@ import (
 )
 
 // TestMountPlanShape 钉死挂载计划（golden 0x14 帧提取＋后补的 ActiveQGSkillRec /
-// NewRideRec / blend_collect_suit / 战绩两表）：53 项、4 全局 + 49 玩家域、
-// 顺序首尾锚、全部记录名在当前方言表可解析。clone_rec_save 不挂载（官服
-// 进本全量记录不含 147，只在存档点推行——暮色抓包 §五）。
+// NewRideRec / blend_collect_suit / 战绩两表 / job_rec / SecondWearWuJiRec）：55 项、
+// 4 全局 + 51 玩家域、顺序首尾锚、全部记录名在当前方言表可解析。clone_rec_save
+// 不挂载（官服进本全量记录不含 147，只在存档点推行——暮色抓包 §五）。
 func TestMountPlanShape(t *testing.T) {
-	if len(MountPlan) != 53 {
-		t.Fatalf("挂载计划 53 项（golden 48 ＋ ActiveQGSkillRec ＋ NewRideRec ＋ blend_collect_suit ＋ 战绩 148/149），得 %d", len(MountPlan))
+	if len(MountPlan) != 55 {
+		t.Fatalf("挂载计划 55 项（golden 48 ＋ ActiveQGSkillRec ＋ NewRideRec ＋ blend_collect_suit ＋ 战绩 148/149 ＋ job_rec ＋ SecondWearWuJiRec），得 %d", len(MountPlan))
 	}
 	global, player := 0, 0
 	for _, spec := range MountPlan {
@@ -28,8 +28,8 @@ func TestMountPlanShape(t *testing.T) {
 		}
 		clientdata.MustRecordIndexByName(spec.Name) // 缺名 panic
 	}
-	if global != 4 || player != 49 {
-		t.Fatalf("sub 分布 4 全局 + 49 玩家，得 %d/%d", global, player)
+	if global != 4 || player != 51 {
+		t.Fatalf("sub 分布 4 全局 + 51 玩家，得 %d/%d", global, player)
 	}
 	anchors := []struct {
 		idx  int
@@ -41,7 +41,8 @@ func TestMountPlanShape(t *testing.T) {
 		{25, "QingGongRec"}, {26, "ActiveQGSkillRec"}, {27, "data_record"},
 		// blend_collect_suit 紧跟兵录（官服首登记录行 17.713：178 → 180 → 41）。
 		{36, "binglu_rank_rec"}, {37, "blend_collect_suit"},
-		{49, "OffLineJob_Log"}, {51, "clone_challenge_success_rec"}, {52, "clone_success_level_rec"},
+		{49, "OffLineJob_Log"}, {51, "clone_challenge_success_rec"}, {52, "clone_success_level_rec"}, {53, "job_rec"},
+		{54, "SecondWearWuJiRec"},
 	}
 	for _, a := range anchors {
 		if MountPlan[a.idx].Name != a.name {

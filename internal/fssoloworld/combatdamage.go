@@ -78,6 +78,7 @@ func (s *Server) applyDamage(attacker, defender script.Handle, result script.Hit
 			}
 			s.afterNpcDeath(f, attackerPlayer)
 			sink.npcDeathAllProps([]*npcFighter{f})
+			s.taskKillProgress(attackerPlayer, f, sink) // 任务杀怪步记进度（死亡帧之后）
 		}
 		if killed && !src.byBuff {
 			s.fireBuffCommand(attacker, cmdKillTarget, attacker, float64(dealt), 0)

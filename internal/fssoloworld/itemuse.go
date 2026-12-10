@@ -156,6 +156,8 @@ type itemUsePlan struct {
 	vip vipUse
 	// buffs 物品行显式 buff 列要挂的 buff（itembuff.go）。
 	buffs []itemBuff
+	// body 体型药（小体格）的预检结果（bodysize.go）。
+	body *bodyItemUse
 }
 
 // handleUseItem C2S 31 [31, view, slot, count]：一次右键的受理（useItemOnce）；count > 1
@@ -443,6 +445,7 @@ func (s *Server) useItemOnce(pl *Player, message entergen.CustomInbound, chain *
 			s.attachItemBox(pl, boxOpen) // 箱先挂上，客户端的 m380 到时已经在
 		}
 		s.sendFrames(pl, tail.frames)
+		s.taskUseItemProgress(pl, item.ConfigID) // 用物步记进度：排在这一件的效果 / 扣件帧之后（taskobjective.go）
 		return
 	}
 	b := newFrameBuilder(pl)
@@ -531,6 +534,7 @@ func (s *Server) finishItemUse(pl *Player, flow *itemUseFlow) {
 		s.attachItemBox(pl, flow.itemBox)
 	}
 	s.sendFrames(pl, frames)
+	s.taskUseItemProgress(pl, flow.configID) // 用物步记进度：读条收尾之后才记，读条断了的不记（taskobjective.go）
 	// 连续使用：这一件扣了件、后面还有 → 紧接着用下一件（itemusebatch.go）。没扣件的
 	// （读条期间复核不过 / on_use 没生效）就停，和玩家手动再点一次被拦下一样。
 	if flow.chain.remain > 0 && s.luaItemAmount(pl, flow.chain.seq) < flow.chain.amount {
@@ -576,6 +580,11 @@ func bagRowBySeq(st *rolestate.RoleState, seq int64) int {
 // 登记时沿继承链取族上挂的预检（武学书 / 钱袋 / 扩容包），族上没挂＝效果面
 // 未接；类树缺席、缺族或 script 未登记 → 整套按模板行数据形态判定。
 func (s *Server) planItemUse(pl *Player, item rolestate.BagItem, def *itemdata.Definition) (itemUsePlan, bool) {
+	// 体型药（小体格）先认：share/rule/body_item.ini 里有这一号的道具就走它的效果
+	// 面（bodysize.go）；不是 / 做不了（skipUse）再往下分派。
+	if plan, ok := s.planBodyItemUse(pl, def); ok || plan.skipUse {
+		return plan, ok
+	}
 	reg := itemUseRegistry()
 	s.traceItemUseMiss()
 	if reg == nil || !reg.Tree().Has(def.Script()) {
@@ -746,6 +755,11 @@ func (s *Server) applyItemUse(pl *Player, item rolestate.BagItem, def *itemdata.
 	if plan.lua != "" {
 		// 物品脚本 on_use：效果帧收进本批、排在扣件帧之前（itemuselua.go）。
 		s.applyLuaItemUse(pl, item, plan, b)
+		return
+	}
+	if plan.body != nil {
+		// 体型药：体型落定 → 装备对齐 → 体型帧（bodysize.go）；扣件由通用尾段办。
+		s.applyBodyItemUse(pl, plan.body, b)
 		return
 	}
 	for _, skill := range plan.learn {

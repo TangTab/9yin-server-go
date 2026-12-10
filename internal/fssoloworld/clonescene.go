@@ -53,8 +53,8 @@ type cloneInstance struct {
 	members      map[uint64]*Player
 
 	// ---- 三张表与心跳（cloneforms.go；事件循环串行访问） ----
-	useTime   int64         // 0x0F CloneUseTime 累进秒（120、240…）
-	useTimer  *time.Timer   // 心跳定时器（实例销毁撤）
+	useTime   int64           // 0x0F CloneUseTime 累进秒（120、240…）
+	useTimer  *time.Timer     // 心跳定时器（实例销毁撤）
 	prepRows  []npcfeed.Spawn // 365 预显示挡板（Block* 摆放，行序；开闸删首行）
 	countRows []cloneCountRow // 363 计数行（行号＝追加序）
 	stageRow  bool            // 362 行 1 阶段计时在场
@@ -88,7 +88,13 @@ func (pl *Player) playerCloneInstance() *cloneInstance { return pl.cloneInst }
 // 优先于 roleState.Resource——无 roleState 的会话全靠它），玩家挂着实例
 // 且正进的就是该实例的资源时拼实例号。
 func (s *Server) playerSceneKey(pl *Player, scene string) string {
-	dir := s.resolveSceneDir(pl.roleState.Scene, scene)
+	return playerSceneKeyIn(s.resolveSceneDir(pl.roleState.Scene, scene), pl, scene)
+}
+
+// playerSceneKeyIn 目录已经解析好的 playerSceneKey。目录解析要读摆放目录树
+// （npcfeed.CanonicalSceneDir），拿一个场景去比对全部玩家的地方按场景解析一次、
+// 逐人只拼实例号（weather.go weatherSceneKeys）。
+func playerSceneKeyIn(dir string, pl *Player, scene string) string {
 	if inst := pl.cloneInst; inst != nil && strings.EqualFold(inst.resource, scene) {
 		return sceneKeyOf(dir, inst.no)
 	}
@@ -183,6 +189,7 @@ func (s *Server) cloneDestroyInstance(inst *cloneInstance) {
 	npcCatalogMu.Lock()
 	delete(npcCatalogCache, strings.ToLower(inst.key))
 	npcCatalogMu.Unlock()
+	s.weatherForget(inst.key) // 天气簿里这个实例键的那一行（weather.go）
 	s.trace("clone: 实例 %s 销毁（fighters=%d）", inst.key, len(fighters))
 }
 

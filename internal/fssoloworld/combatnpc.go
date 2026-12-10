@@ -578,7 +578,8 @@ func (s *Server) npcRespawn(f *npcFighter, deathSeq int) {
 	f.dead, f.hp, f.buffs = false, f.maxHPLocked(), nil
 	f.logic, f.target, f.cast, f.fightAt, f.moving = logicNormal, 0, nil, time.Time{}, false
 	f.stunUntil, f.knockbacks = time.Time{}, 0
-	f.stunSeq++ // 死前的硬直收尾回调作废
+	f.stunSeq++    // 死前的硬直收尾回调作废
+	f.gather = nil // 采集点回场：次数簿记重来（lifegather.go）
 	f.pos = [4]float64{float64(f.spawn.X), float64(f.spawn.Y), float64(f.spawn.Z), float64(f.spawn.Orient)}
 	spawn := f.spawn
 	f.mu.Unlock()

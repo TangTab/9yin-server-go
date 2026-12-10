@@ -140,6 +140,7 @@ func (s *Server) transferPlayer(pl *Player, dest sceneDestination, source string
 			s.sendToClient(pl, frame)
 		}
 	}
+	s.tiguanAbort(pl)                             // 踢馆这一局作废（撤限时行、属性复位要在 0x0C 之前；tiguan.go）
 	s.sendToClient(pl, entergen.ExitSceneFrame()) // 0x0C
 	s.presenceLeave(pl)                           // 看得到我的客户端拆除我的对象（旧 ident 即将作废）
 	s.sendRoleSave(pl)                            // 2433 切图即存档口径
@@ -305,6 +306,10 @@ func (s *Server) reentryReady(pl *Player, pending *sceneSwitchState) {
 	} else {
 		s.trace("reentry record rows failed client=%d: %v", pl.Conn1, err)
 	}
+	// 场景天气行（WeatherRec，全局域）：0x0C 清场后随记录行族的重挂补行
+	//（weather.go；位次同登录进场段）。
+	sent += s.weatherEnterPush(pl)
+	sent += s.bodyEnterPush(pl) // 小体格的号补推体型属性批（bodysize.go）
 	// 就绪信息簇 m607/m52/m586 + 登录 buff m169（官方切图=第二爆发整段
 	// 重演，wholesale 两相位定案——随 0x0C 清对象丢失，整推重建）。
 	if info, err := entergen.ReadyInfoFrames(ctx, time.Now()); err == nil {
@@ -395,6 +400,9 @@ func (s *Server) reentryReady(pl *Player, pending *sceneSwitchState) {
 	// 玩家对象随 0x0C 重建、面板随上面的整推重发：客户端认定的面板重置为这一份
 	//（paneldelta.go）。
 	s.markPanelSynced(pl)
+	sent += s.lifeEnterPush(pl) // 学过生活职业的号补推 HasLearnJob / Ene 属性批（lifejob.go）
+	jyzEnterReset(pl)           // 九阴志：下次 770/6 重新回阶段（官服切图不推；jiuyinzhi.go）
+	s.wujiEnterSync(pl)         // 记下记录海重推的武技穿戴记录行数（wuji.go）
 	// 键位域 + 快捷栏行（挂玩家对象；705 已在 0x0B 前下发）。
 	if cfg, err := entergen.PlayerObjectConfigFrames(ctx); err == nil {
 		for _, frame := range cfg {

@@ -39,7 +39,7 @@
 
 ## 二、相位与 ident
 
-- **相位**：ready 段最前（ClientReady 应答 #2-63 连发，先于 m596/m416/0x1F）。
+- **相位**：ready 段最前（ClientReady 应答 #2-63 连发，先于 m596/m416/0x1F）。（订正：这里的 m416 是客户端开人物面板 770/6 的应答、碰巧落在这一段，不是就绪段固定帧——进度 §144。）
   native 编排：`ReadyFrames` 开头（internal/entergen/sequence.go）。
 - **ident 段位**：obj=0x03 段、own=0x2xxx 段（外服动态分配观察值）。native 公式：
   `NpcObjectID(idx)=0x03000000|idx`、`NpcOwnerID(idx)=0x2000+idx`（场景内 1 起

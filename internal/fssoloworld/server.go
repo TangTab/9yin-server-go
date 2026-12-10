@@ -3,10 +3,12 @@ package fssoloworld
 import (
 	"encoding/binary"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/lizhanyin/9yin-server-go/internal/eventbus"
 	"github.com/lizhanyin/9yin-server-go/internal/reactor"
+	"github.com/lizhanyin/9yin-server-go/internal/tiguandata"
 )
 
 // Options Server 装配项。
@@ -78,6 +80,9 @@ type Server struct {
 	accountLocks  map[string]time.Time // +0x254 账号锁表
 
 	stopOnce sync.Once
+	// stopped 已停服（Stop 置位）：晚到的定时回调（bodysize.go 的 C 面板补推等）
+	// 据此不再往客户端发帧。
+	stopped  atomic.Bool
 	ticker   *time.Ticker
 	tickDone chan struct{}
 
@@ -123,12 +128,25 @@ type Server struct {
 	teams   map[int32]*gameTeam
 	teamSeq int32
 
+	// companion 江湖伙伴（companion.go；进程级单例文档实体，不是 AI 玩家。只在事件
+	// 循环上碰，companionOf 懒建）。
+	companion *companionEntity
+
+	// tiguanCat 踢馆馆表（tiguan.go；按数据根懒读一次，读不出来 nil）；tiguanCatTried
+	// 记「试过了」——读失败不再每次点 NPC 都重读重报。
+	tiguanCat      *tiguandata.Catalog
+	tiguanCatTried bool
+
 	// offline 离线江湖簿（offlineavatar.go：化身表 / 查档待回 / 延时队列；
 	// 零值可用，只在事件循环上碰）。
 	offline offlineBook
 
 	// cloneFill 补位表运行时编辑层（cloneanchor.go；零值可用）。
 	cloneFill cloneFillOverlay
+
+	// weather 场景天气簿（weather.go；mu 保护。New 按 env 定自动轮换基准周期；
+	// 零值＝固定晴天）。
+	weather weatherBook
 }
 
 // New 创建 Server（ctor 缺省对齐 DefaultConfig）。
@@ -153,8 +171,9 @@ func New(opt Options) *Server {
 		pumpDone:      make(chan struct{}),
 		fighters:      map[uint64]*npcFighter{},
 		aux:           map[uint64]*auxObject{},
-		session:       uint32(time.Now().Unix()), // 本实例会话号（dc_accounts.logged 域）
-		eventBus:      newEventBus(),             // 九阴侧事件总线（events.go）
+		session:       uint32(time.Now().Unix()),               // 本实例会话号（dc_accounts.logged 域）
+		eventBus:      newEventBus(),                           // 九阴侧事件总线（events.go）
+		weather:       weatherBook{auto: weatherAutoFromEnv()}, // 场景天气：随机轮换（weather.go）
 	}
 	for _, sc := range opt.Scenes {
 		typ := 0
@@ -259,7 +278,9 @@ func (s *Server) Start() error {
 // Stop 官方 SoloWorld::Stop + Shut。
 func (s *Server) Stop() {
 	s.stopOnce.Do(func() {
+		s.stopped.Store(true)
 		s.offlineFlushAll() // 离线化身全部存档下场（offlineavatar.go）
+		s.cloneStopTimers() // 副本实例的 CloneUseTime 心跳定时器撤销（cloneforms.go）
 		s.watchOnce.Do(func() {
 			if s.watchStop != nil {
 				close(s.watchStop)
@@ -354,6 +375,9 @@ func (s *Server) timerCheck() {
 
 	// 离线江湖（offlineavatar.go：延时激活队列 + 化身打工循环）。
 	s.offlineTick(time.Now())
+
+	// 场景天气自动轮换（weather.go：到点且有人在线的场景再掷一档）。
+	s.weatherTick(now)
 }
 
 // checkQueue CheckQueue/CheckVipQueue：排队者放行进 Logging。
@@ -618,8 +642,13 @@ func (s *Server) clearSceneBatch() {
 	}
 }
 
-// playerLeave 官方离线链（Offline 态清理语义）。
+// playerLeave 官方离线链（Offline 态清理语义）。所有离场路径的公共段（断线 / 退到选角 /
+// 非法客户端 / 批量下线 / 机器人下场）——会话型的收尾都挂在这里，别只挂断线那一条：
+// 退到选角再重登会把队伍表项和「伙伴在谁队里」的链接留成死对象。
 func (s *Server) playerLeave(p *Player) {
+	s.teamDropOnDisconnect(p) // 队伍静默自散（team.go；官服离线行为未拍）；江湖伙伴在队里的话回回程点
+	s.tiguanDrop(p)           // 踢馆这一局作废（tiguan.go；怪随下面的运行时对象清）
+	s.lifeLeaveScene(p)       // 采集 / 钓鱼会话作废（lifegather.go）：到点回调见空会话就空转，不白给采集物
 	s.closeCorpseLootBox(p, false)
 	s.endFightSession(p, "下线") // 脱战计时随之作废；等首击的对手就地脱战（combatcore.go）
 	s.releasePlayerDummies(p)

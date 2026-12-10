@@ -363,15 +363,38 @@ func (s *Server) dispatchCustom(pl *Player, message entergen.CustomInbound) {
 		// 记录行；玩家发信 352 未实现）——trace 簿记。
 		s.handlePostTrace(pl, id)
 	case clientCustomShopBuy:
-		// msg70 商店购买：货位匹配 → 碎银扣款 → 叠堆/新行入包 → 回帧
-		//（npcshop.go，fork shop_buy.go 复刻）。
+		// msg70 商店购买：货架序货位匹配 → 按币种验资扣款 → 叠堆/新行入包 →
+		// 回帧（npcshop.go，fork shop_buy.go 复刻；带兑换号的货位不论币种只认
+		// msg79，标价 ≤ 0 不白给）。
 		if s.requireRoleState(pl, id) {
 			s.handleShopBuy(pl, message)
 		}
 	case clientCustomShopSell:
-		// msg71 商店出售：背包扣件 → +10 碎银/件 → 回帧（npcshop.go）。
+		// msg71 商店出售：背包扣件 → 碎银入账（单价拿商店最低售价封顶）→ 回帧
+		// （npcshop.go）。
 		if s.requireRoleState(pl, id) {
 			s.handleShopSell(pl, message)
+		}
+	case clientCustomRequestShopExchangeForm:
+		// msg64 兑换窗：View61 兑换位 → S2C 557 配置串（npcexchange.go）。
+		if s.requireRoleState(pl, id) {
+			s.handleShopExchangeForm(pl, message)
+		}
+	case clientCustomRequestConditionShop:
+		// msg69 兑换条件明细 → S2C 508 三元组（npcexchange.go）。
+		if s.requireRoleState(pl, id) {
+			s.handleShopConditionDetails(pl, message)
+		}
+	case clientCustomJiuYinzhiGetInfo:
+		// msg770 九阴志信息查询：章节数 / 某一章 / 详情 / 当前阶段（jiuyinzhi.go）；
+		// 人物面板那一路（子令 6）兼作小体格的 BodyScale 补推（bodysize.go）。
+		if s.requireRoleState(pl, id) {
+			s.handleJiuYinzhiQuery(pl, message)
+		}
+	case clientCustomExchangeFromShop:
+		// msg79 兑换成交：核料 → 扣料 → 发货（npcexchange.go）。
+		if s.requireRoleState(pl, id) {
+			s.handleShopExchange(pl, message)
 		}
 	case clientCustomSelectTarget:
 		// msg431 选中目标（点击 NPC/对象）：LastObject/AutoSelectObject
@@ -391,7 +414,7 @@ func (s *Server) dispatchCustom(pl *Player, message entergen.CustomInbound) {
 		s.handleUseNeiGong(pl, message)
 	case clientCustomJingMaiCultivate:
 		// msg150 经脉修炼：设 / 停修炼（子令 1）、刷新真气（子令 2）——
-		// jingmai.go。
+		// jingmai.go；子令 21–28 是武技面板——wuji.go。
 		if s.requireRoleState(pl, id) {
 			s.handleJingMaiCultivate(pl, message)
 		}
@@ -440,14 +463,33 @@ func (s *Server) dispatchCustom(pl *Player, message entergen.CustomInbound) {
 		// msg134 队长重置（单人一期无队长，未做）。
 		s.trace("custom message unhandled client=%d id=134 (captain reset)", pl.Conn1)
 	case clientCustomTeamTypeSet, clientCustomTeamCreate, clientCustomTeamLeave,
-		clientCustomTeamSetPickQual, clientCustomTeamSetPickMode, clientCustomTeamDestroy:
-		// msg309/310/312/314/315/444 组队六命令（team.go；资料\队伍.pcapng 定版）。
+		clientCustomTeamSetPickQual, clientCustomTeamSetPickMode, clientCustomTeamDestroy,
+		clientCustomTeamInvite, clientCustomTeamKickout:
+		// msg309/310/312/314/315/444 组队六命令（team.go；资料\队伍.pcapng 定版）＋
+		// msg445/311 邀请 / 踢出（只认江湖伙伴，companionteam.go）。
 		s.handleTeamCommand(pl, id, message)
+	case clientCustomTiguan, clientCustomTiguanRoll:
+		// msg865 踢馆 [865,子令,…] / msg868 [868,1] 压轮盘（tiguan.go；参考服自推口径）。
+		s.handleTiguanCommand(pl, id, message)
 	case clientCustomGetCloneLeaveMsg:
 		// msg140 form_clone_guide 打开刷新（GET_LEAVE_TIME_CLONE）——
 		// clonerecord.go。
 		if s.requireRoleState(pl, id) {
 			s.handleCloneGuideRefresh(pl)
+		}
+	case clientCustomChat:
+		// msg1 聊天（chat.go；参考服 chat_player.go）：同场景投 0x1A 说话帧。
+		s.handleChat(pl, message)
+	case clientCustomJob:
+		// msg864 生活职业：子令 1 放弃 / 2 拜师 / 3 升级（lifejob.go；S2C 584
+		// 确认窗之后的回执）。
+		if s.requireRoleState(pl, id) {
+			s.handleJobCustom(pl, message)
+		}
+	case clientCustomOpFishing:
+		// msg851 右键钓鱼钮：拉线 / 放线期失误（lifefishing.go）。
+		if s.requireRoleState(pl, id) {
+			s.handleFishingOp(pl)
 		}
 	default:
 		s.trace("custom message unhandled client=%d id=%d values=%d", pl.Conn1, id, len(message.Values))

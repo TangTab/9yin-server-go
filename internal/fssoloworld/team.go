@@ -3,9 +3,11 @@ package fssoloworld
 // team.go 组队系统最小面（docs\official\组队系统官服抓包定版.md §九，2026-12-08
 // 资料\队伍.pcapng；进度 §123）：六命令（309 转团队 / 310 建队 / 312 离队 /
 // 314 品质下限 / 315 分配方式 / 444 解散）＋team_rec 91 单人行＋属性块 352-360
-// ＋m395/m396/m681（681 空参）。单人自成一队、队长恒本人——邀请 / 申请 / 踢人 /
-// 转让（311/313/316/445/478）官服无样本，不做；4501 队长门槛的挂接等多人语义
-// 定了再说（暮色抓包单人列表进本未被拦，本服维持现状不拦）。
+// ＋m395/m396/m681（681 空参）。单人自成一队、队长恒本人；真人邀请 / 申请 / 踢人 /
+// 转让（311/313/316/445/478）官服无样本，不做。例外是江湖伙伴（companionteam.go，
+// 参考服口径）：445 名字对上伙伴 → 立即入队占 team_rec 行 1、TeamMemberCount=2；
+// 311 名字对上伙伴 → 离队、队保留。4501 队长门槛的挂接等多人语义定了再说
+// （暮色抓包单人列表进本未被拦，本服维持现状不拦）。
 //
 // 全在事件循环上跑（C2S 分发 / 断线清理 / reentry 簇）。
 
@@ -16,14 +18,17 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 )
 
-// C2S 组队命令号（client_custom_define.lua；本包观测到的六个）。
+// C2S 组队命令号（client_custom_define.lua；官服抓包观测到的六个＋只认江湖伙伴的
+// 445 邀请 / 311 踢出）。
 const (
 	clientCustomTeamTypeSet     int32 = 309 // TEAM_TYPE_SET [309, type]
 	clientCustomTeamCreate      int32 = 310 // TEAM_CREATE []
+	clientCustomTeamKickout     int32 = 311 // TEAM_KICKOUT [311, 宽串 名字]（只认江湖伙伴）
 	clientCustomTeamLeave       int32 = 312 // TEAM_LEAVE []
 	clientCustomTeamSetPickQual int32 = 314 // TEAM_SET_PICK_QUALITY [314, quality]
 	clientCustomTeamSetPickMode int32 = 315 // TEAM_SET_PICK_MODE [315, mode]
 	clientCustomTeamDestroy     int32 = 444 // TEAM_DESTROY []
+	clientCustomTeamInvite      int32 = 445 // TEAM_INVITE [445, 宽串 名字]（只认江湖伙伴）
 )
 
 // teamPickModeDefault / teamPickQualityDefault 建队缺省（官服：队伍分配 2＋品质
@@ -33,8 +38,8 @@ const (
 	teamPickQualityDefault = 2
 )
 
-// gameTeam 一支队伍（单人自成一队；成员表为多人预留——官服多人行序未拍到，
-// 别先填）。
+// gameTeam 一支队伍（单人自成一队；真人成员表为多人预留——官服多人行序未拍到，
+// 别先填。队员只有江湖伙伴一种：companion＝它在队里，占 team_rec 行 1）。
 type gameTeam struct {
 	id          int32  // TeamID（服务器计数器；官服样本 7627）
 	unique      string // TeamUniqueID（32 位十六进制）
@@ -42,6 +47,7 @@ type gameTeam struct {
 	pickMode    byte
 	pickQuality byte
 	teamType    byte // TeamType（m309 转团队＝1）
+	companion   bool // 江湖伙伴在队里（companionteam.go）
 }
 
 // teamTip m1 提示（kind＝首参：1 常规 / 2 强调——官服建队三连 2/1/1）。
@@ -54,12 +60,16 @@ func (s *Server) teamTip(pl *Player, kind int32, key string) {
 
 // teamPropsOf 队伍 → 属性块取值面。
 func teamPropsOf(team *gameTeam) entergen.TeamProps {
+	members := int32(1)
+	if team.companion {
+		members = 2
+	}
 	return entergen.TeamProps{
 		TeamID:      team.id,
 		Captain:     team.captainName,
 		PickMode:    team.pickMode,
 		PickQuality: team.pickQuality,
-		MemberCount: 1,
+		MemberCount: members,
 		UniqueID:    team.unique,
 	}
 }
@@ -193,6 +203,10 @@ func (s *Server) teamDissolve(pl *Player, tip string, why string) {
 	}
 	s.teamTip(pl, 2, tip)
 	pl.team = nil
+	if team.companion {
+		team.companion = false
+		s.companionReleaseTeam(pl) // 伙伴在队里：队没了，回回程点
+	}
 	delete(s.teams, team.id)
 	s.trace("team: %s id=%d client=%d（%s）", why, team.id, pl.Conn1, tip)
 }
@@ -203,6 +217,10 @@ func (s *Server) teamDropOnDisconnect(pl *Player) {
 	if team := pl.team; team != nil {
 		pl.team = nil
 		delete(s.teams, team.id)
+		if team.companion {
+			team.companion = false
+			s.companionReleaseTeam(pl)
+		}
 		s.trace("team: 断线自散 id=%d client=%d", team.id, pl.Conn1)
 	}
 }
@@ -210,11 +228,14 @@ func (s *Server) teamDropOnDisconnect(pl *Player) {
 // teamReentryPush 重入簇重推（sceneswitch.go reentryReady；0x0C 清了玩家对象上
 // 的记录行与属性）：team_rec 行 0（当前值一步到位，含现场景）＋属性块六条。
 // 官服在暮色包就绪簇的 `0x13 rec=91 c1=…` 就是这路的跨场景同步。
+// 伙伴在队里（带队换图）：先把它搬过来开始跟随，行 0 / 属性块之后再推它的行 1
+// 与 m395（companionteam.go）。
 func (s *Server) teamReentryPush(pl *Player) {
 	team := pl.team
 	if team == nil || !pl.haveRoleState {
 		return
 	}
+	s.companionFollowCaptain(pl)
 	id := pl.wireIdent()
 	power := s.powerLevelOf(pl)
 	cells := entergen.TeamRecRowCells(team.captainName)
@@ -229,6 +250,9 @@ func (s *Server) teamReentryPush(pl *Player) {
 		for _, frame := range frames {
 			s.sendToClient(pl, frame)
 		}
+	}
+	if team.companion {
+		s.companionPushRow(pl)
 	}
 }
 
@@ -300,6 +324,18 @@ func (s *Server) handleTeamCommand(pl *Player, id int32, message entergen.Custom
 		}
 	case clientCustomTeamDestroy:
 		s.teamDissolve(pl, "7312", "解散")
+	case clientCustomTeamInvite, clientCustomTeamKickout:
+		// m445 / m311 [号, 宽串 名字]：只认江湖伙伴（companionteam.go；参考服口径
+		// ——名字完全相等、同图才入队；真人多人队不做）。
+		name := ""
+		if len(message.Values) >= 2 {
+			name = message.Values[1].Text
+		}
+		if id == clientCustomTeamInvite {
+			s.companionInvite(pl, name)
+		} else {
+			s.companionKickOut(pl, name)
+		}
 	default:
 		s.trace("team unhandled id=%d client=%d", id, pl.Conn1)
 	}

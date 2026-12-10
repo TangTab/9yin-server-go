@@ -198,19 +198,29 @@ func (s *Server) taskFrameSink(pl *Player) *taskFrames {
 	}}
 }
 
-// sendTaskFrames 按序下发帧簇。
+// sendTaskFrames 按序下发帧簇。击杀钩子在战斗帧汇里推进（Player.taskOut
+// 非 nil）时帧进那个汇，跟着同一次击杀的死亡帧之后出线路。
 func (s *Server) sendTaskFrames(pl *Player, out *taskFrames) {
 	for _, frame := range out.list {
+		if pl.taskOut != nil {
+			pl.taskOut.pri(frame, nil)
+			continue
+		}
 		s.sendToClient(pl, frame)
 	}
 }
 
 // npcTaskLocked 串行化任务状态变更（消息线程与占位/影像定时器都会碰任务
-// 进度）；下面各 *Frames 函数一律要求调用方持这把锁。
+// 进度）；下面各 *Frames 函数一律要求调用方持这把锁。段内入包没对上账的
+// （任务奖励发的正好是别的任务的收集物）在解锁前补——帧排在这段的后面。
 func (s *Server) npcTaskLocked(pl *Player, fn func()) {
 	pl.taskMu.Lock()
 	defer pl.taskMu.Unlock()
 	fn()
+	if pl.taskCollectDirty {
+		pl.taskCollectDirty = false
+		s.taskCollectRecountLocked(pl)
+	}
 }
 
 // ---- NPC 任务标记 ----
@@ -409,6 +419,9 @@ func (s *Server) npcTaskAccept(pl *Player, taskID int, how string) bool {
 	}
 	s.sendTaskFrames(pl, out)
 	s.taskLuaAfterAccept(pl, entergen.Identity{}, taskID) // 脚本 Task_After_Accept（tasklua.go）
+	// 收集步按背包件数对账：背包里早就有的（买好的、上回多拾的）接了就算数；脚本
+	// 刚发的物品走的是脏标，一并在这里补上（taskobjective.go）。
+	s.taskCollectRecountLocked(pl)
 	task, _ := s.npcTaskCatalogOf().TaskByID(taskID)
 	s.trace("npc task: 接取 %d（%s，%d 步）client=%d（已接 %d）", taskID, how, len(task.Steps), pl.Conn1, len(pl.roleState.TaskAccepted))
 	s.sendRoleSave(pl)
@@ -469,10 +482,21 @@ func npcTaskDialogTail(npc entergen.Identity, task taskdata.Task, stepIndex int)
 	return npcTaskStepTail{npc: npc, submit: stepIndex == len(task.Steps)-1 && !task.AutoSubmit, closeTalk: true}
 }
 
-// npcTaskAdvanceStep 当前步记一次进度。进度未满只发 curnum（杀怪逐只
-// 计数）；记满按官服帧序翻步／置可提交并发 task_ok 收尾；末步且自动
-// 提交则 curnum 之后直接进完成簇。返回是否记了进度。
+// npcTaskAdvanceStep 当前步记一次进度（＝记到「已记 +1」；帧序见
+// npcTaskProgressTo）。返回是否记了进度。
 func (s *Server) npcTaskAdvanceStep(pl *Player, taskID uint32, tail npcTaskStepTail) bool {
+	next := 1
+	if track := pl.roleState.TaskTrackOf(taskID); track != nil && track.Step >= 1 && track.Step <= len(track.Cur) {
+		next = track.Cur[track.Step-1] + 1
+	}
+	return s.npcTaskProgressTo(pl, taskID, tail, next)
+}
+
+// npcTaskProgressTo 把当前步的进度记到 value（夹到目标次数；只增不减——
+// 收集步按背包件数对账，件数回落不往回翻步）。进度未满只发 curnum（杀怪
+// 逐只计数）；记满按官服帧序翻步／置可提交并发 task_ok 收尾；末步且自动
+// 提交则 curnum 之后直接进完成簇。返回是否记了进度。
+func (s *Server) npcTaskProgressTo(pl *Player, taskID uint32, tail npcTaskStepTail, value int) bool {
 	if !pl.haveRoleState {
 		return false
 	}
@@ -485,7 +509,11 @@ func (s *Server) npcTaskAdvanceStep(pl *Player, taskID uint32, tail npcTaskStepT
 	for len(track.Cur) <= k {
 		track.Cur = append(track.Cur, 0)
 	}
-	track.Cur[k]++
+	value = min(value, npcTaskStepMax(step))
+	if value <= track.Cur[k] {
+		return false
+	}
+	track.Cur[k] = value
 	start, _, _ := npcTaskRecordRows(pl, catalog, taskID)
 	rowA, _ := npcTaskAcceptedRow(pl, taskID)
 	id := pl.entergenIdentity()
@@ -574,6 +602,7 @@ func (s *Server) completeNPCTask(pl *Player, taskID int, tail npcTaskCompleteTai
 	}
 	done := false
 	s.npcTaskLocked(pl, func() {
+		s.taskCollectRecountLocked(pl) // 提交前对账：收集步件数是刚入包的也认（taskobjective.go）
 		catalog := s.npcTaskCatalogOf()
 		task, track, _, _ := npcTaskCurrent(catalog, pl, uint32(taskID))
 		_, accepted := npcTaskAcceptedRow(pl, uint32(taskID))
@@ -759,16 +788,31 @@ func (s *Server) npcTaskAutoSteps(pl *Player, taskID uint32) {
 
 // npcTaskScheduleStub 占位定时器：到点时当前步仍是占位步才记一次进度
 // （玩家离线/任务已变则作废），步进后再排下一步。
+//
+// 同一步可能被排好几次——真打了一记进度（npcTaskStepDone → npcTaskAutoSteps）、影像
+// 结束再接、重登簇都会再排——只认最近排的那一个，旧的到点作废：不拦的话定时器叠加，
+// 占位步按叠加的倍数往前赶。调用方持 taskMu、在事件循环上。
 func (s *Server) npcTaskScheduleStub(pl *Player, taskID uint32) {
+	if pl.taskStubSeq == nil {
+		pl.taskStubSeq = map[uint32]uint32{}
+	}
+	pl.taskStubSeq[taskID]++
+	seq := pl.taskStubSeq[taskID]
 	// 定时器协程上不碰玩家状态：投回事件循环（serialize.go）。
 	time.AfterFunc(npcTaskStubInterval, func() {
-		s.onEventLoop(func() {
-			if pl.State != PlOnline {
-				return
-			}
-			s.npcTaskStubTick(pl, taskID)
-		})
+		s.onEventLoop(func() { s.npcTaskStubFire(pl, taskID, seq) })
 	})
+}
+
+// npcTaskStubFire 占位定时器到点（事件循环上）：只认最近排的那一个。
+func (s *Server) npcTaskStubFire(pl *Player, taskID, seq uint32) {
+	if pl.State != PlOnline || pl.taskStubSeq[taskID] != seq {
+		return // 离线 / 之后又排过新的：这一个作废
+	}
+	s.npcTaskStubTick(pl, taskID)
+	if pl.taskStubSeq[taskID] == seq {
+		delete(pl.taskStubSeq, taskID) // 这一拍没有再顺延：账清掉
+	}
 }
 
 // npcTaskStubTick 占位推进一拍（定时器到点；测试直调）：当前步仍是占位步
@@ -856,6 +900,7 @@ func (s *Server) handleTaskTraceList(pl *Player, list string) {
 		return
 	}
 	s.npcTaskLocked(pl, func() {
+		s.taskCollectRecountLocked(pl) // 开任务日志：收集步先对账（taskobjective.go）
 		tracked := npcTaskTraceList(list)
 		id := pl.entergenIdentity()
 		out := s.taskFrameSink(pl)
@@ -968,7 +1013,12 @@ func (s *Server) npcTaskEnterScene(pl *Player) {
 		return
 	}
 	pending := false
-	s.npcTaskLocked(pl, func() { pending = pl.guidePending })
+	s.npcTaskLocked(pl, func() {
+		pending = pl.guidePending
+		// 收集步按背包件数对账：存档里的进度是上次在线时的，这期间背包可能已经齐了
+		// （taskobjective.go）。任务记录行在物化簇里已经推完，对账帧排在其后。
+		s.taskCollectRecountLocked(pl)
+	})
 	s.pushNPCTaskMarks(pl)
 	if pending {
 		return

@@ -119,7 +119,9 @@ func npcRespawnDelayOf(f *npcFighter) time.Duration {
 // npcRespawnDelayWithKeep 指定有效尸体停留时长（含掉落时为 max(DestroyTime2, DestroyTime1)）
 // 计算重生延迟，保证重生恒 >= keep + 1s。副本实例目录：摆放没给刷新时间
 // （-1 / 0 / 缺席）的怪**不复活**（§6.3——否则怪打完又刷回来、关卡永远清
-// 不干净；世界场景维持「尸体停留＋15s」缺省）。返回 0＝不排重生。
+// 不干净；世界场景维持「尸体停留＋15s」缺省）。宝箱没给刷新时间（refreshtime
+// -1 / 缺席）同样不回——否则兜底档的箱子每半分钟白刷一回（worldchest.go）。
+// 返回 0＝不排重生。
 func npcRespawnDelayWithKeep(f *npcFighter, keep time.Duration) time.Duration {
 	if keep <= 0 {
 		keep = npcCorpseKeep(f)
@@ -127,8 +129,8 @@ func npcRespawnDelayWithKeep(f *npcFighter, keep time.Duration) time.Duration {
 	base := f.spawn.Refresh
 	catalog := f.catalog
 	if base <= 0 {
-		if catalog != nil && catalog.instance {
-			return 0 // 副本内没给刷新时间的怪不复活
+		if f.spawn.Chest || (catalog != nil && catalog.instance) {
+			return 0 // 宝箱 / 副本内没给刷新时间的不回
 		}
 		return keep + time.Duration(ratioScale(npcRespawnDelay.Milliseconds(), &respawnRatio))*time.Millisecond
 	}

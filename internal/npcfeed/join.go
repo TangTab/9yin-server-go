@@ -60,6 +60,17 @@ type Spawn struct {
 	// Scale 摆放缩放 sx/sy/sz（缺席＝1；暮色抓包 §五：副本预显示挡板行
 	// 365 的 c6/c7/c8 与摆放逐位相同——村口大门 1.647/3.0/0.746）。
 	Scale [3]float32
+
+	// Chest 野外宝箱（模板 script=BoxNpc；chest.go）：点击即开（fssoloworld
+	// worldchest.go——开盖走死亡帧、箱内物走尸体掉落箱）。Refresh 同怪物族
+	// 取摆放的刷新间隔；目录里接在怪物族之后（对象号不打扰既有 NPC 与怪）。
+	Chest bool
+
+	// Gather 野生采集物（模板 script=MineNpc、可采 NpcType；gather.go）：点击采集
+	//（fssoloworld/lifegather.go——读条、给采集物、攒熟练度；采完消失、隔刷新
+	// 间隔回场）。随机组档里的采集物接在宝箱之后（对象号不打扰既有对象），静态档
+	// gathernpc.xml 里的本来就在目录里（对象号不动）。
+	Gather bool
 }
 
 // attrInt 摆放行整数控（缺席 / 非数＝0）。
@@ -82,6 +93,8 @@ type Stats struct {
 	Skipped    int      // 闸门拦施数
 	CombatHit  int      // 战斗行命中数
 	Monsters   int      // 怪物族条数（Resolved 的子集）
+	Chests     int      // 宝箱条数（Resolved 的子集；chest.go）
+	Gathers    int      // 野生采集物条数（Resolved 的子集；gather.go）
 	Samples    []string // 未解析/被闸样本（≤12 条）
 }
 
@@ -171,7 +184,7 @@ func (a *SceneIdent) Alloc(units int) (objectID, ownerID uint32, ok bool) {
 // eligible 注册闸门（2433 npcSpawnEligible 同款，判据取摆放行原始属性
 // 与模板类名）。战斗类判据走 IsCombatScript（AttackNpc 族，类树驱动）。
 // SubSceneNo：怪物族里任意类都是活动态内容（血迹 / 伏兵之类也是），整族不
-// 常驻；其余族仍只拦战斗类。
+// 常驻；宝箱随机组档同理（活动态的箱子不常驻）；其余族仍只拦战斗类。
 func eligible(p Placement, scriptClass string) bool {
 	if strings.EqualFold(strings.TrimSpace(scriptClass), "EventNpc") {
 		return false
@@ -179,7 +192,8 @@ func eligible(p Placement, scriptClass string) bool {
 	if v := strings.TrimSpace(p.Attrs["TaskSubId"]); v != "" {
 		return false
 	}
-	if v := strings.TrimSpace(p.Attrs["SubSceneNo"]); v != "" && (monsterFiles[p.File] || IsCombatScript(scriptClass)) {
+	if v := strings.TrimSpace(p.Attrs["SubSceneNo"]); v != "" &&
+		(monsterFiles[p.File] || IsCombatScript(scriptClass) || chestFiles[p.File]) {
 		return false
 	}
 	return true
@@ -260,6 +274,14 @@ func BuildCatalogDirScene(root, dir string, sceneID int) ([]Spawn, Stats, *Scene
 			applyMonster(&spawn, p, tpl)
 			stats.Monsters++
 		}
+		if IsChestScript(tpl.Script) {
+			applyChest(&spawn, p)
+			stats.Chests++
+		}
+		if IsGatherScript(tpl.Script, tpl.Attrs) {
+			applyGather(&spawn, p)
+			stats.Gathers++
+		}
 		if fightID := strings.TrimSpace(tpl.Attrs["FightID"]); fightID != "" {
 			if row, hit := combat[fightID]; hit {
 				spawn.Combat = &row
@@ -269,11 +291,14 @@ func BuildCatalogDirScene(root, dir string, sceneID int) ([]Spawn, Stats, *Scene
 		spawns = append(spawns, spawn)
 		stats.Resolved++
 	}
-	// 怪物族接在其余 NPC 之后（稳定分区，各族内部保持文件序）再分配对象号：
-	// 摆放按文件名排序时 attacknpc* 排在 commonnpc 之前，照原序分会把现有
-	// NPC 的对象号整体平移——官服 ident 对拍与真机已验证的对象都跟着动。
-	// 怪的对象号规则官服抓包未覆盖，先以「不动现有 NPC」为准。
-	sort.SliceStable(spawns, func(i, j int) bool { return !spawns[i].Monster && spawns[j].Monster })
+	// 怪物族接在其余 NPC 之后、宝箱再接在怪物族之后、随机组采集物最后（稳定分区，
+	// 各族内部保持文件序）再分配对象号：摆放按文件名排序时 attacknpc* 排在 commonnpc 之前，
+	// 照原序分会把现有 NPC 的对象号整体平移——官服 ident 对拍与真机已验证的
+	// 对象都跟着动。怪 / 宝箱的对象号规则官服抓包未覆盖，先以「不动现有 NPC」
+	// 为准。
+	sort.SliceStable(spawns, func(i, j int) bool {
+		return spawnRank(spawns[i]) < spawnRank(spawns[j])
+	})
 	// ident 按目录序分配（联查命中集）：官服形态每个 NPC 占 5 个序号单位，
 	// 分配器原样返回供动态对象续分。
 	var alloc *SceneIdent
@@ -293,6 +318,20 @@ func BuildCatalogDirScene(root, dir string, sceneID int) ([]Spawn, Stats, *Scene
 		spawns[i].ObjectID, spawns[i].OwnerID = objectID, ownerID
 	}
 	return spawns, stats, alloc, nil
+}
+
+// spawnRank 目录分区序：其余 NPC 0（含静态档里本来就有的宝箱 / 采集物行——对象号
+// 不动）→ 怪物族 1 → 随机组宝箱 2 → 随机组采集物 3。
+func spawnRank(s Spawn) int {
+	switch {
+	case s.Monster:
+		return 1
+	case s.Chest && chestFiles[s.File]:
+		return 2
+	case s.Gather && chestFiles[s.File]:
+		return 3
+	}
+	return 0
 }
 
 func appendSample(stats *Stats, sample string) {

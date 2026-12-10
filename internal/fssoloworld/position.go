@@ -92,6 +92,7 @@ func (s *Server) absorbPlayerPosition(pl *Player, pos [4]float64) {
 		s.closeCorpseLootBox(pl, true)
 	}
 	pl.roleState.Position = pos
+	s.lifeOnMove(pl, pos) // 采集读条偏离打断 / 钓鱼离岸收竿（lifegather.go）
 	if now := time.Now(); now.Sub(pl.posSaveAt) >= positionSaveInterval {
 		pl.posSaveAt = now
 		s.sendRoleSave(pl)

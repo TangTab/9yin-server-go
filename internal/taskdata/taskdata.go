@@ -52,6 +52,12 @@ type Step struct {
 	// 或 "物品;物品"，见 ParseItemSpec）。交互步记满时发放。
 	GetItems  string
 	LostItems string
+
+	// Source / Drop 收集步的来源（CollectList 的 NpcId / Droprate）：来源是任务
+	// 采集物（MineNpc NpcType 153）或怪——点它 / 杀它按掉落率给一件任务物品；
+	// 空＝不限来源（背包里凑够就算）。Drop 0＝表里没给，按必得；>1 当百分数。
+	Source string
+	Drop   float64
 }
 
 // Task 是目录里的一个任务（任务主表行）。
@@ -92,6 +98,13 @@ type Task struct {
 	AutoAcceptID int
 	// AutoSubmit 目标达成即自动提交（剧情任务＝剧情走完）。
 	AutoSubmit bool
+
+	// PreTasks 前置任务（主表 PreTaskLimit，分号分隔）：列了多个的是任一完成即可接
+	// （分支写法——各分支的 NextTaskLimit 指回同一个任务；真表 88 个多前置任务无不
+	// 如此；官服抓包实证：大号做完 821 时前置 820 / 827 只做了 820。判定在
+	// fssoloworld/npctask.go npcTaskPreTasksDone；接取 / 交付 / 声望等
+	// 其余限制不判）。
+	PreTasks []int
 }
 
 // Binding 记录一条 NPC↔任务关联。Source 标记数据来源：主表的接取/提交

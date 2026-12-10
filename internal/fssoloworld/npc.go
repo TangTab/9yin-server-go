@@ -152,6 +152,7 @@ var (
 func (s *Server) sceneNPCEnter(pl *Player, scene string, origin [4]float64) [][]byte {
 	s.releasePlayerDummies(pl)         // 旧场景的木桩随场景消失（gmdummy.go）
 	s.releasePlayerBots(pl)            // 旧场景的 AI 玩家一并清除（botlogin.go；机器人自己的物化不持有机器人，幂等）
+	s.lifeLeaveScene(pl)               // 采集 / 钓鱼会话随场景作废（lifegather.go；机器人无会话，幂等）
 	dir := s.playerSceneKey(pl, scene) // 副本实例挂实例号（clonescene.go）；世界场景＝目录名（现状）
 	frames, visible := s.sceneNPCViewFrames(dir, origin)
 	pl.npcMu.Lock()
@@ -245,7 +246,7 @@ func sampleSpawns(spawns []npcfeed.Spawn, nowMs int64) []npcfeed.Spawn {
 // 后以实际位置入圈）；其余语义同 npcfeed.FilterByRadius。死亡窗口内的不发。
 // 截断时功能 NPC 优先占名额（2026-12-02 怪物进场起）：怪只吃剩下的——
 // 不让新进场的怪把已真机验证过的任务 NPC 挤出 NINEYIN_NPC_LIMIT；两类
-// 内部仍按距离升序。
+// 内部仍按距离升序。随机组宝箱（2026-12-09 进场）与怪同档吃剩余名额。
 func filterBySampledRadius(catalog *npcCatalog, spawns []npcfeed.Spawn, ox, oz, radius float64, limit int, nowMs int64) []npcfeed.Spawn {
 	type distSpawn struct {
 		d float64
@@ -266,7 +267,7 @@ func filterBySampledRadius(catalog *npcCatalog, spawns []npcfeed.Spawn, ox, oz, 
 	}
 	// 稳定排序：目录序（ObjectID 升序）打底，功能 NPC 在前、按距离升序。
 	sort.SliceStable(kept, func(i, j int) bool {
-		if a, b := kept[i].s.Monster, kept[j].s.Monster; a != b {
+		if a, b := leftoverShare(kept[i].s), leftoverShare(kept[j].s); a != b {
 			return !a
 		}
 		return kept[i].d < kept[j].d
@@ -279,6 +280,13 @@ func filterBySampledRadius(catalog *npcCatalog, spawns []npcfeed.Spawn, ox, oz, 
 		out[i] = k.s
 	}
 	return out
+}
+
+// leftoverShare 截断时只吃剩余名额的那一档：怪物族与随机组宝箱（静态档里本来
+// 就有的宝箱行仍算功能 NPC——它们的对象号与名额都不动）。
+func leftoverShare(spawn npcfeed.Spawn) bool {
+	return spawn.Monster || (spawn.Chest && npcfeed.IsChestFile(spawn.File)) ||
+		(spawn.Gather && npcfeed.IsChestFile(spawn.File))
 }
 
 // applyResourceOverride NINEYIN_NPC_RESOURCE_OVERRIDE 判别实验开关：

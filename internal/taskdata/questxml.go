@@ -174,6 +174,7 @@ func buildCatalog(dir string, rows, storyRows, subRows []map[string]string, tabl
 			ChainRoot:      strings.TrimSpace(row["PreTaskLimit"]) == "" && !chainDriven[id],
 			AutoAcceptID:   iniInt(row["AutoAcceptID"]),
 			AutoSubmit:     strings.TrimSpace(row["AutoSubmit"]) == "1",
+			PreTasks:       parseIDList(row["PreTaskLimit"]),
 		}
 		for _, side := range []struct{ npc, scene, source string }{
 			{row["AcceptNpc"], row["AcceptSceneID"], "quest-accept"},

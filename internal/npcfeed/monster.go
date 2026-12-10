@@ -185,9 +185,9 @@ func (s Spawn) AggroRadius() float64 {
 }
 
 // CorpseKeepDelay 尸体停留：模板 DestroyTime1（列注释「无拾取物消失时间」，
-// 秒）；非怪物族或没给返回 0（调用方用缺省）。
+// 秒）；非怪物族 / 宝箱或没给返回 0（调用方用缺省）。
 func (s Spawn) CorpseKeepDelay() time.Duration {
-	if !s.Monster {
+	if !s.Monster && !s.Chest {
 		return 0
 	}
 	seconds, err := strconv.Atoi(strings.TrimSpace(s.Template["DestroyTime1"]))
@@ -198,9 +198,9 @@ func (s Spawn) CorpseKeepDelay() time.Duration {
 }
 
 // CorpseLootKeepDelay 带掉落物尸体停留：模板 DestroyTime2（列注释「最大消失时间」，
-// 秒，钳 1..3600）；非怪物族或没给返回 0（调用方回落缺省 60s）。
+// 秒，钳 1..3600）；非怪物族 / 宝箱或没给返回 0（调用方回落缺省 60s）。
 func (s Spawn) CorpseLootKeepDelay() time.Duration {
-	if !s.Monster {
+	if !s.Monster && !s.Chest {
 		return 0
 	}
 	seconds, err := strconv.Atoi(strings.TrimSpace(s.Template["DestroyTime2"]))

@@ -266,11 +266,12 @@ func TestBystanderFrameShape(t *testing.T) {
 		}
 	}
 
-	// BystanderLook 只取会变的外观项（序同建档）；BystanderClear 给清空值——串一律回空串
+	// BystanderLook 只取会变的外观项（序同建档；BodyType / BodyScale 是小体格变形那一下，
+	// 2026-12-09 起补）；BystanderClear 给清空值——串一律回空串
 	// （官服切全身身份装时显式清帽；被整体装盖住的裤 / 鞋同样回空串，不是空槽的裸身 000 族）、
 	// 面具回 0，Cloth 恒发没有。
 	look := propNames(BystanderLook(ctx))
-	if !slices.Equal(look, []string{"Hat", "Cloth", "Pants", "Shoes", "Cloak", "Waist", "CardDecorates", "OldCardDecorates", "CurMaskCard"}) {
+	if !slices.Equal(look, []string{"BodyType", "BodyScale", "Hat", "Cloth", "Pants", "Shoes", "Cloak", "Waist", "CardDecorates", "OldCardDecorates", "CurMaskCard"}) {
 		t.Fatalf("BystanderLook=%v", look)
 	}
 	for name, clear := range map[string]PropertyValue{
@@ -283,6 +284,11 @@ func TestBystanderFrameShape(t *testing.T) {
 	}
 	if _, ok := BystanderClear("Cloth"); ok {
 		t.Fatal("Cloth 恒发，不该有清空值")
+	}
+	for _, name := range []string{"BodyType", "BodyScale"} {
+		if _, ok := BystanderClear(name); ok {
+			t.Fatalf("%s 恒发且是数值，不该有清空值", name)
+		}
 	}
 
 	// CurRiderType：没骑乘带持久值（官服建档近半数帧没有 Mount 却带它——下马不清；群战包

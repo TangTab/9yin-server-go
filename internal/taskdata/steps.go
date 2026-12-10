@@ -130,6 +130,7 @@ func buildStep(typ, typeID string, row, story map[string]string) (Step, bool) {
 			return Step{}, false
 		}
 		counted.Subtype, counted.Key, counted.MaxNum, counted.TrackInfo = StepCollect, cell("ItemId"), positive(cell("Count")), cell("TrackInfo")
+		counted.Source, counted.Drop = cell("NpcId"), iniFloat(cell("Droprate"))
 		return counted, true
 	case "useitem":
 		if row == nil {
@@ -175,6 +176,27 @@ func buildStep(typ, typeID string, row, story map[string]string) (Step, bool) {
 	default:
 		return Step{}, false
 	}
+}
+
+// iniFloat 小数列（CollectList Droprate）：空或非数字取 0。
+func iniFloat(value string) float64 {
+	f, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+	if err != nil {
+		return 0
+	}
+	return f
+}
+
+// parseIDList 任务号列表列（主表 PreTaskLimit：分号分隔；也认逗号）：只收正数。
+func parseIDList(value string) []int {
+	fields := strings.FieldsFunc(value, func(r rune) bool { return r == ';' || r == ',' || r == '|' })
+	var out []int
+	for _, field := range fields {
+		if n := iniInt(field); n > 0 {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // prizeStrings Prize 域行 → 任务号 → 奖励串（accept_rec_prize_base）。

@@ -389,9 +389,16 @@ func (s *Server) storeLoadEnter(id1 uint32, p []byte) bool {
 		for _, frame := range frames {
 			s.sendToClient(pl, frame)
 		}
+		// 场景天气行（WeatherRec，全局域；weather.go）：记录挂载帧已在上面
+		// 的进场段里发出，这里补行——位次同参考服（玩家建档之后、NPC 物化之前）。
+		s.weatherEnterPush(pl)
+		s.bodyEnterPush(pl) // 小体格的号补推体型属性批（bodysize.go）
 		// 客户端认定的面板＝进场帧发出去的这一份（此后换书 / 升级 / 经脉激活只
 		// 推相对它的变化位，paneldelta.go）。
 		s.markPanelSynced(pl)
+		s.lifeEnterPush(pl) // 学过生活职业的号补推 HasLearnJob / Ene 属性批（lifejob.go）
+		jyzEnterReset(pl)   // 九阴志：下次 770/6 重新回阶段（官服登录序列里不推；jiuyinzhi.go）
+		s.wujiEnterSync(pl) // 记下记录海推了的武技穿戴记录行数（wuji.go）
 		// 开图位图回写（玩家级累积）：生效位（存档/基线 + 当前场景位）落
 		// roleState.OpenMaps，随位置节流/下线存档持久化——重登/切图后
 		// 走过的场景保持点亮（2433 线无此持久化，每次重派生基线）。

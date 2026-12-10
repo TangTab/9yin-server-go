@@ -286,11 +286,20 @@ type frameSink struct {
 	ident    wireIdent     // audience 的 wire ident
 	subjects []*npcFighter // 公共帧的广播主体
 	frames   []combatFrame
+	// tail 收尾：这个汇下发完之后才做的事（AI 玩家补刀的任务帧要排在本汇的死亡帧
+	// 之后出线路——给生成者另起一个汇，挂在这里；见 afterFlush）。
+	tail []func()
 }
 
 // sinkFor 为玩家建帧汇（audience = 该玩家；广播主体经 subject 追加）。
 func (s *Server) sinkFor(pl *Player) *frameSink {
 	return &frameSink{s: s, audience: pl, ident: pl.wireIdent().orFixed()}
+}
+
+// afterFlush 挂一个收尾：flush 把本汇的帧下发完之后按挂的序调（没帧也会调——
+// 收尾自己可能带帧）。
+func (k *frameSink) afterFlush(fn func()) {
+	k.tail = append(k.tail, fn)
 }
 
 func (k *frameSink) add(frame []byte, err error, private bool) {
@@ -652,7 +661,7 @@ func fightRelationWord(now time.Time) uint16 {
 // 本人那一份走 sendToClient：它自己的 m19 / m20 / m205、公开状态位由那里的镜像转给对端，
 // 这些帧就不再随 NPC 的可见性广播（同一批人，否则双份）。
 func (k *frameSink) flush() {
-	if len(k.frames) == 0 {
+	if len(k.frames) == 0 && len(k.tail) == 0 {
 		return
 	}
 	mirror := k.audience != nil && k.s.selfMirrorOn(k.audience)
@@ -700,6 +709,11 @@ func (k *frameSink) flush() {
 		}
 	}
 	k.frames = nil
+	tail := k.tail
+	k.tail = nil
+	for _, fn := range tail {
+		fn()
+	}
 }
 
 // peersOf 看得到 pl 的玩家（互见对端的快照）。

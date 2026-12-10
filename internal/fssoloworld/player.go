@@ -92,6 +92,27 @@ type Player struct {
 	// taskMovie 在途的任务影像（taskmovie.go；taskMu 保护）：nil＝没有影像。
 	// 影像是一场客户端剧情副本，期间位移上报不收编、自动步不推进。
 	taskMovie *taskMovieState
+	// taskOut 击杀钩子在战斗帧汇里推进任务时的出口（taskobjective.go；
+	// taskMu 保护）：非 nil 时任务帧进这个汇而不是直发线路——官服帧序是
+	// 死亡帧之后才 task_ok，直发会抢在还没冲出去的死亡帧前面。
+	taskOut *frameSink
+	// taskCollectHold 任务采集物 / 来源怪给物品期间压住入包处的自动对账
+	// （taskobjective.go；taskMu 保护）：对账改在 9645 提示之后显式做。
+	taskCollectHold bool
+	// taskCollectDirty 入包时 taskMu 已被占着（任务奖励发东西那一类链），对账没做成
+	// ——记一笔，这段 npcTaskLocked 收尾时补（taskobjective.go；taskMu 保护）。
+	taskCollectDirty bool
+	// taskStubSeq 占位定时器的代数（任务号 → 最近一次排的号；taskrecord.go
+	// npcTaskScheduleStub）。只在事件循环上碰。
+	taskStubSeq map[uint32]uint32
+	// jyzToldStep 本次进场已经告诉客户端的九阴志阶段（419 发出去的值；0＝还没告诉，
+	// 下次 770/6 才回 419——jiuyinzhi.go）。只在事件循环上碰。
+	jyzToldStep int32
+	// wujiRecRows 客户端玩家对象上 SecondWearWuJiRec（官方 196）现挂的行数
+	// （wuji.go）：进场随记录海整推后记成穿戴数，运行期穿戴变化按它倒序删后整推。
+	wujiRecRows int
+	// tiguan 踢馆进行中的一局（tiguan.go；nil＝不在馆里。只在事件循环上碰）。
+	tiguan *tiguanSession
 	// guidePending 新手引导待选态（guide.go；taskMu 保护）：身在新手副本、
 	// 引导阶段未定且引导链未开始——已锁输入，等客户端 m972 点选（或兜底
 	// 计时到期）。
@@ -132,9 +153,16 @@ type Player struct {
 	// ride 新坐骑会话态（mount.go；连接生命周期，不落库——登录不上马）。
 	// 只在事件循环上读写，不加锁。
 	ride rideSession
+	// chat 聊天会话态（chat.go；连接生命周期，不落库）：上一条发出的时刻
+	//（频率闸）与禁言到期。只在事件循环上读写，不加锁。
+	chat chatSession
 	// openLoot 当前正打开的怪物尸体掉落箱与开箱时刻坐标（loot.go；事件循环读写）。
 	openLoot    *npcLootBox
 	openLootPos [4]float64
+	// life 生活职业会话态（lifejob.go / lifegather.go / lifefishing.go；连接生命周期，
+	// 不落库）：拜师 / 升级确认窗在途的职业、采集读条、钓鱼小游戏、挂着的生活工具
+	// 特效。只在事件循环上读写，不加锁。
+	life lifeSession
 	// panel 登录面板数值属性视图（combatcore.go playerPanel 懒建；公式与
 	// 脚本按属性名取值）。
 	panel map[string]float64

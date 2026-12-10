@@ -86,6 +86,8 @@ func (s *Server) bystanderFrame(pl *Player) ([]byte, error) {
 // 建档给别人的值起算（之后 diff 才不重发）。幂等：重复进场先摘掉旧关系再重建（两边都重发
 // 建档，不拆对象——ident 没变，建档即覆盖）。
 func (s *Server) presenceEnter(pl *Player) {
+	// 江湖伙伴在同场景：它的对象建到我这里（companion.go；不吃互见开关）。
+	s.companionEnter(pl)
 	if !presenceEnabled() {
 		return
 	}
@@ -142,6 +144,8 @@ func (s *Server) presenceEnter(pl *Player) {
 // presenceLeave 离场：看得到我的客户端拆除我的对象（调用方保证此刻 ident 还是要拆的那个
 // ——切图在 0x0C 发出后、新 ident 分配之前调）。不在场景里 / 没人看＝零帧。
 func (s *Server) presenceLeave(pl *Player) {
+	// 先摘观看关系（不看 presence 开关：伙伴的投影不走玩家互见那套）。
+	s.companionLeave(pl)
 	if !presenceEnabled() {
 		return
 	}

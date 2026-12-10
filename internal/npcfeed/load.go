@@ -169,7 +169,8 @@ func loadCombat(path string) (map[string]CombatRow, error) {
 // share/creator/npc_creator/<sceneDir>/*.xml，xml 模式读
 // ini/Scene/<sceneDir>/npc_creator.xml）。
 // 只收白名单类别且坐标合法的静态项；怪物族的无摆点刷新器行按 amount 展开
-// （monster.go），其余随机组（无坐标行）跳过。
+// （monster.go），宝箱与野生采集物的随机组按 amount 选点（chest.go / gather.go），
+// 其余随机组跳过。
 func LoadPlacements(root, sceneDir string) ([]Placement, error) {
 	return loadPlacements(root, sceneDir, PlacementSource(root))
 }
@@ -179,7 +180,24 @@ func loadPlacements(root, sceneDir string, source sharedata.Source) ([]Placement
 	if err != nil {
 		return nil, err
 	}
+	// 随机组档里只收模板 script=BoxNpc 的项（chest.go）与野生采集物（gather.go）；
+	// 模板树进程级缓存，档里没有这类行就不去碰。
+	var templates map[string]TemplateRow
+	keepRandom := func(id string) bool {
+		if templates == nil {
+			if loaded, _, err := LoadStore(root); err == nil {
+				templates = loaded
+			}
+		}
+		row, ok := templates[id]
+		return ok && (IsChestScript(row.Script) || IsGatherScript(row.Script, row.Attrs))
+	}
 	out := make([]Placement, 0, len(rows))
+	var pending []Placement // 同一随机项的候选点行（文档序连续）
+	flushChests := func() {
+		out = append(out, pickChestSpots(pending)...)
+		pending = nil
+	}
 	for _, row := range rows {
 		file := row["File"]
 		if !pushableFiles[file] {
@@ -198,17 +216,36 @@ func loadPlacements(root, sceneDir string, source sharedata.Source) ([]Placement
 			Attrs: row,
 		}
 		if monsterFiles[file] {
+			flushChests()
 			out = append(out, expandRandomPlacement(p)...)
 			continue
 		}
+		if chestFiles[file] {
+			if !keepRandom(p.ID) {
+				continue
+			}
+			if p.Attrs["Random"] != "1" || strings.Count(p.Attrs["No"], ":") < 2 {
+				flushChests()
+				out = append(out, expandRandomPlacement(p)...) // 无摆点行：圆内按 amount 落点（怪物族同款）
+				continue
+			}
+			if len(pending) > 0 && chestGroupKey(pending[0]) != chestGroupKey(p) {
+				flushChests()
+			}
+			pending = append(pending, p)
+			continue
+		}
+		flushChests()
 		out = append(out, p)
 	}
+	flushChests()
 	return out, nil
 }
 
 // pushableFiles 下发类别白名单：物件 + 人物静态项，加怪物族两档（monster.go；
-// 2026-12-02 起进场——战斗面齐了）。其余 *_creator 随机组（宝箱 / 采集 /
-// 押镖 / 节日，无坐标行）不发。
+// 2026-12-02 起进场——战斗面齐了）与随机组两档 gathernpc_creator / boxnpc_creator
+// （chest.go / gather.go；2026-12-09 起只收宝箱与野生采集物）。其余 *_creator
+// 随机组（押镖 / 节日）不发。
 var pushableFiles = map[string]bool{
 	"commonnpc.xml":         true,
 	"funcnpc.xml":           true,
@@ -219,6 +256,8 @@ var pushableFiles = map[string]bool{
 	"other.xml":             true,
 	"attacknpc.xml":         true,
 	"attacknpc_creator.xml": true,
+	"gathernpc_creator.xml": true,
+	"boxnpc_creator.xml":    true,
 }
 
 // placementRows 场景摆放属性行（creator 源名方言；来源见 source.go）。

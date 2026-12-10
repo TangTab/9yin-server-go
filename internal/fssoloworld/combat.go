@@ -244,6 +244,8 @@ type npcFighter struct {
 	catalog *npcCatalog
 	// loot 死亡后挂接的怪物掉落箱（loot.go；f.mu 护；清尸/拾空/重生时清空）
 	loot *npcLootBox
+	// gather 采集点本轮刷新的次数簿记（lifegather.go；f.mu 护；重生时清）
+	gather *gatherNodeState
 }
 
 // combatFrame 带可见性标记的下行帧：private 只发攻击者本人，public 同时

@@ -79,10 +79,14 @@ func BystanderProps(ctx Context) []IndexedProperty {
 		return IndexedProperty{Index: playerIdx(name), Name: name, Value: value}, true
 	}
 	pick := map[string]func() (IndexedProperty, bool){
-		"GuildKillLevel":   func() (IndexedProperty, bool) { return fixed("GuildKillLevel", Int32Value(1)) },
-		"Book":             func() (IndexedProperty, bool) { return fixed("Book", StringValue(state.Book)) },
-		"BodyType":         func() (IndexedProperty, bool) { return fixed("BodyType", Int32Value(bodyTypeOf(state.Sex))) },
-		"BodyScale":        func() (IndexedProperty, bool) { return fixed("BodyScale", Float32Value(1)) },
+		"GuildKillLevel": func() (IndexedProperty, bool) { return fixed("GuildKillLevel", Int32Value(1)) },
+		"Book":           func() (IndexedProperty, bool) { return fixed("Book", StringValue(state.Book)) },
+		"BodyType": func() (IndexedProperty, bool) {
+			return fixed("BodyType", Int32Value(state.Body.EffectiveBodyType(state.Sex)))
+		},
+		"BodyScale": func() (IndexedProperty, bool) {
+			return fixed("BodyScale", Float32Value(BodyScaleOf(state.Body.EffectiveBodyType(state.Sex))))
+		},
 		"InteractStatus":   func() (IndexedProperty, bool) { return fixed("InteractStatus", Int64Value(-1)) },
 		"HasLearnExtSkill": func() (IndexedProperty, bool) { return fixed("HasLearnExtSkill", ByteValue(1)) },
 		// PKMode 取档（与自己的 0x0D 同源）：官服建档恒带、紧跟 HasLearnExtSkill；此前这里写死 1
@@ -124,12 +128,19 @@ func BystanderProps(ctx Context) []IndexedProperty {
 	return props
 }
 
-// bodyTypeOf 官服玩家建档的 BodyType：男 2 / 女 1（自定体型是 4，本仓没有）。
-func bodyTypeOf(sex int) int32 {
-	if sex == 2 {
-		return 1
+// BodyScaleSource 体型的缩放（宿主接 share/rule/player_body.ini；nil＝常服 1、
+// 萝莉 / 正太 0.75——与参考服 body_size.go 的内建兜底同值）。
+var BodyScaleSource func(bodyType int32) float32
+
+// BodyScaleOf 体型的缩放。
+func BodyScaleOf(bodyType int32) float32 {
+	if BodyScaleSource != nil {
+		return BodyScaleSource(bodyType)
 	}
-	return 2
+	if bodyType == 3 || bodyType == 4 {
+		return 0.75
+	}
+	return 1
 }
 
 // emptyString 串值属性且为空（空槽的 Weapon / ShotWeapon / ActionSet / CardDecorates 不发）。
@@ -163,8 +174,10 @@ func BystanderFrame(ctx Context) ([]byte, error) {
 
 // bystanderLookNames 建档属性里会随穿脱 / 切档 / 装饰卡 / 上下马变化的那一部分——官服运行期
 // 外观增量（0x2D）就在这里面（换武器、换卡牌套装、切全身身份装、披风腰饰背饰、面具、上下马）。
+// BodyType / BodyScale 是小体格变形那一下（参考服只给本人重推、旁人靠重进场景才看得到；
+// 本仓一并推给旁观者——2026-12-09 起补，未真机），位次按建档序（CurRiderType 之后、Hat 之前）。
 var bystanderLookNames = []string{
-	"Mount", "CurRiderType", "Hat", "Cloth", "Pants", "Shoes", "Weapon", "ShotWeapon", "ActionSet",
+	"Mount", "CurRiderType", "BodyType", "BodyScale", "Hat", "Cloth", "Pants", "Shoes", "Weapon", "ShotWeapon", "ActionSet",
 	"Cloak", "Waist", "CardDecorates", "OldCardDecorates", "CurMaskCard",
 }
 
@@ -188,9 +201,10 @@ func BystanderLook(ctx Context) []IndexedProperty {
 // BystanderClear 外观部位撤掉 / 被服装盖住不渲染后推给旁观者的清空值：串一律回空串（官服切
 // 全身身份装时显式清帽；本人那一侧同一份外观值的帽 / 裤 / 鞋也是空串，大号服装切换
 // t=26.944——不是空槽的裸身 000 族）、CurMaskCard 回 0。以下给 false：
-// Cloth 恒发；CurRiderType 官服下马不清（宿主只从快照里摘掉）；不是外观部位的属性。
+// Cloth 恒发；CurRiderType 官服下马不清（宿主只从快照里摘掉）；不是外观部位的属性；
+// BodyType / BodyScale 恒发且是数值（int32 / f32），没有「清空」一说。
 func BystanderClear(name string) (IndexedProperty, bool) {
-	if name == "Cloth" || name == "CurRiderType" {
+	if name == "Cloth" || name == "CurRiderType" || name == "BodyType" || name == "BodyScale" {
 		return IndexedProperty{}, false
 	}
 	for _, n := range bystanderLookNames {

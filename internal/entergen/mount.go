@@ -51,6 +51,8 @@ var rowGenerators = map[string]mountRowGenerator{
 	"clone_challenge_success_rec": cloneChallengeRows,
 	"clone_success_level_rec":     clonePassLevelsRows,
 	"note_wuxue_rec":              wuxueNoteRows,
+	"job_rec":                     lifeJobRows,
+	"SecondWearWuJiRec":           secondWearWuJiRows,
 }
 
 // cloneChallengeRows 副本战绩 148 整表一张多行帧（官服 nrows=19 同形；

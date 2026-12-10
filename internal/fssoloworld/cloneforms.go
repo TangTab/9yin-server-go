@@ -155,6 +155,20 @@ func (s *Server) cloneUseTimeStart(inst *cloneInstance) {
 	})
 }
 
+// cloneStopTimers 停机撤销全部实例的心跳定时器（Server::Stop）：不撤的话 120 秒后
+// 到点还会往成员发帧——测试里前一个用例的服务停了，它的心跳落进后一个用例的
+// 帧捕获（TestUseBuffItemReadBar 偶发多一帧 0x0F 就是它）。
+func (s *Server) cloneStopTimers() {
+	s.cloneMu.Lock()
+	defer s.cloneMu.Unlock()
+	for _, inst := range s.cloneInsts {
+		if inst.useTimer != nil {
+			inst.useTimer.Stop()
+			inst.useTimer = nil
+		}
+	}
+}
+
 // ---- 363 Count_Limit_Form_Rec ----
 
 // cloneCountRow 一条计数行簿记（行号＝追加序；官服完成即删行）。

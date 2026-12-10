@@ -12,7 +12,7 @@ package entergen
 //	  m229 c130 NPC 物化族 ×N（场景 NPC 目录；golden 相位段首）
 //	  → 0x10 AutoTrace=1（地图点击寻路闸门）→ m607/m52/m586 → m169 buff
 //	  → 视图簇（空容器 + View40/41/43/46 + 44/45）
-//	  → 战斗属性单帧族 → 键位域 0x10/快捷栏 0x11 行 → m416 九阴志域 → 0x1F 位置
+//	  → 战斗属性单帧族 → 键位域 0x10/快捷栏 0x11 行 → 0x1F 位置
 //
 // 会话身份（seq/obj/own/IP/时间戳）由 Identity/Session 注入，数据值取
 // rolestate（role_state_json 同源）——官方 Fs 引擎 PlayerEntry 按存档
@@ -310,13 +310,6 @@ func ReadyFrames(ctx Context, now time.Time) ([][]byte, error) {
 	}
 	frames = append(frames, playerObject...)
 
-	// m416 九阴志域声明。
-	jyz, err := JyzDomainFrame(6)
-	if err != nil {
-		return nil, err
-	}
-	frames = append(frames, jyz)
-
 	// 0x1F 位置（建号出生点）。
 	pos := ctx.State.Position
 	frames = append(frames, LocationFrame(ctx.Identity.ObjectID, ctx.Identity.OwnerID,
@@ -370,8 +363,8 @@ func recordRowBody(recordIndex uint16, cells []RecordCell) ([]byte, error) {
 }
 
 // BasePropertyFrames 基础属性批（0x10 单帧：五维/资源/等级）。五维只发基础位
-//（BaseFive，与 0x0D 同值——裁决 Q9）；加成位由人物数据批与战斗面板单帧推
-//（StrAdd 等），所以本批在人物数据批之后到达也不会把五维盖掉。资源上限与
+// （BaseFive，与 0x0D 同值——裁决 Q9）；加成位由人物数据批与战斗面板单帧推
+// （StrAdd 等），所以本批在人物数据批之后到达也不会把五维盖掉。资源上限与
 // 当前血蓝取统一面板（panel.go），与 0x0D、人物数据批同值——此前这里发的是
 // 白板 70/40，会把刚下发的当前血蓝盖回白板值（满血 162 的号进场后血条停在
 // 70，打坐却没有东西可回：2026-11-29 真机）。

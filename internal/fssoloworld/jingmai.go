@@ -403,7 +403,8 @@ func (s *Server) jingMaiPushTotalLevel(pl *Player) {
 
 // ---- C2S 150 修炼 ----
 
-// handleJingMaiCultivate C2S 150：子令 1 设 / 停修炼，子令 2 刷新真气。
+// handleJingMaiCultivate C2S 150：子令 1 设 / 停修炼，子令 2 刷新真气，子令 21–28 武技
+// 面板（转 wuji.go handleWuJi）。
 func (s *Server) handleJingMaiCultivate(pl *Player, message entergen.CustomInbound) {
 	if len(message.Values) < 2 {
 		s.trace("jingmai cultivate: 畸形 values=%d client=%d", len(message.Values), pl.Conn1)
@@ -424,6 +425,10 @@ func (s *Server) handleJingMaiCultivate(pl *Player, message entergen.CustomInbou
 			return
 		}
 		s.jingMaiSetCultivate(pl, strings.TrimSpace(message.Values[2].Text))
+	case wujiSubRefresh, wujiSubOpenBox, wujiSubWear, wujiSubClearBar, wujiSubActivate, wujiSubCancel,
+		wujiSubDelSlots, wujiSubClearOne:
+		// 子令 21–28 是武技面板（wuji.go；与经脉共用这一条消息号）。
+		s.handleWuJi(pl, sub, message.Values)
 	default:
 		s.trace("jingmai cultivate: 未受理子令 %d client=%d", sub, pl.Conn1)
 	}
@@ -1013,7 +1018,7 @@ func (s *Server) gmJingMaiCommand(nc net.Conn, pl *Player, who string, fields []
 		// 穴位道具（灵枢遗策 / 穴位-N）：与右键 msg31 同一条受理链（itemxuewei.go）。
 		s.gmJingMaiItem(nc, pl, sys, who, fields)
 	case "wujispent":
-		// 已花掉的武技点（武技面板的开格 / 学习消耗还没接；测试 WuJiPoint 显示用）。
+		// 已花掉的武技点（武技面板开格的消耗在 wuji.go；这里直接改数，测试 WuJiPoint 显示用）。
 		spent, err := strconv.Atoi(arg(3))
 		if err != nil || spent < 0 {
 			fmt.Fprint(nc, usage)

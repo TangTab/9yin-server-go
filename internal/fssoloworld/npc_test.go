@@ -49,6 +49,11 @@ func newNpcTestServerLogf(t *testing.T, logf func(format string, args ...any)) *
 	cfg.BroadPort = 0
 	cfg.EchoAddr = ""
 	s := New(Options{Config: cfg, ManualTick: true, Logf: logf})
+	// 用例收尾停服：进过副本的用例会给实例起 120 秒的 CloneUseTime 心跳
+	//（cloneforms.go），不停服它就一直重排、往后面用例的帧捕获里发 0x0F
+	//（TestUseBuffItemReadBar / TestStoreLoadEnterDialectClean 等偶发多一帧
+	// 就是它）。Stop 里 cloneStopTimers 撤销；其余定时器同理。
+	t.Cleanup(s.Stop)
 	// 交互链测试要 sendToClient（走 inner 广播）：挂无监听内网链
 	//（零连接 → SendToAllEntry 空转安全）。
 	s.r = reactor.New()

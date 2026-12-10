@@ -127,6 +127,17 @@ func (r *dynamicRegistry) spawnOf(scene string, objectID uint32) (npcfeed.Spawn,
 	return npcfeed.Spawn{}, false
 }
 
+// ownerOf 一条运行时对象的生成者（不在表里＝false）。
+func (r *dynamicRegistry) ownerOf(objectID uint32) (uint64, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	d := r.byID[objectID]
+	if d == nil {
+		return 0, false
+	}
+	return d.owner, true
+}
+
 // ownedSet 玩家的全部对象号。
 func (r *dynamicRegistry) ownedSet(owner uint64) map[uint32]bool {
 	r.mu.Lock()
@@ -313,33 +324,44 @@ func (s *Server) releasePlayerDummies(pl *Player) {
 // 以便同帧附带 PickMember/CanPick），再排 2s 后退战斗逻辑态（npcDeathCalm）、
 // 尸体停留后移除（有掉落走 max(DestroyTime2, DestroyTime1)，无掉落走 DestroyTime1）；
 // 一次性对象（Spawn.Once）随后注销，其余隔重生延迟（恒 >= keep+1s）复活
-// （副本实例内没给刷新时间的怪不复活——monster.go）。副本引擎的击杀咽喉点
-// 也挂这里（cloneprogress.go cloneOnNpcDeath）。
+// （副本实例内没给刷新时间的怪不复活——monster.go）。副本引擎与踢馆的击杀咽喉点
+// 也挂这里（cloneprogress.go cloneOnNpcDeath、tiguan.go tiguanOnNpcDeath——踢馆
+// 只在这里记进度，出结果推到下一拍：这一栈上不能注销对象，尸体清理由下面排）。
 func (s *Server) afterNpcDeath(f *npcFighter, killer *Player) {
 	// AI 玩家补刀：掉落归属（generateNpcLoot 取击杀者名）、副本进度、击杀记录
 	// 都归它的生成者——机器人自己不拾取、不存档，掉落箱绑在它名下真人捡不了
 	// （botlogin.go botOwner）。
 	killer = s.botOwner(killer)
 	s.cloneOnNpcDeath(f, killer)
+	s.tiguanOnNpcDeath(f, killer) // 踢馆条件进度（tiguan.go；击杀者那一局的条件行对得上才记）
 	s.markNpcDead(f, true)
 	f.mu.Lock()
 	deathSeq := f.deathSeq
 	pos := f.pos
 	f.mu.Unlock()
 	lootBox := s.generateNpcLoot(f, killer, deathSeq, pos)
-	if lootBox != nil {
-		attached := false
-		f.mu.Lock()
-		if f.dead && f.deathSeq == deathSeq {
-			f.loot = lootBox
-			attached = true
-		}
-		f.mu.Unlock()
-		if !attached {
-			s.unregisterLootBox(lootBox.helperID)
-			lootBox = nil
-		}
+	if lootBox != nil && !s.attachNpcLoot(f, lootBox, deathSeq) {
+		s.unregisterLootBox(lootBox.helperID)
+		lootBox = nil
 	}
+	s.npcDeathFollowUp(f, deathSeq, lootBox)
+}
+
+// attachNpcLoot 掉落箱挂到战斗体上（同一次死亡才挂得上：期间已重生 / 再次死亡
+// 则不挂，调用方注销箱句柄）。
+func (s *Server) attachNpcLoot(f *npcFighter, box *npcLootBox, deathSeq int) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.dead || f.deathSeq != deathSeq {
+		return false
+	}
+	f.loot = box
+	return true
+}
+
+// npcDeathFollowUp 死亡收尾排程（尸体箱已挂好或确认为空之后调）：2s 后退战斗
+// 逻辑态、停留期满清尸、一次性对象注销、其余隔重生延迟复活。
+func (s *Server) npcDeathFollowUp(f *npcFighter, deathSeq int, lootBox *npcLootBox) {
 	keep := npcCorpseKeep(f)
 	if lootBox != nil {
 		keep = max(keep, npcCorpseLootKeep(f))

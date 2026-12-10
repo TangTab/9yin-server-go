@@ -565,6 +565,7 @@ func (s *Server) hitNPC(pl *Player, def skilldata.Definition, f *npcFighter, hur
 		// 兵录：击杀按手持武器行记一次进度（升级即 0x13 原位写，binglu.go）。
 		s.bingluKillProgress(pl, sink)
 		s.afterNpcDeath(f, pl)
+		s.taskKillProgress(pl, f, sink) // 任务杀怪步记进度（taskobjective.go）
 	}
 	if hook := s.combatLua().vm.Function(def.LuaScript, "skill_after_hit"); hook != nil {
 		hook.Call(script.Ref(playerHandle(pl)),

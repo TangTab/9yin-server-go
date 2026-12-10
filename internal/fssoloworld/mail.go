@@ -338,6 +338,7 @@ func (s *Server) grantBagItemTraits(pl *Player, configID string, amount, viewID 
 	}
 	pl.roleState.BagItems = append(pl.roleState.BagItems, item)
 	s.cardCollectItem(pl, configID) // 风物志：卡牌道具持有即解锁（card.go）
+	s.taskCollectRecount(pl)        // 收集步按背包件数对账（taskobjective.go）
 	return item, push, nil
 }
 

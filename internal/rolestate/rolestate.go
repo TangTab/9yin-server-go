@@ -299,6 +299,10 @@ type RoleState struct {
 	// FreshManBoost 待结算标：存储服取档时给没有 FreshManSettled 的旧档打上并回写，世界服装载
 	// 时消费（freshManLoginPrepare）——消费即清。
 	FreshManBoost bool `json:"freshmanBoost,omitempty"`
+	// FreshManLeft 学过生活职业（单向标，AddLifeJob 置）：学第一门即脱离新手保护，之后放弃
+	// 职业也不回来（拜师确认文案 ui_sh_xsbh_01「在学习此生活职业后将脱离新手保护」）——
+	// 不另记这个标的话，放弃到一门不剩保护就复活，人还站在江湖模式里。
+	FreshManLeft bool `json:"freshmanLeft,omitempty"`
 	// Cards 风物志：Collected 已收集的卡号（持有卡牌道具即收集；CardRec 位图）、Equipped
 	// 穿戴中的卡号（按穿戴序；同部位后者覆盖前者；UseCardRec 一行一张）。
 	Cards Cards `json:"cards,omitempty"`
@@ -316,6 +320,41 @@ type RoleState struct {
 	// AttireSuits 梳妆阁套装槽（记录表 blend_collect_suit 四行的数据源：
 	// "图纸cfg,图纸cfg,…"，空串＝空槽；精修功能，fssoloworld/attire.go）。
 	AttireSuits [4]string `json:"attireSuits,omitzero"`
+	// Body 小体格（fssoloworld/bodysize.go）：体型 / 体型值与小体格期间收起的成人
+	// 装备。零值＝没吃过体型药（按性别取常服体型）。全零不落盘。
+	Body BodyState `json:"body,omitzero"`
+	// Life 生活职业（fssoloworld/lifejob.go：拜师 / 升级 / 放弃 / 采集熟练度；行帧＝
+	// job_rec 九列，体力属性 Ene / MaxEne）。零值＝没学过。见 rolestate/life.go。
+	Life LifeState `json:"life,omitzero"`
+	// WuJi 武技面板（fssoloworld/wuji.go：解锁格 / 穿戴 / 激活；C2S 150 子令
+	// 21–28、S2C 435）。零值＝没开过面板。见 rolestate/wuji.go。
+	WuJi WuJiState `json:"wuji,omitzero"`
+}
+
+// BodyState 小体格存档面（share/rule/body_item.ini 的体型药改的就是它）。
+type BodyState struct {
+	// Type 体型：1 女 / 2 男（常服）、3 萝莉 / 4 正太、5 御姐 / 6 壮汉；0＝没设过。
+	Type int32 `json:"type,omitempty"`
+	// Size 体型值：≤0，越小越小（下限 -100）；维持体型的药每吃一颗减 Add。
+	Size int32 `json:"size,omitempty"`
+	// Stash 小体格期间从身体四槽收起的成人装备（原槽位随行保留；恢复常服时穿回）。
+	Stash []EquipItem `json:"stash,omitempty"`
+}
+
+// EffectiveBodyType 此刻生效的体型号：存档体型合法（1–6 且与性别同奇偶——女奇
+// 男偶）就用它，否则按性别取常服体型（男 2 / 女 1）。
+func (b BodyState) EffectiveBodyType(sex int) int32 {
+	parity := int32(0) // 男（sex=1）配偶数号
+	if sex == 2 {
+		parity = 1 // 女配奇数号
+	}
+	if b.Type >= 1 && b.Type <= 6 && b.Type%2 == parity {
+		return b.Type
+	}
+	if sex == 2 {
+		return 1
+	}
+	return 2
 }
 
 // AttireSuitCount 梳妆阁套装槽数（记录表 blend_collect_suit 恒推四行）。
@@ -372,11 +411,11 @@ type Repute struct {
 // 实例 ID / 32 位键 / 进入时刻 FILETIME 毫秒 / 0 / 空 / 难度——暮色抓包 §五；
 // c2/c5 推行时现算，其余落档）。
 type CloneRec struct {
-	SceneID  int    `json:"sceneID"`  // scenes.ini 首节号（客户端反查配置串）
-	Config   string `json:"config"`   // ini\scene\cloneXXX（服务端权威键）
-	Level    int    `json:"level"`    // 难度 1..4
-	Progress int    `json:"progress"` // 已通关关数（续打初值）
-	EnterAt  int64  `json:"enterAt"`  // 进入时刻（Unix 秒；7 天过期＝A5）
+	SceneID  int    `json:"sceneID"`          // scenes.ini 首节号（客户端反查配置串）
+	Config   string `json:"config"`           // ini\scene\cloneXXX（服务端权威键）
+	Level    int    `json:"level"`            // 难度 1..4
+	Progress int    `json:"progress"`         // 已通关关数（续打初值）
+	EnterAt  int64  `json:"enterAt"`          // 进入时刻（Unix 秒；7 天过期＝A5）
 	Source   int    `json:"source,omitempty"` // 0x0B/147 c0 的 SourceID（scenes.ini 难度变体节号；建行时定格）
 	InstID   int    `json:"instID,omitempty"` // 0x0B/147 c1 的 ID（实例序 2000+实例号；行帧推送时定格）
 }

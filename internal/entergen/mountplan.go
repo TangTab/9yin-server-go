@@ -73,4 +73,10 @@ var MountPlan = []MountSpec{
 	// 全量记录不含它，只在存档点推行（暮色抓包 §三/§五；2026-12-08）。
 	{Name: "clone_challenge_success_rec", Sub: 0},
 	{Name: "clone_success_level_rec", Sub: 0},
+	// job_rec 生活职业同为后补（2026-12-09）：官服登录样本里没有学过生活职业的号，
+	// 位置无据——按尾项追加（0x14 挂载帧已不发，行推次序对客户端无语义）。
+	{Name: "job_rec", Sub: 0},
+	// SecondWearWuJiRec 武技第二栏穿戴记录（官方 196）同为后补（2026-12-09）：官服
+	// 登录样本里没有穿过武技的号，位置无据——按尾项追加（行推次序对客户端无语义）。
+	{Name: "SecondWearWuJiRec", Sub: 0},
 }

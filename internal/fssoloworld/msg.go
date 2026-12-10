@@ -93,8 +93,7 @@ func (s *Server) entryClientClosed(id1 uint32, p []byte) bool {
 	}
 	s.cloneLeaveOnDisconnect(pl) // 副本实例销毁（断线不回跳，clonescene.go）
 	pl.cloneFlow = nil           // 进本读条在途的到点 AfterFunc 校验不过即空转
-	s.teamDropOnDisconnect(pl)   // 队伍静默自散（team.go；官服离线行为未拍）
-	s.playerLeave(pl)
+	s.playerLeave(pl)            // 队伍自散 / 踢馆作废 / 采集收尾都在里面（server.go）
 	return true
 }
 

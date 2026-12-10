@@ -329,7 +329,8 @@ func TestBuildCatalogBorn03Monsters(t *testing.T) {
 	}
 	seen := map[uint32]bool{}
 	monsters, aggressive, refresh30 := 0, 0, 0
-	firstMonster := -1
+	chests, gathers := 0, 0
+	firstMonster, firstChest, firstGather := -1, -1, -1
 	byScript := map[string]int{}
 	// 可打的怪里几个会影响行为的模板列（审查用）：不可杀死 / 不可移动 /
 	// 没有战斗行 / 主动且可打。
@@ -342,11 +343,33 @@ func TestBuildCatalogBorn03Monsters(t *testing.T) {
 			t.Fatalf("对象号 %X 重复", s.ObjectID)
 		}
 		seen[s.ObjectID] = true
+		if s.Gather && chestFiles[s.File] {
+			// 随机组采集物接在宝箱之后（gather.go），对象号不打扰既有对象。
+			if firstGather < 0 {
+				firstGather = i
+			}
+			gathers++
+			continue
+		}
+		if s.Chest {
+			// 宝箱接在怪物族之后（chest.go），对象号不打扰既有 NPC 与怪。
+			if firstChest < 0 {
+				firstChest = i
+			}
+			if firstGather >= 0 {
+				t.Fatalf("条 %d (%s) 宝箱排在采集物之后", i, s.ConfigID)
+			}
+			chests++
+			continue
+		}
 		if !s.Monster {
 			if firstMonster >= 0 {
 				t.Fatalf("条 %d (%s) 不是怪物族却排在怪之后", i, s.ConfigID)
 			}
 			continue
+		}
+		if firstChest >= 0 || firstGather >= 0 {
+			t.Fatalf("条 %d (%s) 怪物族排在宝箱 / 采集物之后", i, s.ConfigID)
 		}
 		if firstMonster < 0 {
 			firstMonster = i
@@ -390,6 +413,12 @@ func TestBuildCatalogBorn03Monsters(t *testing.T) {
 	if monsters != stats.Monsters || aggressive == 0 || refresh30 == 0 {
 		t.Fatalf("怪 %d（stats %d）主动 %d 30s 刷新 %d", monsters, stats.Monsters, aggressive, refresh30)
 	}
-	t.Logf("born03: 条目 %d（功能 NPC %d + 怪 %d，主动 %d）摆放 %d 闸拦 %d 战斗命中 %d；怪按类 %v；可打 %d（主动可打 %d / 不可杀死 %d / 不可移动 %d / 无战斗行 %d）；可打且标主动 %d（带警戒范围 %d / 回落 AlarmRange %d）",
-		len(spawns), firstMonster, monsters, aggressive, stats.Placements, stats.Skipped, stats.CombatHit, byScript, attackable, hostile, cantBeKilled, cantMove, noCombat, flagged, withWake, withAlarm)
+	if chests != stats.Chests || chests == 0 {
+		t.Fatalf("宝箱 %d（stats %d）", chests, stats.Chests)
+	}
+	if gathers != stats.Gathers || gathers == 0 {
+		t.Fatalf("采集物 %d（stats %d）", gathers, stats.Gathers)
+	}
+	t.Logf("born03: 条目 %d（功能 NPC %d + 怪 %d + 宝箱 %d + 采集物 %d，主动 %d）摆放 %d 闸拦 %d 战斗命中 %d；怪按类 %v；可打 %d（主动可打 %d / 不可杀死 %d / 不可移动 %d / 无战斗行 %d）；可打且标主动 %d（带警戒范围 %d / 回落 AlarmRange %d）",
+		len(spawns), firstMonster, monsters, chests, gathers, aggressive, stats.Placements, stats.Skipped, stats.CombatHit, byScript, attackable, hostile, cantBeKilled, cantMove, noCombat, flagged, withWake, withAlarm)
 }

@@ -43,6 +43,10 @@ const (
 	TeamColLevelTtl = 9 // LEVELTITLE
 )
 
+// TeamColPosition c3 TEAMPOSITION：客户端普通队不读它（队长认 TeamCaptain 属性），团队
+// （TYPE_LARGE_TEAM）拿它 /10 当组号。
+const TeamColPosition = 3
+
 // NewTeamUniqueID TeamUniqueID 的 32 位十六进制串（官服样本 63009CC5…；每次
 // 建队不同）。crypto/rand 16 字节大写十六进制。
 func NewTeamUniqueID() string {
@@ -76,6 +80,27 @@ func TeamRecRowCells(captain string) []RecordCell {
 // TeamRecRowFrame 0x11 行 0（玩家域）。
 func TeamRecRowFrame(objectID, ownerID uint32, captain string) ([]byte, error) {
 	return RecordAddRowTargetFrame(0, objectID, ownerID, recordTeam, 0, TeamRecRowCells(captain))
+}
+
+// TeamRecMemberRowFrame 0x11 行 1：队长以外的队员（江湖伙伴这类服务端队员，fssoloworld/
+// companionteam.go）——场景与 c3 一步写满（官服单人样本的补写三帧 0x13 是建队后再写，
+// 这里直接给值；c3 写 1 照参考服）。
+func TeamRecMemberRowFrame(objectID, ownerID uint32, name, scene string) ([]byte, error) {
+	cells := TeamRecRowCells(name)
+	cells[TeamColScene] = RecordString(scene)
+	cells[TeamColPosition] = RecordByte(1)
+	return RecordAddRowTargetFrame(0, objectID, ownerID, recordTeam, 1, cells)
+}
+
+// TeamRecDelRowFrame 0x12 删 team_rec 的某一行（队员离队）。
+func TeamRecDelRowFrame(objectID, ownerID uint32, row uint16) []byte {
+	return RecordDelRowTargetFrame(0, objectID, ownerID, recordTeam, row)
+}
+
+// TeamMemberCountFrame 单推 TeamMemberCount。
+func TeamMemberCountFrame(objectID, ownerID uint32, count int32) ([]byte, error) {
+	return ObjectPropertyFrame(objectID, ownerID, 0, []IndexedProperty{
+		NamedProperty("TeamMemberCount", Int32Value(count))})
 }
 
 // TeamRecGridFrame 0x13 逐格写（行 0）：c1 场景 / c7 实力 / c9 称号 / c4 TEAMWORK。
@@ -145,6 +170,21 @@ func TeamJoinNotifyFrame(name string) ([]byte, error) {
 // TeamClearNotifyFrame m395 [4]（队伍清空）。
 func TeamClearNotifyFrame() ([]byte, error) {
 	return CustomMessageFrame(ServerCustomTeamNotify, CustomInt(4))
+}
+
+// TeamJoinStatusFrame m395 [0, 名, X, Z, HP%, MP%, SP%, buff 串]：队员加入、带当前状态
+// （与 TeamStatusFrame 的七个值同口径；官服建队样本是零值形 TeamJoinNotifyFrame）。
+func TeamJoinStatusFrame(name string, x, z float32, hp, mp int, sp float32, buffs string) ([]byte, error) {
+	return CustomMessageFrame(ServerCustomTeamNotify,
+		CustomInt(0), CustomWideString(name),
+		CustomFloat32(x), CustomFloat32(z), CustomInt(int32(hp)), CustomInt(int32(mp)),
+		CustomFloat32(sp), CustomString(buffs))
+}
+
+// TeamMemberLeaveFrame m396 [3, 名]：队员移出（396 首参 1 加 / 2 改 / 3 删——官服
+// 样本只拍到 2，1 / 3 按参考服同款客户端的口径）。
+func TeamMemberLeaveFrame(name string) ([]byte, error) {
+	return CustomMessageFrame(ServerCustomTeamStatus, CustomInt(3), CustomWideString(name))
 }
 
 // TeamStatusFrame m396 [2, 名, (1,X)(2,Z)(3,HP%)(4,MP%)(5,SP%)(6,buff 串)]——

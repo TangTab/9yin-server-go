@@ -49,7 +49,8 @@ func (s *Server) skillRowInfo(state rolestate.RoleState, skill rolestate.Starter
 	if fill, ok := faculty.LevelFill(skill.ConfigID, int32(level)); ok {
 		info.TotalFill, info.HasTotalFill = int(fill), true
 	}
-	info.Usable = s.skillUsable(&state, strconv.Itoa(def.UseLimit))
+	// 武技换出来的变体技能（wuji_<招式>）要那个武技穿着 / 激活着才可用（wuji.go）。
+	info.Usable = s.skillUsable(&state, strconv.Itoa(def.UseLimit)) && s.wujiVariantUsable(&state, skill.ConfigID)
 	return info, true
 }
 

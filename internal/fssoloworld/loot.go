@@ -1329,9 +1329,14 @@ func isMoneyLootItem(cat *itemdata.Catalog, configID string) bool {
 	return false
 }
 
-// sendLootBagFull 回官服满包提示 m1[2,"8909"]（物品保留原格不动）。
+// lootBagFullFrame 官服满包提示 m1[2,"8909"]（物品保留原格不动）。
+func lootBagFullFrame() ([]byte, error) {
+	return entergen.CustomMessageFrame(1, entergen.CustomInt(2), entergen.CustomString("8909"))
+}
+
+// sendLootBagFull 回官服满包提示（直发；要并进战斗帧汇的用 lootBagFullFrame）。
 func (s *Server) sendLootBagFull(pl *Player) {
-	if frame, err := entergen.CustomMessageFrame(1, entergen.CustomInt(2), entergen.CustomString("8909")); err == nil {
+	if frame, err := lootBagFullFrame(); err == nil {
 		s.sendToClient(pl, frame)
 	}
 }

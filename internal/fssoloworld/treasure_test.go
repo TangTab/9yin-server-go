@@ -395,6 +395,15 @@ func TestTersureSecondTaoluLifecycleAndSave(t *testing.T) {
 	s, pl := treasureFixture(t)
 	treasureInBag(s, pl, "treasure_abc")
 	ts := pl.roleState.BagItems[0].Treasure
+	// 稀有度钉在 ≤2（开通槽 1 收 10 个的那一档）：掷出的词条里去掉凑得成三件套的 4 号——
+	// 0＋4 或 14＋4 凑齐会升到 3 级、按 30 个收，余量断言就跟着掷点偶发（实测 137/20000）。
+	props := ts.RandomProps[:0]
+	for _, prop := range ts.RandomProps {
+		if prop.ID != 4 {
+			props = append(props, prop)
+		}
+	}
+	ts.RandomProps = props
 	if _, _, err := s.grantBagItem(pl, treasure.FireWashConfigID, 30, 1); err != nil {
 		t.Fatal(err)
 	}

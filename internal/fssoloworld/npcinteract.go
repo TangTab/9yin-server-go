@@ -85,6 +85,10 @@ type npcService struct {
 	mark  uint16
 	label string
 	value string
+	// funcID / textID 显式的回执号与菜单文案键（非空时顶掉 mark 映射——踢馆行
+	// 878000000 族的文案跟 NPC 走，不在 mark 域里；tiguan.go）。
+	funcID int32
+	textID string
 }
 
 const (
@@ -242,6 +246,22 @@ func (s *Server) handleNPCObjectRequest(pl *Player, req npcObjectRequest) bool {
 			return true
 		}
 	}
+	// 宝箱（BoxNpc）：点一下即开——开盖走死亡帧、箱内物走尸体掉落箱（worldchest.go），
+	// 不弹对话菜单。
+	if isWorldChest(spawn) {
+		s.handleWorldChest(pl, spawn)
+		return true
+	}
+	// 任务采集物（收集步的来源物件）：点一下给一件任务物品，不弹对话菜单
+	// （taskobjective.go；没有对应的收集步时原样往下走）。
+	if s.taskCollectObject(pl, spawn) {
+		return true
+	}
+	// 野生采集物（矿 / 树 / 草药 / 鱼群）：点击即采集，不弹对话菜单（lifegather.go）。
+	if spawn.Gather {
+		s.handleGatherNode(pl, spawn)
+		return true
+	}
 	// 战斗类（AttackNpc 族）：战斗选靶通道（LastObject），绝不弹虚构对话。
 	if combatClass(spawn.Script) {
 		s.trace("npc interact: %s (%s) 战斗类仅选中", spawn.ConfigID, spawn.Script)
@@ -263,6 +283,8 @@ func (s *Server) handleNPCObjectRequest(pl *Player, req npcObjectRequest) bool {
 	services := npcServicesOf(spawn.Template)
 	// 「火浣台兑换宝物」NPC（运营管理专员）追加火浣台三窗＋官服兑换行（treasureentry.go）。
 	services = append(services, s.treasureMenuServices(pl, spawn.ConfigID)...)
+	// 踢馆入口 / 出口 NPC 追加「挑战」或「结算 / 离开」行（tiguan.go）。
+	services = append(services, s.tiguanMenuServices(pl, spawn.ConfigID)...)
 	s.sendNPCTalkMenu(pl, spawn, services)
 	npcMenuMu.Lock()
 	npcMenuState[pl.Conn1] = &npcActiveMenu{
@@ -364,6 +386,16 @@ func (s *Server) handleNPCMenuSelect(pl *Player, req npcObjectRequest) bool {
 		if s.treasureMenuSelect(pl, menu.services, req.FuncID) {
 			return true
 		}
+		// 踢馆行：入口「挑战 / 加入」、出口「结算 / 离开」（tiguan.go）。
+		if s.tiguanMenuSelect(pl, menu, req.FuncID) {
+			return true
+		}
+		// 「生活职业」行（模板 Job 列是职业）：拜师 / 升级要约（lifejob.go）。
+		if req.FuncID == lifeFuncID {
+			if svc, ok := npcMenuServiceByFuncID(menu.services, req.FuncID); ok && s.handleLifeJobMenu(pl, svc) {
+				return true
+			}
+		}
 	}
 	// 服务域 mark：关对话 → 业务 View（2433 selectCinematicTalkLocked
 	// 定序：closeCinematicTalk → clearActiveMenu → openSelectedService）。
@@ -411,7 +443,11 @@ func (s *Server) closeNPCTalk(pl *Player) {
 // 见 npcTalkFuncID）。
 func npcMenuServiceByFuncID(services []npcService, funcID int32) (npcService, bool) {
 	for _, svc := range services {
-		if npcTalkFuncID(svc.mark) == funcID {
+		id := svc.funcID
+		if id == 0 {
+			id = npcTalkFuncID(svc.mark)
+		}
+		if id == funcID {
 			return svc, true
 		}
 	}
@@ -505,7 +541,14 @@ func npcCinematicTalkMenu(objectID, ownerID uint32, configID string, services []
 	}
 	out = append(out, taskFrames...)
 	for _, service := range services {
-		pkt, err := entergen.CustomMessageFrame(6, entergen.CustomInt(npcTalkFuncID(service.mark)), entergen.CustomString(npcTalkTextID(service.mark)))
+		funcID, textID := service.funcID, service.textID
+		if funcID == 0 {
+			funcID = npcTalkFuncID(service.mark)
+		}
+		if textID == "" {
+			textID = npcTalkTextID(service.mark)
+		}
+		pkt, err := entergen.CustomMessageFrame(6, entergen.CustomInt(funcID), entergen.CustomString(textID))
 		if err != nil {
 			return nil, err
 		}
@@ -674,8 +717,9 @@ func (s *Server) handleNPCSelectTarget(pl *Player, message entergen.CustomInboun
 	}
 	// 点尸体紧随而来的 m431：跳过 m25 skill_pause，避免开箱后客户端被锁 5 秒。
 	// 已拾空 / 无掉落的死尸体同样跳过——尸体不是可攻击目标，锁输入只会卡住摸尸。
-	if s.isDeadCorpse(pl, targetID, targetOwner) {
-		s.trace("npc select: 尸体跳过 m25 id=%d client=%d", targetID, pl.Conn1)
+	// 宝箱同理（开过没开过都不是可攻击目标，worldchest.go）。
+	if s.isDeadCorpse(pl, targetID, targetOwner) || s.isChestTarget(pl, targetID, targetOwner) {
+		s.trace("npc select: 尸体 / 宝箱跳过 m25 id=%d client=%d", targetID, pl.Conn1)
 		return
 	}
 	pause, err := entergen.CustomMessageFrame(25, entergen.CustomInt(30000), entergen.CustomString("skill_pause"))

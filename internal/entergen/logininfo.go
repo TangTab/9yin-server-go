@@ -18,7 +18,6 @@ const (
 	MsgServerIdentity = 655 // [sid,sid,服务器名,sid,账号,账号 ID]
 	MsgStatePushHead  = 586 // [5]
 	MsgBuff           = 169 // [buff 名, obj]
-	MsgJyzDomain      = 416 // ["DomainJiuYinZhi", step]
 	MsgTimeSync       = 294 // 对钟应答
 	MsgServerTimeNow  = 52
 	MsgServerAsynTime = 2 // custom_asyn_time(i64 FILETIME 毫秒)：官服在就绪簇 m24 后 m607 前
@@ -114,11 +113,6 @@ func LoginBuffFrames(ctx Context) ([][]byte, error) {
 		frames = append(frames, frame)
 	}
 	return frames, nil
-}
-
-// JyzDomainFrame m416 九阴志域声明。
-func JyzDomainFrame(step int32) ([]byte, error) {
-	return CustomMessageFrame(MsgJyzDomain, CustomString("DomainJiuYinZhi"), CustomInt(step))
 }
 
 // TimeSyncReplyFrame m294 对钟应答：[client_ms 回显, reqid=FILETIME ms,
