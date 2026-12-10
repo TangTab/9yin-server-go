@@ -164,6 +164,9 @@ func SetNeiGongEquipPacks(fn NeiGongEquipPacksFunc) {
 type EquipItemAttrs struct {
 	Direct map[string]float64
 	Packs  []string
+	// EffectPack 模板的 EffectPackID（特殊效果包的节号；0＝没有）。面板不用它，装备行
+	// 按它带 EffectPackID（items.go appendAffixEffectProp）。
+	EffectPack int
 }
 
 // EquipItemsFunc 装备属性取面：宿主登记装备目录（share/item/equipment.ini，

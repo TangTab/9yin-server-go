@@ -1,11 +1,13 @@
 package entergen
 
 // specialweapon_test.go 特殊武器（镇派兵器 / 倚天剑）的物品行：实例没有词条时模板包走
-// 记录行通道（PropModifyPackRec / SkillModifyPackRec，倒序单行帧）、行上带模板的
-// EffectPackID、不发 PropBuilt；实例已烙词条的仍以实例为准。
+// 记录行通道（PropModifyPackRec / SkillModifyPackRec，倒序单行帧）、不发 PropBuilt；实例
+// 已烙词条的仍以实例为准。模板的 EffectPackID 不特殊——所有装备行同一条路，在这里一并
+// 钉（appendAffixEffectProp）。
 
 import (
 	"encoding/binary"
+	"strings"
 	"testing"
 
 	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
@@ -13,20 +15,21 @@ import (
 )
 
 // withSpecialWeapons 登记三把合成的特殊武器（冷月刀 / 倚天剑的模板面，另加一把模板没写
-// 特效包的），结束后撤销。
+// 特效包的）与它们的装备属性取面（模板的 EffectPackID 走这里），结束后撤销。
 func withSpecialWeapons(t *testing.T) {
 	t.Helper()
 	SetSpecialWeaponPacks(func(configID string) (SpecialWeaponPacks, bool) {
 		switch configID {
 		case "blade_zp":
-			return SpecialWeaponPacks{Props: []string{"95258", "95259", "95252", "95253"}, Skills: []string{"9659", "9679"}, EffectPack: 1715}, true
+			return SpecialWeaponPacks{Props: []string{"95258", "95259", "95252", "95253"}, Skills: []string{"9659", "9679"}}, true
 		case "sword_ytj":
-			return SpecialWeaponPacks{Props: []string{"95510", "95511", "95512", "95513"}, EffectPack: 1029}, true
+			return SpecialWeaponPacks{Props: []string{"95510", "95511", "95512", "95513"}}, true
 		case "blade_plain":
 			return SpecialWeaponPacks{Props: []string{"95258"}}, true
 		}
 		return SpecialWeaponPacks{}, false
 	})
+	withEquipEffectPacks(t, map[string]int{"blade_zp": 1715, "sword_ytj": 1029, "blade_plain": 0})
 	t.Cleanup(func() { SetSpecialWeaponPacks(nil) })
 }
 
@@ -167,16 +170,16 @@ func TestSpecialWeaponRowsCarryTemplatePacks(t *testing.T) {
 func TestSpecialWeaponInstanceAffixesWin(t *testing.T) {
 	withSpecialWeapons(t)
 	prop, skill := recIndexOf(t, "PropModifyPackRec"), recIndexOf(t, "SkillModifyPackRec")
-	// 实例已烙词条（生成时含模板默认包）：行发 PropBuilt、不发 EffectPackID，记录行只发实例词条
-	// ——与面板的「实例权威」同规则，模板包不再叠一份。
+	// 实例已烙词条（生成时含模板默认包）：行发 PropBuilt，记录行只发实例词条——与面板的
+	// 「实例权威」同规则，模板包不再叠一份。模板的 EffectPackID 照带：两位各管各的。
 	item := rolestate.BagItem{Slot: 7, ConfigID: "blade_zp", ItemType: 101, EquipType: "Weapon", ViewID: 2,
 		ItemTraits: rolestate.ItemTraits{Props: []string{"62992"}, Skills: []string{"3001"}}}
 	nums, strs := rowNames(t, bagItemViewRow(item))
 	if strs["PropBuilt"] != "1,62992;2,3001;" {
 		t.Errorf("PropBuilt = %q, want 实例词条串", strs["PropBuilt"])
 	}
-	if _, has := nums["EffectPackID"]; has {
-		t.Error("发了 PropBuilt 就不发 EffectPackID（两位互斥）")
+	if nums["EffectPackID"] != 1715 {
+		t.Errorf("实例词条在身也带模板的 EffectPackID = %v, want 1715", nums["EffectPackID"])
 	}
 	frames, err := BagItemPushFrames(item)
 	if err != nil {
@@ -196,6 +199,7 @@ func TestSpecialWeaponInstanceAffixesWin(t *testing.T) {
 func TestSpecialWeaponRowsNeedHook(t *testing.T) {
 	// 没登记取面 / 不是特殊武器：行与记录行都不带词条面（原行为）。
 	SetSpecialWeaponPacks(nil)
+	SetEquipItems(nil)
 	for name, props := range map[string][]ViewProperty{
 		"没登记·背包行":  bagItemViewRow(rolestate.BagItem{Slot: 7, ConfigID: "blade_zp", ItemType: 101, EquipType: "Weapon", ViewID: 2}),
 		"没登记·纸娃娃行": equipItemViewRow(rolestate.EquipItem{Slot: 22, ConfigID: "blade_zp", ItemType: 101, EquipType: "Weapon"}),
@@ -221,5 +225,65 @@ func TestSpecialWeaponRowsNeedHook(t *testing.T) {
 	}
 	if frames, err := EquipRowPushFrames(rolestate.EquipItem{Slot: 22, ConfigID: "sword_60501", ItemType: 102, EquipType: "Weapon"}); err != nil || len(frames) != 1 {
 		t.Fatalf("普通装备穿戴帧组 = %d 帧（err %v）, want 1", len(frames), err)
+	}
+}
+
+// withEquipEffectPacks 登记装备属性取面：只有模板的特效包这一位有用（这里不测面板），map
+// 里没有的件＝目录里没有。结束后撤销。
+func withEquipEffectPacks(t *testing.T, effect map[string]int) {
+	t.Helper()
+	SetEquipItems(func(configID string) (EquipItemAttrs, bool) {
+		pack, ok := effect[configID]
+		return EquipItemAttrs{EffectPack: pack}, ok
+	})
+	t.Cleanup(func() { SetEquipItems(nil) })
+}
+
+// TestEquipRowsCarryTemplateEffectPack 所有装备行都带模板的 EffectPackID（官服行同款：模板
+// 有才带、带的是模板值）——不限于特殊武器。没登记装备属性取面、取面不认的件不带。
+func TestEquipRowsCarryTemplateEffectPack(t *testing.T) {
+	SetEquipItems(nil)
+	// 官服抓包里的真值：helmet_veil_40403 的行带 EffectPackID=16215，等于模板值。
+	const veil = "helmet_veil_40403"
+	bag := rolestate.BagItem{Slot: 7, ConfigID: veil, ItemType: 139, EquipType: "Mask", ViewID: 2, Amount: 1}
+	doll := rolestate.EquipItem{Slot: 1, ConfigID: veil, ItemType: 139, EquipType: "Mask"}
+	if nums, _ := rowNames(t, equipItemViewRow(doll)); nums["EffectPackID"] != 0 {
+		t.Errorf("没登记装备属性取面：不该带 EffectPackID，得了 %v", nums["EffectPackID"])
+	}
+	withEquipEffectPacks(t, map[string]int{veil: 16215})
+	for name, props := range map[string][]ViewProperty{"背包行": bagItemViewRow(bag), "纸娃娃行": equipItemViewRow(doll)} {
+		nums, strs := rowNames(t, props)
+		if nums["EffectPackID"] != 16215 {
+			t.Errorf("%s：EffectPackID = %v, want 16215（模板值）", name, nums["EffectPackID"])
+		}
+		if _, has := strs["PropBuilt"]; has {
+			t.Errorf("%s：没有实例词条不该带 PropBuilt", name)
+		}
+	}
+	// 实例词条在身：PropBuilt 与 EffectPackID 各管各的，两位都带。
+	stamped := bag
+	stamped.ItemTraits = rolestate.ItemTraits{Props: []string{"62992"}}
+	nums, strs := rowNames(t, bagItemViewRow(stamped))
+	if strs["PropBuilt"] != "1,62992;" || nums["EffectPackID"] != 16215 {
+		t.Errorf("实例词条在身：PropBuilt = %q EffectPackID = %v, want 1,62992; / 16215", strs["PropBuilt"], nums["EffectPackID"])
+	}
+	// 取面不认的件（目录里没有）不带。
+	if nums, _ := rowNames(t, bagItemViewRow(rolestate.BagItem{Slot: 8, ConfigID: "cloth_001", ItemType: 141, EquipType: "Cloth", ViewID: 2})); nums["EffectPackID"] != 0 {
+		t.Errorf("取面不认的件不该带 EffectPackID，得了 %v", nums["EffectPackID"])
+	}
+	// 入包帧组与穿戴帧组的行同口径；没有词条的件不因此多发记录行。
+	frames, err := BagItemPushFrames(bag)
+	if err != nil || len(frames) != 3 {
+		t.Fatalf("入包帧组 = %d 帧（err %v）, want 3", len(frames), err)
+	}
+	if row := viewRowColumns(t, frames[1]); !strings.Contains(row, "EffectPackID=16215") {
+		t.Errorf("入包行应带 EffectPackID=16215: %s", row)
+	}
+	frames, err = EquipRowPushFrames(doll)
+	if err != nil || len(frames) != 1 {
+		t.Fatalf("穿戴帧组 = %d 帧（err %v）, want 1", len(frames), err)
+	}
+	if row := viewRowColumns(t, frames[0]); !strings.Contains(row, "EffectPackID=16215") {
+		t.Errorf("纸娃娃行应带 EffectPackID=16215: %s", row)
 	}
 }

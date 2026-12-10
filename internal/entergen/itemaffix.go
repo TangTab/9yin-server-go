@@ -18,11 +18,9 @@ import (
 )
 
 // SpecialWeaponPacks 特殊武器（镇派兵器 / 倚天剑——词条按角色实力等级分档）的模板面：
-// Props 是 @PropModifyPackRec、Skills 是 @SkillModifyPackRec（源表序），EffectPack
-// 是模板的 EffectPackID（0＝没有）。
+// Props 是 @PropModifyPackRec、Skills 是 @SkillModifyPackRec（源表序）。
 type SpecialWeaponPacks struct {
 	Props, Skills []string
-	EffectPack    int
 }
 
 // SpecialWeaponPacksFunc 特殊武器的判定与模板包取面：宿主按数据认（模板的属性包里
@@ -34,8 +32,7 @@ var specialWeaponPacks atomic.Pointer[SpecialWeaponPacksFunc]
 
 // SetSpecialWeaponPacks 登记特殊武器模板包取面（nil＝撤销）。登记后，实例没有词条
 // 的特殊武器行：模板包走与实例词条同一条记录行通道（PropModifyPackRec /
-// SkillModifyPackRec，官服方言——官服装备行的词条只有这一条通道、不发 PropBuilt），
-// 行上带模板的 EffectPackID（与 PropBuilt 互斥）。
+// SkillModifyPackRec，官服方言——官服装备行的词条只有这一条通道、不发 PropBuilt）。
 func SetSpecialWeaponPacks(fn SpecialWeaponPacksFunc) {
 	if fn == nil {
 		specialWeaponPacks.Store(nil)

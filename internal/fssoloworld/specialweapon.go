@@ -19,7 +19,8 @@ package fssoloworld
 //	       实力点数变了跟着换波段（活算，不落实例；2433 线 zhenpaiDynamicValues 同口径）
 //	倚天剑 华山论剑开关 24559 本服没有这个玩法，求值器登记为恒真（condrule.Load 的 allow）：
 //	       只看波段
-//	词条   行上挂模板包记录行＋EffectPackID（entergen.SetSpecialWeaponPacks）
+//	词条   行上挂模板包记录行（entergen.SetSpecialWeaponPacks）；EffectPackID 不特殊——
+//	       所有装备行都带模板值（装备属性取面 EquipItemAttrs.EffectPack，官服行同款）
 //	换档   applyPowerLevel：面板变了补推
 //
 // 「特殊武器」按数据认，不写死名单：模板的属性包里有一个「每一行都带条件、条件求得了、
@@ -28,8 +29,6 @@ package fssoloworld
 // 不变；条件里掺了求不了的场景门的同理（Known 不认）。
 
 import (
-	"strconv"
-
 	"github.com/lizhanyin/9yin-server-go/internal/condrule"
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/equipdata"
@@ -97,9 +96,8 @@ func buildSpecialWeapons(catalog *equipdata.Catalog, packs *modifypack.Set, eval
 		catalog.Each(func(item equipdata.Item) bool {
 			for _, pid := range item.Packs {
 				if pack, found := packs.Prop(pid); found && strengthScaled(pack, evaluator) {
-					effect, _ := strconv.Atoi(item.EffectPackID)
 					table.items[item.ConfigID] = entergen.SpecialWeaponPacks{
-						Props: item.Packs, Skills: item.SkillPacks, EffectPack: effect,
+						Props: item.Packs, Skills: item.SkillPacks,
 					}
 					break
 				}

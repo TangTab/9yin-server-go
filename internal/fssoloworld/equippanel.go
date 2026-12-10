@@ -136,6 +136,7 @@ func (s *Server) registerEquipPanel() {
 			attrs.Direct[prop.Name] += prop.Value
 		}
 		attrs.Packs = item.Packs
+		attrs.EffectPack, _ = strconv.Atoi(item.EffectPackID) // 装备行的 EffectPackID（模板值）
 		return attrs, true
 	})
 	entergen.SetEquipBuffs(func(state rolestate.RoleState) []rolestate.ActiveBuff {

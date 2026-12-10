@@ -134,14 +134,15 @@ func TestSpecialWeaponsByData(t *testing.T) {
 			t.Errorf("%s 不该算特殊武器: %+v", plain, packs)
 		}
 	}
-	// 模板面：镇派兵器 4 条属性包＋招式包＋特效包 1715；倚天剑只有 4 条属性包、特效包 1029。
+	// 模板面：镇派兵器 4 条属性包＋招式包；倚天剑只有 4 条属性包。EffectPackID 不在这份面里——
+	// 所有装备行都从装备属性取面带（TestEquipRowsCarryTemplateEffectPack）。
 	lengyue, _ := specialWeaponPacksOf("blade_leader_jyw_001")
 	if want := (entergen.SpecialWeaponPacks{Props: []string{"95258", "95259", "95252", "95253"},
-		Skills: []string{"9659", "9679", "9699", "9719", "9739", "10562", "12715"}, EffectPack: 1715}); !reflect.DeepEqual(lengyue, want) {
+		Skills: []string{"9659", "9679", "9699", "9719", "9739", "10562", "12715"}}); !reflect.DeepEqual(lengyue, want) {
 		t.Errorf("冷月刀模板面 = %+v, want %+v", lengyue, want)
 	}
 	yitian, _ := specialWeaponPacksOf("sword_ytj_001")
-	if want := (entergen.SpecialWeaponPacks{Props: []string{"95510", "95511", "95512", "95513"}, EffectPack: 1029}); !reflect.DeepEqual(yitian, want) {
+	if want := (entergen.SpecialWeaponPacks{Props: []string{"95510", "95511", "95512", "95513"}}); !reflect.DeepEqual(yitian, want) {
 		t.Errorf("倚天剑模板面 = %+v, want %+v", yitian, want)
 	}
 }
@@ -401,5 +402,68 @@ func TestSpecialWeaponTableFollowsInputs(t *testing.T) {
 		if _, ok := specialWeaponPacksOf(blade); !ok {
 			t.Errorf("%s恢复后认不出冷月刀", name)
 		}
+	}
+}
+
+// rowHas 一行解码串（「名=值|…」）里有没有这一位（按整段比，16215 不匹配 162150）。
+func rowHas(row, kv string) bool {
+	for _, field := range strings.Split(row, "|") {
+		if field == kv {
+			return true
+		}
+	}
+	return false
+}
+
+// TestEquipRowsCarryTemplateEffectPack 所有装备行都带模板的 EffectPackID（官服行同款：模板
+// 有才带、带的是模板值；用户 2026-12-10 裁决「加上」）。锚点取官服抓包里出现过的四件与两把
+// 特殊武器；入包行、纸娃娃行同值；模板没有的不带。
+func TestEquipRowsCarryTemplateEffectPack(t *testing.T) {
+	equipFixture(t)
+	for config, want := range map[string]string{
+		"helmet_veil_40403": "16215", "ng_ss_5_1": "21021", "zs_hs_5_1": "21044", "zs_hs_5_2": "21045",
+		"blade_leader_jyw_001": "1715", "sword_ytj_001": "1029",
+	} {
+		item, ok := equipCatalogCached.Item(config)
+		if !ok || item.EffectPackID != want {
+			t.Fatalf("%s：模板 EffectPackID = %q（目录里有＝%t）, want %s", config, item.EffectPackID, ok, want)
+		}
+		kv := "EffectPackID=" + want
+		bag, err := entergen.BagItemPushFrames(rolestate.BagItem{Slot: 7, ConfigID: config,
+			EquipType: item.EquipType, ItemType: item.ItemType, ViewID: 2, Amount: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row := decodeViewRow(t, bag[1]); !rowHas(row, kv) {
+			t.Errorf("%s 入包行应带 %s: %s", config, kv, row)
+		}
+		doll, err := entergen.EquipRowPushFrames(rolestate.EquipItem{Slot: 1, ConfigID: config,
+			EquipType: item.EquipType, ItemType: item.ItemType})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row := decodeViewRow(t, doll[0]); !rowHas(row, kv) {
+			t.Errorf("%s 纸娃娃行应带 %s: %s", config, kv, row)
+		}
+	}
+	// 模板没有特效包的件不带（不发 0）：取目录里 ConfigID 排最前的一件。
+	plain := ""
+	equipCatalogCached.Each(func(item equipdata.Item) bool {
+		if item.EffectPackID == "" && (plain == "" || item.ConfigID < plain) {
+			plain = item.ConfigID
+		}
+		return true
+	})
+	if plain == "" {
+		t.Fatal("目录里找不到没有特效包的装备")
+	}
+	item, _ := equipCatalogCached.Item(plain)
+	bag, err := entergen.BagItemPushFrames(rolestate.BagItem{Slot: 7, ConfigID: plain,
+		EquipType: item.EquipType, ItemType: item.ItemType, ViewID: 2, Amount: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row := decodeViewRow(t, bag[1]); strings.Contains(row, "EffectPackID") {
+		t.Errorf("%s 模板没有特效包，行上不该带: %s", plain, row)
 	}
 }
