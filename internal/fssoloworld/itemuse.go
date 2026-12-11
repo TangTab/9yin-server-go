@@ -691,11 +691,11 @@ func (s *Server) planLearnSkill(pl *Player, def *itemdata.Definition, targets []
 			continue
 		}
 		if known >= 0 {
-			// 已学：页 / 篇抬修炼上限（声明不了上限的书无生效目标）；已学的隐藏
-			// 变体抬到同一上限（skillhide.go）。
+			// 已学：页 / 篇抬修炼上限（声明不了上限的书无生效目标）；已学的形态
+			// 行（<招式>_hide* / _sky）抬到同一上限（skillhide.go）。
 			if cap > 0 {
 				plan.skillTicks = append(plan.skillTicks, skillRaise{index: known, configID: id, cap: cap})
-				planHideRaise(&pl.roleState, catalog, &plan, id, cap)
+				planVariantRaise(&pl.roleState, catalog, &plan, id, cap)
 			}
 			continue
 		}
@@ -710,8 +710,8 @@ func (s *Server) planLearnSkill(pl *Player, def *itemdata.Definition, targets []
 			MaxLevel:   cap,
 			PauseTime:  float64(skill.PauseTimeMS),
 		})
-		// 技能目录里有 <招式>_hide 的随之学会（官服学书帧序，skillhide.go）。
-		s.planHideLearn(pl, catalog, &plan, id, cap)
+		// 技能目录里有这一招形态行（<招式>_hide* / _sky）的随之学会（官服学书帧序，skillhide.go）。
+		s.planVariantLearn(pl, catalog, &plan, id, cap)
 	}
 	return plan, len(plan.learn) > 0 || len(plan.skillTicks) > 0 || len(plan.books) > 0 || len(plan.qinggong) > 0 || len(plan.qgTicks) > 0
 }

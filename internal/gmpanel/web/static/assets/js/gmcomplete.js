@@ -43,13 +43,17 @@
     { name: "tp", usage: "gm tp <who> <x> <y> <z> [orient]", desc: "场景内瞬移（0x1F LocationFrame）", args: [WHO, NUM("x"), NUM("y"), NUM("z"), OPT(NUM("朝向 弧度，缺省 1"))] },
     { name: "msg", usage: "gm msg <who> <msgId> [intArgs…]", desc: "自定义帧探针（数值寻址 mXXX）", args: [WHO, NUM("msgId 256–100000", 256, 100000), REST("int 参数，空格分隔")] },
     { name: "view", usage: "gm view <who> <40|41|43|46>", desc: "重发视图", args: [WHO, ENUM([["40", "武学"], ["41", "普攻"], ["43", "内功"], ["46", "轻功"]])] },
-    { name: "skill", usage: "gm skill <who> list | cap <configID> <n>", desc: "招式修炼上限：读数（行号 / 层 / 上限）/ 设成任意值（页 / 篇书逐页抬的同一个值，不夹曲线满层）", args: [WHO, SUB({
+    { name: "skill", usage: "gm skill <who> list | cap <configID> <n> | learn <套路> [层数|max]", desc: "招式修炼上限：读数（行号 / 层 / 上限）/ 设成任意值（页 / 篇书逐页抬的同一个值，不夹曲线满层）；learn 整套学会一套套路（已学的改到指定层）", args: [WHO, SUB({
       list: { label: "读数：已学招式的层与上限（行号 = View40 行）", args: [] },
       cap: { label: "设修炼上限（1–999 任意值，不能低于当前层）", args: [TEXT("已学招式 configID"), NUM("上限 1–999", 1, 999)] },
+      learn: { label: "整套学会一套套路（没学的新学、已学的改到指定层；伴生隐藏招跟主招）", args: [TEXT("套路键或显示名（gm bot taolus 列全部套路；random 摇一套）"), OPT(ANY(NUM("层数 ≥ 1"), ENUM([["max", "各招满层"]]))) ] },
     })] },
     { name: "flush", usage: "gm flush <who>", desc: "重放 ReadyFrames（帧对拍 / 客户端卡死恢复）", args: [WHO] },
     { name: "item", usage: "gm item <who> <configID> [amount] [viewID]", desc: "发放物品入包（0x19+0x18 成对推送，落档）", args: [WHO, ITEM, OPT(NUM("数量 1–9999", 1, 9999)), OPT(NUM("页 1–4", 1, 4))] },
     { name: "items", target: false, usage: "gm items <query> [viewID] [limit]", desc: "物品目录检索（行协议 configID|name|view|equipType|maxAmount）", args: [TEXT("关键字（- = 全量）"), OPT(NUM("页 0–4", 0, 4)), NUM("条数 1–300", 1, 300)] },
+    { name: "bag", usage: "gm bag <who> | gm bag <who> del <view> <slot> [count]", desc: "背包：列目标背包（四个分类页的行 + 扩容包）；del 删一格——count 缺省＝整组，GM 不受「不可丢弃」拦，扩容包扩出的格子里须已无物品", args: [WHO, OPT(SUB({
+      del: { label: "删一格（视图 2 道具 / 121 装备 / 123 材料 / 125 任务＝背包行，3 / 122 / 124 / 126＝扩容包）", args: [ENUM([["2", "道具页"], ["121", "装备页"], ["123", "材料页"], ["125", "任务页"], ["3", "道具扩展页"], ["122", "装备扩展页"], ["124", "材料扩展页"], ["126", "任务扩展页"]]), NUM("格"), OPT(NUM("件数（缺省＝整组）", 1))] },
+    }))] },
     { name: "taolu", target: false, usage: "gm taolu <type>", desc: "定制武器招式词条的套路清单（按键|名|实 虚 怒 条数；键填 gm equiptmpl … weapon 的套路位）", args: [ENUM(WEAPONS)] },
     { name: "equiptmpl", usage: "gm equiptmpl <who> weapon <type> [cook|smith] [taolu] | armor <slot> | wrist", desc: "定制装备：60501 家族金装入装备背包并落档（铁匠带实 / 虚 / 怒三条招式词条）", args: [WHO, SUB({
       weapon: { label: "武器（带招式词条）", args: [ENUM(WEAPONS), OPT(ENUM(CRAFTERS)), OPT(TEXT("套路键（gm taolu <type> 列出）；省略＝按武器随机套路，后两条 40% / 20% 同套路"))] },
@@ -105,12 +109,12 @@
     { name: "mail", usage: "gm mail <who> <title> <content> [itemConfig[:amount]]", desc: "GM 系统邮件（下划线转空格；离线走 store 投递）", args: [WHO, TEXT("标题（_ 转空格）"), TEXT("正文（_ 转空格）"), OPT(TEXT("附件 configID[:数量]，- = 无"))] },
     { name: "dummy", usage: "gm dummy <who> [hp|clear] [count]", desc: "面前生成训练木桩 / 清除", args: [WHO, ANY(NUM("血量 ≥ 1", 1), ENUM([["clear", "清除全部"]])), OPT(NUM("数量", 1, 20))] },
     { name: "relive", usage: "gm relive <who>", desc: "倒地（重伤 / 休克）的人立即起身：血 / 淤血线回满，休克起身后蓝也回满", args: [WHO] },
-    { name: "weather", usage: "gm weather <who> [key | set <key> | roll | list | status | auto [秒|off]]", desc: "场景天气（<who> 所在场景）：裸命令看当前档与下次轮换；key / set 切档（list 列全目录）；roll 立刻随机换一档；auto 改随机轮换的基准周期（实际 50%–150% 抖动，off＝固定晴天）", args: [WHO, OPT(ANY(SUB({
+    { name: "weather", usage: "gm weather <who> [key | set <key> | roll | list | status | auto [秒|off]]", desc: "场景天气（<who> 所在场景）：裸命令看当前档与下次轮换；key / set 切档（list 列全目录）；roll 立刻随机换一档；auto 改自动轮换的间隔秒数（缺省 1800＝半小时一次，off＝固定晴天；热值重启回 env）", args: [WHO, OPT(ANY(SUB({
       set: { label: "切到指定天气（键见 list）", args: [TEXT("天气键")] },
       roll: { label: "立刻随机换一档", args: [] },
       list: { label: "列全目录（键 / 中文 / 类型 / 特效 / 时段）", args: [] },
-      status: { label: "当前档 / 下次轮换 / 轮换开关", args: [] },
-      auto: { label: "随机轮换基准周期", args: [ANY(NUM("基准秒 1–86400", 1, 86400), ENUM([["off", "固定晴天"]]))] },
+      status: { label: "当前档 / 下次轮换 / 轮换间隔", args: [] },
+      auto: { label: "自动轮换间隔（缺省 1800）", args: [ANY(NUM("间隔秒 1–86400", 1, 86400), ENUM([["off", "固定晴天"]]))] },
     }), TEXT("天气键")))] },
     { name: "chat", usage: "gm chat <who> [say [频道] <文本…> | mute [分钟|off] | range [米]]", desc: "聊天：裸命令看禁言 / 频率 / 可视半径；say 让 <who> 说话（0x1A 说话帧，投同场景的人：频道 1 附近（可视半径内）/ 2 场景 / 3 私聊 / 4 队伍 / 9 世界，缺省 1；下划线转空格）；mute 禁言 / 解禁；range 附近频道可视半径（0＝不限）", args: [WHO, OPT(SUB({
       say: { label: "代说（0x1A 说话帧）", args: [REST("[频道] 文本（首位数字＝频道：1 附近 / 2 场景 / 3 私聊 / 4 队伍 / 9 世界；下划线转空格）")] },

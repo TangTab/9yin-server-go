@@ -8,6 +8,7 @@
 //   gm clone list 应答行       = internal/fssoloworld/clonescene.go（gmCloneCommand list）
 //   gm ngbooks 应答行          = internal/fssoloworld/gmngbooks.go（内功点数计算器全目录）
 //   gm bot taolus / list 应答行 = internal/fssoloworld/botconfig.go / bot.go（AI 玩家）
+//   gm bag 应答行              = internal/fssoloworld/gmbag.go（GM「背包」子页）
 //   日志行前缀 / 级别关键字     = internal/gmpanel/api.go（lineLevel）
 //   告警类型码                 = internal/fssolomonitor（nx_monitor.type）
 (function () {
@@ -393,6 +394,64 @@
     return out;
   }
 
+  // BAG_PAGE_CN 背包分类页的中文名（world rolestate.BagItem.ViewID：1 道具 / 2 装备 / 3 材料 / 4 任务）。
+  const BAG_PAGE_CN = ["", "道具", "装备", "材料", "任务"];
+  // BAG_QUALITY_CN 物品品质（ColorLevel 1–6＝木铜铁银金玉；0 / 表外显示空）。
+  const BAG_QUALITY_CN = ["", "木", "铜", "铁", "银", "金", "玉"];
+  // BAG_VIEWS 背包行的线缆视图号 → 分类页（客户端丢弃 msg34 [34, view, slot, count] 的 view）。
+  const BAG_VIEWS = { 2: 1, 121: 2, 123: 3, 125: 4 };
+  // BAG_EXT_VIEWS 扩展页的线缆视图号 → 分类页（扩展页上放的是扩容包）。
+  const BAG_EXT_VIEWS = { 3: 1, 122: 2, 124: 3, 126: 4 };
+
+  // parseBagLines `gm bag <who>`（目标背包；world gmbag.go）的应答行 → { count, pages:[道具, 装备,
+  // 材料, 任务], anchors, rows:[…] }；没有计数尾行回 null（world 的用法行、面板的错误文本）。
+  // 行方言（面板 echocli 已剥前导 >）：
+  //   `view|slot|configID|name|amount|maxAmount|bind|colorLevel|equipType|level|hardiness|maxHardiness|remainSec|flags|uid|seq`
+  //   `gm bag <who>: 物品 N 行（道具 a 装备 b 材料 c 任务 d）扩容包 k`   计数尾行（在最后，以它为界）
+  // 行按十六列 + 视图号形态认。view 是线缆视图号（BAG_VIEWS 背包行 / BAG_EXT_VIEWS 扩容包），
+  // 删除命令 gm bag <who> del <view> <slot> [count] 用的就是它；flags 里 A＝扩容包、D＝不可丢弃。
+  // equipType / level / hardiness / maxHardiness 只有装备页（page 2）的行和扩容包有值（world 按行帧
+  // 口径给）；colorLevel 各页都有，装备页的按行帧口径（未记回落 1）。纯函数。
+  function parseBagLines(lines) {
+    const all = (lines || []).map((line) => String(line).replace(/^>/, "").replace(/\r+$/, ""));
+    const end = all.findIndex((line) => /^gm bag .*: 物品 \d+ 行（道具 \d+ 装备 \d+ 材料 \d+ 任务 \d+）扩容包 \d+$/.test(line.trim()));
+    if (end < 0) return null;
+    const head = /^gm bag .*: 物品 (\d+) 行（道具 (\d+) 装备 (\d+) 材料 (\d+) 任务 (\d+)）扩容包 (\d+)$/.exec(all[end].trim());
+    const num = (s) => (/^-?\d+$/.test(s) ? Number(s) : 0);
+    const rows = [];
+    for (const line of all.slice(0, end)) {
+      const f = line.split("|");
+      if (f.length !== 16 || !/^\d+$/.test(f[0]) || !/^\d+$/.test(f[1])) continue;
+      const view = Number(f[0]);
+      const page = BAG_VIEWS[view] || BAG_EXT_VIEWS[view];
+      if (!page) continue;
+      rows.push({
+        view, slot: Number(f[1]), configID: f[2], name: f[3], amount: num(f[4]), maxAmount: num(f[5]), bind: num(f[6]),
+        colorLevel: num(f[7]), equipType: f[8], level: num(f[9]), hardiness: num(f[10]), maxHardiness: num(f[11]),
+        remainSec: num(f[12]), anchor: f[13].includes("A"), cantDelete: f[13].includes("D"), uid: f[14], seq: num(f[15]), page,
+      });
+    }
+    return { count: Number(head[1]), pages: [Number(head[2]), Number(head[3]), Number(head[4]), Number(head[5])], anchors: Number(head[6]), rows };
+  }
+
+  // fmtBagRemain 计时扩容包的剩余秒 → 「剩 2小时」「剩 3天4小时」「剩 30分」；≤0＝「已过期」。纯函数。
+  function fmtBagRemain(sec) {
+    if (!(sec > 0)) return "已过期";
+    const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
+    if (d) return "剩 " + d + "天" + (h ? h + "小时" : "");
+    if (h) return "剩 " + h + "小时";
+    return "剩 " + Math.max(m, 1) + "分";
+  }
+
+  // bagDurability 背包表「耐久 / 剩余」格的文字：计时的扩容包（maxHardiness＝总时长 > 0）给剩余时间；
+  // 装备页的行给 当前 / 上限（行帧只在装备页的行上带耐久族，world 那几列也只给装备页——未记回落
+  // 100 / 100）；其余空串（表格显示 -）。纯函数。
+  function bagDurability(r) {
+    if (r.maxHardiness <= 0) return "";
+    if (r.anchor) return fmtBagRemain(r.remainSec);
+    return r.page === 2 ? r.hardiness + " / " + r.maxHardiness : "";
+  }
+
   // parseNgBookLines `gm ngbooks`（内功点数计算器的全目录；world gmngbooks.go）的
   // 应答行 → { mode, books:[{id, name, school, schoolName, kind, camp, max,
   // doubled, points[]}] }。行方言（面板 echocli 已剥前导 >）：
@@ -533,7 +592,7 @@
     parseCounts, worldShort, alertTypeLabel, groupScenes, parsePos, parseState, parseXAdd, fmtXAdd, parsePanel, statePanelRows, stateCells,
     PROP_CN, LOGIC_CN, PK_CN, levelOf, parseLogLine, fmtLogDT, appendedSince, parseRatioLines, parseLootLine, parseTaoluLines, parseJingmaiInfo, parseCloneList,
     parseNgBookLines, groupNgBooks, ngLevelState, ngAggregate, parseNgLearned,
-    parseBotTaolus, parseBotList,
+    parseBotTaolus, parseBotList, parseBagLines, fmtBagRemain, bagDurability, BAG_PAGE_CN, BAG_QUALITY_CN,
     SCENE_PRESETS, ALERT_TYPES,
 
     /* ---- 派生 ---- */

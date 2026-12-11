@@ -16,7 +16,8 @@ package gmpanel
 //     血蓝 / 怒气「当前 / 上限」、五维总量(基础+加成)）、战斗面板三表（基础 / 加成 /
 //     总量，行序跟 world 的 panel 段）、旧版 world 只回存档白板时的降级；
 //   - skill_subpage.mjs「武学与修炼」：重发 View40/43/46、内功点数的独立页入口、
-//     gm actratio；
+//     gm actratio、学习套路（gm skill learn：套路下拉取 gm bot taolus 清单 / 层数留空＝
+//     满层 / 填错不发、「已学招式」读数）；
 //   - ngpoint_page.mjs「内功点数」（独立功能，不属于 GM 控制台）：gm ngbooks 目录
 //     首读常驻、按门派 / 势力 / 江湖分组、层数文本框实时算（填错 / 档缺 / 超满层）、
 //     满层 / 清空 / 筛选、载入角色已学内功（gm ngpoint <who> 逐书行）、取不到重试；
@@ -32,6 +33,10 @@ package gmpanel
 //     过滤 / 选中填招式框）、内功下拉（gm ngbooks）、gm bot spawn 的选项命令行
 //     （taolu / skills 的 configID 串 / level / neigong / nglevel / hp / dmg）、
 //     状态表（gm bot list 静默重读 / 点行选中 / 切模式 / 清除 / 解散选中）；
+//   - bag_subpage.mjs「背包」：gm bag <who> 静默读清单（四个分类页的行 + 扩容包）、
+//     分类页 / 关键字筛选、删除（确认框、成组的件可改件数、不可丢弃的件与扩容包、
+//     world 拒收时行还在、弹窗开着时换目标命令仍打原目标）、换目标重读与迟到应答
+//     丢弃、取不到给原因、行解析纯函数；
 //   - shell_test.mjs 启动壳（app.js）：导航 / 路由 / 轮询发 Bus tick（详情抽屉
 //     靠它刷）/ 自动刷新开关，详情抽屉的订阅摘除与叠开替换、未建角不出 "null"，
 //     目标下拉失败保留名单，日志「清屏」只显示新行，角色查询深链占位，补全
@@ -69,6 +74,7 @@ func TestCloneSubpageJS(t *testing.T)    { runSubpageJS(t, "clone_subpage.mjs") 
 func TestItemMailSubpageJS(t *testing.T) { runSubpageJS(t, "item_mail_subpage.mjs") }
 func TestNgPointPageJS(t *testing.T)     { runSubpageJS(t, "ngpoint_page.mjs") }
 func TestBotSubpageJS(t *testing.T)      { runSubpageJS(t, "bot_subpage.mjs") }
+func TestBagSubpageJS(t *testing.T)      { runSubpageJS(t, "bag_subpage.mjs") }
 
 // jstestScripts 回归涉及的前端脚本（相对 web/static/assets/js；pages/ 整目录另行
 // 处理，index.html 的 script 清单由 TestIndexScriptTags 守）。app.js 启动壳只在

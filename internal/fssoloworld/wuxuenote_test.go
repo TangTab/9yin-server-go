@@ -218,14 +218,14 @@ func TestHidePartnerCapFollowsMain(t *testing.T) {
 		{ConfigID: "CS_xt_yjjx09", MaxLevel: 5}, {ConfigID: "CS_xt_yjjx09_hide", MaxLevel: 5}, {ConfigID: "CS_xt_yjjx08", MaxLevel: 5},
 	}}
 	var plan itemUsePlan
-	planHideRaise(st, catalog, &plan, "CS_xt_yjjx09", 6)
+	planVariantRaise(st, catalog, &plan, "CS_xt_yjjx09", 6)
 	if len(plan.skillTicks) != 1 || plan.skillTicks[0].index != 1 || plan.skillTicks[0].cap != 6 {
 		t.Fatalf("隐藏变体应抬到 6: %+v", plan.skillTicks)
 	}
 	plan.skillTicks = nil
-	planHideRaise(st, catalog, &plan, "CS_xt_yjjx09", 5)
-	planHideRaise(st, catalog, &plan, "CS_xt_yjjx09", 3) // 书的上限更低也不降
-	planHideRaise(st, catalog, &plan, "CS_xt_yjjx08", 9)
+	planVariantRaise(st, catalog, &plan, "CS_xt_yjjx09", 5)
+	planVariantRaise(st, catalog, &plan, "CS_xt_yjjx09", 3) // 书的上限更低也不降
+	planVariantRaise(st, catalog, &plan, "CS_xt_yjjx08", 9)
 	if len(plan.skillTicks) != 0 {
 		t.Fatalf("不降、目录里没有隐藏变体的不记: %+v", plan.skillTicks)
 	}
@@ -246,7 +246,7 @@ func TestHidePartnerLearnPlan(t *testing.T) {
 	}
 	pl := &Player{}
 	var plan itemUsePlan
-	f.s.planHideLearn(pl, catalog, &plan, "CS_xt_yjjx09", 6)
+	f.s.planVariantLearn(pl, catalog, &plan, "CS_xt_yjjx09", 6)
 	if len(plan.learn) != 1 || len(plan.skillTicks) != 0 {
 		t.Fatalf("没学过的应追加一行: learn=%+v ticks=%+v", plan.learn, plan.skillTicks)
 	}
@@ -259,28 +259,28 @@ func TestHidePartnerLearnPlan(t *testing.T) {
 	pl = &Player{}
 	pl.roleState.Skills = []rolestate.StarterSkill{{ConfigID: hide.ID, MaxLevel: 5}}
 	plan = itemUsePlan{}
-	f.s.planHideLearn(pl, catalog, &plan, "CS_xt_yjjx09", 6)
+	f.s.planVariantLearn(pl, catalog, &plan, "CS_xt_yjjx09", 6)
 	if len(plan.learn) != 0 || len(plan.skillTicks) != 1 || plan.skillTicks[0].index != 0 ||
 		plan.skillTicks[0].configID != hide.ID || plan.skillTicks[0].cap != 6 {
 		t.Fatalf("已学隐藏变体应只抬上限: learn=%+v ticks=%+v", plan.learn, plan.skillTicks)
 	}
 	// 主招上限不高于它的现上限：什么都不记。
 	plan = itemUsePlan{}
-	f.s.planHideLearn(pl, catalog, &plan, "CS_xt_yjjx09", 5)
+	f.s.planVariantLearn(pl, catalog, &plan, "CS_xt_yjjx09", 5)
 	if len(plan.learn) != 0 || len(plan.skillTicks) != 0 {
 		t.Fatalf("不高于现上限不应记: learn=%+v ticks=%+v", plan.learn, plan.skillTicks)
 	}
 
-	// 触发器授予路径同规则：已学隐藏变体不重复记档；没学过的记一行并返回下标。
+	// 触发器授予路径同规则：已学形态行不重复记档；没学过的记一行并返回下标。
 	grant := &Player{}
 	grant.roleState.Skills = []rolestate.StarterSkill{{ConfigID: hide.ID, MaxLevel: 5}}
-	if index := grantHidePartner(&grant.roleState, catalog, "CS_xt_yjjx09", 6); index != -1 || len(grant.roleState.Skills) != 1 {
-		t.Fatalf("已学隐藏变体不应重复记档: index=%d skills=%+v", index, grant.roleState.Skills)
+	if granted := grantSkillVariants(&grant.roleState, catalog, "CS_xt_yjjx09", 6); len(granted) != 0 || len(grant.roleState.Skills) != 1 {
+		t.Fatalf("已学形态行不应重复记档: granted=%v skills=%+v", granted, grant.roleState.Skills)
 	}
 	grant.roleState.Skills = nil
-	if index := grantHidePartner(&grant.roleState, catalog, "CS_xt_yjjx09", 6); index != 0 || len(grant.roleState.Skills) != 1 ||
-		grant.roleState.Skills[0].ConfigID != hide.ID || grant.roleState.Skills[0].MaxLevel != 6 {
-		t.Fatalf("没学过的应记一行并返回下标: index=%d skills=%+v", index, grant.roleState.Skills)
+	if granted := grantSkillVariants(&grant.roleState, catalog, "CS_xt_yjjx09", 6); len(granted) != 1 || granted[0] != 0 ||
+		len(grant.roleState.Skills) != 1 || grant.roleState.Skills[0].ConfigID != hide.ID || grant.roleState.Skills[0].MaxLevel != 6 {
+		t.Fatalf("没学过的应记一行并返回下标: granted=%v skills=%+v", granted, grant.roleState.Skills)
 	}
 }
 

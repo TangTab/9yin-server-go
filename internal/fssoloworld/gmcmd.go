@@ -105,7 +105,7 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		return
 	}
 	if len(fields) < 2 {
-		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|equiptmpl|treasure|mail|dummy|bot|scene|guide|rage|move|livepoint|faculty|holdfaculty|livespeed|actratio|five|pk|jingmai|title|origin|ngpoint|binglu|trigger|vip|relive|weather|chat|shop|body|chest|life|jyz|wuji|companion|tiguan|save> <who> [args]\r>gm ratio [key [倍率|reset]] / gm loot [normal|always|off|reset] / gm items <query> [viewID] [limit] / gm taolu <type> / gm ngbooks / gm bot taolus：无目标玩家\r>end\r")
+		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|bag|equiptmpl|treasure|mail|dummy|bot|scene|guide|rage|move|livepoint|faculty|holdfaculty|livespeed|actratio|five|pk|jingmai|title|origin|ngpoint|binglu|trigger|vip|relive|weather|chat|shop|body|chest|life|jyz|wuji|companion|tiguan|save> <who> [args]\r>gm ratio [key [倍率|reset]] / gm loot [normal|always|off|reset] / gm items <query> [viewID] [limit] / gm taolu <type> / gm ngbooks / gm bot taolus：无目标玩家\r>end\r")
 		return
 	}
 	sub, who := fields[0], fields[1]
@@ -307,8 +307,8 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		}
 		fmt.Fprintf(nc, ">gm view %s: view %s rebuilt (%d frames)\r", who, fields[2], len(frames))
 	case "skill":
-		// gm skill <who> <list|cap <configID> <n>>：招式修炼上限读数与直设
-		//（页 / 篇书抬的同一个值；gmskill.go）。
+		// gm skill <who> <list|cap <configID> <n>|learn <套路> [层]>：招式修炼上限读数
+		// 与直设（页 / 篇书抬的同一个值）、整套学套路（gmskill.go / gmskilllearn.go）。
 		s.gmSkillCommand(nc, pl, who, fields)
 	case "flush":
 		// 重放 ReadyFrames（登录信息簇+位置，0x0B 进场帧不含——对拍/
@@ -361,6 +361,10 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		s.sendRoleSave(pl)
 		fmt.Fprintf(nc, ">gm item %s: %s x%d → view %d slot %d (0x19+0x18, saved)\r",
 			who, configID, amount, viewID, item.Slot)
+	case "bag":
+		// gm bag <who>：列背包（分类页行 + 扩展包）；gm bag <who> del <view>
+		// <slot> [count]：删一格，走客户端丢弃同一条扣件链（gmbag.go）。
+		s.gmBagCommand(nc, pl, who, fields)
 	case "equiptmpl":
 		// GM 定制（模板）装备生成：60501 家族＋词条（weapon 厨师/铁匠、
 		// armor 八部位固定红词条、wrist 徒手/暗器招式口径）。

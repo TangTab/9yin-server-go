@@ -6,6 +6,7 @@ package fssoloworld
 
 import (
 	"encoding/binary"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -97,7 +98,7 @@ func decodeWeatherRow(t *testing.T, f []byte) (target byte, obj, own uint32, row
 			cells = append(cells, "w:"+itoa(int(binary.LittleEndian.Uint16(f[off:]))))
 			off += 2
 		case 4:
-			cells = append(cells, "I:"+itoa(int(binary.LittleEndian.Uint64(f[off:]))))
+			cells = append(cells, "I:"+strconv.FormatInt(int64(binary.LittleEndian.Uint64(f[off:])), 10))
 			off += 8
 		case 7:
 			n := int(binary.LittleEndian.Uint32(f[off:]))
@@ -131,7 +132,7 @@ func decodeWeatherGrid(t *testing.T, f []byte) (target byte, obj, own uint32, co
 			cells = append(cells, itoa(col)+":"+"w"+itoa(int(binary.LittleEndian.Uint16(f[off:]))))
 			off += 2
 		case 4:
-			cells = append(cells, itoa(col)+":"+"I"+itoa(int(binary.LittleEndian.Uint64(f[off:]))))
+			cells = append(cells, itoa(col)+":"+"I"+strconv.FormatInt(int64(binary.LittleEndian.Uint64(f[off:])), 10))
 			off += 8
 		case 7:
 			n := int(binary.LittleEndian.Uint32(f[off:]))
@@ -222,9 +223,9 @@ func TestWeatherEnterRandomInitial(t *testing.T) {
 	if strings.Join(c, " ") != strings.Join(a, " ") {
 		t.Fatalf("两个场景各掷各的：丙 %v", c)
 	}
-	// 掷点次数：alpha 初值 1＋alpha 排期 1（同场景第二个人不再掷）＋beta 场景
-	// 初值 1＋beta 场景排期 1。
-	if picks != 4 {
+	// 掷点次数：alpha 初值 1＋beta 场景初值 1（同场景第二个人不再掷；排期是固定
+	// 间隔，不掷点）。
+	if picks != 2 {
 		t.Fatalf("掷点次数 = %d", picks)
 	}
 }
@@ -247,11 +248,11 @@ func TestWeatherSetOnlyReachesSameScene(t *testing.T) {
 			t.Fatalf("逐格 = %v", cells)
 		}
 	}
-	if w := s.weatherOf("scenealpha", time.Now()); w.preset.Key != "heavy_rain" || w.timeID != "Heavy_rain_001" {
+	if w := s.weatherOf("scenealpha", "", time.Now()); w.preset.Key != "heavy_rain" || w.timeID != "Heavy_rain_001" {
 		t.Fatalf("alpha = %+v", w)
 	}
 	// 丙（beta 场景）零帧；beta 仍是初值（掷点末位＝大雪）。
-	if w := s.weatherOf("scenebeta", time.Now()); w.preset.Key != "heavy_snow" {
+	if w := s.weatherOf("scenebeta", "", time.Now()); w.preset.Key != "heavy_snow" {
 		t.Fatalf("beta 被动了 = %+v", w)
 	}
 	// 切回晴天：不带 Para，时段沿用 Heavy_rain_001。
@@ -259,7 +260,7 @@ func TestWeatherSetOnlyReachesSameScene(t *testing.T) {
 	if sent := s.setSceneWeather("scenealpha", weatherdata.Clear(), "test"); sent != 2 {
 		t.Fatalf("送达 %d，want 2", sent)
 	}
-	if w := s.weatherOf("sceneALPHA", time.Now()); w.preset.Type != 0 || w.preset.TXID != "" || w.timeID != "Heavy_rain_001" {
+	if w := s.weatherOf("sceneALPHA", "", time.Now()); w.preset.Type != 0 || w.preset.TXID != "" || w.timeID != "Heavy_rain_001" {
 		t.Fatalf("alpha 晴天 = %+v", w)
 	}
 }
@@ -272,28 +273,28 @@ func TestWeatherAutoTick(t *testing.T) {
 	s.weather.auto = time.Minute
 	s.weather.mu.Unlock()
 	t0 := time.Now()
-	first := s.weatherOf("scenealpha", t0)
-	if first.preset.Key != "heavy_snow" || !first.next.Equal(t0.Add(90*time.Second)) {
-		t.Fatalf("初值 = %s next=%v（want %v）", first.preset.Key, first.next, t0.Add(90*time.Second))
+	first := s.weatherOf("scenealpha", "", t0)
+	if first.preset.Key != "heavy_snow" || !first.next.Equal(t0.Add(time.Minute)) {
+		t.Fatalf("初值 = %s next=%v（want %v）", first.preset.Key, first.next, t0.Add(time.Minute))
 	}
-	if beta := s.weatherOf("scenebeta", t0); beta.preset.Key != "heavy_snow" {
+	if beta := s.weatherOf("scenebeta", "", t0); beta.preset.Key != "heavy_snow" {
 		t.Fatalf("beta 初值 = %s", beta.preset.Key)
 	}
-	s.weatherTick(t0.Add(89 * time.Second))
+	s.weatherTick(t0.Add(59 * time.Second))
 	if _, grids := weatherRecordFrames(t, *frames); len(grids) != 0 {
 		t.Fatalf("没到点就换了：%d 帧", len(grids))
 	}
-	s.weatherTick(t0.Add(91 * time.Second))
+	s.weatherTick(t0.Add(61 * time.Second))
 	_, grids := weatherRecordFrames(t, *frames)
 	if len(grids) != 3 {
 		t.Fatalf("到点换天逐格帧 %d，want 3（甲乙＋丙）", len(grids))
 	}
-	second := s.weatherOf("scenealpha", time.Now())
+	second := s.weatherOf("scenealpha", "", time.Now())
 	if second.preset.Key != "medium_snow" || second.preset.Key == first.preset.Key {
 		t.Fatalf("换天后 = %s（want medium_snow）", second.preset.Key)
 	}
 	// beta 场景（丙在场）同一拍也到点：各换各的。
-	if w := s.weatherOf("scenebeta", time.Now()); w.preset.Key != "medium_snow" {
+	if w := s.weatherOf("scenebeta", "", time.Now()); w.preset.Key != "medium_snow" {
 		t.Fatalf("beta = %s", w.preset.Key)
 	}
 
@@ -305,16 +306,16 @@ func TestWeatherAutoTick(t *testing.T) {
 	solo.setWeatherSceneForTest("SceneGamma")
 	t1 := time.Now()
 	s.weatherEnterPush(solo)
-	gamma := s.weatherOf("scenegamma", t1)
+	gamma := s.weatherOf("scenegamma", "", t1)
 	solo.State = PlOffline
-	s.weatherTick(t1.Add(3 * time.Minute)) // 周期至多 90 秒，早已到点
+	s.weatherTick(t1.Add(3 * time.Minute)) // 周期 60 秒，早已到点
 	// 进场那一帧落簿的时间是 weatherEnterPush 自己取的 now，与 t1 隔着一次目录读；
 	// 「没被换过」看的是这一行还是进场时那一行（档与落簿时刻都没动）。
-	if w := s.weatherOf("scenegamma", t1.Add(3*time.Minute)); w.preset.Key != gamma.preset.Key || !w.changedAt.Equal(gamma.changedAt) {
+	if w := s.weatherOf("scenegamma", "", t1.Add(3*time.Minute)); w.preset.Key != gamma.preset.Key || !w.changedAt.Equal(gamma.changedAt) {
 		t.Fatalf("没人在线的场景被换了：%+v（进场时 %+v）", w, gamma)
 	}
 	solo.State = PlOnline
-	after := s.weatherOf("scenegamma", t1.Add(3*time.Minute))
+	after := s.weatherOf("scenegamma", "", t1.Add(3*time.Minute))
 	if !after.next.After(t1.Add(3 * time.Minute)) {
 		t.Fatalf("进场后没重新排期：next=%v", after.next)
 	}
@@ -378,7 +379,7 @@ func TestWeatherAutoOff(t *testing.T) {
 		t.Fatalf("关着轮换还在换：%d 帧", len(grids))
 	}
 	s.setSceneWeather("scenealpha", weatherdata.Clear(), "test")
-	if w := s.weatherOf("scenealpha", time.Now()); !w.next.IsZero() {
+	if w := s.weatherOf("scenealpha", "", time.Now()); !w.next.IsZero() {
 		t.Fatalf("关着轮换却排了期：%v", w.next)
 	}
 }
@@ -401,7 +402,7 @@ func TestWeatherGMCommand(t *testing.T) {
 	if got := gm("weather", "acct", "heavy_snow"); !strings.Contains(got, "送达 1 人") {
 		t.Fatalf("切档 = %q", got)
 	}
-	if w := s.weatherOf("scenealpha", time.Now()); w.preset.Key != "heavy_snow" {
+	if w := s.weatherOf("scenealpha", "", time.Now()); w.preset.Key != "heavy_snow" {
 		t.Fatalf("切档后 = %s", w.preset.Key)
 	}
 	if got := gm("weather", "acct", "no-such-weather"); !strings.Contains(got, "unknown key") {
@@ -410,7 +411,13 @@ func TestWeatherGMCommand(t *testing.T) {
 	if got := gm("weather", "acct", "list"); !strings.Contains(got, "light_rain") || !strings.Contains(got, "clear") {
 		t.Fatalf("list = %q", got)
 	}
-	if got := gm("weather", "acct", "auto", "120"); !strings.Contains(got, "基准 120s") {
+	// 改间隔：先排到 300 秒后（auto 300 → roll 一次，场景排期在 300 秒后），再改成 120——
+	// 各场景从现在起按新间隔重排（固定间隔，不抖动）；只改数值不重排的话下次轮换还停在 300 秒后。
+	// 掷点取末位（避开当前的大雪 → 中雪），下面那次 roll 取 0 仍落在晴天。
+	gm("weather", "acct", "auto", "300")
+	s.weather.roll = func(n int) int { return n - 1 }
+	gm("weather", "acct", "roll")
+	if got := gm("weather", "acct", "auto", "120"); !strings.Contains(got, "每 120s 换一次") {
 		t.Fatalf("auto = %q", got)
 	}
 	s.weather.mu.Lock()
@@ -418,6 +425,11 @@ func TestWeatherGMCommand(t *testing.T) {
 	s.weather.mu.Unlock()
 	if auto != 120*time.Second {
 		t.Fatalf("auto = %v", auto)
+	}
+	// 改间隔后各场景从现在起重排：下次轮换 ≈ 现在＋120 秒（固定间隔，不抖动）。
+	next := s.weatherOf("scenealpha", "", time.Now()).next
+	if !next.After(time.Now().Add(119*time.Second)) || !next.Before(time.Now().Add(121*time.Second)) {
+		t.Fatalf("改间隔后没按新间隔重排：next=%v", next)
 	}
 	s.weather.roll = func(n int) int { return 0 }
 	if got := gm("weather", "acct", "roll"); !strings.Contains(got, "clear") {
@@ -437,8 +449,11 @@ func TestWeatherGMCommand(t *testing.T) {
 	}
 }
 
-// TestWeatherAutoFromEnv 基准周期的缺省与 env 开关。
+// TestWeatherAutoFromEnv 轮换周期的缺省与 env 开关：缺省半小时一次（用户 2026-12-10）。
 func TestWeatherAutoFromEnv(t *testing.T) {
+	if weatherAutoDefault != 30*60 {
+		t.Fatalf("缺省周期 = %ds，want 1800（半小时一次）", weatherAutoDefault)
+	}
 	t.Setenv(weatherAutoEnv, "")
 	if d := weatherAutoFromEnv(); d != weatherAutoDefault*time.Second {
 		t.Fatalf("缺省 = %v", d)

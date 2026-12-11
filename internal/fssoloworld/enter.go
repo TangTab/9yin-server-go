@@ -346,6 +346,9 @@ func (s *Server) storeLoadEnter(id1 uint32, p []byte) bool {
 	// 技能行修炼上限对齐配置：老档按目录逐级行数记的 20 夹到可修炼满层、没记的补上
 	//（skillmax.go——进场帧的 View40 行按夹后的档建）。
 	s.skillMaxLoginPrepare(pl)
+	// 一招的形态行登录对齐：主招的 <招式>_hide* / _sky 没学的补上、层与上限对到主招
+	//（skillhide.go——进场帧的 View40 行按对齐后的档建）。
+	s.skillFormLoginPrepare(pl)
 	// 新坐骑时效结算（mount.go A1）：按日切收 DaysLeft、过期行在记录海下发
 	// 前删掉（登录不上马，无需下马帧）。
 	rolestate.SettleMountDays(&pl.roleState, rolestate.OLEDayOf(time.Now()))
@@ -427,7 +430,11 @@ func (s *Server) clientReady(pl *Player) {
 		return
 	}
 	if nativeEnterEnabled() && pl.haveRoleState {
-		frames, err := entergen.ReadyFrames(s.enterContext(pl, false), time.Now())
+		ctx := s.enterContext(pl, false)
+		// 就绪簇的 m496（游戏历对齐，weather.go）：老号登录发；官服新建角色的第一次
+		// 进场（人在新手场景）不发——建号抓包、队伍包首进都没有这一帧。
+		ctx.SceneTime = s.weatherLoginSceneTime(pl, time.Now())
+		frames, err := entergen.ReadyFrames(ctx, time.Now())
 		if err != nil {
 			s.trace("native ready generate failed client=%d: %v（回退 golden）", pl.Conn1, err)
 			n := s.replayGoldenFrames(pl, readyGoldenFrames)

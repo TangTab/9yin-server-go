@@ -525,10 +525,20 @@ func TestBotProfileApply(t *testing.T) {
 				t.Errorf("%s 占了两行", sk.id)
 			}
 		}
-		// 伴生隐藏招（目录有 <招式>_hide 的才随之学会，skillhide.go）：层跟主招。这里
-		// 再调一次 grantHidePartner 应当原样返回已有行的下标（幂等）。
-		if hide := grantHidePartner(st, skills, sk.id, sk.cap); hide >= 0 && st.Skills[hide].Level != 4 {
-			t.Errorf("%s 的隐藏招层=%d，want 4", sk.id, st.Skills[hide].Level)
+		// 伴生形态行（目录有这一招 <招式>_hide* / _sky 的才随之学会，skillhide.go）：层、上限
+		// 跟主招；再授一次不重复记档（幂等）。
+		for _, form := range skillVariantsOf(skills, sk.id) {
+			index := skillIndexOf(st, form.ID)
+			if index < 0 {
+				t.Errorf("%s 的形态行 %s 没学到档上", sk.id, form.ID)
+				continue
+			}
+			if row := st.Skills[index]; row.Level != 4 || row.MaxLevel < 4 {
+				t.Errorf("%s 的形态行 %s =%+v，want 层 4、上限不低于 4", sk.id, form.ID, row)
+			}
+			if again := grantSkillVariants(st, skills, sk.id, sk.cap); len(again) != 0 {
+				t.Errorf("%s 的形态行重复记档: %v", sk.id, again)
+			}
 		}
 	}
 	if book := equipBookOf(st, "ng_wd_001"); book == nil || st.CurNeiGong != "ng_wd_001" {

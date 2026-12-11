@@ -32,6 +32,14 @@ const sampleToolINI = "" +
 	"[card_item_19999]\nCardID=9999\nItemType=88\n\n" +
 	"[Tab_b_cloth_001]\nCardID=118\nItemType=602\n\n"
 
+// sampleCardHeadINI 风物志头表（ini/ui/attire/card_head.ini；真实文件是 UTF-8）：118 男女
+// 各带头，258 只有动作没有头，9999 不在目录。
+const sampleCardHeadINI = "" +
+	"[118]\nFemaleModelData=Hat,obj\\char\\g_118\\g_helmet\nFemaleIcon=icon\\equip\\g_118.png\n" +
+	"MaleModelData=Hat,obj\\char\\b_118\\b_helmet\nMaleIcon=icon\\equip\\b_118.png\nMaleAction=cs_0h_10\n\n" +
+	"[258]\nMaleAction=fwz_weapon_junzi\n\n" +
+	"[9999]\nMaleModelData=Hat,obj\\char\\b_9999\\b_helmet\n"
+
 func writeCardTree(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
@@ -51,6 +59,7 @@ func writeCardTree(t *testing.T) string {
 	}
 	write("share/rule/card.ini", sampleCardINI)
 	write("share/item/tool_item.ini", sampleToolINI)
+	write("ini/ui/attire/card_head.ini", sampleCardHeadINI)
 	return root
 }
 
@@ -115,6 +124,69 @@ func TestLoadCatalog(t *testing.T) {
 	}
 	if _, ok := c.ItemOfCard(118); ok {
 		t.Fatal("卡 118 没有卡牌道具，不应反查出道具")
+	}
+	// 风物志的头（card_head.ini）：按卡号 / 性别取 Hat 段；只有动作的节、目录外的卡号不记。
+	for id, want := range map[int32][2]string{
+		118: {`obj\char\b_118\b_helmet`, `obj\char\g_118\g_helmet`},
+		258: {"", ""},
+		751: {"", ""},
+	} {
+		for i, sex := range []int{SexMale, SexFemale} {
+			if got := c.Head(id, sex); got != want[i] {
+				t.Fatalf("卡 %d 性别 %d 的头 = %q, want %q", id, sex, got, want[i])
+			}
+		}
+	}
+	if c.Head(9999, SexMale) != "" {
+		t.Fatal("目录外的卡号不应有头")
+	}
+}
+
+// TestCardHeadOwnHatNotRecorded 卡在该性别下自带 Hat 时不记头（客户端 on_grid_head_click：
+// 衣卡模型里有 Hat 就不理会单独配置的头）；按性别各判各的。
+func TestCardHeadOwnHatNotRecorded(t *testing.T) {
+	root := t.TempDir()
+	mkdir := func(rel string) string {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	cardINI := "[10]\nName=自带帽\nMainType=2\nSubType=1\nflag=1\n" +
+		"MaleModelData=Hat,obj\\char\\b_10\\b_helmet;Cloth,obj\\char\\b_10\\b_cloth\n" +
+		"FemaleModelData=Cloth,obj\\char\\g_10\\g_cloth\n"
+	headINI := "[10]\nMaleModelData=Hat,obj\\char\\b_10\\b_other_helmet\nFemaleModelData=Hat,obj\\char\\g_10\\g_helmet\n"
+	if err := os.WriteFile(mkdir("share/rule/card.ini"), []byte(cardINI), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mkdir("ini/ui/attire/card_head.ini"), []byte(headINI), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Head(10, SexMale); got != "" {
+		t.Fatalf("男装自带 Hat，不应另记头：得 %q", got)
+	}
+	if got := c.Head(10, SexFemale); got != `obj\char\g_10\g_helmet` {
+		t.Fatalf("女装没有自带 Hat，头 = %q", got)
+	}
+}
+
+// TestLoadWithoutHeadTable 数据根没铺 card_head.ini 不算错：目录照常，头一律空。
+func TestLoadWithoutHeadTable(t *testing.T) {
+	root := writeCardTree(t)
+	if err := os.Remove(filepath.Join(root, "ini", "ui", "attire", "card_head.ini")); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(root)
+	if err != nil || c.Len() != 7 {
+		t.Fatalf("缺头表装载：err=%v 卡数=%d", err, c.Len())
+	}
+	if c.Head(118, SexMale) != "" {
+		t.Fatal("没有头表不应有头")
 	}
 }
 
@@ -225,5 +297,22 @@ func TestLoadRealRoot(t *testing.T) {
 	if bad > c.Len()/20 {
 		t.Fatalf("衣着卡没有模型的过多：%d", bad)
 	}
-	t.Logf("真实树卡 %d 张、最大卡号 %d、卡牌道具 %d 件、衣着卡无模型 %d、武器卡无动作集 %d", c.Len(), c.MaxID(), items, bad, noMode)
+	// 头表（真实树 2026-12-10 实测 183 节、161 张带 Hat 段；进目录的客户端树 159 张、部署根 158 张）。
+	// 官服大号登陆包本人建档帽位就是在用衣卡墨染玉尘衫 [435] 的头（tmp/wholebody/dahao_full.txt #142）。
+	heads := 0
+	for _, id := range c.IDs() {
+		if c.Head(id, SexMale) != "" || c.Head(id, SexFemale) != "" {
+			heads++
+		}
+	}
+	if heads < 150 || heads > 170 {
+		t.Fatalf("真实树进目录的带头卡 = %d, want 159（客户端树）/ 158（部署根）", heads)
+	}
+	if got := c.Head(435, SexMale); got != `obj\char\b_festival_1_62\b_helmet_1_62` {
+		t.Fatalf("卡 435 男头 = %q", got)
+	}
+	if got := c.Head(118, SexFemale); got != `obj\char\g_festival_1_2\g_helmet_1_2` {
+		t.Fatalf("卡 118 女头 = %q", got)
+	}
+	t.Logf("真实树卡 %d 张、最大卡号 %d、卡牌道具 %d 件、衣着卡无模型 %d、武器卡无动作集 %d、带头模型的卡 %d", c.Len(), c.MaxID(), items, bad, noMode, heads)
 }

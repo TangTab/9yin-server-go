@@ -224,6 +224,12 @@ func heldWeaponType(st *rolestate.RoleState) int32 {
 // ItemType）相同时顶上，取第一张匹配的，模型前缀推 WeaponMode——三档都在，不跟档位；
 // 披风 → Cloak、腰饰 → Waist、背饰 / 臂饰 / 擂台旗 → CardDecorates（"back:m;Arm:m;Flag:m"）；
 // 面具卡 → MaskCard（三档都在）；坐骑卡不进外观层（骑乘未接）。
+//
+// 风物志的头（「头发」）跟衣走：给出此刻这件衣的那张身体卡在 card_head.ini 里单独
+// 配置了头，就带它的头（CardHead；只在江湖装档，与身体卡同进退）。它是帽位最低的一档
+// （entergen/cosmetic.go）——占帽位的风物志（独立的帽卡 / 模型串自带 Hat 段的卡）不分穿戴
+// 先后都压过它（用户 2026-12-10 晚裁决「帽卡永远压过头」），槽上的真帽 / 图纸帽也照常压过
+// 它（用户 2026-12-11 确认维持）。
 func cosmeticLayersOf(st *rolestate.RoleState) entergen.CosmeticLayers {
 	layers := entergen.CosmeticLayers{}
 	sex := carddata.Sex(st.Sex)
@@ -239,11 +245,12 @@ func cosmeticLayersOf(st *rolestate.RoleState) entergen.CosmeticLayers {
 	layers.Weapon, layers.WeaponMode, layers.MaskCard = cards.Weapon, cards.WeaponMode, cards.MaskCard
 	if entergen.ShowEquipMode(st) == 0 {
 		layers.Cards, layers.Cloak, layers.Waist, layers.Decorates = cards.Cards, cards.Cloak, cards.Waist, cards.Decorates
+		layers.CardHead = cards.CardHead
 	}
 	return layers
 }
 
-// cardLayersOf 穿戴中卡牌的装饰层（身体四槽 / 武器卡 / 装饰卡）。
+// cardLayersOf 穿戴中卡牌的装饰层（身体四槽 / 武器卡 / 装饰卡 / 跟衣走的风物志头）。
 func cardLayersOf(st *rolestate.RoleState, sex int) entergen.CosmeticLayers {
 	layers := entergen.CosmeticLayers{}
 	catalog := cardCatalogSnapshot()
@@ -253,7 +260,8 @@ func cardLayersOf(st *rolestate.RoleState, sex int) entergen.CosmeticLayers {
 	layers.Cards = map[string]string{}
 	decorates := map[string]string{}
 	held := heldWeaponType(st)
-	for _, id := range st.Cards.Equipped {
+	clothAt := -1 // 给出此刻这件衣的卡在穿戴表里的下标（后穿者胜）；风物志的头跟它走
+	for i, id := range st.Cards.Equipped {
 		card, ok := catalog.Get(id)
 		if !ok {
 			continue
@@ -277,8 +285,15 @@ func cardLayersOf(st *rolestate.RoleState, sex int) entergen.CosmeticLayers {
 				// 坐骑卡走骑乘（180 子令 14，未接）
 			default:
 				layers.Cards[part] = model
+				if part == "Cloth" {
+					clothAt = i
+				}
 			}
 		}
+	}
+	if clothAt >= 0 {
+		// 卡牌层里有帽（占帽位的风物志：独立的帽卡 / 模型串自带 Hat 段的卡）时它轮不到：谁压谁在帧层按档位判（cosmetic.go）
+		layers.CardHead = catalog.Head(st.Cards.Equipped[clothAt], sex)
 	}
 	var segs []string
 	for _, part := range []string{"back", "Arm", "Flag"} {

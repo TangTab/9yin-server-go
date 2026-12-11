@@ -310,8 +310,10 @@ func (s *Server) reentryReady(pl *Player, pending *sceneSwitchState) {
 	//（weather.go；位次同登录进场段）。
 	sent += s.weatherEnterPush(pl)
 	sent += s.bodyEnterPush(pl) // 小体格的号补推体型属性批（bodysize.go）
-	// 就绪信息簇 m607/m52/m586 + 登录 buff m169（官方切图=第二爆发整段
-	// 重演，wholesale 两相位定案——随 0x0C 清对象丢失，整推重建）。
+	// 就绪信息簇 m496/m607/m52/m586 + 登录 buff m169（官方切图=第二爆发整段
+	// 重演，wholesale 两相位定案——随 0x0C 清对象丢失，整推重建）。m496 是游戏历
+	// 对齐（切图重入必发，weather.go）。
+	ctx.SceneTime = s.weatherSceneTimeOf(pl, time.Now())
 	if info, err := entergen.ReadyInfoFrames(ctx, time.Now()); err == nil {
 		for _, frame := range info {
 			s.sendToClient(pl, frame)

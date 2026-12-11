@@ -160,15 +160,17 @@ func bodySeriesOfConfig(configID string) int {
 //	槽上的件绑了梳妆阁图纸（且有模型）→ 图纸模型（先于幻化 / 自身外观：图标与
 //	模型同源于图纸，ItemTraits.Blend）；
 //	有外观数据（宿主登记的 ArtPack → itemartstatic：模型按性别）→ 用它；
-//	没有外观数据 → 衣 / 裤 / 鞋按 ConfigID 系号推（布衣族 0001 → 001 族），
-//	帽槽回填发型（帽件模型映射未定版时的旧口径）；
+//	没有外观数据 → 衣 / 裤 / 鞋按 ConfigID 系号推（布衣族 0001 → 001 族）；
+//	帽槽：在显示的衣卡单独配置的风物志头（cosmetic.go CardHead——帽位最低的一档，
+//	只在上面这些都没轮到时顶上）→ 回填发型（帽件模型映射未定版时的旧口径）；
 //	空槽 → 裸身 000 族。
 func EquipSlotModel(state *rolestate.RoleState, slot int) string {
 	part := bodyPartOfSlot(slot)
 	if part == "" && slot != EquipSlotHat {
 		return ""
 	}
-	if layers, ok := CosmeticOf(state); ok {
+	layers, hasLayers := CosmeticOf(state)
+	if hasLayers {
 		if model := cosmeticModel(layers, slot); model != "" {
 			return model
 		}
@@ -188,13 +190,16 @@ func EquipSlotModel(state *rolestate.RoleState, slot int) string {
 			return model
 		}
 		if slot == EquipSlotHat {
-			break // 帽件没有外观数据：仍显发型
+			break // 帽件没有外观数据：落到风物志头 / 发型
 		}
 		configID := appearanceConfigOf(equip)
 		if !strings.HasPrefix(configID, part+"_") {
 			break // 槽上挂着非本部位件（异常档）：回落裸身
 		}
 		return clothSeriesModel(sexChar, part, bodySeriesOfConfig(configID))
+	}
+	if hasLayers && slot == EquipSlotHat && layers.CardHead != "" {
+		return layers.CardHead
 	}
 	return bareSlotModel(state, slot)
 }
@@ -283,13 +288,14 @@ func ShowEquipMode(state *rolestate.RoleState) int32 {
 // 先看装饰层（卡牌 > 整套 > 分件，宿主登记取面才有；空槽也顶上），再看槽上的件
 // 绑的图纸（blendModel），再看外观数据（帽也在这里给出模型），没有再按 ConfigID
 // 系号推（帽没有旧口径）。服装声明不渲染的部位给空串：外观组跳过，由单值帧（EquipSlotModel）
-// 显式清。
+// 显式清。帽位的最后一档是在显示的衣卡单独配置的风物志头（cosmetic.go CardHead）。
 func wornSlotModel(state *rolestate.RoleState, slot int) string {
 	part := bodyPartOfSlot(slot)
 	if part == "" && slot != EquipSlotHat {
 		return ""
 	}
-	if layers, ok := CosmeticOf(state); ok {
+	layers, hasLayers := CosmeticOf(state)
+	if hasLayers {
 		if model := cosmeticModel(layers, slot); model != "" {
 			return model
 		}
@@ -310,11 +316,14 @@ func wornSlotModel(state *rolestate.RoleState, slot int) string {
 			return model
 		}
 		if slot == EquipSlotHat {
-			return ""
+			break // 帽件没有外观数据：落到风物志头
 		}
 		if strings.HasPrefix(configID, part+"_") {
 			return clothSeriesModel(sexChar, part, bodySeriesOfConfig(configID))
 		}
+	}
+	if hasLayers && slot == EquipSlotHat {
+		return layers.CardHead
 	}
 	return ""
 }
@@ -402,7 +411,8 @@ func weaponLooks(state *rolestate.RoleState, layers CosmeticLayers, hasLayers bo
 // EquipAppearanceProps 穿/脱后的外观 0x10 属性组（2433 线 appearanceFrame
 // 方言）：ShowEquipType（存档的显示档位：0 江湖装 / 1 身份装 / 2 时装；越界回 0。装饰层
 // 显示什么由宿主按这个档位取，这里只回显）+ 已穿槽位模型（空槽跳过；帽只在有模型时
-// 才推——装饰层头模 / 槽上的件绑了图纸 / 外观数据给出模型，否则保持客户端的发型）
+// 才推——装饰层头模 / 槽上的件绑了图纸 / 外观数据给出模型 / 在显示的衣卡单独配置的
+// 风物志头，否则保持客户端的发型）
 // + 暗器模型 + 武器两属性（有武器且有外观数据：Weapon=模型；否则空串＝显式收武器；
 // ActionSet 见 weaponActionSet——没穿武器给空串；模型取 weaponLooks，与 0x0D 同源）。
 // 武器 / 暗器三列排在组尾：调用方先把技能行 CanUse 推完再发本组（官服序：

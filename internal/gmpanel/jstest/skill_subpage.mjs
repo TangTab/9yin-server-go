@@ -6,18 +6,60 @@
 // 这里只剩入口——带着当前目标跳过去；演武倍率的 gm actratio 命令行（设置 /
 // 读取 / 回缺省）须与 world echo 方言（gmcmd.go）逐字对得上；名俊 / 精修的 gm vip
 // 命令行（开通续期 / 关闭 / 读数，vip.go）同；增加资源的 gm livepoint / gm faculty /
-// gm jingmai zhenqi 三条命令行、读数两键与输入校验（留空 / 越界 / 小数不发）同。环境变量：
+// gm jingmai zhenqi 三条命令行、读数两键与输入校验（留空 / 越界 / 小数不发）同；学习套路的
+// gm skill <who> learn <套路键> [层数|max] 命令行、套路下拉（打开才取 gm bot taolus 清单、
+// 静默；输入即过滤）、「已学招式」读数、没选套路 / 层数填错 / 无目标不发同。环境变量：
 //
 //	GM_JS_APP=<目录>      含 api.js / ui.js / data.js / shared.js / pages/gm.js（从嵌入资源拷出）
 //
 // 断言不过即未捕获异常退出非零；通过打印 "all assertions passed"。
 import assert from "node:assert/strict";
-import { makeWorld, mount, button, byPlaceholder, settle, consoleHas } from "./gmharness.mjs";
+import { makeWorld, mount, button, byPlaceholder, settle, consoleHas, consoleLines } from "./gmharness.mjs";
 
 const appDir = process.env.GM_JS_APP;
 if (!appDir) {
   throw new Error("GM_JS_APP 未设置");
 }
+
+const eq = (a, b, msg) => {
+  const x = JSON.stringify(a), y = JSON.stringify(b);
+  if (x !== y) throw new Error((msg || "不相等") + "\n  actual:   " + x + "\n  expected: " + y);
+};
+// gm bot taolus 的清单行（botconfig.go gmBotTaolus 行方言）：可出数 | 不出数 | 可出招 | 不出的招
+const TAOLUS = [
+  "gm bot taolus: 2 个套路",
+  "cs_jh_cqgf|粗浅功夫|3|1|CS_jh_cqgf02:白云盖顶,CS_jh_cqgf04:猛虎推山,CS_jh_cqgf06:拳打脚踢|CS_jh_cqgf01::锁定技",
+  "cs_wd_tjj|太极剑|4|3|CS_wd_tjj04:燕子掠波,CS_wd_tjj05:蜻蜓点水,CS_wd_tjj07:太极剑舞,CS_wd_tjj08:燕子惊潭|CS_wd_tjj01:狮子摇头:锁定技,CS_wd_tjj02:天马行空:无伤害包,CS_wd_tjj03:三环套月:无伤害包",
+];
+const LEARN_REPLY = [
+  "gm skill 岳绮丝: learn cs_jh_cqgf（粗浅功夫）4 招 → 5 层：新学 4、改层 0、已是 0（已存档）",
+  "  新学 舞花坐山（CS_jh_cqgf01）L5/M16",
+];
+const ok = (cond, msg) => { if (!cond) throw new Error(msg); };
+// 套路下拉（UI.combo）的取控件小件（同 bot_subpage.mjs）
+const comboList = (input) => input.parent.find((n) => n._class === "combo-list");
+const comboPop = (input) => input.parent.find((n) => n._class === "combo-pop");
+const comboMeta = (input) => input.parent.find((n) => n._class === "combo-meta");
+const options = (input) => comboList(input).collect("DIV").filter((n) => n._class.split(" ")[0] === "combo-opt");
+const optionLabels = (input) => options(input).map((o) => o.children[0].textContent);
+// pick(input, 过滤词, 下标)：打开下拉 → 过滤 → 点第 index 项
+const pick = async (input, filter, index) => {
+  input.fire("focus");
+  await settle();
+  if (filter !== undefined) {
+    input.value = filter;
+    input.fire("input");
+  }
+  const opt = options(input)[index];
+  ok(opt, "下拉里有第 " + index + " 项：" + JSON.stringify(optionLabels(input)));
+  opt.fire("click");
+};
+const click = async (view, label) => {
+  const b = button(view, label);
+  ok(b, "按钮：" + label);
+  await b.fire("click");
+  await settle();
+};
 
 // mountSkill(world, target) 装子页；target = 预先指定的目标角色（下拉懒加载）
 async function mountSkill(world, target) {
@@ -36,13 +78,17 @@ const w = makeWorld();
 const ui = await mountSkill(w, "岳绮丝");
 assert.equal(ui.targetInput.value, "岳绮丝", "目标 = 预先指定的角色");
 assert.equal(w.playersCalls, 0, "名单懒加载：没打开下拉不请求");
-for (const label of ["武学 View40", "内功 View43", "轻功 View46", "打开「内功点数」页", "增加历练", "增加修为", "增加真气", "修为 / 历练", "真气 / 经脉"]) {
+for (const label of ["武学 View40", "内功 View43", "轻功 View46", "学会套路", "已学招式", "打开「内功点数」页", "增加历练", "增加修为", "增加真气", "修为 / 历练", "真气 / 经脉"]) {
   assert.ok(button(ui.view, label), "按钮 " + label);
 }
 assert.ok(ui.lpPts && ui.facVal && ui.zqPts, "增加资源三个输入框");
 const titles = ui.view.collect("DIV").filter((n) => n._class === "section-title").map((n) => n.textContent);
+assert.ok(titles.some((t) => t.startsWith("学习套路")), "分组标题：学习套路");
 assert.ok(titles.some((t) => t.startsWith("内功点数")), "分组标题");
 assert.ok(titles.some((t) => t.startsWith("增加资源")), "分组标题：增加资源");
+// 学习套路排在重发视图之后、增加资源之前
+const order = titles.map((t) => (t.startsWith("重发视图") ? "view" : t.startsWith("学习套路") ? "learn" : t.startsWith("增加资源") ? "res" : "")).filter(Boolean);
+assert.deepEqual(order.slice(0, 3), ["view", "learn", "res"], "分组顺序：重发视图 → 学习套路 → 增加资源");
 
 // ---- 2. 既有重发按钮不受影响 ----
 await button(ui.view, "内功 View43").fire("click");
@@ -137,7 +183,7 @@ w4.playersAvailable = false;
 const bare = await mountSkill(w4);
 assert.ok(!bare.targetInput.value, "未指定目标：无目标");
 w4.posted.length = 0;
-for (const label of ["武学 View40", "打开「内功点数」页", "增加历练", "增加修为", "增加真气", "修为 / 历练", "真气 / 经脉"]) {
+for (const label of ["武学 View40", "打开「内功点数」页", "增加历练", "增加修为", "增加真气", "修为 / 历练", "真气 / 经脉", "学会套路", "已学招式"]) {
   await button(bare.view, label).fire("click");
 }
 await settle();
@@ -184,6 +230,100 @@ vipDays.value = "";
 w.posted.length = 0;
 await button(ui.view, "开通 / 续期").fire("click");
 assert.equal(w.posted.length, 0, "天数留空不发");
+
+// ---- 7. 学习套路（world gmskilllearn.go）：套路下拉打开才取 gm bot taolus（静默，不进
+// 应答输出）、输入即过滤、选项带键与招数；层数留空＝满层（命令不带层数位）、数字 / max 照发；
+// 没选套路 / 层数填错不发；「已学招式」= gm skill <目标> list ----
+{
+  const w7 = makeWorld();
+  w7.taoluCalls = 0;
+  w7.answer = (line) => {
+    if (line === "gm bot taolus") {
+      w7.taoluCalls += 1;
+      return TAOLUS;
+    }
+    return line === "gm skill 岳绮丝 learn cs_jh_cqgf" ? LEARN_REPLY : ["ok"];
+  };
+  const { ctx, view } = await mount("skill", w7, appDir, { target: "岳绮丝" });
+  const taoluIn = byPlaceholder(view, "选套路");
+  const level = byPlaceholder(view, "层数");
+  const toasts = () => ctx.document.getElementById("toasts");
+  ok(taoluIn && level, "套路下拉与层数框");
+  eq(w7.taoluCalls, 0, "没打开下拉不取套路清单");
+  eq(w7.posted, [], "落页不发命令（也不静默取清单）");
+  // 内容卡（.card.col）：弹层开着时带 pop-out
+  const contentCard = view.find((n) => n._class.split(" ").includes("col") && n._class.split(" ").includes("card"));
+  ok(!contentCard._class.split(" ").includes("pop-out"), "弹层没开：内容卡照常裁剪");
+  taoluIn.fire("focus");
+  await settle();
+  eq(w7.taoluCalls, 1, "打开下拉才取清单（一次）");
+  eq(options(taoluIn).map((o) => o.children[0].textContent + "|" + (o.children[1] ? o.children[1].textContent : "")),
+    ["粗浅功夫（cs_jh_cqgf）|4 招", "太极剑（cs_wd_tjj）|7 招"], "下拉列清单：名字（键）＋招数（可出＋不出）");
+  ok(comboMeta(taoluIn).textContent.includes("共 2 个套路"), "提示行：" + comboMeta(taoluIn).textContent);
+  ok(contentCard._class.split(" ").includes("pop-out") && !comboPop(taoluIn).hidden, "弹层开着：内容卡放开裁剪");
+  taoluIn.value = "cqgf";
+  taoluIn.fire("input");
+  eq(optionLabels(taoluIn), ["粗浅功夫（cs_jh_cqgf）"], "按键过滤");
+  taoluIn.value = "太极";
+  taoluIn.fire("input");
+  eq(optionLabels(taoluIn), ["太极剑（cs_wd_tjj）"], "按名字过滤");
+  ok(!consoleLines(view).some((l) => l.endsWith("$ gm bot taolus")), "取清单不进应答输出");
+
+  // 层数留空＝满层：命令不带层数位；world 的逐行应答进应答输出
+  await pick(taoluIn, "粗浅", 0);
+  eq(taoluIn.value, "粗浅功夫（cs_jh_cqgf）", "选中后输入框显示名字（键）");
+  ok(!contentCard._class.split(" ").includes("pop-out") && comboPop(taoluIn).hidden, "选定收起：内容卡恢复裁剪");
+  const skillPosts = () => w7.posted.filter((l) => l.startsWith("gm skill "));
+  await click(view, "学会套路");
+  eq(skillPosts(), ["gm skill 岳绮丝 learn cs_jh_cqgf"], "层数留空 = gm skill <目标> learn <套路键>");
+  ok(consoleHas(view, "gm skill 岳绮丝 learn cs_jh_cqgf", LEARN_REPLY), "命令与 world 的逐行应答进应答输出");
+  level.value = "5";
+  await click(view, "学会套路");
+  eq(skillPosts().at(-1), "gm skill 岳绮丝 learn cs_jh_cqgf 5", "层数原样作第四参");
+  level.value = " MAX ";
+  await click(view, "学会套路");
+  eq(skillPosts().at(-1), "gm skill 岳绮丝 learn cs_jh_cqgf max", "max 不分大小写、去空白");
+
+  // 层数填错（0 / 负数 / 小数 / 非数字）：弹提示、不发（每轮先清提示区——提示是累积的，
+  // 不清的话「上一轮的提示还在」会让断言空过）
+  const toastText = () => toasts().textContent;
+  const levelToast = "层数要填 ≥ 1 的整数或 max（留空＝满层）";
+  for (const bad of ["0", "-1", "1.5", "abc", "五"]) {
+    level.value = bad;
+    const before = skillPosts().length;
+    toasts().replaceChildren();
+    await click(view, "学会套路");
+    eq(skillPosts().length, before, "层数 " + JSON.stringify(bad) + " 不应发");
+    eq(toastText(), levelToast, "层数填错的提示：" + JSON.stringify(bad));
+  }
+  // 换一套：命令带新套路的键
+  await pick(taoluIn, "太极", 0);
+  level.value = "3";
+  await click(view, "学会套路");
+  eq(skillPosts().at(-1), "gm skill 岳绮丝 learn cs_wd_tjj 3", "换一套：带新套路的键");
+  eq(w7.taoluCalls, 1, "再打开下拉用缓存");
+  // 已学招式 = gm skill <目标> list
+  await click(view, "已学招式");
+  eq(w7.posted.at(-1), "gm skill 岳绮丝 list", "已学招式 = gm skill <目标> list");
+
+  // 没选套路：不发
+  const w7b = makeWorld();
+  w7b.answer = (line) => (line === "gm bot taolus" ? TAOLUS : ["ok"]);
+  const bare7 = await mount("skill", w7b, appDir, { target: "岳绮丝" });
+  await click(bare7.view, "学会套路");
+  eq(w7b.posted, [], "没选套路不发");
+  assert.ok(bare7.ctx.document.getElementById("toasts").textContent.includes("先选一套套路"), "提示先选套路");
+
+  // 清单取不到（旧版 world 不认 gm bot taolus）：提示行给原因，仍能手发命令
+  const w7c = makeWorld();
+  w7c.answer = (line) => (line === "gm bot taolus" ? ["usage: gm <state|set|…> <who> [args]"] : ["ok"]);
+  const old7 = await mount("skill", w7c, appDir, { target: "岳绮丝" });
+  const oldIn = byPlaceholder(old7.view, "选套路");
+  oldIn.fire("focus");
+  await settle();
+  ok(comboMeta(oldIn).textContent.includes("world 不认 gm bot taolus"), "清单取不到：提示行给原因：" + comboMeta(oldIn).textContent);
+  eq(optionLabels(oldIn), [], "没有可选项");
+}
 
 console.log("all assertions passed");
 process.exit(0);

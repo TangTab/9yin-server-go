@@ -173,7 +173,8 @@ func appearanceProps(ctx Context) []IndexedProperty {
 	}
 	hair := HairModel(&state)
 	// 帽槽：槽上的件有模型（绑了梳妆阁图纸 / 外观数据）＝该模型；无帽回填发型
-	//（官服戴帽抓包：戴上帽后 op10 单推 Hat=帽模型，Hair 不动）。
+	//（官服戴帽抓包：戴上帽后 op10 单推 Hat=帽模型，Hair 不动）——在显示的衣卡单独
+	// 配置了风物志头时先顶它（cosmetic.go CardHead）。
 	hat := EquipSlotModel(&state, EquipSlotHat)
 	// Hair 恒为建角发型，装饰层头模（风物志卡牌 / 身份装 / 时装，cosmetic.go）在位也不清空
 	// （2026-12-09 订正，用户裁决）：官服建档 Hair 恒发——资料包 36 份线路流按帧计 3,956 帧玩家建档

@@ -38,7 +38,7 @@ const vals = (line, c = full) => {
 };
 
 /* ---- 1. 命令表 ---- */
-assert.equal(G.COMMANDS.length, 57, "命令条数（world gmcmd.go 的 case + ratio / loot / items / taolu / ngbooks 五个无目标分流；world 加命令时前端命令表一起改）");
+assert.equal(G.COMMANDS.length, 58, "命令条数（world gmcmd.go 的 case + ratio / loot / items / taolu / ngbooks 五个无目标分流；world 加命令时前端命令表一起改）");
 assert.equal(new Set(G.COMMANDS.map((c) => c.name)).size, G.COMMANDS.length, "命令名不重复");
 assert.equal(G.COMMANDS[0].name, "ratio", "补全列表按表的语义序（ratio / 读状态 / 改属性打头），不按字典序");
 for (const c of G.COMMANDS) {
@@ -97,6 +97,13 @@ r = res("gm ngbooks ");
 assert.equal(r.items.length, 0, "ngbooks 没有参数位");
 assert.equal(r.need, "", "ngbooks 不依赖名单 / 场景");
 assert.equal(r.usage, "gm ngbooks");
+// gm bag（背包）：列背包不带子动作；del 的视图位是线缆视图号（四个背包页 + 四个扩展页）
+eq(vals("gm bag"), ["bag"], "bag 前缀：背包命令在表里");
+eq(vals("gm bag 叶孤鸿 "), ["del"], "bag 第二位：子动作 del（省略＝列背包）");
+eq(vals("gm bag 叶孤鸿 del "), ["2", "121", "123", "125", "3", "122", "124", "126"], "del 的视图号：背包页 + 扩展页");
+eq(vals("gm bag 叶孤鸿 del 12"), ["121", "123", "125", "122", "124", "126"], "视图号按前缀过滤（125 / 126 也是 12 打头）");
+r = res("gm bag 叶孤鸿 del 121 5 ");
+assert.equal(r.hint.includes("缺省"), true, "件数位可省略：提示带「缺省＝整组」");
 r = res("gm msg 叶孤鸿 ");
 assert.equal(r.hint, "msgId 256–100000");
 r = res("gm tp 叶孤鸿 1 2 3 ");
@@ -128,6 +135,20 @@ eq(vals("gm vip 叶孤鸿 mingjun "), ["off"]);
 assert.equal(res("gm vip 叶孤鸿 mingjun ").hint, "天数 1–3650");
 assert.equal(res("gm vip 叶孤鸿 mingjun off ").open, true);
 assert.equal(res("gm vip 叶孤鸿 mingjun off ").items.length, 0, "off 之后没有更多位");
+
+// gm skill：list / cap / learn 三个子动作；learn 的套路位是自由文本（清单在 gm bot taolus），
+// 层数位可省（留空＝满层）＝ max 枚举 + 数值提示
+eq(vals("gm skill 叶孤鸿 "), ["list", "cap", "learn"], "skill 子动作");
+eq(vals("gm skill 叶孤鸿 le"), ["learn"]);
+r = res("gm skill 叶孤鸿 learn ");
+assert.equal(r.items.length, 0, "learn 的套路位是自由文本");
+assert.equal(r.hint.includes("gm bot taolus"), true, "套路位提示：用 gm bot taolus 列出");
+eq(vals("gm skill 叶孤鸿 learn cs_jh_cqgf "), ["max"], "learn 的层数位：max 枚举 + 数值提示");
+assert.equal(res("gm skill 叶孤鸿 learn cs_jh_cqgf ").hint, "层数 ≥ 1");
+assert.equal(res("gm skill 叶孤鸿 learn cs_jh_cqgf max ").open, true);
+assert.equal(res("gm skill 叶孤鸿 learn cs_jh_cqgf max ").items.length, 0, "max 之后没有更多位");
+assert.equal(res("gm skill 叶孤鸿 learn cs_jh_cqgf 5 ").usage, "gm skill <who> list | cap <configID> <n> | learn <套路> [层数|max]", "用法行带 learn");
+eq(vals("gm skill 叶孤鸿 cap "), [], "cap 的 configID 位是自由文本");
 
 // anyOf：倍率位 = reset 枚举 + 数值提示
 eq(vals("gm ratio "), ["act", "livepoint", "faculty", "zhenqi", "respawn", "drop"], "ratio 无目标：第二位就是键");

@@ -839,7 +839,7 @@ func botFindNeiGong(catalog *neigongdata.Catalog, want string) string {
 
 // botProfileApply 把设置落到克隆档上（无连接登录之前；调用方在事件循环上、不持锁）。
 // 招式：已学的改层（层变了进度归零）、修炼上限不低于层；没学的追加一行（学书同形：
-// 上限＝可修炼满层，伴生隐藏招随之学会、层跟主招）。内功：已学的改层，没学的建书；
+// 上限＝可修炼满层，伴生形态行随之学会、层与上限跟主招）。内功：已学的改层，没学的建书；
 // 设为运行内功，书的五维 Add / buff / 档点数随目录重取（登录刷新同口径）。血量：
 // 血上限白板。
 func (s *Server) botProfileApply(p *botProfile, st *rolestate.RoleState) {
@@ -860,9 +860,17 @@ func (s *Server) botProfileApply(p *botProfile, st *rolestate.RoleState) {
 		} else {
 			continue
 		}
-		// 伴生隐藏招（目录有 <招式>_hide 的；与学书同规则，skillhide.go），层跟主招。
-		if hide := grantHidePartner(st, skills, sk.id, cap); hide >= 0 {
-			st.Skills[hide].Level = sk.level
+		// 伴生形态行（目录有这一招 <招式>_hide* / _sky 的；与学书同规则，skillhide.go）跟主招：
+		// 没学的随主招学会，层、上限对到主招（层不超过形态行自己的逐级行数）。
+		mainMax := st.Skills[skillIndexOf(st, sk.id)].MaxLevel
+		for _, form := range skillVariantsOf(skills, sk.id) {
+			index := skillIndexOf(st, form.ID)
+			if index < 0 {
+				index = len(st.Skills)
+				st.Skills = append(st.Skills, formRow(form, mainMax))
+			}
+			st.Skills[index].Level = min(sk.level, form.Levels)
+			st.Skills[index].MaxLevel = max(st.Skills[index].MaxLevel, mainMax)
 		}
 	}
 	if p.neigong != "" {

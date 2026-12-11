@@ -212,8 +212,8 @@ func facultySnapshotOf(st *rolestate.RoleState, t facultyTarget) facultyLevelSna
 
 // sendFacultyLevelUpRow 升层后的行帧＋升级通知簇（不含停修 / 弹框收尾），按主修炼位的类型：
 // 内功书＝新层书行 → sendFacultyLevelUp（档位 / 面板 / 常驻 buff → m1 8006 → m98 861 →
-// m24）；招式＝新层技能行帧 → m1 8006 → m98 861 → m24；轻功＝新层轻功行帧 → 同一簇。
-// 调用前已升层。
+// m24）；招式＝新层技能行帧 → 同一招其余在档的形态行跟到同一层（skillFormsFollow，行帧）
+// → m1 8006 → m98 861 → m24；轻功＝新层轻功行帧 → 同一簇。调用前已升层。
 func (s *Server) sendFacultyLevelUpRow(pl *Player, t facultyTarget, before facultyLevelSnapshot, buffChanged bool) {
 	switch t.kind {
 	case facultyKindBook:
@@ -221,6 +221,7 @@ func (s *Server) sendFacultyLevelUpRow(pl *Player, t facultyTarget, before facul
 		s.sendFacultyLevelUp(pl, t.slot, buffChanged)
 	case facultyKindSkill:
 		s.sendFacultySkillLevelUp(pl, t.index, before.skill)
+		s.skillFormsFollow(pl, t.index)
 		s.sendFacultyLevelUpNotice(pl, t.configID, t.level)
 	case facultyKindQingGong:
 		frame, err := entergen.QingGongRowLevelUpFrame(before.qing, pl.roleState, t.index+1, t.configID)

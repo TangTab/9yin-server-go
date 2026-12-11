@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lizhanyin/9yin-server-go/internal/carddata"
 	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
@@ -38,6 +39,9 @@ const (
 	cardTestWeapon     = "sword_b_001"
 	cardTestSuitACloth = `obj\char\b_suit_a\b_cloth_a`
 	cardTestSuitAHat   = `obj\char\b_suit_a\b_helmet_a`
+	// 风物志的头（ini/ui/attire/card_head.ini）：卡 40 男女各带头。
+	cardTestHead40  = `obj\char\b_card\head40`
+	cardTestGHead40 = `obj\char\g_card\head40`
 	// 分件装（声明了裤）的裤模型：suit_parts / fashion_coat_p 的 PlantsArtPack。
 	cardTestPantsPack = `obj\char\b_fcoat_a\b_pants_a`
 )
@@ -63,6 +67,7 @@ func writeCardTree(t *testing.T) string {
 				"MaleModelData=Cloth,"+cardTestCloth+";Hat,"+cardTestHat, "FemaleModelData=Cloth,"+cardTestGCloth,
 				"MainSkillID=fwz_test_02", "FemaleSkillID=fwz_test_02"),
 			section("[40]", "ItemType=180", "MainType=2", "SubType=1", "MaleModelData=Cloth,obj\\char\\b_card\\cloth40",
+				"FemaleModelData=Cloth,obj\\char\\g_card\\cloth40",
 				"MainSkillID=fwz_test_04", "FemaleSkillID=fwz_test_04"),
 			// 只有帽 / 只有裤鞋的小件卡。
 			section("[41]", "ItemType=180", "MainType=2", "SubType=3", "MaleModelData=Hat,"+cardTestHatOnly, "FemaleModelData=Hat,"+cardTestHatOnly),
@@ -129,6 +134,14 @@ func writeCardTree(t *testing.T) string {
 			section("[suit_181]", "EquipType=Suit", "ItemType=181", "ArtPack=2001"),
 			section("[fashion_hat_a]", "EquipType=FashionHat", "ItemType=140", "ArtPack=2020"),
 			section("[fashion_shoes_a]", "EquipType=FashionShoes", "ItemType=143", "ArtPack=2030"),
+		}, "\n"),
+		// 风物志的头：卡 40 男女各带头（图标 / 动作列本仓不读）；卡 9 男装自带 Hat，这一侧不记
+		// （女装没配头）；卡 6 只有动作、没有头。
+		"ini/ui/attire/card_head.ini": strings.Join([]string{
+			section("[40]", "MaleModelData=Hat,"+cardTestHead40, "MaleIcon=icon\\equip\\b_card40.png",
+				"FemaleModelData=Hat,"+cardTestGHead40, "FemaleIcon=icon\\equip\\g_card40.png", "MaleAction=fwz_test_04"),
+			section("[9]", "MaleModelData=Hat,obj\\char\\b_card\\head09"),
+			section("[6]", "MaleAction=fwz_weapon_x"),
 		}, "\n"),
 	}
 	for rel, content := range files {
@@ -455,6 +468,181 @@ func displayProps(t *testing.T, st *rolestate.RoleState) map[string]string {
 		}
 	}
 	return props
+}
+
+// TestCardHeadFollowsCloth 风物志的「头发」跟衣走（ini/ui/attire/card_head.ini；用户 2026-12-10
+// 「风物志的头发没带上，部分风物志的头发是可以单独设置的」）：整套卡的模型串里只有衣 / 裤 / 鞋，
+// 头单独配在 card_head.ini——穿整套卡后帽位就是它单独配置的头，走真实入口（C2S 180 穿卡）：
+// 外观组、帽位单值帧、登录 0x0D 同源；Hair 从不动。它是帽位最低的一档：槽上的真帽、帽卡
+// （帽卡 / 自带 Hat 的卡——不分穿戴先后，用户 2026-12-10 晚裁决「帽卡永远压过头」）照常压过它
+// （官服大号登陆包：在用衣卡与建档帽位 18/19 不同，官服穿卡不自动戴头）；脱卡回建角发型；
+// 身份装 / 时装档衣卡不显示，头也不带。
+func TestCardHeadFollowsCloth(t *testing.T) {
+	s, pl := cardFixture(t)
+	st := &pl.roleState
+	hair := entergen.HairModel(st)
+	catalog := s.cardCatalogOf()
+	// 目录：卡 40 男女各带头；卡 9 男装自带 Hat，这一侧不记头；帽卡 41 / 没配头的卡没有。
+	if catalog.Head(40, carddata.SexMale) != cardTestHead40 || catalog.Head(40, carddata.SexFemale) != cardTestGHead40 ||
+		catalog.Head(9, carddata.SexMale) != "" || catalog.Head(41, carddata.SexMale) != "" || catalog.Head(6, carddata.SexMale) != "" {
+		t.Fatalf("头表：40=%q/%q 9=%q 41=%q 6=%q", catalog.Head(40, carddata.SexMale), catalog.Head(40, carddata.SexFemale),
+			catalog.Head(9, carddata.SexMale), catalog.Head(41, carddata.SexMale), catalog.Head(6, carddata.SexMale))
+	}
+	st.Cards.Collected = []int32{40, 41, 42}
+	// 穿整套卡 40：外观组带它的头；外观后第 4 帧槽模型（帽位）＝头；这一簇里没有 Hair 帧。
+	frames := cardCapture(t, pl, func() { s.handleCard(pl, cardMsg(cardInt(180), cardInt(0), cardInt(40))) })
+	appearance, at := cardAppearanceOf(t, frames)
+	if appearance["Cloth"] != `obj\char\b_card\cloth40` || appearance["Hat"] != cardTestHead40 {
+		t.Fatalf("穿整套卡的外观组=%v", appearance)
+	}
+	if _, has := appearance["Hair"]; has || cardFramesCarryHair(t, frames) {
+		t.Fatalf("带风物志的头也不动 Hair：%x", frames)
+	}
+	if len(frames) != at+1+4 {
+		t.Fatalf("外观后应跟 4 帧槽模型：共 %d 帧，外观在第 %d", len(frames), at)
+	}
+	if got := cardFrameProps(t, frames[at+4])["Hat"]; got != cardTestHead40 {
+		t.Fatalf("帽位单值帧=%q want %q", got, cardTestHead40)
+	}
+	if client := materializeProps(t, s, pl); client["Hat"] != cardTestHead40 || client["Hair"] != hair {
+		t.Fatalf("登录 0x0D：Hat=%q Hair=%q", client["Hat"], client["Hair"])
+	}
+	if layers := cosmeticLayersOf(st); layers.CardHead != cardTestHead40 {
+		t.Fatalf("装饰层的头=%q", layers.CardHead)
+	}
+	// 槽上戴真帽：真帽压过风物志的头（官服形：穿卡的人戴各自的帽）。
+	st.Equips = append(st.Equips, rolestate.EquipItem{
+		Slot: entergen.EquipSlotHat, ConfigID: "helmet_daxia_30301", EquipType: "Hat", ItemType: 140, Seq: 103, UID: "u-hat",
+	})
+	if props := displayProps(t, st); props["Cloth"] != `obj\char\b_card\cloth40` || props["Hat"] != attireHatModel {
+		t.Fatalf("戴真帽的外观组=%v", props)
+	}
+	// 摘真帽、后穿帽卡 41：帽卡压过它；脱帽卡 → 又是风物志的头（外观组与单值帧都推）。
+	st.Equips = st.Equips[:len(st.Equips)-1]
+	frames = cardCapture(t, pl, func() { s.handleCard(pl, cardMsg(cardInt(180), cardInt(0), cardInt(41))) })
+	if appearance, _ = cardAppearanceOf(t, frames); appearance["Hat"] != cardTestHatOnly {
+		t.Fatalf("帽卡在外观组=%v", appearance)
+	}
+	frames = cardCapture(t, pl, func() { s.handleCard(pl, cardMsg(cardInt(180), cardInt(11), cardInt(0), cardInt(40))) })
+	if appearance, at = cardAppearanceOf(t, frames); appearance["Hat"] != cardTestHead40 {
+		t.Fatalf("脱帽卡后的外观组=%v", appearance)
+	}
+	if got := cardFrameProps(t, frames[at+4])["Hat"]; got != cardTestHead40 {
+		t.Fatalf("脱帽卡后的帽位单值帧=%q want %q", got, cardTestHead40)
+	}
+	// 头跟「给出此刻这件衣的卡」走，不是穿戴表的首张 / 末张：裤鞋卡 42 不给出衣。
+	for _, order := range [][]int32{{42, 40}, {40, 42}} {
+		if !s.cardSave(pl, order) {
+			t.Fatalf("保存形象 %v", order)
+		}
+		if props := displayProps(t, st); props["Hat"] != cardTestHead40 || props["Cloth"] != `obj\char\b_card\cloth40` ||
+			props["Pants"] != cardTestPantsOnly {
+			t.Fatalf("穿戴序 %v 的外观组=%v", order, props)
+		}
+	}
+	if !s.cardSave(pl, []int32{40}) {
+		t.Fatal("保存形象 [40]")
+	}
+	// 帽卡永远压过头（用户 2026-12-10 晚裁决）：帽卡 / 自带 Hat 的卡不分穿戴先后都压过风物志的
+	// 头。先帽卡、后带头的衣卡（真实入口）：外观组与帽位单值帧都还是帽卡；被压住时装饰层照常
+	// 带着头（头跟衣走），摘掉压它的卡它就回来。
+	if !s.cardSave(pl, []int32{41}) {
+		t.Fatal("保存形象 [41]")
+	}
+	frames = cardCapture(t, pl, func() { s.handleCard(pl, cardMsg(cardInt(180), cardInt(0), cardInt(40))) })
+	if appearance, at = cardAppearanceOf(t, frames); appearance["Hat"] != cardTestHatOnly || appearance["Cloth"] != `obj\char\b_card\cloth40` {
+		t.Fatalf("帽卡之后穿带头的衣卡的外观组=%v", appearance)
+	}
+	if got := cardFrameProps(t, frames[at+4])["Hat"]; got != cardTestHatOnly {
+		t.Fatalf("帽卡之后穿带头的衣卡：帽位单值帧=%q want 帽卡 %q", got, cardTestHatOnly)
+	}
+	if layers := cosmeticLayersOf(st); layers.CardHead != cardTestHead40 {
+		t.Fatalf("被帽卡压住时装饰层仍带风物志的头=%q want %q", layers.CardHead, cardTestHead40)
+	}
+	st.Cards.Collected = append(st.Cards.Collected, 9)
+	for _, step := range []struct {
+		order []int32
+		hat   string // 帽位最终显示的模型
+		head  string // 装饰层带的风物志头（跟衣走，被压住时也带；衣不是带头的卡给的就空）
+	}{
+		{[]int32{40, 41}, cardTestHatOnly, cardTestHead40}, // 衣卡之后穿帽卡：照常压过它
+		{[]int32{41, 40}, cardTestHatOnly, cardTestHead40}, // 先帽卡、后带头的衣卡：也是帽卡
+		{[]int32{9, 40}, cardTestHat, cardTestHead40},      // 自带帽的衣卡 9 同样压过它（先后不论）
+		{[]int32{40, 9}, cardTestHat, ""},                  // 衣换成 9 的：9 没配头，9 的帽在帽位
+		{[]int32{9, 41}, cardTestHatOnly, ""},              // 卡之间仍同部位后穿者胜：帽卡压过 9 的帽
+	} {
+		if !s.cardSave(pl, step.order) {
+			t.Fatalf("保存形象 %v", step.order)
+		}
+		layers := cosmeticLayersOf(st)
+		if props := displayProps(t, st); props["Hat"] != step.hat || layers.CardHead != step.head {
+			t.Fatalf("穿戴序 %v：Hat=%q CardHead=%q，want %q / %q", step.order, props["Hat"], layers.CardHead, step.hat, step.head)
+		}
+	}
+	// 摘掉压它的帽卡（保存形象）：头回来；换成自带帽的衣卡 9 之后摘掉 9 也一样。
+	for _, step := range []struct {
+		order []int32
+		hat   string
+	}{
+		{[]int32{41, 40}, cardTestHatOnly}, // 起点：先帽卡后衣卡
+		{[]int32{40}, cardTestHead40},      // 摘帽卡 → 头
+		{[]int32{40, 9}, cardTestHat},      // 后穿自带帽的衣卡
+		{[]int32{40}, cardTestHead40},      // 摘 9 → 头
+	} {
+		if !s.cardSave(pl, step.order) {
+			t.Fatalf("保存形象 %v", step.order)
+		}
+		if props := displayProps(t, st); props["Hat"] != step.hat {
+			t.Fatalf("保存形象 %v：Hat=%q want %q", step.order, props["Hat"], step.hat)
+		}
+	}
+	// 身份装档 / 时装档：衣卡不显示，头也不带（没穿服装 → 回落装备外观，帽位＝发型）。
+	for _, mode := range []int32{1, 2} {
+		st.ShowEquipType = mode
+		if layers := cosmeticLayersOf(st); layers.CardHead != "" {
+			t.Fatalf("档位 %d 不该带风物志的头：%+v", mode, layers)
+		}
+		if client := materializeProps(t, s, pl); client["Hat"] != hair || client["Hair"] != hair {
+			t.Fatalf("档位 %d 的登录 0x0D：Hat=%q want 发型 %q", mode, client["Hat"], hair)
+		}
+	}
+	st.ShowEquipType = 0
+	// 全脱：回建角发型。
+	frames = cardCapture(t, pl, func() { s.handleCard(pl, cardMsg(cardInt(180), cardInt(1))) })
+	if appearance, at = cardAppearanceOf(t, frames); appearance["Cloth"] != `obj\char\b_jianghu001\b_cloth001` {
+		t.Fatalf("全脱后的外观组=%v", appearance)
+	}
+	if got := cardFrameProps(t, frames[at+4])["Hat"]; got != hair {
+		t.Fatalf("全脱后的帽位单值帧=%q want 发型 %q", got, hair)
+	}
+	// 女号：衣与头都按性别取（女模型 / 女头）。
+	st.Sex = 2
+	if !s.cardEquip(pl, []int32{40}) {
+		t.Fatal("女号穿衣卡 40")
+	}
+	if client := materializeProps(t, s, pl); client["Hat"] != cardTestGHead40 || client["Cloth"] != `obj\char\g_card\cloth40` {
+		t.Fatalf("女号登录 0x0D：Hat=%q Cloth=%q", client["Hat"], client["Cloth"])
+	}
+	// 女号的头同样被帽卡压过（先后不论）。
+	for _, order := range [][]int32{{41, 40}, {40, 41}} {
+		s.cardSave(pl, order) // 与现表相同时不重推
+		if client := materializeProps(t, s, pl); client["Hat"] != cardTestHatOnly || client["Cloth"] != `obj\char\g_card\cloth40` {
+			t.Fatalf("女号穿戴序 %v 的登录 0x0D：Hat=%q Cloth=%q", order, client["Hat"], client["Cloth"])
+		}
+	}
+	if !s.cardSave(pl, []int32{40}) {
+		t.Fatal("女号摘帽卡")
+	}
+	if client := materializeProps(t, s, pl); client["Hat"] != cardTestGHead40 {
+		t.Fatalf("女号摘掉帽卡后的登录 0x0D：Hat=%q want %q", client["Hat"], cardTestGHead40)
+	}
+	// 卡 9 女装没声明帽：女号先穿帽卡 41、后穿 9——没有头可带，帽卡照旧（按性别取，不拿男头凑）。
+	if !s.cardSave(pl, []int32{41, 9}) {
+		t.Fatal("保存形象 [41,9]")
+	}
+	if client := materializeProps(t, s, pl); client["Hat"] != cardTestHatOnly || client["Cloth"] != cardTestGCloth {
+		t.Fatalf("女号穿戴序 [41,9] 的登录 0x0D：Hat=%q Cloth=%q", client["Hat"], client["Cloth"])
+	}
 }
 
 func TestCardEquip180(t *testing.T) {

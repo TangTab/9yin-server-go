@@ -414,7 +414,7 @@ func TestBookOrderSkillPages(t *testing.T) {
 	if useBook(t, f, 5) || len(st.Skills) != 0 {
 		t.Fatalf("未学时用第 3 页应拒: skills=%+v", st.Skills)
 	}
-	if !useBook(t, f, 6) || len(st.Skills) != 1 || st.Skills[0].ConfigID != bookOrderSkill ||
+	if !useBook(t, f, 6) || len(st.Skills) != rowsWithForms(f.s, bookOrderSkill) || st.Skills[0].ConfigID != bookOrderSkill ||
 		st.Skills[0].Level != 1 || st.Skills[0].MaxLevel != 1 {
 		t.Fatalf("第 1 页应学会、层数 1、上限 1: %+v", st.Skills)
 	}
@@ -434,7 +434,7 @@ func TestBookOrderSkillPages(t *testing.T) {
 	if !useBook(t, f, 5) || skillMaxOf(st, bookOrderSkill) != 4 {
 		t.Fatalf("第 4 页（门槛缺节，页序兜底）应抬到 4: max=%d", skillMaxOf(st, bookOrderSkill))
 	}
-	if st.Skills[0].Level != 1 || len(st.Skills) != 1 {
+	if st.Skills[0].Level != 1 || len(st.Skills) != rowsWithForms(f.s, bookOrderSkill) {
 		t.Fatalf("页只抬上限、层数不动、不追加行: %+v", st.Skills)
 	}
 }
@@ -474,7 +474,7 @@ func TestBookOrderSkillFrames(t *testing.T) {
 			t.Fatalf("抬上限不应有行新增 / 自定义通知（m141/m1）: % x", frame)
 		}
 	}
-	if skillMaxOf(st, bookOrderSkill) != 2 || st.Skills[0].Level != 1 || len(st.Skills) != 1 || len(st.BagItems) != 0 {
+	if skillMaxOf(st, bookOrderSkill) != 2 || st.Skills[0].Level != 1 || len(st.Skills) != rowsWithForms(f.s, bookOrderSkill) || len(st.BagItems) != 0 {
 		t.Fatalf("抬上限落账异常: %+v bag=%+v", st.Skills, st.BagItems)
 	}
 }
@@ -514,7 +514,7 @@ func TestBookOrderSkillChapters(t *testing.T) {
 
 	// 没写条件的篇（表定 1=5，同目标有更低的入门 / 进阶篇）官方不限顺序：未学直接到 5。
 	bagBooks(st, "bo_wx_tbl")
-	if !useBook(t, f, 5) || len(st.Skills) != 1 || st.Skills[0].Level != 1 || skillMaxOf(st, bookOrderSkill) != 5 {
+	if !useBook(t, f, 5) || len(st.Skills) != rowsWithForms(f.s, bookOrderSkill) || st.Skills[0].Level != 1 || skillMaxOf(st, bookOrderSkill) != 5 {
 		t.Fatalf("没写条件的篇应未学直接到 5、层数 1: %+v", st.Skills)
 	}
 	st.Skills = nil
@@ -577,7 +577,7 @@ func TestBookOrderChapterThenPage(t *testing.T) {
 	if useBook(t, f, 5) || len(st.Skills) != 0 {
 		t.Fatalf("未学时用第 7 页应拒: skills=%+v", st.Skills)
 	}
-	if !useBook(t, f, 6) || len(st.Skills) != 1 || max() != 5 {
+	if !useBook(t, f, 6) || len(st.Skills) != rowsWithForms(f.s, bookOrderSkill) || max() != 5 {
 		t.Fatalf("没写条件的篇（表定 1=5）应学会、上限 5: %+v", st.Skills)
 	}
 	bagBooks(st, "bo_wx_p7", "bo_wx_p6", "bo_wx_tbl")
@@ -587,7 +587,7 @@ func TestBookOrderChapterThenPage(t *testing.T) {
 	if useBook(t, f, 7) || max() != 5 {
 		t.Fatalf("上限 5 时再用同一本篇应拒（不抬上限）: max=%d", max())
 	}
-	if !useBook(t, f, 6) || max() != 6 || st.Skills[0].Level != 1 || len(st.Skills) != 1 {
+	if !useBook(t, f, 6) || max() != 6 || st.Skills[0].Level != 1 || len(st.Skills) != rowsWithForms(f.s, bookOrderSkill) {
 		t.Fatalf("篇抬到 5 后第 6 页应抬到 6（层数不动、不追加行）: max=%d", max())
 	}
 	bagBooks(st, "bo_wx_p7", "bo_wx_p6", "bo_wx_p5")

@@ -10,6 +10,7 @@
   const SUBS = [
     { id: "role", title: "角色状态", icon: "user", desc: "gm state 实际值快照 + 五维 / 资源热更（0x10）" },
     { id: "item", title: "货币与物品", icon: "coins", desc: "三币设置 + 物品目录检索发放（gm items / gm item）" },
+    { id: "bag", title: "背包", icon: "bag", desc: "查看目标角色的背包（四个分类页 + 扩容包），可删物品（gm bag）" },
     { id: "equip", title: "定制装备", icon: "package", desc: "60501 家族金装模板生成（gm equiptmpl：武器 / 防具 / 护腕）" },
     { id: "treasure", title: "火浣台", icon: "layers", desc: "宝物发放（gm treasure give）+ 免格位开窗（window：精炼 / 属性值重制 / 洗炼 / 兑换）" },
     { id: "card", title: "风物志 / 身份装", icon: "sword", desc: "风物志卡牌收集与穿戴（gm card）+ 身份装 / 时装激活与穿脱（gm fashion）" },
@@ -33,6 +34,7 @@
   let targetName = ""; // 已选目标角色名（切子页保持）
   let posRefresh = null; // 「传送与场景」子页挂的坐标静默重读
   let botRefresh = null; // 「AI 玩家」子页挂的机器人清单静默重读
+  let bagRefresh = null; // 「背包」子页挂的背包清单静默重读
   let panelOpen = false; // 「角色状态」的战斗面板表是否展开（默认收起；切子页 / 切页不丢）
   // 应答输出控制台的当前节点与贴底开关：切页再回来会重建，迟到的应答要写进新节点
   //（不能闭包在挂载时的旧节点上——那已脱离 DOM，看起来像没回包）
@@ -68,6 +70,7 @@
       view.appendChild(root);
       posRefresh = null;
       botRefresh = null;
+      bagRefresh = null;
 
       /* ---- 目标（懒加载 + 可过滤下拉）+ 快捷操作 ---- */
       if (App.gmTarget) {
@@ -84,6 +87,7 @@
         if (needsState) refreshState();
         if (posRefresh) posRefresh();
         if (botRefresh) botRefresh();
+        if (bagRefresh) bagRefresh();
       };
       // 名单按需取：打开下拉才加载（S.loadPlayers 自带 10s 缓存与并发合并），
       // 不再每拍重建整个下拉。
@@ -372,6 +376,17 @@
       };
       const title = (ic, text, ...extra) => h("div", { class: "section-title" }, [icon(ic, "sm"), text, ...extra]);
       const hint = (text) => h("span", { class: "hint" }, [text]);
+      // 数值框的提示语当标签用：宽度按提示语给（.frow 的缺省 132px 装不下）
+      const numInp = (placeholder, width) => h("input", { class: "inp mono", style: "width:" + width + "px", placeholder, "aria-label": placeholder });
+      // 下拉（UI.combo）的弹层是绝对定位的：开着的时候放开内容卡的裁剪（.card 默认
+      // overflow hidden、卡身 auto 会把伸到卡外的弹层切掉）。
+      const popOut = (on) => {
+        content.classList.toggle("pop-out", on);
+        cBd.style.overflow = on ? "visible" : "auto";
+      };
+      // 套路预设清单（S.loadBotTaolus）的下拉选项文字：显示名（键）；名字回落成键的只写键
+      // （「AI 玩家」状态表里另有按键取名的局部 taoluLabel，别重名）
+      const taoluOptLabel = (t) => (t.name && t.name !== t.key ? t.name + "（" + t.key + "）" : t.key);
 
       /* ---- 物品检索分页表（「货币与物品」发放与「邮件」附件共用） ----
        * 数据 = gm items <关键字|-> <页> 300（静默 S.gmRaw，不进应答输出——检索只是
@@ -493,6 +508,104 @@
         picker.search(); // 初始装载：全量首屏（gm items - 0 300）
       }
 
+      /* ---- 背包（world gmbag.go）：目标角色的背包清单 + 删物品 ----
+       * 清单 = gm bag <who>（静默 S.gmRaw，不进应答输出；删除才进）。行协议见 data.js
+       * parseBagLines：格位地址是线缆视图号（2/121/123/125 背包行，3/122/124/126 扩容包），
+       * 删除 gm bag <who> del <view> <slot> [count]——count 不带＝整组；GM 不受「不可丢弃」拦；
+       * 扩容包扩出的格子里还有物品时 world 拒收。筛选纯前端（一次就是整个背包）。 */
+      function subBag(box) {
+        const PAGE_CN = S.BAG_PAGE_CN, QUALITY_CN = S.BAG_QUALITY_CN;
+        const name_ = (r) => (r.name && r.name !== r.configID ? r.name + "（" + r.configID + "）" : r.configID);
+        const pageSel = h("select", { class: "sel", "aria-label": "分类页" }, ["全部页"].concat(PAGE_CN.slice(1)).map((label, value) => h("option", { value: String(value) }, [label])));
+        const keyword = field("关键字（名称 / configID 子串）", "", "w-lg");
+        const stat = h("span", { class: "dim mono", style: "font-size:11px" });
+        const note = h("span", { class: "hint" });
+        const t = UI.table([{ title: "页" }, { title: "格" }, { title: "名称" }, { title: "configID" }, { title: "数量" }, { title: "品质" }, { title: "绑定" }, { title: "耐久 / 剩余" }, { title: "操作" }]);
+        let bag = null, bagSeq = 0; // bagSeq：迟到的旧清单不作数
+        pageSel.addEventListener("change", render);
+        keyword.addEventListener("input", render);
+        function render() {
+          const kw = keyword.value.trim().toLowerCase();
+          const page = Number(pageSel.value);
+          const list = (bag ? bag.rows : []).filter((r) => (!page || r.page === page) && (!kw || r.name.toLowerCase().includes(kw) || r.configID.toLowerCase().includes(kw)));
+          const empty = !bag ? (who() ? "（没取到背包）" : "（先选择目标角色）") : !bag.rows.length ? "（背包是空的）" : "（没有匹配的物品）";
+          t.setRows(list.length ? list.map((r) => h("tr", {
+            title: "视图 " + r.view + " 格 " + r.slot + (r.equipType ? " · " + r.equipType : "") + (r.level ? " · L" + r.level : "") + (r.uid ? " · UID " + r.uid : "") + (r.seq ? " · Seq " + r.seq : ""),
+          }, [
+            h("td", {}, [PAGE_CN[r.page] + (r.anchor ? "·扩容" : "")]),
+            h("td", { class: "num" }, [String(r.slot)]),
+            h("td", {}, [h("b", {}, [r.name || r.configID]), r.cantDelete ? h("span", { class: "dim", style: "font-size:11px;margin-left:6px" }, ["不可丢弃"]) : null]),
+            h("td", { class: "mono wrap" }, [r.configID]), // 可折行：窄窗口下别把「操作」列挤出视野
+            h("td", { class: "num" }, [String(r.amount) + (r.maxAmount > 1 ? " / " + r.maxAmount : "")]),
+            h("td", {}, [QUALITY_CN[r.colorLevel] || "-"]),
+            h("td", {}, [r.bind ? "绑定" : "-"]),
+            h("td", { class: "num" }, [S.bagDurability(r) || "-"]),
+            h("td", {}, [h("div", { class: "ops" }, [btn("删除", { sm: true, cls: "btn-danger", title: "从 " + who() + " 的背包删掉这一格", onClick: () => removeOne(r) })])]),
+          ])) : [UI.emptyRow(9, empty, "bag")]);
+        }
+        async function readBag() {
+          const seq = ++bagSeq;
+          const name = who();
+          if (!name) {
+            bag = null;
+            stat.textContent = "";
+            note.textContent = "";
+            render();
+            return;
+          }
+          let lines;
+          try {
+            lines = await S.gmRaw("gm bag " + name);
+          } catch (err) {
+            lines = [String((err && err.message) || err)];
+          }
+          if (seq !== bagSeq || name !== who()) return; // 已换目标 / 又读过：旧的不作数
+          bag = S.parseBagLines(lines);
+          render();
+          if (bag) {
+            stat.textContent = "道具 " + bag.pages[0] + " · 装备 " + bag.pages[1] + " · 材料 " + bag.pages[2] + " · 任务 " + bag.pages[3] + " · 扩容包 " + bag.anchors;
+            note.textContent = "";
+          } else {
+            stat.textContent = "";
+            const first = (lines && lines[0]) || "";
+            note.textContent = /unknown subcommand/.test(first) ? "world 不认 gm bag（旧版 world，需重编 world）" : first || "（无应答）";
+          }
+        }
+        // 删一格：确认框（不可撤销）。成组的件能改件数（缺省整组）；扩容包单独措辞。
+        async function removeOne(r) {
+          if (!need()) return;
+          const name = who(); // 确认框里说的是谁，命令就打谁：弹窗开着时目标被换掉也不跟着变
+          const where = PAGE_CN[r.page] + "页 格 " + r.slot + (r.anchor ? "（扩展格）" : "");
+          const keep = r.cantDelete ? "；玩家自己删不掉的件" : "";
+          const ask = (message, fields) => UI.dialog({ title: "删除 " + name_(r), message, tone: "danger", okText: "删除", fields });
+          let count = 0; // 0＝整组（命令不带数量位）
+          if (r.anchor) {
+            if (!(await ask("从 " + name + " 的扩展格里删掉扩容包 " + name_(r) + "（" + where + "），收回它扩出的格子；它扩出的格子里还有物品时 world 会拒绝。不可撤销。"))) return;
+          } else if (r.amount > 1) {
+            const v = await ask("从 " + name + " 的背包删 " + name_(r) + "（" + where + "，现有 " + r.amount + " 件" + keep + "）。不可撤销。", [{ name: "count", label: "删除件数（1–" + r.amount + "）", value: String(r.amount), mono: true }]);
+            if (!v) return;
+            if (!/^\d+$/.test(v.count) || Number(v.count) < 1 || Number(v.count) > r.amount) return UI.toast("件数要填 1–" + r.amount + " 的整数", "warn");
+            if (Number(v.count) < r.amount) count = Number(v.count);
+          } else if (!(await ask("从 " + name + " 的背包删 " + name_(r) + "（" + where + keep + "）。不可撤销。"))) return;
+          const parts = ["gm bag", name, "del", r.view, r.slot];
+          if (count) parts.push(count);
+          const lines = await send(parts.join(" "));
+          const done = /^gm bag .*: 已删/.test((lines && lines[0]) || "");
+          UI.toast((lines && lines[0]) || "已删除", done ? "ok" : "warn", done ? "删除物品" : "没有删成");
+          return readBag();
+        }
+        bagRefresh = readBag;
+        box.append(
+          title("bag", "目标背包", h("span", { class: "grow" }), act("刷新", readBag)),
+          h("div", { class: "frow" }, [h("label", {}, ["筛选"]), pageSel, keyword, h("span", { class: "grow" }), stat]),
+          t.el,
+          note,
+          hint("清单每 5 秒静默重读；删除即时同步到客户端并存档。GM 删除不受「不可丢弃」拦；扩容包要先删光它扩出的格子里的物品。"),
+        );
+        render();
+        readBag();
+      }
+
       function subMail(box) {
         const to = field("目标角色名（离线可投）", who());
         const title_ = field("标题（_ 转空格 ≤64）", "", "w-lg");
@@ -546,9 +659,46 @@
           }
           return v;
         };
+        // 学习套路：套路下拉与「AI 玩家」同一份预设清单（gm bot taolus，静默取、不进
+        // 控制台；world gmskilllearn.go）。打开才加载、输入即过滤。
+        const taoluCombo = UI.combo({
+          value: "",
+          placeholder: "选套路…（输入名字 / 键过滤）",
+          title: "打开才加载清单；输入即过滤",
+          unit: "个套路", kind: "套路", loading: "加载套路清单…", empty: "（没有套路——数据根缺 ini/Skill）",
+          onToggle: popOut,
+          onLoad: async (force) => {
+            const taolus = await S.loadBotTaolus(force);
+            if (!taolus.length && S.botTaolusError) throw new Error(S.botTaolusError);
+            return taolus.map((t) => ({
+              value: t.key,
+              label: taoluOptLabel(t),
+              sub: (t.usable.length + t.rest.length) + " 招", // 真人整套都学：可出 + 不出的
+              search: t.key + " " + t.name,
+            }));
+          },
+        });
+        taoluCombo.el.style.width = "380px"; // 名字（键）要摆得下
+        // 层数框留空＝各招满层
+        const level = numInp("层数（空＝满层）", 150);
+        const learn = async () => {
+          if (!need()) return;
+          if (!taoluCombo.value) return UI.toast("先选一套套路", "warn");
+          const v = level.value.trim();
+          let levelArg = "";
+          if (v) {
+            if (/^max$/i.test(v)) levelArg = "max";
+            else if (/^\d+$/.test(v) && Number(v) >= 1) levelArg = v;
+            else return UI.toast("层数要填 ≥ 1 的整数或 max（留空＝满层）", "warn");
+          }
+          await send("gm skill " + who() + " learn " + taoluCombo.value + (levelArg ? " " + levelArg : ""));
+        };
         box.append(
           title("grad", "重发视图", h("span", { class: "hint", style: "margin-left:8px" }, ["数据源 = roleState（nx_roles.role_state_json）"])),
           h("div", { class: "frow" }, [h("label", {}, ["视图"]), act("武学 View40", () => need() && send("gm view " + who() + " 40")), act("内功 View43", () => need() && send("gm view " + who() + " 43")), act("轻功 View46", () => need() && send("gm view " + who() + " 46"))]),
+          title("sword", "学习套路", h("span", { class: "hint", style: "margin-left:8px" }, ["整套学会：没学的追加招式行，已学的改到指定层"])),
+          h("div", { class: "frow" }, [h("label", {}, ["套路"]), taoluCombo.el, level, act("学会套路", learn, "btn-primary"), act("已学招式", () => need() && send("gm skill " + who() + " list"))]),
+          h("div", { class: "hint" }, ["套路清单与「AI 玩家」同一份（gm bot taolus）；层数留空或 max＝各招满层，超出某招可修炼满层的按满层学；目标须在线，学会即下发并存档。"]),
           title("plus", "增加资源", h("span", { class: "hint", style: "margin-left:8px" }, ["历练进五级槽起；修为直接加（潜能不动）；真气入账修炼中的经脉"])),
           h("div", { class: "frow" }, [h("label", {}, ["历练"]), lpPts, act("增加历练", () => {
             const v = amountOf(lpPts, "历练点数", 999);
@@ -948,19 +1098,11 @@
         const modeSel = h("select", { class: "sel", "aria-label": "模式" }, [["follow", "跟随"], ["assist", "陪打"]].map(([v, l]) => h("option", { value: v }, [l])));
         const count = field("数量 1–5", "1", "w-xs");
         const nameIn = field("名字（可空；空格转下划线）", "", "w-lg");
-        // 数值框的提示语当标签用：宽度按提示语给（.frow 的缺省 132px 装不下）
-        const numInp = (placeholder, width) => h("input", { class: "inp mono", style: "width:" + width + "px", placeholder, "aria-label": placeholder });
         const level = numInp("招式层数（空＝满层）", 150);
         const ngLevel = numInp("内功层数（空＝满层）", 150);
         const hp = numInp("血上限白板（空＝不改）", 152);
         const dmg = numInp("每击伤害（空＝按公式）", 156);
         const skillsTa = h("textarea", { class: "inp mono", rows: "2", placeholder: "留空＝出套路里全部可出的招；填了只出列出的（招式名或 configID，逗号分隔）", style: "width:100%;resize:vertical", "aria-label": "招式" });
-        // 两个下拉的弹层是绝对定位的：开着的时候放开内容卡的裁剪（.card 默认
-        // overflow hidden、卡身 auto 会把伸到卡外的弹层切掉）。
-        const popOut = (on) => {
-          content.classList.toggle("pop-out", on);
-          cBd.style.overflow = on ? "visible" : "auto";
-        };
         let taolus = []; // 套路清单（下拉装载时从 S 接过来：名字 ↔ 键 / configID）
         const taoluCombo = UI.combo({
           value: "",
@@ -976,7 +1118,7 @@
               { value: "random", label: "随机套路（每只各摇一套）", search: "random 随机", aux: true },
             ].concat(taolus.map((t) => ({
               value: t.key,
-              label: t.name && t.name !== t.key ? t.name + "（" + t.key + "）" : t.key,
+              label: taoluOptLabel(t),
               sub: "可出 " + t.usable.length + " / " + (t.usable.length + t.rest.length) + " 招",
               search: t.key + " " + t.name,
             })));
@@ -1118,7 +1260,7 @@
         readBots();
       }
 
-      ({ role: subRole, item: subItem, equip: subEquip, treasure: subTreasure, card: subCard, qinggong: subQingGong, mount: subMount, jingmai: subJingmai, mail: subMail, skill: subSkill, dummy: subDummy, bot: subBot, scene: subScene, debug: subDebug, archive: subArchive }[sub])(cBd);
+      ({ role: subRole, item: subItem, bag: subBag, equip: subEquip, treasure: subTreasure, card: subCard, qinggong: subQingGong, mount: subMount, jingmai: subJingmai, mail: subMail, skill: subSkill, dummy: subDummy, bot: subBot, scene: subScene, debug: subDebug, archive: subArchive }[sub])(cBd);
       renderOut();
       // 有读数的子页在上面已按当前目标做过首读（目标来自 App.gmTarget 或上次选择）；
       // 这里记下，之后换目标才再读
@@ -1131,6 +1273,7 @@
           errLbl.title = S.playersError;
           if (posRefresh && who() && S.tick % 2 === 0) posRefresh();
           if (botRefresh && who() && S.tick % 2 === 0) botRefresh();
+          if (bagRefresh && who() && S.tick % 2 === 0) bagRefresh();
         },
         setTarget(name) { // 外部指定目标（测试 / 页面跳转带目标）
           target.set(name, name);

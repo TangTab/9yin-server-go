@@ -13,6 +13,13 @@
 // 7 回血动作；ModelData 形如 "Part,model;Part,model"，部位键 Weapon / Cloth / Hat /
 // Pants / Shoes / Mount / Arm / Waist / back / Cloak / Flag；面具卡没有模型，靠 buff
 // （buf_fwz_{b,g}_faceNN）。
+//
+// 风物志的头（「头发」）单独配在 <root>/ini/ui/attire/card_head.ini：节名＝卡号，
+// Male/FemaleModelData=Hat,模型（另有图标与卡牌技能 / 动作，本仓不读）。整套卡的模型串
+// 里只有衣 / 裤 / 鞋，头在这张表里——真实树 183 节、161 张带 Hat 段，进目录 159 张＝158 张
+// 整套卡＋武器卡 [942]（没有衣，头露不出来）；部署根 158 张（2026-12-10 实测，少的 [1744]
+// 只在客户端树）。客户端风物志面板拿它出卡片上的头图标（GetCardHeadIcon），点了只在面板
+// 模型上试戴，没有上行。
 package carddata
 
 import (
@@ -85,6 +92,10 @@ type Card struct {
 	FemaleSkill string
 	MaleFace    string // 面具 buff 名
 	FemaleFace  string
+	// MaleHead / FemaleHead 单独配置的头模型（card_head.ini）；卡在该性别下自带 Hat
+	// 时不记（客户端 on_grid_head_click 同判：自带帽的衣卡不理会这张表）。
+	MaleHead   string
+	FemaleHead string
 }
 
 // Sex 性别归一（非女一律男）。
@@ -183,8 +194,14 @@ func (c *Catalog) Slots(id int32, sex int) map[string]string {
 	if !ok {
 		return nil
 	}
+	return parseModelData(card.Model(sex))
+}
+
+// parseModelData ModelData 原串 → 槽（"Part,model;Part,model"；空段 / 无逗号的段跳过）。
+// 没有给 nil。
+func parseModelData(data string) map[string]string {
 	var slots map[string]string
-	for _, seg := range strings.Split(card.Model(sex), ";") {
+	for _, seg := range strings.Split(data, ";") {
 		comma := strings.IndexByte(seg, ',')
 		if comma <= 0 || comma+1 >= len(seg) {
 			continue
@@ -224,6 +241,19 @@ func (c *Catalog) FaceBuff(id int32, sex int) string {
 		return card.FemaleFace
 	}
 	return card.MaleFace
+}
+
+// Head 该卡在该性别下单独配置的头模型（card_head.ini 的 Hat 段——风物志的「头发」）；
+// 没有配置、卡不在目录、或卡在这个性别下自带 Hat 给空串。
+func (c *Catalog) Head(id int32, sex int) string {
+	card, ok := c.Get(id)
+	if !ok {
+		return ""
+	}
+	if Sex(sex) == SexFemale {
+		return card.FemaleHead
+	}
+	return card.MaleHead
 }
 
 func splitList(data string) []string {
@@ -293,6 +323,7 @@ func Load(root string) (*Catalog, error) {
 	if len(c.cards) == 0 {
 		return nil, fmt.Errorf("carddata: %s 的 share/rule/card.ini 没有数字节", root)
 	}
+	c.loadHeads(root)
 	for id := range c.cards {
 		c.ids = append(c.ids, id)
 		if id > c.maxID {
@@ -316,6 +347,40 @@ func Load(root string) (*Catalog, error) {
 		})
 	}
 	return c, nil
+}
+
+// cardHeadFile 风物志头表在数据根下的相对路径。
+const cardHeadFile = "ini/ui/attire/card_head.ini"
+
+// loadHeads 风物志的头：ini/ui/attire/card_head.ini（节名＝卡号，Male/FemaleModelData=
+// Hat,模型）。缺表 / 读不出来不算错——没有头。只记目录里有的卡；卡在该性别下自带 Hat
+// 的那一侧不记（客户端 on_grid_head_click 同判）。
+func (c *Catalog) loadHeads(root string) {
+	data, err := sharedata.ReadTextFile(filepath.Join(root, filepath.FromSlash(cardHeadFile)))
+	if err != nil {
+		return
+	}
+	_ = fskit.ParseItems(data, func(section, key, value string) error { // 回调不返回错误，ParseItems 不会失败
+		card, known := c.cards[atoi(section)] // 非数字节 / 目录外的卡号：atoi 给 0，查不到
+		if !known {
+			return nil
+		}
+		head := parseModelData(value)[PartHat]
+		switch strings.TrimSpace(key) {
+		case "MaleModelData":
+			if parseModelData(card.MaleModel)[PartHat] == "" {
+				card.MaleHead = head
+			}
+		case "FemaleModelData":
+			if parseModelData(card.FemaleModel)[PartHat] == "" {
+				card.FemaleHead = head
+			}
+		default:
+			return nil
+		}
+		c.cards[card.ID] = card
+		return nil
+	})
 }
 
 // cardItemType 卡牌道具的物品种类（ItemType 88，script CardItem）。

@@ -236,7 +236,7 @@ func TestSkillTrainMax(t *testing.T) {
 	}
 
 	bagBooks(st, "bo_wx_big")
-	if !useBook(t, f, 5) || len(st.Skills) != 1 {
+	if !useBook(t, f, 5) || len(st.Skills) != rowsWithForms(f.s, bookOrderSkill) {
 		t.Fatalf("标称 12 的书应学会: %+v", st.Skills)
 	}
 	if got := st.Skills[0].MaxLevel; got != 8 {
@@ -245,7 +245,7 @@ func TestSkillTrainMax(t *testing.T) {
 
 	// 触发器授予同口径：新行的上限＝可修炼满层，不是目录逐级行数。
 	st.Skills = nil
-	if !f.s.triggerSkillLearn(f.pl, bookOrderSkill, true) || len(st.Skills) != 1 || st.Skills[0].MaxLevel != 8 {
+	if !f.s.triggerSkillLearn(f.pl, bookOrderSkill, true) || len(st.Skills) != rowsWithForms(f.s, bookOrderSkill) || st.Skills[0].MaxLevel != 8 {
 		t.Fatalf("触发器授予的技能行上限应为可修炼满层 8: %+v", st.Skills)
 	}
 	f.take()

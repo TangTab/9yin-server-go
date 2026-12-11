@@ -14,6 +14,12 @@ package weatherdata
 // 散文件与 rep 层经 internal/mpq/res 路径式读取（titledata 同款：合法 UTF-8
 // 直通，否则 GB18030 转码）。目录 nil 安全——Lookup 回落到内建七档别名。
 //
+// 同一个数据根下另读三张（gametime.go：游戏历与时段表）：
+//   - share/rule/weather/weatherconfig.ini   [TimeRule] 游戏历规则
+//   - share/rule/weather/weatherchange.ini   [场景号] r=起始时辰/结束时辰;时段TTID;特效表
+//   - share/rule/maplist.ini                 [MapList] 场景号=资源名
+//     三张任一缺席只影响时段推进（PeriodAt 给 ok=false），不影响上面的预设。
+//
 // 内建别名（参考服 cmd/protocol-probe weather.go weatherPresets 同值）：
 // clear / light_rain / medium_rain / heavy_rain / light_snow / medium_snow /
 // heavy_snow；前六个有特效的别名各指向表里的一节（light_rain → tq901），
@@ -67,6 +73,10 @@ type Catalog struct {
 	byKey   map[string]Preset // 小写键 → 预设
 	Root    string            // 胜出的数据根（诊断面）
 	Missing bool              // 天气表缺席（只剩内建七档）
+	// 游戏历与时段表（gametime.go）：时段推进只对「在 maplist 里、时段表里有节」的场景生效。
+	rule     TimeRule         // 零值＝没装载过（TimeRule() 给缺省）
+	sceneIDs map[string]int   // 资源名（小写）→ 场景号
+	periods  map[int][]Period // 场景号 → 时段表（文件序）
 }
 
 // Clear 晴天档（场景天气的初值）。
@@ -88,6 +98,8 @@ func LoadRoot(root string) *Catalog {
 		}
 		c.parse(string(raw))
 	}
+	c.loadRule(root)
+	c.loadPeriods(root)
 	c.finish()
 	return c
 }

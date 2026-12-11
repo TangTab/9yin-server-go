@@ -382,13 +382,13 @@ func (s *Server) triggerSkillLearn(pl *Player, text string, silent bool) bool {
 		st.Skills = append(st.Skills, row)
 		learned = true
 		if silent {
-			grantHidePartner(st, catalog, configID, row.MaxLevel)
+			grantSkillVariants(st, catalog, configID, row.MaxLevel)
 			continue
 		}
 		s.sendSkillLearned(pl, index, row)
-		// 伴生隐藏招式（技能目录有 <招式>_hide 的；与学书同规则，skillhide.go）。
-		if hide := grantHidePartner(st, catalog, configID, row.MaxLevel); hide >= 0 {
-			s.sendSkillLearned(pl, hide, st.Skills[hide])
+		// 伴生形态行（技能目录里有这一招 <招式>_hide* / _sky 的；与学书同规则，skillhide.go）。
+		for _, form := range grantSkillVariants(st, catalog, configID, row.MaxLevel) {
+			s.sendSkillLearned(pl, form, st.Skills[form])
 		}
 	}
 	if learned {

@@ -414,6 +414,101 @@ func TestCosmeticSlotPriority(t *testing.T) {
 	}
 }
 
+// 风物志的头（CardHead，cosmetic.go）是帽位最低的一档：卡牌帽 / 服装声明不渲染 / 槽上的真帽
+// （图纸、外观数据）都轮不到才顶上，只排在建角发型之前；单值与 0x0D（EquipSlotModel）、外观组
+// （wornSlotModel）、旁观者建档同源；只在帽位；Hair 从不动。
+func TestCardHeadLowestHatTier(t *testing.T) {
+	const (
+		head      = `obj\char\b_festival_1_62\b_helmet_1_62`
+		cardHat   = `obj\char\b_card\b_card_hat01`
+		lookHat   = `obj\char\b_look\b_look_hat01`
+		blendHat  = `obj\char\b_blend\b_blend_hat01`
+		suitCloth = `obj\char\b_suit\b_suit_cloth01`
+	)
+	attireHooks(t, nil, nil, func(blend string, sex int) (EquipLook, bool) {
+		if blend == "Tab_hat0001" {
+			return EquipLook{Model: blendHat}, true
+		}
+		return EquipLook{}, false
+	}, nil)
+	t.Cleanup(func() { SetEquipLooks(nil) })
+	SetEquipLooks(func(configID string, sex int) (EquipLook, bool) {
+		if configID == "helmet_b0001" {
+			return EquipLook{Model: lookHat}, true
+		}
+		return EquipLook{}, false
+	})
+	state := &rolestate.RoleState{Sex: 1, Appearance: []string{"", "", "", "", `obj\char\b_hair001`}}
+	hair := HairModel(state)
+	layers := func(l CosmeticLayers) {
+		t.Helper()
+		cardLayers(t, func(*rolestate.RoleState) CosmeticLayers { return l })
+	}
+	// model 单值 / 0x0D 的帽位；worn 外观组的帽位（空＝跳过保持客户端现值）。
+	model := func(where, want string) {
+		t.Helper()
+		if got := EquipSlotModel(state, EquipSlotHat); got != want {
+			t.Fatalf("%s：帽位=%q want %q", where, got, want)
+		}
+	}
+	worn := func(where, want string) {
+		t.Helper()
+		if got := wornSlotModel(state, EquipSlotHat); got != want {
+			t.Fatalf("%s：外观组的帽位=%q want %q", where, got, want)
+		}
+	}
+	// 没登记取面 / 空装饰层：帽位回填发型，外观组不带帽（旧口径）。
+	cardLayers(t, nil)
+	model("没取面", hair)
+	layers(CosmeticLayers{})
+	model("空装饰层", hair)
+	worn("空装饰层", "")
+	// 头在位：单值 / 0x0D / 外观组都是它；别的槽不受影响。
+	layers(CosmeticLayers{CardHead: head})
+	model("风物志的头", head)
+	worn("风物志的头", head)
+	if got := EquipSlotModel(state, EquipSlotCloth); got != bareBodyModel("b", "cloth") {
+		t.Fatalf("头只管帽位：衣=%q", got)
+	}
+	if got := wornSlotModel(state, EquipSlotCloth); got != "" {
+		t.Fatalf("头只管帽位：外观组的衣=%q", got)
+	}
+	appearance := EquipAppearanceProps(state)
+	if propTextOf(appearance, "Hat") != head || propTextOf(appearance, "Hair") != "" {
+		t.Fatalf("外观组应带 Hat＝头、不带 Hair：%v", appearance)
+	}
+	ctx := testContext(t)
+	ctx.State = *state
+	_, _, _, _, props := decodeBystanderFrame(t, mustBystanderFrame(t, ctx))
+	if got := propTextOf(props, "Hat"); got != head || propTextOf(props, "Hair") != hair {
+		t.Fatalf("旁观者建档应带 Hat＝头、Hair＝建号发型：Hat=%q Hair=%q", got, propTextOf(props, "Hair"))
+	}
+	// 卡牌帽（帽卡 / 自带 Hat 的卡）压过它。
+	layers(CosmeticLayers{Cards: map[string]string{"Hat": cardHat}, CardHead: head})
+	model("卡牌帽", cardHat)
+	worn("卡牌帽", cardHat)
+	// 服装声明帽不渲染：不渲染，不落到头。
+	layers(CosmeticLayers{Suit: map[string]string{"Cloth": suitCloth}, SuitHidden: map[string]bool{"Hat": true}, CardHead: head})
+	model("服装不渲染帽", "")
+	worn("服装不渲染帽", "")
+	// 槽上的真帽：外观数据 / 图纸都压过它；帽件没有外观数据才落到头。
+	layers(CosmeticLayers{CardHead: head})
+	state.Equips = []rolestate.EquipItem{{Slot: EquipSlotHat, ConfigID: "helmet_b0001", EquipType: "Hat", ItemType: 140}}
+	model("真帽外观数据", lookHat)
+	worn("真帽外观数据", lookHat)
+	state.Equips[0].ItemTraits.Blend = "Tab_hat0001"
+	model("真帽图纸", blendHat)
+	worn("真帽图纸", blendHat)
+	state.Equips[0].ItemTraits.Blend, state.Equips[0].ConfigID = "", "helmet_nolook"
+	model("帽件没有外观数据", head)
+	worn("帽件没有外观数据", head)
+	// 头撤掉：回发型。
+	state.Equips = nil
+	layers(CosmeticLayers{})
+	model("头撤掉", hair)
+	worn("头撤掉", "")
+}
+
 // 外观 0x10 组：登记取面但没有任何装饰层 → 与没登记逐字节一致；有装饰层 → ShowEquipType
 // 回显存档档位、空槽出装饰模型、卡武器换 Weapon，组尾带非空装饰属性 WeaponMode / Cloak /
 // Waist / CardDecorates（与 0x0D 的 CosmeticProps 同一份）。装饰头模在位时只占 Hat——本组从不带

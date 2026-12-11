@@ -144,6 +144,9 @@ type Context struct {
 	// 就绪簇在视图行集之后、玩家对象属性帧之前逐参数发单属性帧（官服 A-登陆
 	// #1835..#1843）。nil＝没有加成零帧。
 	SkillParams []SkillParam
+	// SceneTime 就绪簇的 m496 子令 2（游戏历对齐，logininfo.go SceneTime；fssoloworld
+	// weather.go 按场景此刻的时段给）。nil＝不发（官服：新建角色第一次进场不发）。
+	SceneTime *SceneTime
 	// Shadow 离线化身覆盖（offline_util.is_offline 判据：LogicState=106 打工 /
 	// 110 离线修炼＋OfflineJobStep=2＋OfflineJobId）。nil＝普通玩家（LogicState
 	// 恒 0）。WorkCloth＝工作服按性别选好的部位覆盖（Cloth/Hat/Pants/Shoes →
