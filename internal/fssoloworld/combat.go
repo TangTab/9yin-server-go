@@ -201,6 +201,9 @@ type playerLive struct {
 	//（空 = 没推；control.go）。
 	knocks    int
 	ctrlState string
+	// moveUntil 受控位移窗口的截止（control.go knockPlayer）：窗口里带位移的受控不封行走——
+	// 位移由受击者客户端演、落点靠它的行走上报；过了窗口照封（零 = 没在位移）。
+	moveUntil time.Time
 }
 
 // npcCast NPC 一次起手。
@@ -275,12 +278,17 @@ type npcFighter struct {
 // m24 17 / m18 这些关于它的公共帧要进它自己的线路），互见的对端收（toPeers，
 // 跳过 audience 与主体本人）。机器人主体不转对端（它的出口 botmirror.go 自己
 // 会转）。who 为空＝老口径：公共帧只随 NPC 主体的可见性广播。
+//
+// noMirror（control.go victimFrame）：主体是机器人时不走它的出口，直接发给其余对端——
+// 出口只转白名单里的帧（位移记录 0x21 不在内），而受众在帧汇下发时已经直收到一份，
+// 经出口转的帧会再给它一遍。
 type combatFrame struct {
-	data    []byte
-	private bool
-	who     *Player
-	toSelf  bool
-	toPeers bool
+	data     []byte
+	private  bool
+	who      *Player
+	toSelf   bool
+	toPeers  bool
+	noMirror bool
 }
 
 // damageSource 一次伤害的来源描述（m24 17 的技能段）。

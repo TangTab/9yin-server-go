@@ -18,7 +18,12 @@ package fssoloworld
 //	NPC        封位含出招 / 普攻 / 行走的受控在身时决策循环停摆（npcThink），最后一个
 //	           载体被摘（到期 / 被摘 / 脱战清）时接回（controlEnded）
 //	State      受控落地时推种类的 State（击晕 hurt_stun_2、击飞 hurt_spitout……），载体
-//	           全部摘掉时复位
+//	           全部摘掉时复位；种类表写了 StateMS 的到点先清（击飞的 hurt_spitout 是短暂的
+//	           受击反应态，官服 0.33～1.02 秒就推回空串）
+//	           机器人（AI 玩家）受击者的 State 走属性镜像（botmirror.go）：它的属性帧不出
+//	           它的下行出口，照真人发 0x10 推得出去、清不回来（2026-12-13 真机）
+//	击倒       不推 State：c56 → m24[受击者, 4, 攻击者, 1, 时长毫秒, 受击者朝向] → 受击者
+//	           位置帧（官服群战包 156 条），倒地与起身由客户端按这一帧自己演
 //	位移       击退 / 拉近 c56 → c78、击飞 c56 → c79 → 位移记录（终点与运动方向）。NPC 的
 //	           位移由客户端演，演完上报落点（C2S m914 带对象句柄），服务端收下、回停止
 //	           记录对（女号包 757.405 拉进 → 758.179 上报 → 758.248 停止记录对；群战包
@@ -53,7 +58,6 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/modifypack"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 	"github.com/lizhanyin/9yin-server-go/internal/script"
-	"github.com/lizhanyin/9yin-server-go/internal/skilldata"
 	"github.com/lizhanyin/9yin-server-go/internal/skilldesc"
 )
 
@@ -210,8 +214,15 @@ func (s *Server) playerControlled(pl *Player) hiteffect.Block {
 	return controlBlock(st.live.buffs)
 }
 
-// playerRooted 玩家被定在原地：身上有封行走的受控，且不是受控位移（击退 / 击飞是客户端
-// 自驱的位移，期间的上报照收）。行走上报遇到它不收编——服务端位置不动、不回显。
+// knockMoveGrace 受击者客户端演完一段受控位移的宽限（与认落点上报的 knockAdoptGrace 同一个数）：
+// 位移窗口＝位移记录之后 MoveMS 这么长，再加它；过了窗口这一处受控还封着行走就照封。
+const knockMoveGrace = knockAdoptGrace
+
+// playerRooted 玩家被定在原地：身上有封行走的受控，且不在受控位移窗口里（击退 / 击飞 / 拉近是
+// 客户端演的位移，落点靠受击者的行走上报，窗口里到的照收；窗口见 knockMoveGrace）。机器人
+// 没有客户端替它演位移，不吃这个窗口。原先带位移的受控整个生命期都不封行走——击飞 7 秒、
+// 开太极击晕 4 秒的载体挂着，晕着的人照样能走（2026-12-13 真机：被击飞的 AI 玩家一秒后就
+// 朝玩家走回来）。
 // 同 playerControlled：不建生存态。
 func (s *Server) playerRooted(pl *Player) bool {
 	st := &pl.combat
@@ -220,8 +231,9 @@ func (s *Server) playerRooted(pl *Player) bool {
 	if !st.live.ready {
 		return false
 	}
+	displacing := pl.bot == nil && !st.live.moveUntil.IsZero() && combatNow().Before(st.live.moveUntil)
 	for i := range st.live.buffs {
-		if tag := st.live.buffs[i].ctrl; tag != nil && tag.block&hiteffect.BlockMove != 0 && !tag.move {
+		if tag := st.live.buffs[i].ctrl; tag != nil && tag.block&hiteffect.BlockMove != 0 && !(tag.move && displacing) {
 			return true
 		}
 	}
@@ -284,6 +296,11 @@ func (s *Server) shownState(v *controlVictim) string {
 }
 
 // showState 推受控期间的 State 并记下它。
+//
+// 受击者是机器人（AI 玩家）时走属性镜像（botMirrorState）：它的属性帧不出它的下行出口
+// （botmirror.go 只转白名单里的自定义消息，0x10 发出去就没了），看得到它的玩家读的是镜像。
+// 原先照真人发——挂的时候帧在攻击者的帧汇里、带得到攻击者，摘的时候走机器人自己的帧汇，
+// 于是击飞 / 倒地态推得出去、清不回来（2026-12-13 真机：State 推了 25 次，一次没清）。
 func (s *Server) showState(sink *frameSink, v *controlVictim, state string) {
 	if v.npc != nil {
 		v.npc.mu.Lock()
@@ -297,7 +314,113 @@ func (s *Server) showState(sink *frameSink, v *controlVictim, state string) {
 	s.ensureLiveLocked(st, v.pl)
 	st.live.ctrlState = state
 	st.mu.Unlock()
+	if v.pl.bot != nil {
+		s.botMirrorStateInto(sink, v.pl)
+		return
+	}
 	sink.playerProp(v.pl, "State", entergen.StringValue(state))
+}
+
+// botStateText 机器人该显示的 State（属性镜像用）：受控期间推着的那个（ctrlState）优先，
+// 其余是倒地态（pvp.go downStateText）。倒地的人 State 归倒地流程（重伤 hurt_spitout → 起身
+// 清空），与真人受控的复位同一个口径（controlStateLapse / controlEndedInto）：身上还挂着受控
+// 载体时被打成重伤，镜像显示的要是重伤态。
+func botStateText(live *playerLive) string {
+	if live.down == 0 && live.ctrlState != "" {
+		return live.ctrlState
+	}
+	return downStateText(live.down, live.hurtShown)
+}
+
+// botMirrorState 机器人的 State 镜像（botMirrorProps 里只看 State 这一项）：此刻该显示的与
+// 上次镜像的不同，就经 0x2D 推给看得到它的玩家，并把镜像基线对齐——下一拍 botMirrorProps
+// 不会把它当成「变回去了」再推一遍。受控的 State 落地 / 到点 / 结束时调；手上有帧汇的走
+// botMirrorStateInto（镜像帧排进汇里，与命中帧、受控帧簇同一个次序下发）。
+func (s *Server) botMirrorState(bot *Player) {
+	s.botMirrorStateInto(nil, bot)
+}
+
+// botMirrorStateInto 见 botMirrorState。sink 不为空时镜像帧进汇（victimFrame：受众直收、其余
+// 对端在汇下发时直发），排在汇里已有的命中帧之后、受控帧簇之前——官服的次序（受击 → State
+// → c56 / c79）；直接 presenceSend 会抢在汇里的帧之前到。
+func (s *Server) botMirrorStateInto(sink *frameSink, bot *Player) {
+	if bot.bot == nil {
+		return
+	}
+	st := &bot.combat
+	st.mu.Lock()
+	ready := st.live.ready
+	text := ""
+	if ready {
+		text = botStateText(&st.live)
+	}
+	st.mu.Unlock()
+	if !ready {
+		return
+	}
+	prop := entergen.NamedProperty("State", entergen.StringValue(text))
+	wire := entergen.PropWire(prop)
+	if bot.bot.mirror == nil {
+		bot.bot.mirror = map[string]string{}
+	}
+	if bot.bot.mirror["State"] == wire {
+		return
+	}
+	bot.bot.mirror["State"] = wire
+	id := bot.wireIdent()
+	frame, err := entergen.ServerAllPropFrame([]entergen.AllPropEntry{{
+		ObjectID: id.objectID, OwnerID: id.ownerID, Props: []entergen.IndexedProperty{prop},
+	}})
+	if err != nil {
+		s.trace("bot: %s State 镜像编码失败: %v", bot.Name, err)
+		return
+	}
+	if sink != nil {
+		sink.victimFrame(bot, frame, nil)
+		return
+	}
+	s.presenceSend(bot, frame)
+}
+
+// presenceSendExcept presenceSend（发给看得到 pl 的全部客户端）但跳过 skip：帧是经帧汇直达
+// 过 skip 的，再从别的路发一遍就是双份。
+func (s *Server) presenceSendExcept(pl *Player, frame []byte, skip *Player) {
+	if len(frame) == 0 {
+		return
+	}
+	presenceMu.Lock()
+	peers := make([]*Player, 0, len(pl.presence.peers))
+	for _, other := range pl.presence.peers {
+		peers = append(peers, other)
+	}
+	presenceMu.Unlock()
+	for _, other := range peers {
+		if other == skip || other.State != PlOnline {
+			continue
+		}
+		if other.bot != nil { // 机器人对端照走出口（主体不是它，出口丢弃——红线 R1）
+			s.sendToClient(other, frame)
+			continue
+		}
+		s.sendToClientRaw(other, frame)
+	}
+}
+
+// victimFrame 受击者（玩家主体）的公共帧，受控帧簇用：受众直收、次序在本汇里；主体是机器人
+// （AI 玩家）时不走它的出口（出口会把主体是它自己的帧再转给受众一遍——PvP 命中帧双份的
+// 来由），其余对端在本汇下发时直接发给它们。真人等同 player。
+func (k *frameSink) victimFrame(who *Player, frame []byte, err error) {
+	if err != nil {
+		k.s.trace("combat: 帧编码失败: %v", err)
+		return
+	}
+	k.frames = append(k.frames, combatFrame{data: frame, who: who, toSelf: true, toPeers: true, noMirror: who.bot != nil})
+}
+
+// victimCustom 受击者的公共自定义帧（victimFrame 的值表简写）。
+func (k *frameSink) victimCustom(who *Player, messageID int32, values ...entergen.CustomValue) {
+	frame, err := entergen.CustomMessageFrame(messageID, values...)
+	k.victimFrame(who, frame, err)
 }
 
 // victimCasting 受击者是否正在出招。
@@ -423,12 +546,13 @@ func (s *Server) applyControlOne(sink *frameSink, v *controlVictim, e hiteffect.
 	if carrier == "" {
 		carrier = kind.Buff
 	}
-	tag := &controlTag{kind: kind.ID, block: kind.Block, move: displace, state: s.controlState(e, kind, carrier)}
+	life := s.carrierLife(e, kind, carrier)
+	tag := &controlTag{kind: kind.ID, block: kind.Block, move: displace, state: s.controlState(e, kind)}
 
 	// 载体：挂上（已在身的重挂，只续时长）。种类要的属性位里载体 buff 自己没带的补成
 	// 合成行；受控不跨登录（下线即清——重挂回来的是没有受控标记的空壳）。
 	rows := s.controlRows(carrier, kind)
-	s.grantBuffWith(sink, v.handle, carrier, s.carrierLife(e, kind, carrier), caster, lua.vm, func(buff *combatBuff) {
+	s.grantBuffWith(sink, v.handle, carrier, life, caster, lua.vm, func(buff *combatBuff) {
 		buff.ctrl = tag
 		buff.scriptRows = append(buff.scriptRows, rows...)
 		buff.offLineClear = true
@@ -448,52 +572,124 @@ func (s *Server) applyControlOne(sink *frameSink, v *controlVictim, e hiteffect.
 	if pushed {
 		s.showState(sink, v, tag.state)
 	}
+	if tag.state != "" && kind.StateMS > 0 {
+		// 受击反应态到点就清，不等受控结束（击飞的 hurt_spitout）。同一种受控在它保持期间又落
+		// 一次时 State 没变、不重推，这里照样排：保持期从最后一次落地算。
+		s.after(time.Duration(kind.StateMS)*time.Millisecond, func() { s.controlStateLapse(v, tag) })
+	}
+	// 本击随后有没有受控帧簇（位移 / 击倒）：有，c56 归那一簇，打断簇里不再发。
+	cluster := displace || kind.Down != 0
 	if kind.Interrupt && s.victimCasting(v) {
-		s.interruptVictim(sink, v, pushed, displace, kind.Block)
+		s.interruptVictim(sink, v, pushed, cluster, kind.Block)
 	}
 	// 命中硬直 buff：首击挂到受击者身上的「被这一招打中」标记（抓包：buf_<命中动作> 3 秒）。
 	if pos.beat == 1 && e.HitBuff != "" {
 		s.grantBuff(sink, v.handle, e.HitBuff, time.Duration(e.HitBuffMS)*time.Millisecond, caster, lua.vm)
+	}
+	if kind.Down != 0 {
+		s.downVictim(sink, v, attackerValue, life, kind)
 	}
 	if displace {
 		s.knockVictim(sink, v, from, attackerValue, move)
 	}
 }
 
+// controlStateLapse 受控期间推的 State 到点（种类表 StateMS；击飞的 hurt_spitout 官服只保持
+// 0.33～1.02 秒）：此刻还由这一处受控推着才动——换成身上别的受控该显示的（没有就复位），
+// 受控本身照旧到期（到期时 controlEndedInto 对账，不再重发）。NPC 广播，真人走自己的帧汇，
+// 机器人走属性镜像（见 showState）。
+//
+// 同一种受控在保持期间又落过一次的不动：载体重挂换掉了受控标记，身上那个与这一处 State 相同、
+// 却不是这一处的，就是后一次——由它自己的定时器清（原先这里把它当成「别的受控该显示的」，
+// 到点把同一个 State 原样再推一遍，等于清不掉）。
+func (s *Server) controlStateLapse(v *controlVictim, tag *controlTag) {
+	if v.npc == nil && v.pl.State != PlOnline {
+		return // 下线了：载体标了下线即清，这里不用对账
+	}
+	if s.shownState(v) != tag.state {
+		return // 已经被别的受控换掉，或受控已结束
+	}
+	want, reapplied := "", false
+	s.withBuffs(v.handle, func(list *[]combatBuff) {
+		for i := range *list {
+			other := (*list)[i].ctrl
+			if other == nil || other.state == "" {
+				continue
+			}
+			if other.state == tag.state {
+				reapplied = other != tag
+				return
+			}
+			want = other.state
+		}
+	})
+	if reapplied {
+		return
+	}
+	if v.npc != nil {
+		f := v.npc
+		f.mu.Lock()
+		f.ctrlState = want
+		f.mu.Unlock()
+		s.npcBroadcast(f, npcProperty(f, "State", entergen.StringValue(want)))
+		return
+	}
+	st := &v.pl.combat
+	st.mu.Lock()
+	s.ensureLiveLocked(st, v.pl)
+	down := st.live.down != 0
+	st.live.ctrlState = want
+	st.mu.Unlock()
+	if v.pl.bot != nil {
+		sink := s.sinkFor(v.pl)
+		s.botMirrorStateInto(sink, v.pl) // 倒地的人这里给出的是倒地态
+		sink.flush()
+		return
+	}
+	if down {
+		return // 倒地的人 State 归倒地流程（重伤 hurt_spitout → 起身清空，pvp.go），这里只对账
+	}
+	sink := s.sinkFor(v.pl)
+	sink.playerProp(v.pl, "State", entergen.StringValue(want))
+	sink.flush()
+}
+
 // controlState 受控期间推的 State：效果行写了取行的；没写取种类缺省（击晕 hurt_stun_2、
-// 击飞 hurt_spitout 有抓包依据）；种类没有缺省的（击倒、定身……）取载体 buff 自己的动作行
-// ——buff 的 EventProcess → 流程包的 PrepareAction / HitAction，如 interact035。
-func (s *Server) controlState(e hiteffect.Effect, kind hiteffect.Kind, carrier string) string {
+// 击飞 hurt_spitout 有抓包依据）。都不写的（击倒、定身……）不推——官服击倒帧 156 条同刻
+// 没有 State 推送，倒地由 m24 4 那一帧让客户端自己演；早先回落到载体 buff 的动作行
+// （interactNN）没有依据（群战包勘误：交互动作与受控无关）。
+func (s *Server) controlState(e hiteffect.Effect, kind hiteffect.Kind) string {
 	if e.State != "" {
 		return e.State
 	}
-	if kind.State != "" {
-		return kind.State
-	}
-	return s.buffAction(carrier)
+	return kind.State
 }
 
-// buffAction buff 的动作行（EventProcess → 流程包）；没有返回空串。
-func (s *Server) buffAction(id string) string {
-	lua := s.combatLua()
-	if lua.skills == nil {
-		return ""
+// downVictim 击倒帧簇（官服群战包 156 条，2026-12-13 晚补数）：c56 → m24[受击者, Down,
+// 攻击者, 1, 受控时长毫秒, 受击者朝向] → 受击者的位置帧（朝向同上）。同刻不推 State，倒地与
+// 起身由客户端按这一帧自己演；受击者在倒地中再挨击倒照发（官服每击重发一遍、时长照旧）。
+func (s *Server) downVictim(sink *frameSink, v *controlVictim, attacker entergen.CustomValue, life time.Duration, kind hiteffect.Kind) {
+	ms := int32(min(max(life/time.Millisecond, 1), math.MaxInt32))
+	if v.npc != nil {
+		f := v.npc
+		f.mu.Lock()
+		pos := f.pos
+		f.mu.Unlock()
+		sink.pubCustom(24, sink.npcValue(f), entergen.CustomInt(56))
+		sink.pubCustom(24, sink.npcValue(f), entergen.CustomInt(int32(kind.Down)), attacker,
+			entergen.CustomInt(1), entergen.CustomInt(ms), entergen.CustomFloat32(float32(pos[3])))
+		sink.pub(entergen.LocationFrame(f.spawn.ObjectID, f.spawn.OwnerID,
+			float32(pos[0]), float32(pos[1]), float32(pos[2]), float32(pos[3])), nil)
+		return
 	}
-	def, err := lua.skills.Buff(id, 1)
-	if err != nil || def.EventProcess == 0 {
-		return ""
-	}
-	pack, ok := lua.skills.EventPackOf(skilldata.Definition{EventProcess: def.EventProcess})
-	if !ok {
-		return ""
-	}
-	if pack.PrepareAction != "" {
-		return pack.PrepareAction
-	}
-	if len(pack.HitActions) > 0 {
-		return pack.HitActions[0]
-	}
-	return ""
+	pl := v.pl
+	pos := pl.roleState.Position
+	sink.victimCustom(pl, 24, playerValue(pl), entergen.CustomInt(56))
+	sink.victimCustom(pl, 24, playerValue(pl), entergen.CustomInt(int32(kind.Down)), attacker,
+		entergen.CustomInt(1), entergen.CustomInt(ms), entergen.CustomFloat32(float32(pos[3])))
+	id := pl.wireIdent().orFixed()
+	sink.victimFrame(pl, entergen.LocationFrame(id.objectID, id.ownerID,
+		float32(pos[0]), float32(pos[1]), float32(pos[2]), float32(pos[3])), nil)
 }
 
 // carrierLife 载体 buff 的挂载时长：效果行写了取行的（按种类上限截）；没写取 buff 自带
@@ -574,18 +770,19 @@ func (s *Server) controlOn(target script.Handle, id string) bool {
 	return on
 }
 
-// interruptVictim 受控落地时打断在途施放。pushed = 本击刚推过受控的 State；block = 这一处
-// 受控封着的动作位（玩家被打断锁定技的施放后，补推受控仍封着的位）。
+// interruptVictim 受控落地时打断在途施放。pushed = 本击刚推过受控的 State；cluster = 本击随后
+// 有受控帧簇（位移 / 击倒）；block = 这一处受控封着的动作位（玩家被打断锁定技的施放后，补推
+// 受控仍封着的位）。
 //
 // NPC（抓包 731.440 的 350001e3）：正在出招 → State="" → CurSkillID="" → m189 → m24 56；
-// 本击随后有位移时 c56 归位移那一簇，这里不发。出招对象清空、序号推进（余击与收招回调
+// 本击随后有受控帧簇时 c56 归那一簇，这里不发。出招对象清空、序号推进（余击与收招回调
 // 落空）；决策循环不在这里接——受控结束时接（controlEnded）。
 //
 // 玩家：受击者自己线路上的帧没有官服样本，按收招的清法（cancelCastLocked）并补发
 // skill_break 钩子。
-func (s *Server) interruptVictim(sink *frameSink, v *controlVictim, pushed, displace bool, block hiteffect.Block) {
+func (s *Server) interruptVictim(sink *frameSink, v *controlVictim, pushed, cluster bool, block hiteffect.Block) {
 	if v.npc != nil {
-		s.interruptNpc(sink, v.npc, pushed, displace)
+		s.interruptNpc(sink, v.npc, pushed, cluster)
 		return
 	}
 	vst := &v.pl.combat
@@ -619,7 +816,7 @@ func (s *Server) interruptVictim(sink *frameSink, v *controlVictim, pushed, disp
 	}
 }
 
-func (s *Server) interruptNpc(sink *frameSink, f *npcFighter, pushed, displace bool) {
+func (s *Server) interruptNpc(sink *frameSink, f *npcFighter, pushed, cluster bool) {
 	f.mu.Lock()
 	if f.cast == nil {
 		f.mu.Unlock()
@@ -636,7 +833,7 @@ func (s *Server) interruptNpc(sink *frameSink, f *npcFighter, pushed, displace b
 	}
 	sink.npcProp(f, "CurSkillID", entergen.StringValue(""))
 	sink.pubCustom(189, sink.npcValue(f))
-	if !displace {
+	if !cluster {
 		sink.pubCustom(24, sink.npcValue(f), entergen.CustomInt(56))
 	}
 }
@@ -851,21 +1048,28 @@ func (s *Server) knockPlayer(sink *frameSink, victim *Player, from [4]float64, a
 	s.ensureLiveLocked(vst, victim)
 	vst.live.knocks++
 	count := vst.live.knocks
+	// 受控位移窗口（playerRooted）：窗口里带位移的受控不封行走——位移由受击者客户端演、
+	// 落点靠它的行走上报。机器人没有客户端替它演，不吃这个窗口，到点直接落终点。
+	vst.live.moveUntil = combatNow().Add(time.Duration(move.MS)*time.Millisecond + knockMoveGrace)
 	vst.mu.Unlock()
 	start := victim.roleState.Position
 	to, mx, mz := knockDest(from, start, move)
 	to[3] = math.Atan2(mx, mz)
 	for _, values := range knockFrames(playerValue(victim), attacker, move, count) {
-		sink.playerCustom(victim, 24, values...)
+		sink.victimCustom(victim, 24, values...)
 	}
 	// 位移记录写终点（本人线路上的帧没有官服样本，按 NPC 的同形）；受击者客户端照它自驱。
-	sink.player(victim, knockRecord(victim.wireIdent().orFixed(), to,
+	// 帧走 victimFrame：受击者是机器人时不经它的出口再转一遍（受众会收到双份）。
+	sink.victimFrame(victim, knockRecord(victim.wireIdent().orFixed(), to,
 		float32(move.Speed), float32(-2*math.Pi), move.Motion2, move.Motion3, move.MoveFlags), nil)
 	s.after(time.Duration(move.MS)*time.Millisecond, func() { s.knockPlayerSettle(victim, to, start, count, stopParams(move)) })
 }
 
 // knockPlayerSettle 玩家受控位移到位：发停止记录。机器人没有客户端替它走，位置直接落
 // 终点；真人到这一刻还没上报过才认终点（上报过就以它的为准）。
+//
+// 停止记录走 victimFrame：机器人受击者的帧汇发不到它的对端（它的出口只转自定义消息），
+// 原先发出去就没了——旁观的人看到它飞出去、没有落定（2026-12-13 真机）。
 func (s *Server) knockPlayerSettle(victim *Player, to, start [4]float64, count int, stop knockMoveParams) {
 	if victim.State != PlOnline {
 		return
@@ -885,7 +1089,7 @@ func (s *Server) knockPlayerSettle(victim *Player, to, start [4]float64, count i
 	settled := to
 	settled[3] = float64(normalizeOrient(float32(to[3])))
 	sink := s.sinkFor(victim)
-	sink.player(victim, knockRecord(victim.wireIdent().orFixed(), settled, 0, 0, stop.motion2, stop.motion3, stopFlagOf(stop)), nil)
+	sink.victimFrame(victim, knockRecord(victim.wireIdent().orFixed(), settled, 0, 0, stop.motion2, stop.motion3, stopFlagOf(stop)), nil)
 	sink.flush()
 }
 
@@ -959,6 +1163,10 @@ func (s *Server) controlEndedInto(sink *frameSink, target script.Handle, tag *co
 		shown, down := st.live.ctrlState, st.live.down != 0
 		st.live.ctrlState = want
 		st.mu.Unlock()
+		if pl.bot != nil {
+			s.botMirrorStateInto(sink, pl) // 机器人的 State 只到得了属性镜像（见 showState）
+			return
+		}
 		// 倒地的人 State 归倒地流程（重伤 hurt_spitout → 起身清空），这里只对账。
 		if !down && shown != want {
 			sink.playerProp(pl, "State", entergen.StringValue(want))

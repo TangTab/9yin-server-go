@@ -42,29 +42,30 @@ var botMirrorCustomIDs = map[int32]bool{
 // botMirrorFrame 机器人出口（sendToClient 的机器人分支）。白名单内、关于
 // 机器人自己的战斗面转发给看得到它的玩家，其余丢弃。
 func (s *Server) botMirrorFrame(bot *Player, frame []byte) {
+	if botMirrorForwards(bot, frame) {
+		s.presenceSend(bot, frame)
+	}
+}
+
+// botMirrorForwards 机器人出口转不转这一帧（botMirrorFrame 的判定）。帧汇下发时也按它对账
+// （combatcore.go flush）：受众已经直收过的公共帧，出口会转的只发给其余对端。
+func botMirrorForwards(bot *Player, frame []byte) bool {
 	if len(frame) == 0 {
-		return
+		return false
 	}
 	switch frame[0] {
 	case 0x1E:
 		message, err := entergen.ParseCustomMessage(frame)
-		if err != nil || len(message.Values) < 2 || message.Values[0].Type != 2 {
-			return
-		}
-		if !botMirrorCustomIDs[message.Values[0].Int32] || !botMirrorIsSubject(bot, message.Values[1]) {
-			return
-		}
-		s.presenceSend(bot, frame)
+		return err == nil && len(message.Values) >= 2 && message.Values[0].Type == 2 &&
+			botMirrorCustomIDs[message.Values[0].Int32] && botMirrorIsSubject(bot, message.Values[1])
 	case 0x1F:
 		// 位置帧只转机器人自己的（[0x1F][obj u32][own u32]…，frames.go）。
-		if len(frame) >= 9 {
-			id := bot.wireIdent()
-			if binary.LittleEndian.Uint32(frame[1:]) == id.objectID &&
-				binary.LittleEndian.Uint32(frame[5:]) == id.ownerID {
-				s.presenceSend(bot, frame)
-			}
-		}
+		id := bot.wireIdent()
+		return len(frame) >= 9 &&
+			binary.LittleEndian.Uint32(frame[1:]) == id.objectID &&
+			binary.LittleEndian.Uint32(frame[5:]) == id.ownerID
 	}
+	return false
 }
 
 // botMirrorIsSubject 值是不是机器人自己的对象（object 型 8B）。
@@ -97,7 +98,7 @@ func (s *Server) botMirrorProps(bot *Player, send bool) {
 			// 倒地态（pvp.go）：重伤 State=hurt_spitout / CantAttack=1，休克 Dead=1。
 			entergen.NamedProperty("Dead", entergen.ByteValue(byte(btoi(st.live.down == logicDied)))),
 			entergen.NamedProperty("CantAttack", entergen.ByteValue(byte(btoi(st.live.down == logicInjury)))),
-			entergen.NamedProperty("State", entergen.StringValue(downStateText(st.live.down, st.live.hurtShown))),
+			entergen.NamedProperty("State", entergen.StringValue(botStateText(&st.live))),
 		)
 		if st.mpReady {
 			props = append(props, entergen.NamedProperty("MPRatio",

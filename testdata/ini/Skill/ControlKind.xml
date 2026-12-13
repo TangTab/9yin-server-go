@@ -22,7 +22,10 @@
                   客户端），NPC 进属性容器。载体 buff 自带这些位的不重复加
       Buff        兜底载体 buff：招式族里没有对得上种类的 buff 时挂它（空 = 必须由
                   效果行指定）。受控的时长、摘除都跟着这个 buff 走
-      State       受控期间推给目标的 State（空 = 不推；效果行给了 buff 动作行的取动作）
+      State       受控期间推给目标的 State（空 = 不推；效果行写了取行的）
+      StateMS     State 保持多久（毫秒）；不写或 0 = 到受控结束才复位。击飞的 hurt_spitout 是
+                  短暂的受击反应态：官服 9 个击飞样本在 0.33～1.02 秒内推回空串（中位约
+                  0.7 秒），与受控时长无关
       Interrupt   1 = 落地时打断目标在途的施放
       IgnoreParry 1 = 被招架住的一击也照样落控。缺省（不写）是招架住就不受控；效果行写了
                   Unparried（描述「未招架」）的仍然挡。击飞开着的依据是用户裁决（2026-12-13：
@@ -30,6 +33,10 @@
                   官服包里没有被招架后接着击飞的样本
       Immune      目标身上带这个属性位时不受这一种控制（空 = 只看霸体位 CantHitEffect）
       Hurt        受控开始时给目标推的受击动作（m18 的动作名；空 = 不推）
+      Down        受控开始时发的击倒帧（m24 子码；不写或 0 = 不发）。官服群战包 156 条击倒帧
+                  形如 [受击者, 4, 攻击者, 1, 时长毫秒, 受击者朝向]，前有 c56、后有受击者的
+                  位置帧（0x1F，朝向与帧里那个角相同），同刻不推 State——倒地与起身由客户端
+                  按这一帧自己演；时长＝这一处受控的时长
       Move        位移形态：空 = 原地 / push 击退（c56 → c78 → 位移记录，离开攻击者）/
                   launch 击飞（c56 → c79 + 位移记录，离开攻击者）/ pull 拉近（c56 → c78 →
                   位移记录，拉向攻击者）
@@ -80,15 +87,16 @@
             Block="move" Props="CantMove" Buff="buf_CantMove" Immune="CantHitBackEffect"
             Move="push" Dist="3" MoveMS="500" Speed="2" Motion2="4" Motion3="8"
             MoveFlags="0x2602" StopFlags="0xa"/>
-  <!--击飞：位移形态 launch。c56 + c79 同毫秒、State=hurt_spitout 取自群战包（1.967 秒）；
-      浮空记录 0x1702（跳起速度 5.5 / 重力 9.8，滞空约 1.1 秒）按旁观者位移记录的方言推，
-      没有官服样本——真机不对先改这里。IgnoreParry：招架挡得住伤害、挡不住击飞（用户
+  <!--击飞：位移形态 launch。c56 + c79 同毫秒、State=hurt_spitout 取自群战包（9 个样本：1.967 秒等）；
+      State 只保持到 StateMS——官服在 0.33～1.02 秒内推回空串（中位约 0.7 秒），同刻 LogicState
+      121→120；浮空记录 0x1702（跳起速度 5.5 / 重力 9.8，滞空约 1.1 秒）按旁观者位移记录的
+      方言推，没有官服样本——真机不对先改这里。IgnoreParry：招架挡得住伤害、挡不住击飞（用户
       裁决，见文件头）。-->
   <Property ID="launch" Name="击飞" Words="击飞|震飞|挑飞"
             Enabled="1" DefaultMS="1500" MaxMS="20000"
             Block="move,skill,item,qinggong,parry,attack"
             Props="CantMove,CantUseSkill,CantUseItem,CantUseQingGong,CantParry,CantAttack"
-            Buff="buf_cant_flurry_01" State="hurt_spitout" Interrupt="1" IgnoreParry="1" Immune="CantHitOutEffect"
+            Buff="buf_cant_flurry_01" State="hurt_spitout" StateMS="700" Interrupt="1" IgnoreParry="1" Immune="CantHitOutEffect"
             Move="launch" Dist="3" MoveMS="1100" Speed="8" Motion2="5.5" Motion3="9.8"
             MoveFlags="0x1702" StopFlags="0xa" MoveAction="hurt_f_1_l"/>
   <!--拉近：位移形态 pull，帧与击退同形（c56 → c78 → 位移记录 → 客户端上报落点 → 停止记录
@@ -107,13 +115,13 @@
             Block="move" Props="CantMove" Buff="buf_control_02" Immune="CantHitBackEffect"
             Move="pull" Dist="0.5" MoveMS="850" Speed="2" Motion2="4" Motion3="8"
             MoveFlags="0x2602" StopFlags="0xa"/>
-  <!--击倒：服务端受控（封位 / 冻结 AI / 打断），不位移。两份官服包里都没有击倒的 State
-      样本：State 取招式族 buff 的动作行（interactNN），没有就不推；招式表判定帧自带
-      trigger_hitdown 的拍由客户端自播倒地动画。Hurt 留口（受控开始时推的 m18 动作名，
-      如 hurtdown），缺省不推。-->
+  <!--击倒：服务端受控（封位 / 冻结 AI / 打断），不位移。官服群战包 156 条击倒帧（2026-12-13 晚补数，
+      早先「两份包里都没有击倒样本」是漏数）：c56 → m24[受击者, 4, 攻击者, 1, 时长毫秒, 受击者朝向]
+      → 受击者位置帧，时长 2000（145 条）/ 3000（11 条）与招式描述的秒数对得上；同刻不推 State，
+      受击者在倒地中再挨击倒就重发一遍（时长照旧）。倒地与起身由客户端按这一帧自己演（Down 列）。-->
   <Property ID="knockdown" Name="击倒" Words="击倒|摔倒"
             Enabled="1" DefaultMS="2000" MaxMS="20000"
             Block="move,skill,item,qinggong,parry,attack"
             Props="CantMove,CantUseSkill,CantUseItem,CantUseQingGong,CantParry,CantAttack"
-            Buff="buff_tm3nei_down" Interrupt="1" Immune="CantHitDownEffect"/>
+            Buff="buff_tm3nei_down" Interrupt="1" Immune="CantHitDownEffect" Down="4"/>
 </Object>

@@ -242,6 +242,18 @@ func TestControlCatalogLoadsRealTables(t *testing.T) {
 			t.Errorf("种类 %s 的 IgnoreParry = %v，应为 %v", id, kind.IgnoreParry, through)
 		}
 	}
+	// 击飞的 State 是短暂的受击反应态（官服群战包 9 个样本 0.33～1.02 秒），其余带 State 的
+	// 种类保持到受控结束；击倒不推 State，发击倒帧簇（官服 156 条：c56 → m24 4 → 位置帧）。
+	if launch, _ := cat.Kind("launch"); launch.State != "hurt_spitout" || launch.StateMS != 700 || launch.Down != 0 {
+		t.Fatalf("击飞种类：State=hurt_spitout 只保持 700ms、不发击倒帧: %+v", launch)
+	}
+	if down, _ := cat.Kind("knockdown"); down.State != "" || down.StateMS != 0 || down.Down != 4 ||
+		down.Immune != "CantHitDownEffect" || !down.Interrupt {
+		t.Fatalf("击倒种类：不推 State、发 m24 4、打断、免疫位 CantHitDownEffect: %+v", down)
+	}
+	if stun, _ := cat.Kind("stun"); stun.State != "hurt_stun_2" || stun.StateMS != 0 {
+		t.Fatalf("击晕种类的 State 应保持到受控结束: %+v", stun)
+	}
 	// 拉近：按描述生成的行进产物；原句不是「把目标拉过来」的由订正表关掉（同一招别的种类
 	// 的行不动）。
 	if got := cat.Controls("CS_sl_lzs07", 1); len(got) != 1 || got[0].Kind != "pull" || !got[0].Enabled {
@@ -491,18 +503,22 @@ func TestControlRowOrKindDisabled(t *testing.T) {
 func TestControlKindsLandOnNpc(t *testing.T) {
 	cases := []struct {
 		skill, kind, buff, state string
+		cluster                  string   // 载体之后、m205 之前的受控帧簇（击倒：c56 → m24 4 → 位置帧）
 		props                    []string // 受控期间置 1 的属性位
 		frozen                   bool     // 决策循环停不停
 		life                     time.Duration
 	}{
-		{"CS_jh_xfz02", "stun", "buf_CS_jh_xfz02", "hurt_stun_2", controlSixProps, true, 3 * time.Second}, // 招式族 buff
-		{"CS_em_lbc03", "stun", "buf_xuanyun", "hurt_stun_2", controlSixProps, true, 3 * time.Second},     // 兜底 buff
-		{"CS_jh_xfz05", "root", "buf_cant_cantmove_01", "", []string{"CantMove"}, true, 5 * time.Second},
-		{"CS_jh_cqgf07", "silence", "buf_cant_cantcirculate_01", "", []string{"CantUseSkill"}, true, 3 * time.Second},
-		{"wuji_CS_jz_lyfh05", "banqinggong", "buf_CS_jz_lyfh05", "", []string{"CantUseQingGong"}, false, 5 * time.Second},
-		{"CS_xt_yjjx06", "noparry", "buf_CS_xt_yjjx06_01", "", []string{"CantParry"}, false, 3 * time.Second},
-		// 击倒：兜底 buff 自带 4 个位，其余由引擎补成合成行。
-		{"CS_wd_qfjf02", "knockdown", "buff_tm3nei_down", "", controlSixProps, true, 2 * time.Second},
+		{"CS_jh_xfz02", "stun", "buf_CS_jh_xfz02", "hurt_stun_2", "", controlSixProps, true, 3 * time.Second}, // 招式族 buff
+		{"CS_em_lbc03", "stun", "buf_xuanyun", "hurt_stun_2", "", controlSixProps, true, 3 * time.Second},     // 兜底 buff
+		{"CS_jh_xfz05", "root", "buf_cant_cantmove_01", "", "", []string{"CantMove"}, true, 5 * time.Second},
+		{"CS_jh_cqgf07", "silence", "buf_cant_cantcirculate_01", "", "", []string{"CantUseSkill"}, true, 3 * time.Second},
+		{"wuji_CS_jz_lyfh05", "banqinggong", "buf_CS_jz_lyfh05", "", "", []string{"CantUseQingGong"}, false, 5 * time.Second},
+		{"CS_xt_yjjx06", "noparry", "buf_CS_xt_yjjx06_01", "", "", []string{"CantParry"}, false, 3 * time.Second},
+		// 击倒：兜底 buff 自带 4 个位，其余由引擎补成合成行；不推 State，发击倒帧簇
+		//（官服群战包 156 条：c56 → m24[受击者, 4, 攻击者, 1, 时长毫秒, 受击者朝向] → 受击者位置帧）。
+		{"CS_wd_qfjf02", "knockdown", "buff_tm3nei_down", "",
+			"m24(npc,i:56) | m24(npc,i:4,me,i:1,i:2000,f:0.000) | loc(npc,101.000,5.000,200.000,0.000) | ",
+			controlSixProps, true, 2 * time.Second},
 	}
 	for _, c := range cases {
 		f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
@@ -513,10 +529,13 @@ func TestControlKindsLandOnNpc(t *testing.T) {
 			t.Errorf("%s：载体 buff 挂帧不符:\n got: %s\nwant 前缀: %s", c.skill, tail, want)
 			continue
 		}
-		// 挂帧之后：有 State 的先推 State，紧跟 m205；没有的直接 m205。
+		// 挂帧之后：有 State 的先推 State，再是受控帧簇，最后 m205。
 		rest := from(got, "m169(i:0,s:"+c.buff+",npc,me")
 		rest = rest[strings.Index(rest, ")")+1:]
 		wantRest := " | m205(me,s:" + c.skill + ",npc)"
+		if c.cluster != "" {
+			wantRest = " | " + c.cluster + "m205(me,s:" + c.skill + ",npc)"
+		}
 		if c.state != "" {
 			wantRest = " | npc:State=" + c.state + wantRest
 		}
@@ -676,12 +695,33 @@ func TestControlLaunchesNpc(t *testing.T) {
 	if pos := f.npcPos(); pos != [4]float64{101, 5, 200, 0} {
 		t.Fatalf("击飞在途时服务端位置不应变: %v", pos)
 	}
-	if settle := strings.Join(f.pump(1100*time.Millisecond), " | "); settle != stopRecord(104, 5, 200, 1.571, 5.5, 9.8) {
+	// hurt_spitout 是短暂的受击反应态（种类表 StateMS=700；官服 9 个击飞样本 0.33～1.02 秒
+	// 推回空串）：到点先清，受控照旧。
+	if early := strings.Join(f.pump(650*time.Millisecond), " | "); early != "" {
+		t.Fatalf("StateMS 之前不该有帧: %s", early)
+	}
+	if lapsed := strings.Join(f.pump(50*time.Millisecond), " | "); lapsed != "npc:State=" {
+		t.Fatalf("击飞的 State 应在 700ms 复位: %s", lapsed)
+	}
+	if !npcFrozen(f.monster) || !f.s.npcControlled(f.monster, "launch") {
+		t.Fatal("State 清了受控还在：NPC 仍应停手")
+	}
+	if settle := strings.Join(f.pump(400*time.Millisecond), " | "); settle != stopRecord(104, 5, 200, 1.571, 5.5, 9.8) {
 		t.Fatalf("击飞落地记录不符（停止记录一条）: %s", settle)
 	}
-	if end := strings.Join(f.pump(400*time.Millisecond), " | "); end !=
-		"m169(i:1,s:buf_cant_flurry_01,npc,me,s:test_monster,s:,i:T64,i:25604) | npc:State=" {
+	if pos := f.npcPos(); pos[0] < 103.99 || pos[0] > 104.01 {
+		t.Fatalf("击飞到点后服务端位置应落在 104: %v", pos)
+	}
+	// 载体 1500ms 到期：只摘载体（State 已经清过，不重发）。
+	if quiet := strings.Join(f.pump(350*time.Millisecond), " | "); quiet != "" {
+		t.Fatalf("到点之后、载体到期之前不该有帧: %s", quiet)
+	}
+	if end := strings.Join(f.pump(50*time.Millisecond), " | "); end !=
+		"m169(i:1,s:buf_cant_flurry_01,npc,me,s:test_monster,s:,i:T64,i:25604)" {
 		t.Fatalf("击飞载体到期不符: %s", end)
+	}
+	if f.s.npcControlled(f.monster, "launch") || npcFrozen(f.monster) {
+		t.Fatal("载体到期后不该再受控")
 	}
 }
 

@@ -387,7 +387,8 @@ func playerValue(who *Player) entergen.CustomValue {
 	return entergen.CustomObject(id.objectID, id.ownerID)
 }
 
-// deliver 帧汇的投递：机器人走它的出口（白名单内的自己帧会转给对端）；真人直发
+// deliver 帧汇的投递：机器人走它的出口（白名单内的自己帧会转给对端；受众已经直收过的
+// 公共帧不走到这里，见 flush）；真人直发
 // ——不再过本人的镜像，带主体的公共帧由帧汇自己分发给对端，过镜像就是双份。私有帧
 // 例外（mirror=true）：受击者的私有帧里夹着公开状态位（倒地清招的 CurSkillTarget /
 // CurSkillCanNoLimit、摘 buff 的 CantBeSkillLocked，pvp.go cancelCastOnFall），私有帧
@@ -667,6 +668,17 @@ func (k *frameSink) flush() {
 	mirror := k.audience != nil && k.s.selfMirrorOn(k.audience)
 	var public [][]byte
 	for _, frame := range k.frames {
+		if frame.who != nil && frame.noMirror && frame.who.bot != nil {
+			// 主体是机器人（AI 玩家）且调用方标了不走它的出口（control.go victimFrame）：
+			// 受众直收，其余对端直接发（经出口会把这一帧再转给受众一遍）。
+			if !frame.private && k.audience != nil && k.audience != frame.who {
+				k.s.sendToClient(k.audience, frame.data)
+			}
+			if frame.toSelf {
+				k.s.presenceSendExcept(frame.who, frame.data, k.audience)
+			}
+			continue
+		}
 		if frame.who == nil {
 			// 老口径：本人收全部（私有帧也只到本人）。
 			if k.audience != nil {
@@ -692,7 +704,13 @@ func (k *frameSink) flush() {
 				k.s.sendToClient(k.audience, frame.data)
 			}
 			if frame.toSelf {
-				k.deliver(frame.who, frame.data, frame.private)
+				if frame.who.bot != nil && !frame.private && k.audience != nil && botMirrorForwards(frame.who, frame.data) {
+					// 主体是机器人（AI 玩家）、受众刚直收了这一帧：出口会转的那些（白名单内、关于它
+					// 自己的）只发给其余对端——经出口会把同一帧再转给受众一遍（命中帧双份）。
+					k.s.presenceSendExcept(frame.who, frame.data, k.audience)
+				} else {
+					k.deliver(frame.who, frame.data, frame.private)
+				}
 			}
 		}
 		if frame.toPeers && frame.who.bot == nil {

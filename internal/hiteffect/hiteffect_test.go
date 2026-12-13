@@ -412,6 +412,36 @@ func TestKindDuration(t *testing.T) {
 	}
 }
 
+// 种类表的 StateMS（State 保持多久，毫秒；0 = 到受控结束）与 Down（受控开始时发的击倒帧
+// 的 m24 子码；0 = 不发）：不写为 0，写了要是非负整数。
+func TestStateMSAndDownColumns(t *testing.T) {
+	for _, c := range []struct {
+		name, attrs string
+		stateMS     int
+		down        int
+	}{
+		{"都不写", "", 0, 0},
+		{"写了", ` StateMS="700" Down="4"`, 700, 4},
+	} {
+		kinds := strings.Replace(miniKinds, `Interrupt="1"`, `Interrupt="1"`+c.attrs, 1)
+		stun, _ := mustLoad(t, kinds, "", "").Kind("stun")
+		if stun.StateMS != c.stateMS || stun.Down != c.down || stun.State != "hurt_stun_2" {
+			t.Errorf("%s: StateMS=%d Down=%d State=%q", c.name, stun.StateMS, stun.Down, stun.State)
+		}
+	}
+	for _, c := range []struct{ name, attr, want string }{
+		{"StateMS 是负数", ` StateMS="-1"`, "StateMS"},
+		{"StateMS 不是整数", ` StateMS="0.7"`, "StateMS"},
+		{"Down 是负数", ` Down="-4"`, "Down"},
+		{"Down 不是整数", ` Down="4s"`, "Down"},
+	} {
+		kinds := strings.Replace(miniKinds, `Interrupt="1"`, `Interrupt="1"`+c.attr, 1)
+		if _, err := Load(writeTables(t, kinds, "", "")); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want 含 %q", c.name, err, c.want)
+		}
+	}
+}
+
 func TestMoveMerge(t *testing.T) {
 	base := Move{Kind: MovePush, Dist: 5.3, MS: 850, Speed: 2, Motion2: 4, Motion3: 8, MoveFlags: 0x2602, StopFlags: 0xa}
 	if !(Move{}.Merge(base) == base) {

@@ -165,10 +165,12 @@ type Kind struct {
 	Props       []string // 受控期间置位的属性位
 	Buff        string   // 兜底载体 buff
 	State       string   // 受控期间推的 State
+	StateMS     int      // State 保持多久（毫秒）；0 = 到受控结束（击飞的 hurt_spitout 官服只保持 0.33～1.02 秒）
 	Interrupt   bool     // 落地时打断在途施放
 	IgnoreParry bool     // 被招架住的一击也照样落控（击飞：招架挡得住伤害、挡不住击飞）；效果行写了 Unparried 的仍然挡
 	Immune      string   // 目标带这个属性位时不受控
 	Hurt        string   // 受控开始时推的受击动作（m18）
+	Down        int      // 受控开始时发的击倒帧（m24 子码，官服恒 4；0 = 不发）：[受击者, 4, 攻击者, 1, 受控时长毫秒, 受击者朝向]，后跟受击者位置帧
 	Move        Move
 }
 
@@ -570,6 +572,12 @@ func parseKind(r map[string]string) (Kind, error) {
 		return k, err
 	}
 	if k.MaxMS, err = nonNegative(r["MaxMS"], "MaxMS"); err != nil {
+		return k, err
+	}
+	if k.StateMS, err = nonNegative(r["StateMS"], "StateMS"); err != nil {
+		return k, err
+	}
+	if k.Down, err = nonNegative(r["Down"], "Down"); err != nil {
 		return k, err
 	}
 	move := Move{Kind: strings.ToLower(strings.TrimSpace(r["Move"])), Action: r["MoveAction"]}

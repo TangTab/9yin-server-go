@@ -28,7 +28,8 @@ type botNav struct {
 }
 
 // botNavTick 导航一拍：推进＋上报（now＝combatNow，测试可拨）。locked＝
-// 出招中：只补发待发的站定上报，不推进。
+// 出招中：只补发待发的站定上报，不推进。身上有封行走的受控（control.go playerRooted）
+// 同样不推进。
 func (s *Server) botNavTick(bot *Player, b *botState, now time.Time, locked bool) {
 	if !b.nav.hasDest {
 		if b.nav.stopDue {
@@ -38,7 +39,9 @@ func (s *Server) botNavTick(bot *Player, b *botState, now time.Time, locked bool
 		}
 		return
 	}
-	if locked || now.Sub(b.nav.lastRep) < botReportStep {
+	// 出招中、受控中（定身 / 击晕 / 击倒……封着行走，上报不会被收编——control.go
+	// playerRooted）都不推进。
+	if locked || s.playerRooted(bot) || now.Sub(b.nav.lastRep) < botReportStep {
 		return
 	}
 	b.nav.lastRep = now
