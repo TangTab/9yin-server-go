@@ -351,14 +351,23 @@ func timeCond(sentenceHead string) string {
 // condIfRe 控制词后面另起一个条件（冒号之后的「如果…」）。
 var condIfRe = regexp.MustCompile(`^(如果|若|假如|一旦)`)
 
-// clauseBefore sentenceHead 里、本分句（clauseL 是它的后缀）之前紧挨着的那个逗号
-// 分句；超过 14 个字的不算（那是一句完整的话，不是状语）。
+// clauseBefore sentenceHead 里、本分句（clauseL 是它的后缀）之前紧挨着的那个逗号分句
+// （「破防成功时，使目标定身」的 破防成功时）。紧挨着的必须是逗号——句号 / 分号那头是上一句，
+// 冒号归 prefixOf；超过 14 个字的不算（那是一句完整的话，不是状语）。
+//
+// 2026-12-14 订正：原先取的是 rest 里最后一个边界之后的部分，而 rest 就以那个边界收尾，取到的
+// 恒为空串——这条规则从来没生效过，「破防成功时，使目标定身」的条件被逗号切丢，产物里成了
+// 无条件生效的行（wuji_CS_jz_yxjf04：定身与击倒都开着）。
 func clauseBefore(sentenceHead, clauseL string) string {
-	rest := strings.TrimSuffix(sentenceHead, clauseL)
-	if rest == sentenceHead || !strings.HasSuffix(sentenceHead, clauseL) {
+	if !strings.HasSuffix(sentenceHead, clauseL) {
 		return ""
 	}
-	prev := rest[afterBoundary(rest, strings.LastIndexAny(rest, "，。；")):]
+	rest := strings.TrimSuffix(sentenceHead, clauseL)
+	if !strings.HasSuffix(rest, "，") {
+		return ""
+	}
+	prev := rest[:len(rest)-len("，")]
+	prev = prev[afterBoundary(prev, strings.LastIndexAny(prev, "，。；：:")):] // 冒号前头是状态名 / 招式名，不是状语
 	if utf8.RuneCountInString(prev) > 14 {
 		return ""
 	}
@@ -400,8 +409,10 @@ func condOf(clauseL, clauseR, right, before, sentenceHead, carrier string, unpar
 	if head := timeCond(sentenceHead); head != "" {
 		return head
 	}
-	// 「阵法开启时，敌方未格挡目标击倒」：前一个逗号分句整个是时间状语。
-	if prev := clauseBefore(sentenceHead, clauseL); prev != "" && timeCond(prev) != "" {
+	// 「阵法开启时，敌方未格挡目标击倒」「破防成功时，使目标定身」：前一个逗号分句整个是时间状语
+	// ——要以「时」收尾才算（「施展招式时将掷出一团火焰」「咆哮时撼天动地」是招式自己的形容，时 在
+	// 句中，不是给下一分句设条件）。
+	if prev := clauseBefore(sentenceHead, clauseL); prev != "" && strings.HasSuffix(prev, "时") && timeCond(prev) != "" {
 		return prev
 	}
 	if condIfRe.MatchString(clauseR) {

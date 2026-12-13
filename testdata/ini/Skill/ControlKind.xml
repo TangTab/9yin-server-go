@@ -116,10 +116,18 @@
             Move="pull" Dist="0.5" MoveMS="850" Speed="2" Motion2="4" Motion3="8"
             MoveFlags="0x2602" StopFlags="0xa"/>
   <!--击倒：服务端受控（封位 / 冻结 AI / 打断），不位移。官服群战包 156 条击倒帧（2026-12-13 晚补数，
-      早先「两份包里都没有击倒样本」是漏数）：c56 → m24[受击者, 4, 攻击者, 1, 时长毫秒, 受击者朝向]
+      早先「两份包里没有击倒样本」是漏数）：c56 → m24[受击者, 4, 攻击者, 1, 时长毫秒, 受击者朝向]
       → 受击者位置帧，时长 2000（145 条）/ 3000（11 条）与招式描述的秒数对得上；同刻不推 State，
-      受击者在倒地中再挨击倒就重发一遍（时长照旧）。倒地与起身由客户端按这一帧自己演（Down 列）。-->
-  <Property ID="knockdown" Name="击倒" Words="击倒|摔倒"
+      前后也没有 hurtdown* 的 State 推送——倒地与起身（客户端 hurt\index.ini 里的 hurtdown /
+      hurtdownloop / hurtdownup）是客户端按这一帧自己演（Down 列）。
+      重发（2026-12-14 按出招时间线订正）：倒地中再出一次招照发一遍、时长照旧（qzjf04 在 +0.418 /
+      +0.730 秒、txd08 在 +0.622 秒，同刻都有新的 m205）；同一招的后续击不发（jgjf06 首倒后 +0.2 秒的
+      后续击 1 例无帧；首倒后 1.1～1.4 秒打到倒地者身上的是接着出的 jgjf05，别的技能，也无帧）——
+      缺省拍＝首击与此一致。
+      描述里的「压制倒地状态的敌人，使其无法起身」（wuji_CS_jh_sjjc05，官服 57 条）是另一种效果，
+      不归这个种类。
+      同义词：震倒（CS_jy_xsd04，官服 2 条）、踹倒、抡倒。-->
+  <Property ID="knockdown" Name="击倒" Words="击倒|摔倒|震倒|踹倒|抡倒"
             Enabled="1" DefaultMS="2000" MaxMS="20000"
             Block="move,skill,item,qinggong,parry,attack"
             Props="CantMove,CantUseSkill,CantUseItem,CantUseQingGong,CantParry,CantAttack"

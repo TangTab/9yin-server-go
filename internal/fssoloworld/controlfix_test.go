@@ -264,6 +264,51 @@ func TestControlLaunchStateRetimedOnReapply(t *testing.T) {
 	}
 }
 
+// 击飞 → 击晕 → 保持期内又落一次击飞：受控标记的次序是头一次挂载体的次序（击飞在前、击晕在后）。
+// 最后一次击飞的 State 到点要换回击晕的 hurt_stun_2，不能清空——原先对账走到同 State 的那一个
+// 就返回，排在它后面的击晕被漏掉（身上还晕着，State 却清成空串）。
+func TestControlLaunchStateLapseSeesControlListedAfterIt(t *testing.T) {
+	f := newPvpFixture(t)
+	withHitEffects(t, `  <Property ID="zs_normal_00" Kind="launch" Enabled="1" DurMS="8000"/>`)
+	f.jianghu(f.a)
+	f.strike()
+	f.drain()
+	// strike 收尾那一刻落的击飞：State 到点在 700ms 后。
+	land := func(kind string) {
+		t.Helper()
+		f.pump(300 * time.Millisecond)
+		f.drain()
+		withHitEffects(t, fmt.Sprintf(`  <Property ID="zs_normal_00" Kind="%s" Enabled="1" DurMS="8000"/>`, kind))
+		sink := f.s.sinkFor(f.a)
+		f.s.applyHitControl(sink, playerVictim(f.b), f.s.controlAt(basicAttack, 1, hitBeat{1, 1}, f.a),
+			playerHandle(f.a), f.a, f.a.roleState.Position, playerValue(f.a), hitBeat{1, 1}, false)
+		sink.flush()
+		pvpLines(f)
+	}
+	land("stun")   // +300ms：State 换成 hurt_stun_2
+	land("launch") // +600ms：State 换回 hurt_spitout，保持期从这一刻起 700ms
+	if !f.s.playerControlledBy(f.b, "stun") || !f.s.playerControlledBy(f.b, "launch") {
+		t.Fatal("击晕与击飞的载体都要在")
+	}
+	// 第一次击飞的到点（+700ms）：保持期间又落过，不动。
+	f.pump(100 * time.Millisecond)
+	for name, line := range pvpLines(f) {
+		if pvpStateFrames(line) != 0 {
+			t.Errorf("%s 线：第一次的到点不该推 State:\n%s", name, strings.Join(line, " | "))
+		}
+	}
+	// 第二次的到点（+1300ms）：换回击晕的，只推一次。
+	f.pump(600 * time.Millisecond)
+	for name, line := range pvpLines(f) {
+		if joined := strings.Join(line, " | "); pvpStateFrames(line) != 1 || !strings.Contains(joined, "b:State=hurt_stun_2") {
+			t.Errorf("%s 线：击飞的 State 到点应换回击晕的:\n%s", name, joined)
+		}
+	}
+	if !f.s.playerControlledBy(f.b, "stun") || !f.s.playerControlledBy(f.b, "launch") {
+		t.Fatal("对账只动 State，两种受控都还要在")
+	}
+}
+
 // ---- 击倒：官服帧簇 ----
 
 // 击倒落在玩家 b 身上：三条线都收 c56 → m24[b, 4, a, 1, 时长, 朝向] → b 的位置帧，不推
@@ -291,7 +336,7 @@ func TestControlKnocksDownPlayer(t *testing.T) {
 	if pos := f.b.roleState.Position; pos != [4]float64{101, 5, 200, 0} {
 		t.Fatalf("击倒中的行走上报不该收编: %v", pos)
 	}
-	// 倒地中再挨击倒：帧照发一遍（官服每击重发、时长照旧）。
+	// 倒地中再挨击倒：帧照发一遍（官服：倒地中再出一次招照发、时长照旧；同一招的后续击不发）。
 	f.pump(3 * time.Second) // a 的第一招收完；b 的载体 7000ms 才到期
 	f.drain()
 	f.cast(f.a, basicAttack, f.b)
@@ -335,6 +380,99 @@ func TestControlKnocksDownCastingNpc(t *testing.T) {
 	}
 	if f.monster.cast != nil || !npcFrozen(f.monster) {
 		t.Fatalf("被击倒后应清空出招对象并停手: cast=%v frozen=%v", f.monster.cast, npcFrozen(f.monster))
+	}
+}
+
+// ---- 追击中的 NPC 被停住 ----
+
+// startChase 让夹具怪物进入追击（玩家拉开到射程外，NPC 推 State=run 并朝玩家挪一步），返回这一步
+// 的帧。
+func startChase(t *testing.T, f *combatFixture) string {
+	t.Helper()
+	t.Setenv("NINEYIN_NPC_AI", "on")
+	f.engaged()
+	f.pl.roleState.Position = [4]float64{106, 5, 200, 0}
+	f.s.npcThink(f.monster)
+	return strings.Join(combatText(f.s, f.pl, f.monster, f.take()), " | ")
+}
+
+// 追击中的 NPC（State=run）被不推 State 的受控停住（定身 / 击倒）：落地推空串——决策循环一停位置就
+// 不再推进，原先什么都不推，客户端让它原地跑步到受控结束；到期、身上没有别的停手受控时复位成跑。
+// 带位移的不在此列（位移期间它确实在动），有 State 的走自己的 State。
+func TestControlHeldChasingNpcStandsThenRuns(t *testing.T) {
+	cases := []struct {
+		skill   string
+		stand   bool   // 落地推不推 State=""
+		cluster string // 之后、m205 之前的受控帧簇（前缀）
+		life    time.Duration
+	}{
+		{"CS_jh_xfz05", true, "", 5 * time.Second},
+		{"CS_wd_qfjf02", true, "m24(npc,i:56) | m24(npc,i:4,me,i:1,i:2000,f:", 2 * time.Second},
+		{"CS_jh_dldm07", false, "m24(npc,i:56) | m24(npc,i:78,me,s:,s:,i:1,f:100000000.000) | alldest(", 500 * time.Millisecond},
+	}
+	for _, c := range cases {
+		f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
+		fullHitEffects(t)
+		if chase := startChase(t, f); !strings.Contains(chase, "npc:State=run") {
+			t.Fatalf("%s：前提，NPC 应进入追击: %s", c.skill, chase)
+		}
+		got := from(strings.Join(hitOne(t, f, c.skill, 1, 1), " | "), "m169(i:0,")
+		got = got[strings.Index(got, ")")+1:]
+		want := " | " + c.cluster
+		if c.stand {
+			want = " | npc:State= | " + c.cluster
+		}
+		if !strings.HasPrefix(got, want) {
+			t.Errorf("%s：停住追击中的 NPC，载体之后的帧不符:\n got: %s\nwant 前缀: %s", c.skill, got, want)
+		}
+		if !strings.Contains(got, " | m205(me,s:"+c.skill+",npc)") {
+			t.Errorf("%s：受控帧簇之后才是 m205: %s", c.skill, got)
+		}
+		// 受控期间决策照常被调到（追击节拍的定时器）：什么都不做。
+		f.s.npcThink(f.monster)
+		if extra := f.take(); len(extra) != 0 {
+			t.Errorf("%s：受控期间不该有帧: %v", c.skill, combatText(f.s, f.pl, f.monster, extra))
+		}
+		if quiet := f.pump(c.life - 50*time.Millisecond); strings.Contains(strings.Join(quiet, " | "), "npc:State=") {
+			t.Errorf("%s：受控期间不该再推 State: %v", c.skill, quiet)
+		}
+		end := strings.Join(f.pump(100*time.Millisecond), " | ")
+		if tail := from(end, "m169(i:1,"); !strings.Contains(tail, ") | npc:State=run") {
+			t.Errorf("%s：到期应摘载体并复位成跑（它还在追击）:\n got: %s", c.skill, end)
+		}
+	}
+}
+
+// 追击中的 NPC 先被击晕、晕还没完又被定身（落地不重复推 State）：击晕到期时定身还在——推空串，
+// 不是 run（原先只要受控前在追击就复位成跑，定身中却原地跑步）；定身也到期了才复位成跑。
+func TestControlChasingNpcRunsOnlyWhenNoHoldLeft(t *testing.T) {
+	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
+	fullHitEffects(t)
+	if chase := startChase(t, f); !strings.Contains(chase, "npc:State=run") {
+		t.Fatalf("前提，NPC 应进入追击: %s", chase)
+	}
+	// 击晕的帧 hitOne 自己取走；定身这一击的帧从它的返回值看。
+	hitOne(t, f, "CS_jh_xfz02", 1, 1) // 击晕 3 秒
+	f.pump(time.Second)
+	if got := strings.Join(hitOne(t, f, "CS_jh_xfz05", 1, 1), " | "); !strings.Contains(got, "m169(i:0,s:buf_cant_cantmove_01,") ||
+		strings.Contains(got, "npc:State=") {
+		t.Fatalf("已被击晕停住的 NPC 再被定身：只挂载体，不该推 State（击晕的 State 还该显示着）:\n got: %s", got)
+	}
+	// 击晕到期（首击后 3 秒）：定身还在，State 推空串。
+	at := strings.Join(f.pump(2*time.Second), " | ")
+	if !strings.Contains(at, "m169(i:1,s:buf_CS_jh_xfz02,") || !strings.HasSuffix(at, "npc:State=") {
+		t.Fatalf("击晕到期、定身还在：应摘击晕载体并推空串:\n got: %s", at)
+	}
+	if !npcFrozen(f.monster) {
+		t.Fatal("定身还在，NPC 应仍停手")
+	}
+	// 定身到期（首击后 6 秒）：停手的受控都没了，复位成跑。
+	end := strings.Join(f.pump(3*time.Second), " | ")
+	if !strings.Contains(end, "m169(i:1,s:buf_cant_cantmove_01,") || !strings.Contains(end, "npc:State=run") {
+		t.Fatalf("定身到期：应摘载体并复位成跑:\n got: %s", end)
+	}
+	if npcFrozen(f.monster) {
+		t.Fatal("到期后不该再停手")
 	}
 }
 

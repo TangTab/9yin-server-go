@@ -226,7 +226,7 @@ func objectPositionUpload(x, y, z, orient float32, kind int32, objectID, ownerID
 func TestControlCatalogLoadsRealTables(t *testing.T) {
 	cat := fullHitEffects(t)
 	total, overrides, missing := cat.Count()
-	if missing || total < 4000 || overrides != 7 {
+	if missing || total < 4000 || overrides != 11 {
 		t.Fatalf("目录规模不对: 行 %d 订正 %d 产物缺席 %v", total, overrides, missing)
 	}
 	if got := cat.Controls("CS_jh_dldm07", 1); len(got) != 1 || got[0].Kind != "push" || !got[0].Enabled {
@@ -312,6 +312,34 @@ func TestControlCatalogLoadsRealTables(t *testing.T) {
 	// 关着的行（带条件 / 几率没给数值）不进取行面。
 	if got := cat.Controls("CS_jh_cqgf04", 1); len(got) != 0 {
 		t.Fatalf("关着的击飞行不应生效: %+v", got)
+	}
+	// 2026-12-14 审查：词表补「震倒」（官服群战包 CS_jy_xsd04 的命中伴随击倒帧）。
+	if got := cat.Controls("CS_jy_xsd04", 1); len(got) != 2 || got[0].Kind != "knockdown" || got[0].Word != "震倒" {
+		t.Fatalf("CS_jy_xsd04「震倒周围敌人」应有一行开着的击倒: %+v", got)
+	}
+	// 逗号隔开的时间状语是条件：「破防成功时，使目标定身」原先被逗号切丢、无条件生效。
+	if got := cat.All("wuji_CS_jz_yxjf04", 1); len(got) != 2 {
+		t.Fatalf("wuji_CS_jz_yxjf04 应是定身 + 击倒两行: %+v", got)
+	} else {
+		for _, e := range got {
+			if e.Enabled || !strings.Contains(e.Cond, "破防") {
+				t.Fatalf("wuji_CS_jz_yxjf04 的 %s 行应以破防为条件关着: %+v", e.Kind, e)
+			}
+		}
+		if got[1].DurMS != 3000 {
+			t.Fatalf("yxjf04 击倒的时长取官服（2 条击倒帧都是 3000）: %+v", got[1])
+		}
+	}
+	// 空中形态：CS_jh_sjjc08_sky 是击倒不是击飞（描述末句；官服群战包伴随击倒帧）。
+	if got := cat.Controls("CS_jh_sjjc08_sky", 1); len(got) != 1 || got[0].Kind != "knockdown" || !got[0].Unparried || got[0].DurMS != 2000 {
+		t.Fatalf("CS_jh_sjjc08_sky 空中施展应只有一行开着的击倒: %+v", got)
+	}
+	if got := cat.Controls("CS_jh_sjjc08", 1); len(got) != 1 || got[0].Kind != "launch" {
+		t.Fatalf("CS_jh_sjjc08 地面施展照旧是击飞: %+v", got)
+	}
+	// 魅影的招式描述是占位串：按主招描述与官服补行（8 条击倒帧，时长 3000）。
+	if got := cat.Controls("CS_jh_myjf04_npc", 1); len(got) != 1 || got[0].Kind != "knockdown" || got[0].DurMS != 3000 {
+		t.Fatalf("CS_jh_myjf04_npc 应有一行开着的击倒 3000: %+v", got)
 	}
 }
 

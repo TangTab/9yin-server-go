@@ -17,7 +17,7 @@ var testVocab = Vocab{
 	"push":        {"击退", "震退"},
 	"launch":      {"击飞", "震飞", "挑飞"},
 	"pull":        {"拉近", "拉至", "拉到", "拉扯", "拉拽", "拖拽", "拽至", "拖至", "牵引"},
-	"knockdown":   {"击倒", "摔倒"},
+	"knockdown":   {"击倒", "摔倒", "震倒", "踹倒", "抡倒"},
 }
 
 func mustMatcher(t *testing.T) *Matcher {
@@ -60,10 +60,13 @@ func one(t *testing.T, text string, want Effect) {
 }
 
 // allEnabled 这段描述里的效果全部该当生效，种类依次是 kinds。
+//
+// 2026-12-14 订正：原先数的是解析出来的全部效果、没看判语——被判成条件 / 反制的也算在里面，
+// 断言形同虚设（变异「时间状语不以『时』收尾也算条件」就是这样存活的）。
 func allEnabled(t *testing.T, text string, kinds ...string) {
 	t.Helper()
 	var got []string
-	for _, e := range mustMatcher(t).Parse(text) {
+	for _, e := range enabled(t, text) {
 		got = append(got, e.Kind)
 	}
 	if strings.Join(got, ",") != strings.Join(kinds, ",") {
@@ -228,6 +231,23 @@ func TestNonEffectsAreRejected(t *testing.T) {
 	whyed(t, "至10层玩家眩晕3秒", "stun/cond")
 	whyed(t, "阵法开启时敌方未格挡目标击倒", "knockdown/cond")
 	whyed(t, "若目标存在“采薇”时，阵法开启时敌方未格挡目标击倒，阵法存在8秒。", "knockdown/cond")
+	// 时间状语与本分句隔着逗号（2026-12-14 订正：clauseBefore 原先恒取到空串，这条规则没生效过，
+	// 「破防成功时，使目标定身」的条件被逗号切丢）。
+	whyed(t, "阵法开启时，敌方未格挡目标击倒", "knockdown/cond")
+	whyed(t, "对前方敌人造成伤害包；破防成功时，使目标定身", "root/cond")
+	whyed(t, "破防成功时，变为击倒目标", "knockdown/cond")
+	// 控制词就是本分句的头一个字（本分句在它之前是空的），前一个逗号分句照样是它的时间状语。
+	whyed(t, "蛛网状态叠加20层时，定身昏迷被蛛网包裹，无视大部分免疫", "root/cond", "stun/cond")
+	// 时 在句中的（招式自己的形容）不是条件；冒号前头是状态名，状语从冒号后算。
+	allEnabled(t, "施展招式时将掷出一团火焰，击晕周围敌人", "stun")
+	allEnabled(t, "招式施展时可自由移动，每击可击倒未招架的敌人", "knockdown")
+	whyed(t, "给自身添加“无明”状态：自身闪避敌人招式时，可以使其被反震倒地，状态持续8秒", "knockdown/cond")
+	// 逗号前面不是时间状语的不算条件；隔的是句号 / 分号的更不算（那头是上一句）。
+	allEnabled(t, "挥刀轰击地面，震倒周围敌人，并造成伤害包", "knockdown")
+	allEnabled(t, "飞脚踹倒目标，借势举刀洞穿目标身体，对其造成伤害包", "knockdown")
+	allEnabled(t, "横挥刀背，抡倒身前的敌人，并造成伤害包", "knockdown")
+	allEnabled(t, "对敌人造成伤害。使目标定身3秒", "root")
+	allEnabled(t, "对敌人造成伤害；使目标定身3秒", "root")
 	whyed(t, "血月状态下招式最后一击将击飞所有未招架敌方", "launch/cond")
 	whyed(t, "招式可持续击倒已被本套路定身的未招架目标", "knockdown/", "root/cond")
 	whyed(t, "添加点穴buff：如果对手使用架招", "stun/cond")

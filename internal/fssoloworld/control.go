@@ -257,11 +257,13 @@ func (s *Server) qgControlled(pl *Player) bool {
 	return s.playerControlled(pl)&hiteffect.BlockQingGong != 0
 }
 
+// npcHeldBlock 让 NPC 决策循环停摆的动作位（出招 / 普攻 / 行走任一）。
+const npcHeldBlock = hiteffect.BlockSkill | hiteffect.BlockAttack | hiteffect.BlockMove
+
 // npcControlledLocked NPC 身上有让它停手的受控（封位含出招 / 普攻 / 行走的：击晕、定身、
 // 封招、缴械、击退、击飞、击倒；只封招架 / 轻功的对 NPC 没有动作可封）。调用方持 f.mu。
 func npcControlledLocked(f *npcFighter) bool {
-	const acting = hiteffect.BlockSkill | hiteffect.BlockAttack | hiteffect.BlockMove
-	return controlBlock(f.buffs)&acting != 0
+	return controlBlock(f.buffs)&npcHeldBlock != 0
 }
 
 // ---- 受击者的受控面 ----
@@ -548,6 +550,13 @@ func (s *Server) applyControlOne(sink *frameSink, v *controlVictim, e hiteffect.
 	}
 	life := s.carrierLife(e, kind, carrier)
 	tag := &controlTag{kind: kind.ID, block: kind.Block, move: displace, state: s.controlState(e, kind)}
+	// 落地之前这个 NPC 是不是已经被别的受控停住（停过一次就推过空串，不重复推）。
+	held := false
+	if v.npc != nil {
+		v.npc.mu.Lock()
+		held = npcControlledLocked(v.npc)
+		v.npc.mu.Unlock()
+	}
 
 	// 载体：挂上（已在身的重挂，只续时长）。种类要的属性位里载体 buff 自己没带的补成
 	// 合成行；受控不跨登录（下线即清——重挂回来的是没有受控标记的空壳）。
@@ -571,6 +580,11 @@ func (s *Server) applyControlOne(sink *frameSink, v *controlVictim, e hiteffect.
 	pushed := tag.state != "" && tag.state != s.shownState(v)
 	if pushed {
 		s.showState(sink, v, tag.state)
+	} else if !held && v.npc != nil && tag.state == "" && !displace && kind.Block&npcHeldBlock != 0 {
+		// 不推 State、又把它停住的受控（定身 / 击倒 / 封招）落在追击中的 NPC 身上：它的 State 还是
+		// 追击时推的 run，决策循环一停位置就不再推进——不推空串，客户端让它原地跑步到受控结束。
+		// 带位移的不推：位移期间它确实在动。
+		s.standChasingNpc(sink, v)
 	}
 	if tag.state != "" && kind.StateMS > 0 {
 		// 受击反应态到点就清，不等受控结束（击飞的 hurt_spitout）。同一种受控在它保持期间又落
@@ -609,6 +623,10 @@ func (s *Server) controlStateLapse(v *controlVictim, tag *controlTag) {
 	if s.shownState(v) != tag.state {
 		return // 已经被别的受控换掉，或受控已结束
 	}
+	// 对账看全表，不在同 State 的标记上停：标记的次序是头一次挂载体的次序（击飞 → 击晕 → 保持期内
+	// 又击飞，击飞的标记排在击晕前面），原先走到同 State 的那一个就返回，排在它后面的击晕被漏掉，
+	// 到点把 State 清成空串（身上还晕着）。想要的是身上别的受控里最后一个带 State 的（与
+	// controlEndedInto 同口径）；后落的同一种受控（State 相同、不是这一处）在就什么都不动。
 	want, reapplied := "", false
 	s.withBuffs(v.handle, func(list *[]combatBuff) {
 		for i := range *list {
@@ -617,8 +635,8 @@ func (s *Server) controlStateLapse(v *controlVictim, tag *controlTag) {
 				continue
 			}
 			if other.state == tag.state {
-				reapplied = other != tag
-				return
+				reapplied = reapplied || other != tag
+				continue
 			}
 			want = other.state
 		}
@@ -654,6 +672,18 @@ func (s *Server) controlStateLapse(v *controlVictim, tag *controlTag) {
 	sink.flush()
 }
 
+// standChasingNpc 追击中（没在出招）的 NPC 停下：State 推空串。受控结束时 controlEndedInto 按
+// 「还在追击」复位成 run。
+func (s *Server) standChasingNpc(sink *frameSink, v *controlVictim) {
+	f := v.npc
+	f.mu.Lock()
+	chasing := f.moving && f.cast == nil
+	f.mu.Unlock()
+	if chasing {
+		sink.npcProp(f, "State", entergen.StringValue(""))
+	}
+}
+
 // controlState 受控期间推的 State：效果行写了取行的；没写取种类缺省（击晕 hurt_stun_2、
 // 击飞 hurt_spitout 有抓包依据）。都不写的（击倒、定身……）不推——官服击倒帧 156 条同刻
 // 没有 State 推送，倒地由 m24 4 那一帧让客户端自己演；早先回落到载体 buff 的动作行
@@ -667,7 +697,12 @@ func (s *Server) controlState(e hiteffect.Effect, kind hiteffect.Kind) string {
 
 // downVictim 击倒帧簇（官服群战包 156 条，2026-12-13 晚补数）：c56 → m24[受击者, Down,
 // 攻击者, 1, 受控时长毫秒, 受击者朝向] → 受击者的位置帧（朝向同上）。同刻不推 State，倒地与
-// 起身由客户端按这一帧自己演；受击者在倒地中再挨击倒照发（官服每击重发一遍、时长照旧）。
+// 起身由客户端按这一帧自己演（hurt\index.ini 的 hurtdown / hurtdownloop / hurtdownup 是客户端
+// 自己接的动作，官服 156 条击倒帧前后没有任何 hurtdown* 的 State 推送）。
+//
+// 只在效果行的生效拍上发（缺省首击）：官服同一招的后续击不重发（jgjf06 首倒后 +0.2 秒的后续击 1 例
+// 无帧；首倒后 1.1～1.4 秒打到倒地者身上的是接着出的 jgjf05，别的技能，也无帧）；倒地中再出一次招照发
+// 一遍、时长照旧（qzjf04 在 +0.418 / +0.730 秒、txd08 在 +0.622 秒，同刻都有新的 m205）。
 func (s *Server) downVictim(sink *frameSink, v *controlVictim, attacker entergen.CustomValue, life time.Duration, kind hiteffect.Kind) {
 	ms := int32(min(max(life/time.Millisecond, 1), math.MaxInt32))
 	if v.npc != nil {
@@ -1181,12 +1216,14 @@ func (s *Server) controlEndedInto(sink *frameSink, target script.Handle, tag *co
 	shown, moving := f.ctrlState, f.moving
 	// 被摘的是让它停手的受控、身上已没有别的：决策循环从这里接上（原先只在「打断时它
 	// 正在出招」才接，站着挨了硬直的 NPC 硬直完了就再也不动）。
-	resume := tag.block&(hiteffect.BlockSkill|hiteffect.BlockAttack|hiteffect.BlockMove) != 0 &&
-		!npcControlledLocked(f) && !f.dead && f.logic == logicFighting && f.cast == nil
+	free := !npcControlledLocked(f)
+	resume := tag.block&npcHeldBlock != 0 && free && !f.dead && f.logic == logicFighting && f.cast == nil
 	f.ctrlState = want
 	f.mu.Unlock()
-	if want == "" && moving {
-		want = enterRUN // 受控前在追击（State=run）：复位成跑
+	if want == "" && moving && free {
+		// 受控前在追击（State=run）：停手的受控都没了才复位成跑——还留着不推 State 的
+		// （击晕完了定身还在），它仍旧站着。
+		want = enterRUN
 	}
 	if shown != want {
 		sink.npcProp(f, "State", entergen.StringValue(want))

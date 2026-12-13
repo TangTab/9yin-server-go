@@ -94,4 +94,25 @@
   <Property ID="skill_jjgc_ghlz_003" Kind="pull" Enabled="0"
             Cond="原句说的是拖拽目标时出现 QTE，不是命中拉近"
             Source="manual" Word="拖拽" Clause="拖拽目标将出现QTE"/>
+
+  <!--空中形态（2026-12-14 审查）：CS_jh_sjjc08 的描述末句「招式在空中施展时，效果变弱：伤害变低，
+      只能击倒未招架的敌人」——空中形态 _sky 不是击飞而是击倒。生成器照主描述给 _sky 也落了击飞行，
+      这里关掉、补击倒行。依据：官服群战包里 CS_jh_sjjc08_sky 的命中伴随的是击倒帧（m24 4，2000 毫秒）。-->
+  <Property ID="CS_jh_sjjc08_sky" Kind="launch" Enabled="0" Unparried="1"
+            Cond="空中施展时只能击倒（描述末句），击飞行关掉"
+            Source="manual" Word="击飞" Clause="命中未招架的敌人打断其招式并将其击飞"/>
+  <Property ID="CS_jh_sjjc08_sky" Kind="knockdown" Enabled="1" DurMS="2000" Unparried="1"
+            Source="capture" Word="击倒" Clause="招式在空中施展时，效果变弱：伤害变低，只能击倒未招架的敌人"/>
+
+  <!--魅影施展的招式（2026-12-14 审查）：CS_jh_myjf04_npc 的描述是占位串（desc_CS_jh_myjf04_npc_1），
+      生成器解析不出来；按主招描述「挥剑施展招式【惊魂未定】，之后击倒周围敌人，击倒效果持续3秒」
+      与官服群战包（8 条击倒帧，时长都是 3000）补行。-->
+  <Property ID="CS_jh_myjf04_npc" Kind="knockdown" Enabled="1" DurMS="3000"
+            Source="capture" Clause="魅影挥剑施展【惊魂未定】，之后击倒周围敌人，击倒效果持续3秒"/>
+
+  <!--「箫音：破防去除定身效果，变为击倒目标」：击倒也以破防为条件（同句的定身生成器已判成条件），
+      破防类控制没做，关着。时长取官服群战包（这一招的 2 条击倒帧都是 3000）。-->
+  <Property ID="wuji_CS_jz_yxjf04" Kind="knockdown" Enabled="0" DurMS="3000"
+            Cond="以破防为条件（「破防去除定身效果，变为击倒目标」），破防类控制没做"
+            Source="manual" Word="击倒" Clause="变为击倒目标"/>
 </Object>
