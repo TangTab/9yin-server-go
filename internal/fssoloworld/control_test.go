@@ -439,6 +439,32 @@ func TestControlPushesNpc(t *testing.T) {
 	}
 }
 
+// 上一次击退还没到位又被打退：前一次的到位回调作废——到位时刻不发停止记录、不落位置，
+// 只认后一次的终点。
+func TestControlPushSupersedesEarlierPush(t *testing.T) {
+	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
+	fullHitEffects(t)
+	hitOne(t, f, "CS_jh_dldm07", 1, 1)
+	f.pump(100 * time.Millisecond)
+	hitOne(t, f, "CS_jh_dldm07", 1, 1)
+	f.take()
+	// 第一次的到位时刻（500ms）：不该有停止记录。
+	if stale := strings.Join(f.pump(400*time.Millisecond), " | "); strings.Contains(stale, "alldest(") {
+		t.Fatalf("被后一次击退顶掉的到位回调不该发停止记录: %s", stale)
+	}
+	if pos := f.npcPos(); pos[0] != 101 {
+		t.Fatalf("后一次到位之前服务端位置不该动: %v", pos)
+	}
+	// 后一次的到位时刻（100+500ms）：落在它的终点（服务端位置当时还在 101，再退 3 米）。
+	if settle := strings.Join(f.pump(100*time.Millisecond), " | "); !strings.Contains(settle,
+		"alldest(npc,104.000,5.000,200.000,o=1.571,spd=0.0,m2=4.0,m3=8.0,f=0xa)") {
+		t.Fatalf("后一次击退的到位记录不符: %s", settle)
+	}
+	if pos := f.npcPos(); pos[0] < 103.99 || pos[0] > 104.01 {
+		t.Fatalf("应落在后一次击退的终点 104: %v", pos)
+	}
+}
+
 // 击飞（产物行 CS_wd_tjq02）：m169 挂载体 → State=hurt_spitout → c56 → c79（带动作名）
 // → 浮空位移记录；1100ms 后落停在 3 米外（104），1500ms 载体到期、State 复位。
 func TestControlLaunchesNpc(t *testing.T) {
@@ -691,6 +717,10 @@ func TestControlStunsPlayerAndGatesActions(t *testing.T) {
 	if !f.s.playerControlledBy(f.b, "stun") || f.s.playerControlled(f.a) != 0 {
 		t.Fatal("只有 b 在受控里")
 	}
+	// 受控不跨登录：载体标了下线即清。
+	if carriers := f.s.buffsOf(playerHandle(f.b)); len(carriers) != 1 || !carriers[0].offLineClear {
+		t.Fatalf("受控载体应标下线即清: %+v", carriers)
+	}
 	// 出招闸：m1[2,"9023"]，没有别的帧。
 	if got := strings.Join(f.cast(f.b, basicAttack, f.a), " | "); got != "m1(i:2,s:9023)" {
 		t.Fatalf("受控中出招应只回 9023: %s", got)
@@ -723,8 +753,8 @@ func TestControlStunsPlayerAndGatesActions(t *testing.T) {
 	if pos := f.b.roleState.Position; pos != [4]float64{101, 5, 200, 0} {
 		t.Fatalf("受控中的行走上报不该改服务端位置: %v", pos)
 	}
-	// 67B 位移包（停步 / 转向上报）同一道闸。
-	f.s.clientActivity(f.b, motionPacket(107, 5, 200, 0))
+	// 67B 位移包（停步 / 转向上报）同一道闸（4 米内才收编，与下面的 m15 上报同一个落点）。
+	f.s.clientActivity(f.b, motionPacket(105, 5, 200, 0))
 	if pos := f.b.roleState.Position; pos != [4]float64{101, 5, 200, 0} {
 		t.Fatalf("受控中的 67B 位移包不该改服务端位置: %v", pos)
 	}
@@ -746,42 +776,145 @@ func TestControlStunsPlayerAndGatesActions(t *testing.T) {
 	if got := strings.Join(f.cast(f.b, basicAttack, f.a), " | "); !strings.Contains(got, "b:CurSkillID="+basicAttack) {
 		t.Fatalf("到期后出招应受理: %s", got)
 	}
-	// 到期后行走上报重新收编。
+	// 到期后行走上报重新收编：m15 与 67B 位移包各一条。
 	f.s.handleMovementUpload(f.b, makeWalkCustom(105, 5, 200))
 	if pos := f.b.roleState.Position; pos[0] != 105 {
 		t.Fatalf("到期后行走上报应重新收编: %v", pos)
 	}
+	f.s.clientActivity(f.b, motionPacket(104, 5, 200, 0))
+	if pos := f.b.roleState.Position; pos[0] != 104 {
+		t.Fatalf("到期后 67B 位移包应重新收编: %v", pos)
+	}
 }
 
-// 轻功闸：封轻功的受控在身（击晕、禁轻功）腾跃零应答、不扣点；只定身的不封轻功。
-// 载体直接挂到玩家身上（这个夹具的数据树里没有 buff 表）：闸只认载体上的封位标记。
-func TestControlGatesQingGong(t *testing.T) {
-	for _, c := range []struct {
-		kind  string
-		gated bool
-	}{{"banqinggong", true}, {"stun", true}, {"root", false}} {
-		s, pl := qgFixture(t)
-		kind, _ := fullHitEffects(t).Kind(c.kind)
-		qgSetPool(pl, 150)
-		rise := func() int {
-			return len(qgCapture(t, pl, func() { s.handleQingGongAction(pl, qgAction("qinggong_20", 0)) }))
-		}
-		if rise() != 3 || qgPoolOf(pl) != 125 {
-			t.Fatalf("%s 对照：没受控时腾跃应受理并扣 25 点，池 = %d", c.kind, qgPoolOf(pl))
-		}
-		qgSetPool(pl, 150)
-		s.withBuffs(playerHandle(pl), func(list *[]combatBuff) {
-			*list = append(*list, combatBuff{id: "test_control", ctrl: &controlTag{kind: c.kind, block: kind.Block}})
+// 免疫落在玩家身上：霸体位在身的玩家不吃任何控制（载体不挂、State 不推），位没了照吃。
+// 表里没有带这一位的 buff，直接给一个 buff 补属性行。
+func TestControlImmunePlayer(t *testing.T) {
+	f := newPvpFixture(t)
+	withHitEffects(t, `  <Property ID="zs_normal_00" Kind="stun" Enabled="1" DurMS="3000"/>`)
+	f.jianghu(f.a)
+	sink := f.s.sinkFor(f.b)
+	f.s.grantBuffWith(sink, playerHandle(f.b), "buf_CS_wd_tjq08", time.Minute, playerHandle(f.b), f.s.combatLua().vm,
+		func(buff *combatBuff) {
+			buff.scriptRows = append(buff.scriptRows, rolestate.BuffScriptRow{Prop: "CantHitEffect", Value: 1})
 		})
-		if got := s.qgControlled(pl); got != c.gated {
-			t.Fatalf("%s：封轻功 = %v，应为 %v", c.kind, got, c.gated)
+	sink.flush()
+	f.drain()
+	if currentPanelSnapshot(f.b).Slot("CantHitEffect") <= 0 {
+		t.Fatal("前提：b 身上应有霸体位")
+	}
+	_, b, _ := f.strike()
+	if f.s.playerControlledBy(f.b, "stun") || strings.Contains(strings.Join(b, " | "), "b:State=hurt_stun_2") {
+		t.Fatalf("霸体在身的玩家不该被击晕:\n%s", strings.Join(b, " | "))
+	}
+	// 摘掉霸体位（等普攻冷却过去）再打：照吃。
+	f.pump(3 * time.Second)
+	f.s.takeBuff(sink, playerHandle(f.b), "buf_CS_wd_tjq08")
+	sink.flush()
+	f.drain()
+	if currentPanelSnapshot(f.b).Slot("CantHitEffect") > 0 {
+		t.Fatal("前提：霸体位应已摘掉")
+	}
+	f.strike()
+	if !f.s.playerControlledBy(f.b, "stun") {
+		t.Fatal("霸体位摘掉后应照吃击晕")
+	}
+}
+
+// 四道闸不替玩家建生存态：生存态没建过的人身上不可能有受控载体，闸直接判零——建生存态
+// 要整块现算面板（冷着的时候秒级），那是进场的活，闸顺手触发会让道具 buff 的生命期
+// 锚点偏出断言窗口。
+func TestControlGatesDoNotBuildLiveState(t *testing.T) {
+	s, pl, _ := useFaceFixture(t)
+	liveReady := func() bool {
+		pl.combat.mu.Lock()
+		defer pl.combat.mu.Unlock()
+		return pl.combat.live.ready
+	}
+	if liveReady() {
+		t.Fatal("夹具前提：这个玩家的生存态还没建")
+	}
+	if s.itemControlled(pl) || s.qgControlled(pl) || s.playerRooted(pl) || s.playerControlled(pl) != 0 {
+		t.Fatal("没受控的人四道闸都应放行")
+	}
+	if liveReady() || pl.panel != nil {
+		t.Fatal("闸不该替玩家建生存态 / 面板")
+	}
+}
+
+// 轻功闸：五个受理（腾跃 / 冲刺 / 滑翔 / 急降 / 按住）各一条——封轻功的受控在身（击晕、
+// 禁轻功）时零帧、不扣点、链状态不动；只定身的不封轻功。每个受理先做对照（没受控时
+// 受理），免得「本来就发不出帧」被当成闸生效。载体直接挂到玩家身上（这两个夹具的数据
+// 树里没有 buff 表）：闸只认载体上的封位标记。
+func TestControlGatesQingGong(t *testing.T) {
+	linkFixture := func(t *testing.T) (*Server, *Player) {
+		s, pl := qgFixture(t)
+		(&qgFakeTimers{}).install(t) // 冲刺受理要排段结束定时器
+		return s, pl
+	}
+	holdFixture := func(t *testing.T) (*Server, *Player) {
+		s, pl, _ := qgHoldFixture(t)
+		s.markPanelSynced(pl)
+		return s, pl
+	}
+	cases := []struct {
+		name    string
+		fixture func(*testing.T) (*Server, *Player)
+		setup   func(*Server, *Player)
+		action  string
+		marker  int32
+		pool    int // 布景点池（各受理的前置不同）
+	}{
+		{"腾跃", linkFixture, func(s *Server, pl *Player) {}, "qinggong_20", 0, 150},
+		{"冲刺", linkFixture, func(s *Server, pl *Player) {
+			link := qgLinkOf(pl)
+			link.curType, link.stage = 24, 1 // 滑翔段里直接发段上报
+			link.lastRushAccept = time.Now().Add(-2 * time.Second)
+			pl.roleState.Position = [4]float64{10, 5, 20, 0.75}
+		}, "qinggong_21", 0, 300},
+		{"滑翔", linkFixture, func(s *Server, pl *Player) {
+			qgLinkOf(pl).curType, qgLinkOf(pl).stage = 20, 0 // 从腾跃态手动进滑翔
+		}, "qinggong_24", 0, 150},
+		{"急降", linkFixture, func(s *Server, pl *Player) {
+			qgLinkOf(pl).yufengGraceAt = time.Now().Add(2 * time.Second) // 御风结束后的宽限
+		}, "qinggong_25", 1, 150},
+		{"按住", holdFixture, func(s *Server, pl *Player) {}, "qinggong_8", 1, 150},
+	}
+	for _, c := range cases {
+		run := func(s *Server, pl *Player) int {
+			return len(qgCapture(t, pl, func() { s.handleQingGongAction(pl, qgAction(c.action, c.marker)) }))
 		}
-		wantFrames, wantPool := 3, 125 // 没封：受理三帧、扣 25 点；封了：零帧、点池留在 150
-		if c.gated {
-			wantFrames, wantPool = 0, 150
+		s, pl := c.fixture(t)
+		c.setup(s, pl)
+		qgSetPool(pl, c.pool)
+		if control := run(s, pl); control == 0 {
+			t.Fatalf("%s 对照：没受控时应受理（有帧）", c.name)
 		}
-		if got := rise(); got != wantFrames || qgPoolOf(pl) != wantPool {
-			t.Fatalf("%s：腾跃帧 %d、点池 %d，应为 %d、%d", c.kind, got, qgPoolOf(pl), wantFrames, wantPool)
+		for _, k := range []struct {
+			kind  string
+			gated bool
+		}{{"banqinggong", true}, {"stun", true}, {"root", false}} {
+			s, pl := c.fixture(t)
+			c.setup(s, pl)
+			qgSetPool(pl, c.pool)
+			link := qgLinkOf(pl)
+			curType, stage := link.curType, link.stage
+			kind, _ := fullHitEffects(t).Kind(k.kind)
+			s.withBuffs(playerHandle(pl), func(list *[]combatBuff) {
+				*list = append(*list, combatBuff{id: "test_control", ctrl: &controlTag{kind: k.kind, block: kind.Block}})
+			})
+			if got := s.qgControlled(pl); got != k.gated {
+				t.Fatalf("%s＋%s：封轻功 = %v，应为 %v", c.name, k.kind, got, k.gated)
+			}
+			got := run(s, pl)
+			if k.gated {
+				if got != 0 || qgPoolOf(pl) != c.pool || link.curType != curType || link.stage != stage || link.hold != "" {
+					t.Fatalf("%s＋%s：封轻功时应零帧、点池留在 %d、链状态不动：帧 %d、点池 %d、链 %d/%d、按住 %q",
+						c.name, k.kind, c.pool, got, qgPoolOf(pl), link.curType, link.stage, link.hold)
+				}
+			} else if got == 0 {
+				t.Fatalf("%s＋%s：只定身不该拦轻功", c.name, k.kind)
+			}
 		}
 	}
 }
