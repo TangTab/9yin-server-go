@@ -210,10 +210,12 @@ func (s *Server) resolveSkillHit(pl *Player, def skilldata.Definition, cast skil
 	}
 	// 玩家目标：帧直接进主汇（排在 NPC 目标之前）；after 收帧汇冲掉之后才能做的事
 	//（松架 / 摘 buff / 自动起身）。
+	// 命中附带的受控（control.go）：这一击的受控行查一次，各目标共用。
+	at, control := hitBeat{index, len(plan.times)}, s.controlAt(pl, def.ID, hitBeat{index, len(plan.times)})
 	var after []func()
 	var struck []*Player
 	for _, victim := range players {
-		if s.hitPlayer(pl, def, victim, plan.hurt, len(players)+len(targets), skillObj, stagger, sink, &after) {
+		if s.hitPlayer(pl, def, victim, plan.hurt, len(players)+len(targets), skillObj, stagger, control, at, sink, &after) {
 			struck = append(struck, victim)
 		}
 	}
@@ -225,7 +227,7 @@ func (s *Server) resolveSkillHit(pl *Player, def skilldata.Definition, cast skil
 	var hit []landing
 	for _, f := range targets {
 		sub := s.sinkFor(pl)
-		if landed, killed := s.hitNPC(pl, def, f, plan.hurt, len(players)+len(targets), skillObj, stagger, index, plan.action, sub); landed {
+		if landed, killed := s.hitNPC(pl, def, f, plan.hurt, len(players)+len(targets), skillObj, stagger, control, at, sub); landed {
 			hit = append(hit, landing{f: f, sink: sub, killed: killed})
 		} else {
 			sink.absorb(sub) // 闪避等帧原位保留
@@ -404,6 +406,7 @@ func inShape(def skilldata.Definition, origin, target [4]float64) bool {
 
 // hitNPC 对一个 NPC 结算一击；返回 (有效命中, 本击致死)（闪避/已死亡为假）。
 // stagger = 本拍判定帧不带受击者动画（受击反应由服务端下发，见 combatreact.go）。
+// control / pos = 这一击命中的受控行与它在招里的位置（control.go）。
 //
 // 单个目标的帧序（抓包 357.896 非致死 / 358.469 击杀 / 730.436 多目标）：
 //
@@ -417,7 +420,7 @@ func inShape(def skilldata.Definition, origin, target [4]float64) bool {
 // 锁定技的首次交手三件套已在受理簇里发过（combatcore.go lockEngageLocked），
 // 首击只剩关系行刷新；m24 37 只跟真正的首次交手。
 func (s *Server) hitNPC(pl *Player, def skilldata.Definition, f *npcFighter, hurt, count int, skillObj uint64, stagger bool,
-	beat int, action string, sink *frameSink) (bool, bool) {
+	control *castControl, pos hitBeat, sink *frameSink) (bool, bool) {
 	st := &pl.combat
 	key := uint64(f.spawn.ObjectID) | uint64(f.spawn.OwnerID)<<32
 	now := combatNow()
@@ -551,8 +554,9 @@ func (s *Server) hitNPC(pl *Player, def skilldata.Definition, f *npcFighter, hur
 	st.mu.Lock()
 	sink.comboFrames(&st.live, record)
 	st.mu.Unlock()
-	if !killed && spec.control != nil {
-		s.applyHitControl(sink, pl, def, f, beat, action, *spec.control)
+	if !killed {
+		// 命中附带的受控（control.go）：载体 buff → State → 打断 → 首击的命中硬直 buff → 位移。
+		s.applyHitControl(sink, npcVictim(f), control, playerHandle(pl), pl, pl.roleState.Position, playerValue(pl), pos, false)
 	}
 	if stagger && spec.effect != "" {
 		sink.pubCustom(24, sink.npcValue(f), entergen.CustomInt(40),

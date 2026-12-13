@@ -3,7 +3,9 @@ package fssoloworld
 // combaticontrol_test.go 任务技能入口（m270）与命中受控：受理帧序与拒绝、
 // 施放期间的自身 buff、skill_musejuben_4 的击晕 / 击退 / 打断、位移记录与
 // 官服字节对拍。帧序依据见 skill.go（planSkillCast 的 item 分支）与
-// combatcontrol.go 的注释（女号包 721~815s）。
+// control.go 的文件头（女号包 721~815s）；这一招的效果行在
+// testdata/ini/Skill/HitEffect_Override.xml，夹具装的目录只含两张手维护表
+// （skill_test.go newSkillFixture），所以这里的帧序与写死在 Go 里时逐字相同。
 
 import (
 	"encoding/hex"
@@ -313,6 +315,7 @@ func TestAllDestRecordMatchesOfficialBytes(t *testing.T) {
 		" 60 01 00 35 c4 11 00 00 eb 51 89 c2 bc c8 ed 41 3c c2 f3 c2 2d d9 5b 40 00 00 00 40 db 0f c9 c0 00 00 80 40 00 00 00 41 02 26 00 00"
 	const stop = "21 02 00 e8 01 00 35 ca 11 00 00 5a 49 8b c2 bc c8 ed 41 3d 0e f6 c2 e6 94 65 3f 00 00 00 00 00 00 00 00 00 00 80 40 00 00 00 41 0a 00 00 00" +
 		" e8 01 00 35 ca 11 00 00 5a 49 8b c2 bc c8 ed 41 3d 0e f6 c2 e6 94 65 3f 00 00 00 00 00 00 00 00 00 00 80 40 00 00 00 41 00 06 00 00"
+	f := newCombatFixture(t, 1, nil)
 	for name, text := range map[string]string{"推离移动记录": moving, "到位停止记录": stop} {
 		raw, err := hex.DecodeString(strings.ReplaceAll(text, " ", ""))
 		if err != nil {
@@ -332,8 +335,18 @@ func TestAllDestRecordMatchesOfficialBytes(t *testing.T) {
 			t.Fatalf("%s: 重编字节与官服不符\n got %s\nwant %s", name, got, hex.EncodeToString(raw))
 		}
 	}
-	// 本实现击退用的运动参数与标志位 = 官服记录里的取值。
-	if knockPushSpeed != 2 || knockPushMotion2 != 4 || knockPushMotion3 != 8 || knockMoveFlags != 0x2602 || knockStopFlags != 0xa {
-		t.Fatalf("击退运动参数与官服记录不符: %+v", [5]any{knockPushSpeed, knockPushMotion2, knockPushMotion3, knockMoveFlags, knockStopFlags})
+	// 本实现击退用的运动参数与标志位 = 官服记录里的取值（推—拉的订正行，HitEffect_Override.xml）。
+	rows := f.s.hitEffects().Controls("skill_musejuben_4", 1)
+	if len(rows) != 1 {
+		t.Fatalf("推—拉的订正行 = %+v", rows)
+	}
+	move := rows[0].Move
+	if move.Speed != 2 || move.Motion2 != 4 || move.Motion3 != 8 || move.MoveFlags != 0x2602 || move.StopFlags != 0xa {
+		t.Fatalf("击退运动参数与官服记录不符: %+v", move)
+	}
+	// 种类表的击退缺省（ControlKind.xml）用的是同一组标志位。
+	push, _ := f.s.hitEffects().Kind("push")
+	if push.Move.MoveFlags != 0x2602 || push.Move.StopFlags != 0xa {
+		t.Fatalf("击退种类的标志位 = %+v", push.Move)
 	}
 }

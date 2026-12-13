@@ -641,6 +641,14 @@ func (s *Server) planSkillCast(pl *Player, def skilldata.Definition, cast skillC
 		s.trace("skill %s rejected: down(%d) client=%d", def.ID, st.live.down, pl.Conn1)
 		return b.done()
 	}
+	// 受控中不出招（击晕 / 定身 / 封招 / 击倒……封出招的）：m1[2,"9023"]（抓包 725.942：
+	// 被击硬直中 80ms 后出招的回码；control.go）。
+	s.ensureLiveLocked(st, pl)
+	if castControlledLocked(st) {
+		s.trace("skill %s rejected: controlled client=%d", def.ID, pl.Conn1)
+		b.custom(1, entergen.CustomInt(2), resultText(useSkillResultHitStun))
+		return b.done()
+	}
 	// 闪击通道技：怒气不够扣一次的整条静默吞（挑战包 102~104s 怒气 0 四连按：
 	// 零回帧，连冷却清扫都没有）。
 	channel, isChannel := channelSpecs[def.ID]

@@ -144,7 +144,9 @@ func (s *Server) handleMovementUpload(pl *Player, message entergen.CustomInbound
 	// 大轻功钩子（收编位置之前）：入场信号、段结束提前收段、落地四判据、
 	// 自机航点（qinggongland.go）。
 	s.qingGongOnMovement(pl, message)
-	s.absorbPlayerPosition(pl, pos)
+	if !s.playerRooted(pl) { // 定身 / 击晕 / 击倒中：行走上报不收编、不回显（control.go）
+		s.absorbPlayerPosition(pl, pos)
+	}
 	if !pl.haveRoleState || pl.roleState.Position != pos {
 		return // 位置没被收编（越界 / 切图在途 / 任务影像在播）：不转发给旁观的客户端
 	}

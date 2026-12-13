@@ -146,6 +146,8 @@ type combatBuff struct {
 	cmdSubs    []int
 	cmdLimit   int // EffectType 2 的事件次数上限（EffectTimer 当次数）
 	hits       int
+	// ctrl 受控标记：这项 buff 是命中受控的载体时非 nil（control.go）。
+	ctrl *controlTag
 }
 
 // fightRelation fight_relation_rec 一行：对手对象 → 最近刷新时刻。
@@ -195,6 +197,10 @@ type playerLive struct {
 	attacker     uint64
 	attackerName string
 	buffs        []combatBuff
+	// knocks 自进场以来被击退的累计次数（c78 的 N）；ctrlState 受控期间推着的 State
+	//（空 = 没推；control.go）。
+	knocks    int
+	ctrlState string
 }
 
 // npcCast NPC 一次起手。
@@ -230,11 +236,12 @@ type npcFighter struct {
 	hurtBy   map[uint64]bool // 近期攻击者（击杀归属）
 	skills   []npcSkillRef   // 技能表（npcSkills 懒建）
 	moving   bool            // 追击/回归中（State=run 已下发）
-	// 受控（combatcontrol.go）：硬直截止与序号；自出生以来被击退的累计次数
-	// （c78 的 N，重生归零）。
-	stunUntil  time.Time
-	stunSeq    int
+	// 受控位移（control.go）：knockbacks 自出生以来被击退的累计次数（c78 的 N，重生
+	// 归零）；knockSeq 位移代次（到位回调防串，死亡 / 重生作废）。
 	knockbacks int
+	knockSeq   int
+	// ctrlState 受控期间推着的 State（空 = 没推；control.go）。
+	ctrlState string
 	// luaData Lua 临时数据（nx_*_data；luahost.go；懒建）
 	luaData map[string]script.DataEntry
 	// luaBoxes Lua 容器视图缓存（ShopBox；luahost.go containerObject）

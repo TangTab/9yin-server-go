@@ -501,9 +501,10 @@ func (s *Server) injuryLingerEnd(victim *Player, seq int) {
 // hitPlayer 对一个玩家结算一击，返回这一击算不算有效（闪避 / 招架 / 命中都算：施放继续、
 // 进 m205）。帧序见文件头；帧直接进主汇（sink 的 audience＝攻方），玩家目标因此排在
 // NPC 目标之前。after 收「帧汇冲掉之后才能做的事」（松架 / 摘 buff / 自动起身），由调用方
-// 在 flush 之后依序执行。stagger＝本拍的受击动作由服务端下发（combatreact.go）。
+// 在 flush 之后依序执行。stagger＝本拍的受击动作由服务端下发（combatreact.go）；
+// control / at＝这一击命中的受控行与它在招里的位置（control.go）。
 func (s *Server) hitPlayer(pl *Player, def skilldata.Definition, victim *Player, hurt, count int, skillObj uint64,
-	stagger bool, sink *frameSink, after *[]func()) bool {
+	stagger bool, control *castControl, at hitBeat, sink *frameSink, after *[]func()) bool {
 	now := combatNow()
 	st := &pl.combat
 	vst := &victim.combat
@@ -511,7 +512,9 @@ func (s *Server) hitPlayer(pl *Player, def skilldata.Definition, victim *Player,
 	if vkey == 0 || akey == 0 || victim.State != PlOnline {
 		return false
 	}
-	spec, hitSpec := npcHitSpecOf(def.ID), hitSpecOf(def.ID)
+	hitSpec := hitSpecOf(def.ID)
+	// 破架行：招架中被它打中就松架，另发破架提示。
+	breakParry := controlBreaksParry(control)
 	vpriv := func(name string, value entergen.PropertyValue) { sink.playerPriv(victim, name, value) }
 
 	// ---- 受击方：关系行、逻辑态（官服 2911.011 B 线：rec114 加行 → LogicState=1）----
@@ -630,7 +633,7 @@ func (s *Server) hitPlayer(pl *Player, def skilldata.Definition, victim *Player,
 		st.mu.Unlock()
 	} else {
 		// 破架提示 m24[受击者,12,…]：受击者本人一份、其余人（攻方与对端）一份。
-		if spec.breakParry {
+		if breakParry {
 			frame, err := breakNotice(victim, pl.Name, victim.Name, def.ID)
 			sink.playerPrivate(victim, frame, err)
 			frame, err = breakNotice(victim, victim.Name, pl.Name, def.ID)
@@ -737,12 +740,10 @@ func (s *Server) hitPlayer(pl *Player, def skilldata.Definition, victim *Player,
 		vpriv("HitHP", entergen.Int32Value(0))
 		vst.mu.Unlock()
 	}
-	if fell == 0 && (len(spec.buffs) > 0 || spec.breakParry) {
-		// 破架技的挂载簇在 m18 / 连击之后（官服 2921.338：m18 → CantParry=1 → 槽串 → m169 挂
-		// buf_CantParry → m169 摘 BuffInParry → 松架簇 → m24 40），都只给受击者本人。
-		for _, id := range spec.buffs {
-			s.grantBuff(sink, playerHandle(victim), id, spec.life, playerHandle(pl), s.combatLua().vm)
-		}
+	if fell == 0 {
+		// 命中附带的受控（control.go）：挂载簇在 m18 / 连击之后（官服 2921.338：m18 → CantParry=1 →
+		// 槽串 → m169 挂 buf_CantParry → m169 摘 BuffInParry → 松架簇 → m24 40），都只给受击者本人。
+		s.applyHitControl(sink, playerVictim(victim), control, playerHandle(pl), pl, pos, sink.playerObject(), at, result.Parried)
 	}
 	if fell == 0 && stagger && hitSpec.effect != "" {
 		sink.playerCustom(victim, 24, playerValue(victim), entergen.CustomInt(40),
@@ -759,7 +760,7 @@ func (s *Server) hitPlayer(pl *Player, def skilldata.Definition, victim *Player,
 
 	// ---- 帧汇冲掉之后 ----
 	*after = append(*after, func() { s.releaseParryIfExhausted(victim) })
-	if fell != 0 || spec.breakParry {
+	if fell != 0 || breakParry {
 		// 破架 / 倒地：还在招架中的受击者松架（松开簇跟在本击的帧之后）。
 		*after = append(*after, func() { s.releaseParryIfHeld(victim) })
 	}
@@ -797,39 +798,51 @@ func (s *Server) releaseParryIfHeld(victim *Player) {
 func (s *Server) cancelCastOnFall(victim *Player, sink *frameSink) {
 	vst := &victim.combat
 	vst.mu.Lock()
-	var frames [][]byte
-	if vst.curSkill != "" || vst.staged != nil || vst.channel != nil || vst.locked {
-		vst.castSeq++
-		if vst.channel != nil {
-			frames = append(frames, s.closeChannelLocked(victim, vst, vst.channel)...)
-		}
-		b := newFrameBuilder(victim)
-		b.prop("CurSkillID", entergen.StringValue(""))
-		if vst.takeCanNoLimit() {
-			b.prop("CurSkillCanNoLimit", entergen.ByteValue(0))
-		}
-		if vst.castAir {
-			vst.castAir = false
-			b.prop("CurIsAirSkill", entergen.ByteValue(0))
-		}
-		b.prop("CurSkillTarget", entergen.ObjectValue(0, 0))
-		if vst.locked {
-			b.prop("CantMove", entergen.ByteValue(0))
-			b.prop("CantParry", entergen.Int32Value(0))
-		}
-		frames = append(frames, b.frames...)
-		frames = append(frames, s.releaseSelfBuffLocked(victim, vst)...)
-		vst.curSkill, vst.locked = "", false
-		if stage := vst.staged; stage != nil {
-			stopStageTimers(stage)
-			dropRushSyncLocked(vst)
-			vst.staged, vst.rushDash = nil, false
-		}
-	}
+	frames, _, _ := s.cancelCastLocked(victim, vst, true)
 	vst.mu.Unlock()
 	for _, frame := range frames {
 		sink.playerPrivate(victim, frame, nil)
 	}
+}
+
+// cancelCastLocked 作废在途的施放 / 暂存冲锋 / 闪击通道（倒地、受控打断、脚本打断三条路
+// 一个清法）。clearTarget = 连出招目标一并清（倒地 / 受控打断清 CurSkillTarget=0；脚本
+// 打断 nx_break_any_flow 沿旧例只清出招对象）。返回要发给本人的帧、是否真有施放被
+// 作废、被作废的技能。调用方持 combatState.mu；没有可作废的返回 nil。
+func (s *Server) cancelCastLocked(victim *Player, vst *combatState, clearTarget bool) (frames [][]byte, active bool, skillID string) {
+	skillID, active = vst.curSkill, vst.curSkill != ""
+	if vst.curSkill == "" && vst.staged == nil && vst.channel == nil && !vst.locked {
+		return nil, active, skillID
+	}
+	vst.castSeq++
+	if vst.channel != nil {
+		frames = append(frames, s.closeChannelLocked(victim, vst, vst.channel)...)
+	}
+	b := newFrameBuilder(victim)
+	b.prop("CurSkillID", entergen.StringValue(""))
+	if vst.takeCanNoLimit() {
+		b.prop("CurSkillCanNoLimit", entergen.ByteValue(0))
+	}
+	if vst.castAir {
+		vst.castAir = false
+		b.prop("CurIsAirSkill", entergen.ByteValue(0))
+	}
+	if clearTarget {
+		b.prop("CurSkillTarget", entergen.ObjectValue(0, 0))
+	}
+	if vst.locked {
+		b.prop("CantMove", entergen.ByteValue(0))
+		b.prop("CantParry", entergen.Int32Value(0))
+	}
+	frames = append(frames, b.frames...)
+	frames = append(frames, s.releaseSelfBuffLocked(victim, vst)...)
+	vst.curSkill, vst.locked = "", false
+	if stage := vst.staged; stage != nil {
+		stopStageTimers(stage)
+		dropRushSyncLocked(vst)
+		vst.staged, vst.rushDash = nil, false
+	}
+	return frames, active, skillID
 }
 
 // relivePlayer 倒地起身（gm relive；机器人到点自动）。官服起身帧无样本，按状态复位发：

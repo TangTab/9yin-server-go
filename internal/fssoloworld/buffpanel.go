@@ -306,6 +306,7 @@ func (s *Server) detachPlayerBuffsWhere(pl *Player, match func(combatBuff) bool)
 		}
 		m169, own := s.buffDetachCluster(target, *removed)
 		s.deliverBuffCluster(target, m169, own)
+		s.controlEnded(nil, target, *removed) // 受控载体被清：State 对账（control.go）
 	}
 }
 

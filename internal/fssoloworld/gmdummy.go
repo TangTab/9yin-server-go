@@ -450,7 +450,7 @@ func (s *Server) retireFighter(f *npcFighter) {
 	}
 	f.dead, f.cast, f.buffs, f.logic, f.target, f.moving = true, nil, nil, logicNormal, 0, false
 	f.castSeq++  // 死前的余击作废
-	f.stunSeq++  // 死前的硬直收尾回调作废
+	f.knockSeq++ // 死前的位移到位回调作废
 	f.deathSeq++ // 死前的清尸/重生回调作废
 	f.mu.Unlock()
 	if len(auxIDs) == 0 {

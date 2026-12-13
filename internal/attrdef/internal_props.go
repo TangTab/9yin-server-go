@@ -34,4 +34,8 @@ var internalDefs = []internalDef{
 	{name: "Protected", unit: UnitPoints, note: "摆摊保护：不能移动、轻功、技能、交易、物品"},
 	{name: "IgnoreSheild", unit: UnitPercent, note: "穿透百分比（「30% 穿透」写 30）"},
 	{name: "IgnoreSheilddef", unit: UnitPercent, note: "与 IgnoreSheild 并列的护盾穿透类属性；NPC 实力包里一律置 0，语义待核"},
+
+	{name: "CantHitDownEffect", unit: UnitPoints, note: "免疫击倒（命中控制种类表 ControlKind.xml 的 Immune 位）"},
+	{name: "CantHitOutEffect", unit: UnitPoints, note: "免疫击飞（同上）"},
+	{name: "CantHitBackEffect", unit: UnitPoints, note: "免疫击退（同上）"},
 }

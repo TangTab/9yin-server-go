@@ -28,7 +28,9 @@
       Hurt        受控开始时给目标推的受击动作（m18 的动作名；空 = 不推）
       Move        位移形态：空 = 原地 / push 击退（c56 → c78 → 位移记录）/ launch 击飞
                   （c56 → c79 + 位移记录）
-      Dist        位移距离（米）；MoveMS 位移到位时长（毫秒）
+      Dist        位移距离（米）：从目标站的地方沿「攻击者 → 目标」再挪这么远；DistAbs="1"
+                  时是停在离攻击者这么远（只给抓包复原的推—拉用，见 HitEffect_Override.xml）；
+                  MoveMS 位移到位时长（毫秒）
       Speed Motion2 Motion3 MoveFlags StopFlags
                   位移记录（AllDest）的运动参数：速度、跳起速度、重力、移动记录与停止
                   记录的移动标志位
@@ -63,9 +65,10 @@
             Enabled="1" DefaultMS="3000" BriefMS="1500" MaxMS="20000"
             Block="attack" Props="CantAttack" Buff="buf_cant_disarm_01"/>
   <!--击退：位移形态 push。帧序与运动参数取自女号包（c56 → c78 → 移动记录 → 停止记录，
-      757.405 → 758.248）；距离与时长是缺省值（抓包那一招推 5.3 米 / 850 毫秒是任务技能
-      推—拉的专属参数，在 HitEffect_Override.xml 里）。击退不封招（群战包：击退后可立即
-      反击），受控时长只是滑行期间的行走闸。-->
+      757.405 → 758.248）；距离与时长是缺省值：描述写「击退 N 米」的产物行按 N 覆写距离
+      （再挪 N 米），抓包那一招推到 5.3 米外 / 850 毫秒是任务技能推—拉的专属参数，在
+      HitEffect_Override.xml 里。击退不封招（群战包：击退后可立即反击），受控时长只是滑行
+      期间的行走闸。-->
   <Property ID="push" Name="击退" Words="击退|震退"
             Enabled="1" DefaultMS="500" MaxMS="20000"
             Block="move" Props="CantMove" Buff="buf_CantMove" Immune="CantHitBackEffect"

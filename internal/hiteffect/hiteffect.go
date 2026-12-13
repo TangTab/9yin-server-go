@@ -103,7 +103,8 @@ const (
 // Move 位移参数（受控位移的帧与 AllDest 记录）。零值字段表示「不位移」。
 type Move struct {
 	Kind      string  // 空 = 不位移；push / launch
-	Dist      float64 // 位移距离（米）
+	Dist      float64 // 位移距离（米）：沿攻击者 → 受击者的方向挪动多少；DistAbs 时是停在离攻击者多远
+	DistAbs   bool    // Dist 是「停在离攻击者的距离」而不是「挪动的距离」（抓包复原的推—拉）
 	MS        int     // 到位时长（毫秒）
 	Speed     float32 // 记录的速度位
 	Motion2   float32 // 跳起速度
@@ -116,14 +117,14 @@ type Move struct {
 // IsZero 全零（不位移）。
 func (m Move) IsZero() bool { return m == Move{} }
 
-// merge 返回 r 覆写 m 之后的位移参数（r 的零值字段取 m）。
-func (m Move) merge(r Move) Move {
+// Merge 返回 r 覆写 m 之后的位移参数（r 的零值字段取 m）。
+func (m Move) Merge(r Move) Move {
 	out := m
 	if r.Kind != "" {
 		out.Kind = r.Kind
 	}
 	if r.Dist != 0 {
-		out.Dist = r.Dist
+		out.Dist, out.DistAbs = r.Dist, r.DistAbs
 	}
 	if r.MS != 0 {
 		out.MS = r.MS
@@ -567,6 +568,7 @@ func parseKind(r map[string]string) (Kind, error) {
 	}
 	if move.Kind != "" {
 		move.Dist = number(r["Dist"])
+		move.DistAbs = flag(r["DistAbs"], false)
 		move.MS = int(number(r["MoveMS"]))
 		move.Speed, move.Motion2, move.Motion3 = float32(number(r["Speed"])), float32(number(r["Motion2"])), float32(number(r["Motion3"]))
 		if move.MoveFlags, err = flags(r["MoveFlags"]); err != nil {
@@ -673,6 +675,7 @@ func (c *Catalog) parseEffect(r map[string]string, override bool) (Effect, error
 func parseMove(r map[string]string, prefix string) (Move, error) {
 	move := Move{Kind: strings.ToLower(strings.TrimSpace(r[prefix+"Move"])), Action: r[prefix+"MoveAction"]}
 	move.Dist = number(r[prefix+"Dist"])
+	move.DistAbs = flag(r[prefix+"DistAbs"], false)
 	move.MS = int(number(r[prefix+"MoveMS"]))
 	move.Speed, move.Motion2, move.Motion3 = float32(number(r[prefix+"Speed"])), float32(number(r[prefix+"Motion2"])), float32(number(r[prefix+"Motion3"]))
 	var err error

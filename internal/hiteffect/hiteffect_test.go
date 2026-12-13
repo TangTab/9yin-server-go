@@ -335,16 +335,43 @@ func TestKindDuration(t *testing.T) {
 
 func TestMoveMerge(t *testing.T) {
 	base := Move{Kind: MovePush, Dist: 5.3, MS: 850, Speed: 2, Motion2: 4, Motion3: 8, MoveFlags: 0x2602, StopFlags: 0xa}
-	if !(Move{}.merge(base) == base) {
+	if !(Move{}.Merge(base) == base) {
 		t.Fatal("零值上并入应得原样")
 	}
-	if got := base.merge(Move{}); got != base {
+	if got := base.Merge(Move{}); got != base {
 		t.Fatal("并入零值应不变")
 	}
-	got := base.merge(Move{Dist: 0.7, MS: 250, Speed: 8, Motion2: 7.8, Motion3: 30.4})
+	got := base.Merge(Move{Dist: 0.7, MS: 250, Speed: 8, Motion2: 7.8, Motion3: 30.4})
 	want := Move{Kind: MovePush, Dist: 0.7, MS: 250, Speed: 8, Motion2: 7.8, Motion3: 30.4, MoveFlags: 0x2602, StopFlags: 0xa}
 	if got != want {
 		t.Fatalf("merge = %+v, want %+v", got, want)
+	}
+	// 距离的口径跟着距离走：覆写了 Dist 就连 DistAbs 一起换，没覆写 Dist 的口径不变。
+	abs := base
+	abs.DistAbs = true
+	if got := abs.Merge(Move{Dist: 2}); got.DistAbs {
+		t.Fatalf("覆写距离后口径应跟着换: %+v", got)
+	}
+	if got := abs.Merge(Move{MS: 250}); !got.DistAbs || got.Dist != 5.3 {
+		t.Fatalf("没覆写距离时口径与距离都不变: %+v", got)
+	}
+}
+
+// DistAbs 列读得出来（主位移与拉回两套各写各的）；没写的行与种类行都是「再挪 Dist 米」。
+func TestMoveDistAbsColumn(t *testing.T) {
+	cat := mustLoad(t, strings.Replace(miniKinds, `Enabled="0"`, `Enabled="1"`, 1), "", `<Object>
+  <Property ID="s1" Kind="push" Dist="4" DistAbs="1" Knock="pushpull" AltDist="1" AltDistAbs="1" AltMoveMS="100"/>
+  <Property ID="s2" Kind="push" Dist="2"/>
+</Object>`)
+	if kind, _ := cat.Kind("push"); kind.Move.DistAbs {
+		t.Fatalf("种类行没写 DistAbs: %+v", kind.Move)
+	}
+	if rows := cat.Controls("s1", 1); len(rows) != 1 || !rows[0].Move.DistAbs || rows[0].Move.Dist != 4 ||
+		!rows[0].Alt.DistAbs || rows[0].Alt.Dist != 1 {
+		t.Fatalf("效果行的 DistAbs 没读出来: %+v", rows)
+	}
+	if rows := cat.Controls("s2", 1); len(rows) != 1 || rows[0].Move.DistAbs || rows[0].Move.Dist != 2 {
+		t.Fatalf("没写 DistAbs 的行应是「再挪 Dist 米」: %+v", rows)
 	}
 }
 

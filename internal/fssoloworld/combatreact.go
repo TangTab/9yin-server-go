@@ -42,7 +42,6 @@ type hitSpec struct {
 	deathMark bool          // 击杀时另发 m24 13
 	hurtSent  bool          // 受击动作由技能自己的帧序先行下发：击杀簇不再补发 m18
 	selfBuff  *selfBuffSpec // 施放期间挂在玩家身上的自身 buff
-	control   *hitControl   // 命中附带的受控（combatcontrol.go）
 }
 
 // selfBuffSpec 施放期间挂在玩家身上的自身 buff（技能事件包）。
@@ -57,9 +56,10 @@ type selfBuffSpec struct {
 //	                                      交手（357.896 首击 m18+c40，
 //	                                      384.503 / 388.619 只 c40）
 //	skill_musejuben_4                     推—拉：施放期间自身霸体 buf_fixed_red
-//	                                      （CantBeSkillLocked / CantBeSkillMustLocked），
-//	                                      命中挂击晕与减速 buff，第 2 拍起每击
-//	                                      击退（combatcontrol.go）
+//	                                      （CantBeSkillLocked / CantBeSkillMustLocked）；
+//	                                      命中挂击晕与减速 buff、第 2 拍起每击击退
+//	                                      不在这张表里——在 HitEffect_Override.xml
+//	                                      （control.go）
 //	skill_musejuben_4 / skill_musejuben_7  击杀带 m24 13（757.405 / 758.416 /
 //	CS_jh_hyjf07                          820.649 / 挑战包 483.077）；两包其余
 //	                                      26 次击杀都不带
@@ -76,8 +76,7 @@ var hitSpecs = map[string]hitSpec{
 	// 队伍.pcapng 2921.347：打玩家 tjj05 每击 body_hit_3_self（pvp.go）。
 	"CS_wd_tjj05": {effect: "body_hit_3_self"},
 	"skill_musejuben_4": {deathMark: true,
-		selfBuff: &selfBuffSpec{id: "buf_fixed_red", props: []string{"CantBeSkillLocked", "CantBeSkillMustLocked"}},
-		control:  &hitControl{buffs: []string{"buf_skill_musejuben_41", "buf_skill_musejuben_42"}, knock: true}},
+		selfBuff: &selfBuffSpec{id: "buf_fixed_red", props: []string{"CantBeSkillLocked", "CantBeSkillMustLocked"}}},
 	"skill_musejuben_7": {deathMark: true},
 	"CS_jh_hyjf07":      {deathMark: true},
 	"CS_jh_hyjf08":      {hurtSent: true},
@@ -88,65 +87,6 @@ func hitSpecOf(skill string) hitSpec {
 		return spec
 	}
 	return hitSpec{}
-}
-
-// npcHitSpec NPC 命中玩家时附带的 debuff（NPC 向事件包，抓包复原——官服的
-// 效果列表同样记在服务端专有表里，客户端资源树无此表）。
-type npcHitSpec struct {
-	buffs      []string      // 挂到玩家身上的 debuff（ConfigID）
-	life       time.Duration // 挂载生命期；0 取 buff 定义 LifeTimeMS
-	breakParry bool          // 同时踢出格挡态（摘 BuffInParry + 官服松开簇）
-}
-
-// npcHitSpecs 抓包复原的 NPC 命中效果（tmp/hxhx jn1.txt 3229-3247）：
-//
-//	default_break_parry_skill  破架普攻（monc050600）：被招架的一击（m24 8）
-//	                           之后 CantParry=1 → BufferInfo8 槽串 → m169 挂
-//	                           buf_CantParry（caster=NPC、Category 5）→ m169
-//	                           摘 BuffInParry 踢出格挡态 → m205。146.284 挂、
-//	                           149.295 摘（3.01s）；定义档行 82101 的
-//	                           LifeTime 是 5000——生命期取抓包值。
-//	                           同族的 boss 技 Npc_jz_xytf04（减速 + 硬直 56 +
-//	                           转身 4 + CantMove，jn4 4968-4989）未接。
-//
-//	仓内数据注意：share/task/npctemplate.tab 的 6,272 行怪里没有一行用这两个
-//	技能（抓包里的 monc050600 / quyuboss_junzi1 不在这棵树里）——默认数据下这张
-//	表不会触发，现有覆盖只有测试注入的战斗行。
-var npcHitSpecs = map[string]npcHitSpec{
-	"default_break_parry_skill": {buffs: []string{"buf_CantParry"}, life: 3 * time.Second, breakParry: true},
-	// 玩家对玩家的破架技（队伍.pcapng 2921.338 / 2921.347，pvp.go hitPlayer）：命中后
-	// 给受击者挂 buf_CantParry（施法者＝攻方；2921.338 挂、2924.337 摘，3.0s）→ 摘
-	// BuffInParry 踢出格挡态；另发破架提示 m24[受击者,12,…]。
-	"CS_wd_tjj05": {buffs: []string{"buf_CantParry"}, life: 3 * time.Second, breakParry: true},
-}
-
-func npcHitSpecOf(skill string) npcHitSpec {
-	if spec, ok := npcHitSpecs[skill]; ok {
-		return spec
-	}
-	return npcHitSpec{}
-}
-
-// applyNpcHitSpec NPC 命中玩家的附带 debuff：判定簇之后、m205 之前，且被
-// 招架的一击同样生效（破架技语义，jn1 被招架样本）。挂载簇由 grantBuff 保证
-// （玩家本人属性位/槽串在前、m169 在后）；破架的松开簇直发玩家（不经本汇），
-// 所以玩家在格挡态时先把挂载簇发出去，保证官服帧序（挂 buf_CantParry →
-// 摘 BuffInParry）；不在格挡态就不必拆包。
-func (s *Server) applyNpcHitSpec(pl *Player, f *npcFighter, spec npcHitSpec, sink *frameSink) {
-	lua := s.combatLua()
-	for _, id := range spec.buffs {
-		s.grantBuff(sink, playerHandle(pl), id, spec.life, npcHandle(f), lua.vm)
-	}
-	if !spec.breakParry {
-		return
-	}
-	pl.parryMu.Lock()
-	parrying := pl.parrying
-	pl.parryMu.Unlock()
-	if parrying {
-		sink.flush()
-		s.setParrying(pl, false)
-	}
 }
 
 // comboWindow 连击计数窗口：两击间隔不超过它则累计。女号包全包 190 次相邻

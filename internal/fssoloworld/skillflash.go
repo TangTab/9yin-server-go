@@ -442,6 +442,10 @@ func (s *Server) channelTick(pl *Player, state *channelState, index int) {
 // channelWave 一波（第 index + 1 波；调用方持 combatState.mu 的两段之间放锁调
 // hitNPC）。帧序见文件头。
 func (s *Server) channelWave(pl *Player, state *channelState, index int, victim *npcFighter, sink *frameSink) {
+	// 命中附带的受控（control.go）：波序当拍号；总波数不定，「末击」的行不认。查表要读
+	// 会话态，放在持 combatState.mu 之前。
+	wave := hitBeat{index + 1, 0}
+	control := s.controlAt(pl, state.def.ID, wave)
 	st := &pl.combat
 	st.mu.Lock()
 	if st.channel != state || state.done {
@@ -467,7 +471,7 @@ func (s *Server) channelWave(pl *Player, state *channelState, index int, victim 
 	if first {
 		// 未命中（被闪避）时只留交手帧与闪避帧。
 		st.mu.Unlock()
-		landed, killed = s.hitNPC(pl, state.def, victim, 1, 1, skillObj, false, index+1, state.action, sink)
+		landed, killed = s.hitNPC(pl, state.def, victim, 1, 1, skillObj, false, control, wave, sink)
 		st.mu.Lock()
 		if st.channel != state {
 			st.mu.Unlock()
@@ -494,7 +498,7 @@ func (s *Server) channelWave(pl *Player, state *channelState, index int, victim 
 	}
 	settled := len(sink.frames)
 	if !first {
-		landed, killed = s.hitNPC(pl, state.def, victim, 1, 1, skillObj, false, index+1, state.action, sink)
+		landed, killed = s.hitNPC(pl, state.def, victim, 1, 1, skillObj, false, control, wave, sink)
 		if !landed {
 			sink.frames = append(sink.frames[:mark], sink.frames[settled:]...)
 		}

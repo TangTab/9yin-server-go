@@ -191,6 +191,9 @@ func (l *qinggongLink) typOfActive() int {
 // 腾空状态要延续到下一段冲刺；腾跃瞬间删它，引擎会在弧线结束时判定腾空消失、
 // 走动作终止回调清掉链状态，一段冲刺的 UseLimit 560 就不成立，玩家落到滑翔。
 func (s *Server) qgAcceptRise(pl *Player) {
+	if s.qgControlled(pl) {
+		return // 禁轻功的受控在身（control.go）
+	}
 	link := qgLinkOf(pl)
 	pool, ok := s.qgSpendGJ(pl, 25)
 	if !ok {
@@ -255,6 +258,9 @@ func (s *Server) qgHandleAirRush(pl *Player, reported string, facing float64, ha
 // facing／hasFacing：客户端 217/6 带上来的朝向；没带（216 直发段上报、畸形帧）
 // 时回落到相邻位移帧推算的朝向，再回落存档朝向。
 func (s *Server) qgAcceptRush(pl *Player, name string, facing float64, hasFacing bool) {
+	if s.qgControlled(pl) {
+		return // 禁轻功的受控在身（control.go）
+	}
 	seg, typ, ok := qinggong.ParseRushSkill(name)
 	if !ok {
 		return
@@ -408,6 +414,9 @@ func (s *Server) qgEarlySegmentEnd(pl *Player) {
 // qgAcceptGlide 滑翔 24 受理：不发任何 0xA9（滑翔的 add 只能由段结束组发）；
 // 扣 5 点；点数帧 → 速度对。
 func (s *Server) qgAcceptGlide(pl *Player) {
+	if s.qgControlled(pl) {
+		return // 禁轻功的受控在身（control.go）
+	}
 	pool, ok := s.qgSpendGJ(pl, 5)
 	if !ok {
 		return
@@ -422,6 +431,9 @@ func (s *Server) qgAcceptGlide(pl *Player) {
 // qgAcceptDive 急降 25 受理（规则 6：身上有御风真身，或下坐骑 / 御风结束后
 // 的 3 秒宽限——客户端放急降前查 HasBuff("buf_ride_yufeng")）。
 func (s *Server) qgAcceptDive(pl *Player) {
+	if s.qgControlled(pl) {
+		return // 禁轻功的受控在身（control.go）
+	}
 	link := qgLinkOf(pl)
 	if !s.hasYufengBody(pl) && time.Now().After(link.yufengGraceAt) {
 		s.trace("qinggong: 急降拒绝（无御风真身且宽限已过）client=%d", pl.Conn1)

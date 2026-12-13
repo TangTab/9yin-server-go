@@ -19,6 +19,8 @@ package script
 //	战斗   nx_damage/nx_damage_target/nx_get_around_list/nx_distance/
 //	       nx_break_any_flow/nx_use_skill_to_target/nx_query_skill_int/
 //	       nx_query_skill_string/nx_find_skill/nx_get_current_neigong
+//	受控   nx_control/nx_get_hiteffect（命中控制表能表达的不必写脚本，见
+//	       internal/hiteffect；表表达不了的在 on_hit 里用这两个）
 //
 // 未落地的 nx_* 名字由全局 __index 兜底：返回空函数并 trace 一次——官方
 // 脚本不因个别 API 缺席而中断（缺失面留痕，按需补）。
@@ -126,6 +128,17 @@ type NeigongFinder interface {
 // FlowBreaker 打断当前流程（nx_break_any_flow / nx_stop）。
 type FlowBreaker interface{ BreakFlow(h Handle) }
 
+// HitController 命中受控（nx_control / nx_get_hiteffect）。
+type HitController interface {
+	// Control 给目标挂一处受控（nx_control(target, 种类, 毫秒)）；施法者取语境玩家。
+	Control(target Handle, kind string, ms int) bool
+	// HitEffects 一招全部效果行（nx_get_hiteffect(skill)）：每行一张「列名 → 值」表。
+	HitEffects(skill Handle) []HitEffectRow
+}
+
+// HitEffectRow nx_get_hiteffect 的一行：列名 → 值。
+type HitEffectRow map[string]Value
+
 // SkillCaster 让对象对目标施放技能（nx_use_skill_to_target）。
 type SkillCaster interface {
 	UseSkillToTarget(self Handle, skill Handle, target Handle) bool
@@ -180,6 +193,7 @@ func (vm *VM) register() {
 		"nx_find_skill":         vm.fnFindSkill, "nx_add_skill": vm.fnAddSkill,
 		"nx_get_current_neigong": vm.fnCurrentNeigong, "nx_find_neigong": vm.fnFindNeigong,
 		"nx_add_countbeat": vm.fnAddCountBeat,
+		"nx_control":       vm.fnControl, "nx_get_hiteffect": vm.fnHitEffects,
 	} {
 		L.SetGlobal(name, L.NewFunction(vm.wrap(fn)))
 	}
@@ -739,6 +753,36 @@ func (vm *VM) fnFindNeigong(L *lua.LState) int {
 		}
 	}
 	L.Push(lua.LNil)
+	return 1
+}
+
+// fnControl nx_control(target, 种类, 毫秒)：给目标挂一处受控（种类见 ControlKind.xml）。
+func (vm *VM) fnControl(L *lua.LState) int {
+	ok := false
+	if h, okHandle := toHandle(L, 1); okHandle {
+		if controller, has := vm.world.(HitController); has {
+			ok = controller.Control(h, L.CheckString(2), int(argValue(L, 3).Number()))
+		}
+	}
+	L.Push(lua.LBool(ok))
+	return 1
+}
+
+// fnHitEffects nx_get_hiteffect(skill)：一招全部效果行，每行一张「列名 → 值」表。
+func (vm *VM) fnHitEffects(L *lua.LState) int {
+	table := L.NewTable()
+	if h, ok := toHandle(L, 1); ok {
+		if controller, has := vm.world.(HitController); has {
+			for i, row := range controller.HitEffects(h) {
+				item := L.NewTable()
+				for name, v := range row {
+					item.RawSetString(name, toLua(L, v))
+				}
+				table.RawSetInt(i+1, item)
+			}
+		}
+	}
+	L.Push(table)
 	return 1
 }
 

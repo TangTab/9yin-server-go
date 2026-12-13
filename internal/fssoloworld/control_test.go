@@ -1,0 +1,930 @@
+package fssoloworld
+
+// control_test.go 命中受控的通用引擎（control.go）：数据面用真实的三张表，这里验
+// 「表里的行 → 受击者身上的帧与状态」。
+//
+// 既有夹具（newSkillFixture / newPvpFixture）装的是「种类表＋订正表」——抓包复原的那几行
+// 走表，帧序与写死时逐字一致（combaticontrol_test.go / combatevent_test.go /
+// pvp_test.go 的破架用例）。按招式描述生成的产物 Skill_HitEffect.xml 由本文件验：
+//
+//	fullHitEffects  先建夹具、再换上完整目录（种类＋产物＋订正）——夹具建好时会把目录
+//	                设回两张手维护表，次序反了查不到产物里的行
+//	withHitEffects  种类表＋订正表＋本用例临时加的行：验引擎的某一条规则，不依赖产物里
+//	                恰好有哪一招（都挂在普攻 zs_normal_00 上）
+//
+// 都要在夹具建好之后调。
+
+import (
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lizhanyin/9yin-server-go/internal/attrspace"
+	"github.com/lizhanyin/9yin-server-go/internal/hiteffect"
+	"github.com/lizhanyin/9yin-server-go/internal/modifypack"
+	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+)
+
+// hitTablesDir 临时数据根的 ini/Skill：铺种类表（kinds 为空取仓内那份）与订正表
+// （override 为空不铺）。返回数据根。
+func hitTablesDir(t *testing.T, kinds, override string) string {
+	t.Helper()
+	root := t.TempDir()
+	dir := filepath.Join(root, "ini", "Skill")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if kinds == "" {
+		raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "ini", "Skill", hiteffect.KindFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		kinds = string(raw)
+	}
+	if err := os.WriteFile(filepath.Join(dir, hiteffect.KindFile), []byte(kinds), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if override != "" {
+		if err := os.WriteFile(filepath.Join(dir, hiteffect.OverrideFile), []byte(override), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+// overrideTable 仓内订正表＋临时加的行（extra 插在 </Object> 之前）。
+func overrideTable(t *testing.T, extra string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "ini", "Skill", hiteffect.OverrideFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Replace(string(raw), "</Object>", extra+"\n</Object>", 1)
+}
+
+// handHitEffects 只装两张手维护表（种类＋订正）的目录（既有夹具用）。
+func handHitEffects(t *testing.T) *hiteffect.Catalog {
+	t.Helper()
+	return useHitEffects(t, mustLoadHitEffects(t, hitTablesDir(t, "", overrideTable(t, ""))))
+}
+
+func mustLoadHitEffects(t *testing.T, root string) *hiteffect.Catalog {
+	t.Helper()
+	cat, err := hiteffect.Load(root)
+	if err != nil {
+		t.Fatalf("命中控制目录装载（%s）: %v", root, err)
+	}
+	return cat
+}
+
+// fullHitEffects 换上完整目录（种类＋生成产物＋订正）。
+func fullHitEffects(t *testing.T) *hiteffect.Catalog {
+	t.Helper()
+	root, err := filepath.Abs(filepath.Join("..", "..", "testdata"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return useHitEffects(t, mustLoadHitEffects(t, root))
+}
+
+// withHitEffects 换上「种类表＋订正表＋临时加的行」的目录（不装产物）。
+func withHitEffects(t *testing.T, extra string) *hiteffect.Catalog {
+	t.Helper()
+	return useHitEffects(t, mustLoadHitEffects(t, hitTablesDir(t, "", overrideTable(t, extra))))
+}
+
+// withTables 换上改过的种类表（kinds 为空取仓内那份）＋订正表＋临时加的行；验种类自身
+// 的开关与参数。
+func withTables(t *testing.T, kinds, extra string) *hiteffect.Catalog {
+	t.Helper()
+	return useHitEffects(t, mustLoadHitEffects(t, hitTablesDir(t, kinds, overrideTable(t, extra))))
+}
+
+func useHitEffects(t *testing.T, cat *hiteffect.Catalog) *hiteffect.Catalog {
+	t.Helper()
+	prev := hitEffectsOverride
+	hitEffectsOverride = cat
+	t.Cleanup(func() { hitEffectsOverride = prev })
+	return cat
+}
+
+func (s *Server) npcControlled(f *npcFighter, kind string) bool {
+	found := false
+	s.withBuffs(npcHandle(f), func(list *[]combatBuff) {
+		for i := range *list {
+			if tag := (*list)[i].ctrl; tag != nil && tag.kind == kind {
+				found = true
+			}
+		}
+	})
+	return found
+}
+
+func (s *Server) playerControlledBy(pl *Player, kind string) bool {
+	found := false
+	s.withBuffs(playerHandle(pl), func(list *[]combatBuff) {
+		for i := range *list {
+			if tag := (*list)[i].ctrl; tag != nil && tag.kind == kind {
+				found = true
+			}
+		}
+	})
+	return found
+}
+
+// npcFrozen NPC 此刻是否停手（决策循环停摆）。
+func npcFrozen(f *npcFighter) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return npcControlledLocked(f)
+}
+
+// npcStateShown NPC 此刻由受控推着的 State。
+func npcStateShown(f *npcFighter) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.ctrlState
+}
+
+// from 串里自 mark 起（含）的部分；没有返回空串。
+func from(joined, mark string) string {
+	if at := strings.Index(joined, mark); at >= 0 {
+		return joined[at:]
+	}
+	return ""
+}
+
+// hitOne 直接驱动一招的第 beat 击落在夹具怪物身上（不经受理与定时器；每击都是 Stagger
+// 拍），返回这一击的帧。
+func hitOne(t *testing.T, f *combatFixture, skill string, beat, beats int) []string {
+	t.Helper()
+	def, ok := f.s.skillDefinition(f.pl, skill)
+	if !ok {
+		t.Fatalf("%s 定义缺席", skill)
+	}
+	st := &f.pl.combat
+	st.mu.Lock()
+	f.s.ensureLiveLocked(st, f.pl)
+	st.castSeq++ // 受理时登记的命中 / 收招定时器作废
+	st.curSkill = def.ID
+	seq := st.castSeq
+	st.mu.Unlock()
+	plan := hitPlan{stagger: make([]bool, beats), action: skill, hurt: 1}
+	for i := range plan.stagger {
+		plan.times = append(plan.times, time.Duration(333*(i+1))*time.Millisecond)
+		plan.stagger[i] = true
+	}
+	cast := skillCast{skill: def.ID, x: 100, y: 5, z: 200, orient: 1.571,
+		targetID: f.monster.spawn.ObjectID, targetOwner: f.monster.spawn.OwnerID, hasTarget: true, targetX: 101, targetY: 5, targetZ: 200}
+	f.s.resolveSkillHit(f.pl, def, cast, plan, beat, seq)
+	return combatText(f.s, f.pl, f.monster, f.take())
+}
+
+// controlSixProps 全控的六个属性位（击晕 / 击飞 / 击倒）。
+var controlSixProps = []string{"CantMove", "CantUseSkill", "CantUseItem", "CantUseQingGong", "CantParry", "CantAttack"}
+
+// ---- 数据面：生成的行读得出来 ----
+
+func TestControlCatalogLoadsRealTables(t *testing.T) {
+	cat := fullHitEffects(t)
+	total, overrides, missing := cat.Count()
+	if missing || total < 4000 || overrides != 3 {
+		t.Fatalf("目录规模不对: 行 %d 订正 %d 产物缺席 %v", total, overrides, missing)
+	}
+	if got := cat.Controls("CS_jh_dldm07", 1); len(got) != 1 || got[0].Kind != "push" || !got[0].Enabled {
+		t.Fatalf("CS_jh_dldm07 应有一行开着的击退: %+v", got)
+	}
+	// 任务技能走订正行：击晕、推—拉、首击命中硬直 buff。
+	rows := cat.Controls("skill_musejuben_4", 1)
+	if len(rows) != 1 || rows[0].Buff != "buf_skill_musejuben_41" || rows[0].Knock != "pushpull" || rows[0].FromBeat != 2 ||
+		rows[0].HitBuff != "buf_CS_wd_tjq08" || rows[0].Beat != "all" || rows[0].Move.MoveFlags != 0x2602 {
+		t.Fatalf("推—拉的订正行 = %+v", rows)
+	}
+	// 关着的行（带条件 / 几率没给数值）不进取行面。
+	if got := cat.Controls("CS_jh_cqgf04", 1); len(got) != 0 {
+		t.Fatalf("关着的击飞行不应生效: %+v", got)
+	}
+}
+
+// ---- 拍号：缺省拍＝首击，all / last / 数字各按各的 ----
+
+func TestBeatOn(t *testing.T) {
+	cases := []struct {
+		beat  string
+		pos   hitBeat
+		match bool
+	}{
+		{"", hitBeat{1, 3}, true}, {"", hitBeat{2, 3}, false}, {"", hitBeat{0, 0}, true},
+		{"all", hitBeat{2, 3}, true}, {"last", hitBeat{3, 3}, true}, {"last", hitBeat{3, 0}, false},
+		{"last", hitBeat{2, 3}, false}, {"2", hitBeat{2, 5}, true}, {"2", hitBeat{3, 5}, false}, {"x", hitBeat{1, 1}, false},
+	}
+	for _, c := range cases {
+		if got := beatOn(c.beat, c.pos); got != c.match {
+			t.Errorf("beatOn(%q, %+v) = %v", c.beat, c.pos, got)
+		}
+	}
+}
+
+// 受控位移的终点：缺省从受击者站的地方再挪 Dist 米（站得远也不会被「击退」成拉近）；
+// DistAbs 停在离攻击者 Dist 处。
+func TestKnockDest(t *testing.T) {
+	push := hiteffect.Move{Kind: hiteffect.MovePush, Dist: 3}
+	from := [4]float64{100, 5, 200, 0}
+	if to, dx, dz := knockDest(from, [4]float64{104, 5, 200, 0}, push); to != [4]float64{107, 5, 200, 0} || dx != 1 || dz != 0 {
+		t.Fatalf("击退应从 104 再挪到 107: %v", to)
+	}
+	if to, _, _ := knockDest(from, [4]float64{101, 5, 200, 0}, push); to != [4]float64{104, 5, 200, 0} {
+		t.Fatalf("击退应从 101 再挪到 104: %v", to)
+	}
+	abs := push
+	abs.DistAbs = true
+	if to, _, _ := knockDest(from, [4]float64{101, 5, 200, 0}, abs); to != [4]float64{103, 5, 200, 0} {
+		t.Fatalf("DistAbs 应停在离攻击者 3 米处: %v", to)
+	}
+	if to, _, _ := knockDest(from, [4]float64{104, 5, 200, 0}, abs); to != [4]float64{103, 5, 200, 0} {
+		t.Fatalf("DistAbs 对站得比 3 米远的目标是拉近（只给抓包复原的推—拉用）: %v", to)
+	}
+	// 贴身无法定向：沿攻击者朝向（1.571 ≈ +X）。
+	if to, dx, _ := knockDest([4]float64{100, 5, 200, 1.5707963}, [4]float64{100, 5, 200, 0}, push); to[0] < 102.99 || dx < 0.99 {
+		t.Fatalf("贴身应沿攻击者朝向推开: %v", to)
+	}
+}
+
+// 形态技跟主招的等级；没学过、没有出招人按 1 级。
+func TestCastSkillLevelFollowsMainSkill(t *testing.T) {
+	f := newCombatFixture(t, 1, nil)
+	f.pl.roleState.Skills = []rolestate.StarterSkill{{ConfigID: "CS_jh_xfz02", Level: 5}, {ConfigID: "CS_jh_xfz09", Level: 2}}
+	for skill, want := range map[string]int{"CS_jh_xfz02": 5, "CS_jh_xfz02_hide": 5, "CS_jh_xfz02_sky": 5, "CS_jh_xfz09": 2, "CS_wd_tjq02": 1} {
+		if got := castSkillLevel(f.pl, skill); got != want {
+			t.Errorf("%s 等级 = %d，应为 %d", skill, got, want)
+		}
+	}
+	if got := castSkillLevel(nil, "CS_jh_xfz02"); got != 1 {
+		t.Errorf("没有出招人应按 1 级，得到 %d", got)
+	}
+}
+
+// 拍号落到引擎上：缺省拍只在首击、all 每击、last 只在末击、数字只在那一击——各击之后
+// NPC 在不在受控里看得出来（载体 1 秒，逐击之间拨过 1.1 秒让它先到期）。
+func TestControlBeatSelection(t *testing.T) {
+	for _, c := range []struct {
+		beat string
+		on   [3]bool // 第 1 / 2 / 3 击之后 NPC 在不在受控里
+	}{
+		{"", [3]bool{true, false, false}},
+		{"all", [3]bool{true, true, true}},
+		{"last", [3]bool{false, false, true}},
+		{"2", [3]bool{false, true, false}},
+	} {
+		f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
+		withHitEffects(t, `  <Property ID="zs_normal_00" Kind="root" Enabled="1" DurMS="1000" Beat="`+c.beat+`"/>`)
+		for beat := 1; beat <= 3; beat++ {
+			f.take()
+			hitOne(t, f, basicAttack, beat, 3)
+			if got := f.s.npcControlled(f.monster, "root"); got != c.on[beat-1] {
+				t.Errorf("Beat=%q 第 %d 击之后受控 = %v，应为 %v", c.beat, beat, got, c.on[beat-1])
+			}
+			f.pump(1100 * time.Millisecond)
+		}
+	}
+}
+
+// 行关着、种类关着：各自都不落到受击者身上。
+func TestControlRowOrKindDisabled(t *testing.T) {
+	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
+	if f.s.controlAt(f.pl, basicAttack, hitBeat{1, 2}) != nil {
+		t.Fatal("普攻没有受控行，controlAt 应返回 nil")
+	}
+	withHitEffects(t, `  <Property ID="zs_normal_00" Kind="stun" Enabled="0" DurMS="2000" Cond="测试：关着的行"/>`)
+	if f.s.controlAt(f.pl, basicAttack, hitBeat{1, 2}) != nil {
+		t.Fatal("关着的行不应进取行面")
+	}
+	hitOne(t, f, basicAttack, 1, 2)
+	if buffs := f.s.buffsOf(npcHandle(f.monster)); len(buffs) != 0 {
+		t.Fatalf("关着的行不该挂任何 buff: %+v", buffs)
+	}
+
+	// 行开着、种类关着：同样不生效。
+	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "ini", "Skill", hiteffect.KindFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kinds := string(raw)
+	at := strings.Index(kinds, `ID="stun"`)
+	if at < 0 {
+		t.Fatal("种类表里找不到击晕行")
+	}
+	kinds = kinds[:at] + strings.Replace(kinds[at:], `Enabled="1"`, `Enabled="0"`, 1)
+	withTables(t, kinds, `  <Property ID="zs_normal_00" Kind="stun" Enabled="1" DurMS="2000"/>`)
+	if f.s.controlAt(f.pl, basicAttack, hitBeat{1, 2}) != nil {
+		t.Fatal("种类关着，行开着也不进生效面")
+	}
+	hitOne(t, f, basicAttack, 1, 2)
+	if buffs := f.s.buffsOf(npcHandle(f.monster)); len(buffs) != 0 {
+		t.Fatalf("种类关着不该挂任何 buff: %+v", buffs)
+	}
+}
+
+// ---- 产物里的行落到 NPC：每种类的载体、属性位、State、冻结与到期复位 ----
+
+func TestControlKindsLandOnNpc(t *testing.T) {
+	cases := []struct {
+		skill, kind, buff, state string
+		props                    []string // 受控期间置 1 的属性位
+		frozen                   bool     // 决策循环停不停
+		life                     time.Duration
+	}{
+		{"CS_jh_xfz02", "stun", "buf_CS_jh_xfz02", "hurt_stun_2", controlSixProps, true, 3 * time.Second}, // 招式族 buff
+		{"CS_em_lbc03", "stun", "buf_xuanyun", "hurt_stun_2", controlSixProps, true, 3 * time.Second},     // 兜底 buff
+		{"CS_jh_xfz05", "root", "buf_cant_cantmove_01", "", []string{"CantMove"}, true, 5 * time.Second},
+		{"CS_jh_cqgf07", "silence", "buf_cant_cantcirculate_01", "", []string{"CantUseSkill"}, true, 3 * time.Second},
+		{"wuji_CS_jz_lyfh05", "banqinggong", "buf_CS_jz_lyfh05", "", []string{"CantUseQingGong"}, false, 5 * time.Second},
+		{"CS_xt_yjjx06", "noparry", "buf_CS_xt_yjjx06_01", "", []string{"CantParry"}, false, 3 * time.Second},
+		// 击倒：兜底 buff 自带 4 个位，其余由引擎补成合成行。
+		{"CS_wd_qfjf02", "knockdown", "buff_tm3nei_down", "", controlSixProps, true, 2 * time.Second},
+	}
+	for _, c := range cases {
+		f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
+		fullHitEffects(t)
+		got := strings.Join(hitOne(t, f, c.skill, 1, 1), " | ")
+		want := "me:MaxHits=1 | m169(i:0,s:" + c.buff + ",npc,me,s:test_monster,s:,i:T64,i:"
+		if tail := from(got, "me:MaxHits=1"); !strings.HasPrefix(tail, want) {
+			t.Errorf("%s：载体 buff 挂帧不符:\n got: %s\nwant 前缀: %s", c.skill, tail, want)
+			continue
+		}
+		// 挂帧之后：有 State 的先推 State，紧跟 m205；没有的直接 m205。
+		rest := from(got, "m169(i:0,s:"+c.buff+",npc,me")
+		rest = rest[strings.Index(rest, ")")+1:]
+		wantRest := " | m205(me,s:" + c.skill + ",npc)"
+		if c.state != "" {
+			wantRest = " | npc:State=" + c.state + wantRest
+		}
+		if !strings.HasPrefix(rest, wantRest) {
+			t.Errorf("%s：载体之后的帧不符:\n got: %s\nwant 前缀: %s", c.skill, rest, wantRest)
+		}
+		if !f.s.npcControlled(f.monster, c.kind) {
+			t.Errorf("%s：NPC 身上应带 %s 的受控载体", c.skill, c.kind)
+		}
+		if npcFrozen(f.monster) != c.frozen {
+			t.Errorf("%s：停手 = %v，应为 %v", c.skill, npcFrozen(f.monster), c.frozen)
+		}
+		props := f.monster.combatProps()
+		for _, name := range controlSixProps {
+			wantValue := 0.0
+			for _, set := range c.props {
+				if set == name {
+					wantValue = 1
+				}
+			}
+			if props[name] != wantValue {
+				t.Errorf("%s：受控期间 %s = %v，应为 %v", c.skill, name, props[name], wantValue)
+			}
+		}
+		// 没到时长不摘；到了摘载体、State 复位、不再停手。
+		if early := f.pump(c.life - 50*time.Millisecond); len(early) != 0 {
+			t.Errorf("%s：没到时长不该有帧: %v", c.skill, early)
+		}
+		late := strings.Join(f.pump(100*time.Millisecond), " | ")
+		wantEnd := "m169(i:1,s:" + c.buff + ",npc,me,s:test_monster,s:,i:T64,i:"
+		wantEndSuffix := ""
+		if c.state != "" {
+			wantEndSuffix = " | npc:State="
+		}
+		if !strings.HasPrefix(late, wantEnd) || !strings.HasSuffix(late, wantEndSuffix) {
+			t.Errorf("%s：到期应摘载体、复位 State:\n got: %s\nwant 前缀: %s…%s", c.skill, late, wantEnd, wantEndSuffix)
+		}
+		if f.s.npcControlled(f.monster, c.kind) || npcFrozen(f.monster) {
+			t.Errorf("%s：到期后不该再受控", c.skill)
+		}
+	}
+}
+
+// 击退（产物行 CS_jh_dldm07）：m169 挂 buf_CantMove → c56 → c78（N=1）→ 位移记录；在途
+// 服务端位置不动，500ms 后落在再退 3 米处（104）、朝向转为运动方向；再被打一次 N=2、
+// 从新位置再退 3 米。
+func TestControlPushesNpc(t *testing.T) {
+	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
+	fullHitEffects(t)
+	got := strings.Join(hitOne(t, f, "CS_jh_dldm07", 1, 1), " | ")
+	want := "me:MaxHits=1 | m169(i:0,s:buf_CantMove,npc,me,s:test_monster,s:,i:T64,i:0) | m24(npc,i:56) | " +
+		"m24(npc,i:78,me,s:,s:,i:1,f:100000000.000) | " +
+		"alldest(npc,101.000,5.000,200.000,o=0.000,spd=2.0,m2=4.0,m3=8.0,f=0x2602) | m205(me,s:CS_jh_dldm07,npc)"
+	if tail := from(got, "me:MaxHits=1"); !strings.HasPrefix(tail, want) {
+		t.Fatalf("击退帧序不符:\n got: %s\nwant: %s", tail, want)
+	}
+	if pos := f.npcPos(); pos != [4]float64{101, 5, 200, 0} {
+		t.Fatalf("击退在途时服务端位置不应变: %v", pos)
+	}
+	if settle := strings.Join(f.pump(500*time.Millisecond), " | "); settle !=
+		"m169(i:1,s:buf_CantMove,npc,me,s:test_monster,s:,i:T64,i:0) | "+
+			"alldest(npc,104.000,5.000,200.000,o=1.571,spd=0.0,m2=4.0,m3=8.0,f=0xa)" {
+		t.Fatalf("击退到位记录不符: %s", settle)
+	}
+	if pos := f.npcPos(); pos[0] < 103.99 || pos[0] > 104.01 || pos[3] < 1.57 || pos[3] > 1.572 {
+		t.Fatalf("击退后服务端位置应停在 (104,5,200) 朝 1.571: %v", pos)
+	}
+
+	// 再退一次：N 累到 2，从新位置再退 3 米。
+	got = strings.Join(hitOne(t, f, "CS_jh_dldm07", 1, 1), " | ")
+	if !strings.Contains(got, "m24(npc,i:78,me,s:,s:,i:2,f:100000000.000)") ||
+		!strings.Contains(got, "alldest(npc,104.000,5.000,200.000,o=1.571,spd=2.0,m2=4.0,m3=8.0,f=0x2602)") {
+		t.Fatalf("第二次击退的帧不符: %s", from(got, "me:MaxHits=1"))
+	}
+	f.pump(500 * time.Millisecond)
+	if pos := f.npcPos(); pos[0] < 106.99 || pos[0] > 107.01 {
+		t.Fatalf("第二次击退后应在 107 米处: %v", pos)
+	}
+}
+
+// 击飞（产物行 CS_wd_tjq02）：m169 挂载体 → State=hurt_spitout → c56 → c79（带动作名）
+// → 浮空位移记录；1100ms 后落停在 3 米外（104），1500ms 载体到期、State 复位。
+func TestControlLaunchesNpc(t *testing.T) {
+	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
+	fullHitEffects(t)
+	got := strings.Join(hitOne(t, f, "CS_wd_tjq02", 1, 1), " | ")
+	want := "me:MaxHits=1 | m169(i:0,s:buf_cant_flurry_01,npc,me,s:test_monster,s:,i:T64,i:25604) | npc:State=hurt_spitout | " +
+		"m24(npc,i:56) | m24(npc,i:79,me,s:hurt_f_1_l) | " +
+		"alldest(npc,101.000,5.000,200.000,o=0.000,spd=8.0,m2=5.5,m3=9.8,f=0x1702) | m205(me,s:CS_wd_tjq02,npc)"
+	if tail := from(got, "me:MaxHits=1"); !strings.HasPrefix(tail, want) {
+		t.Fatalf("击飞帧序不符:\n got: %s\nwant: %s", tail, want)
+	}
+	if pos := f.npcPos(); pos != [4]float64{101, 5, 200, 0} {
+		t.Fatalf("击飞在途时服务端位置不应变: %v", pos)
+	}
+	if settle := strings.Join(f.pump(1100*time.Millisecond), " | "); settle !=
+		"alldest(npc,104.000,5.000,200.000,o=1.571,spd=0.0,m2=5.5,m3=9.8,f=0xa)" {
+		t.Fatalf("击飞落地记录不符: %s", settle)
+	}
+	if end := strings.Join(f.pump(400*time.Millisecond), " | "); end !=
+		"m169(i:1,s:buf_cant_flurry_01,npc,me,s:test_monster,s:,i:T64,i:25604) | npc:State=" {
+		t.Fatalf("击飞载体到期不符: %s", end)
+	}
+}
+
+// 正在出招的 NPC 被击晕（打断）：挂载体 → State=hurt_stun_2 → State="" → CurSkillID=""
+// → m189 → c56；出招对象清空，冻结期间决策不动作，到期摘载体后决策循环接回。
+func TestControlInterruptsCastingNpcAndResumes(t *testing.T) {
+	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
+	fullHitEffects(t)
+	t.Setenv("NINEYIN_NPC_AI", "on")
+	f.engaged()
+	stun, _ := f.s.skillDefinition(f.pl, "CS_jh_xfz02")
+	f.monster.mu.Lock()
+	f.monster.cast = &npcCast{skill: stun, seq: 7}
+	f.monster.mu.Unlock()
+
+	got := strings.Join(hitOne(t, f, "CS_jh_xfz02", 1, 1), " | ")
+	want := "me:MaxHits=1 | m169(i:0,s:buf_CS_jh_xfz02,npc,me,s:test_monster,s:,i:T64,i:8201) | npc:State=hurt_stun_2 | npc:State= | " +
+		"npc:CurSkillID= | m189(npc) | m24(npc,i:56) | m205(me,s:CS_jh_xfz02,npc)"
+	if tail := from(got, "me:MaxHits=1"); !strings.HasPrefix(tail, want) {
+		t.Fatalf("打断出招的受击帧序不符:\n got: %s\nwant: %s", tail, want)
+	}
+	if f.monster.cast != nil || !npcFrozen(f.monster) {
+		t.Fatalf("被打断后应清空出招对象并停手: cast=%v frozen=%v", f.monster.cast, npcFrozen(f.monster))
+	}
+	if shown := npcStateShown(f.monster); shown != "" {
+		t.Fatalf("打断时 State 已清，记下的应是空: %q", shown)
+	}
+	// 冻结期间决策照常被调到（追击节拍定时器）：什么都不做。
+	f.s.npcThink(f.monster)
+	if f.monster.cast != nil || len(f.take()) != 0 {
+		t.Fatalf("冻结期间不该起手: cast=%v", f.monster.cast)
+	}
+	if end := strings.Join(f.pump(3*time.Second), " | "); end != "m169(i:1,s:buf_CS_jh_xfz02,npc,me,s:test_monster,s:,i:T64,i:8201)" {
+		t.Fatalf("到期应只摘载体（State 打断时已清）: %s", end)
+	}
+	// 反应延迟之后决策循环接上：贴身起手。
+	f.pump(npcReactDelay)
+	if f.monster.cast == nil {
+		t.Fatalf("受控结束后 NPC 应重新起手: %v", combatText(f.s, f.pl, f.monster, f.take()))
+	}
+}
+
+// 站着挨了击晕的 NPC（打断时并不在出招）：冻结期间决策不动作，到期同样接回决策循环
+// ——原先只在「打断时它正在出招」才接，站着硬直完了就再也不动。
+func TestControlFrozenIdleNpcResumesWhenItEnds(t *testing.T) {
+	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
+	fullHitEffects(t)
+	t.Setenv("NINEYIN_NPC_AI", "on")
+	f.engaged()
+	hitOne(t, f, "CS_jh_xfz02", 1, 1)
+	if !npcFrozen(f.monster) {
+		t.Fatal("击晕后 NPC 应停手")
+	}
+	f.s.npcThink(f.monster)
+	if f.monster.cast != nil || len(f.take()) != 0 {
+		t.Fatalf("冻结期间不该起手: cast=%v", f.monster.cast)
+	}
+	if end := strings.Join(f.pump(3*time.Second), " | "); end !=
+		"m169(i:1,s:buf_CS_jh_xfz02,npc,me,s:test_monster,s:,i:T64,i:8201) | npc:State=" {
+		t.Fatalf("到期应摘载体并复位 State: %s", end)
+	}
+	f.pump(npcReactDelay)
+	if f.monster.cast == nil {
+		t.Fatalf("受控结束后站着不动的 NPC 也应接回决策循环: %v", combatText(f.s, f.pl, f.monster, f.take()))
+	}
+}
+
+// 受控中的 NPC 被打死：死亡清态先清 State=""，再发 m24 29；死后到期的收尾不再补帧。
+func TestControlNpcDeathClearsState(t *testing.T) {
+	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "150"})
+	fullHitEffects(t)
+	hitOne(t, f, "CS_jh_xfz02", 1, 1)
+	if !f.s.npcControlled(f.monster, "stun") || npcStateShown(f.monster) != "hurt_stun_2" {
+		t.Fatal("首击应击晕")
+	}
+	got := strings.Join(hitOne(t, f, "CS_jh_xfz02", 1, 1), " | ")
+	clear, death := strings.Index(got, "npc:State="), strings.Index(got, "m24(npc,i:29,me,s:test_monster,s:)")
+	if clear < 0 || death < 0 || clear > death {
+		t.Fatalf("受控中致死应先清 State 再发 m24 29:\n%s", got)
+	}
+	if !f.monster.isDead() {
+		t.Fatal("第二击应致死")
+	}
+	if late := f.pump(5 * time.Second); strings.Contains(strings.Join(late, " | "), "npc:State=") {
+		t.Fatalf("死后到期的收尾不该再补 State 帧: %v", late)
+	}
+}
+
+// 免疫：霸体位 CantHitEffect 什么控制都不吃；种类的免疫位只免疫那一种（CantHitDownEffect
+// 免疫击倒，击晕照吃）。
+func TestControlImmuneNpc(t *testing.T) {
+	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
+	fullHitEffects(t)
+	give := func(name string) {
+		f.monster.mu.Lock()
+		defer f.monster.mu.Unlock()
+		if f.monster.space == nil {
+			f.monster.space = newNPCSpace(f.monster.spawn, nil)
+		}
+		f.monster.space.Set(attrspace.NewFuncSource(attrspace.SourceID{Kind: attrspace.KindMisc, Key: "test-immune"},
+			func(out *attrspace.Mutations) {
+				out.Row(modifypack.Row{Prop: name, Value: 1, Mode: modifypack.ModeAdd})
+			}))
+	}
+	give("CantHitEffect")
+	for _, skill := range []string{"CS_jh_xfz02", "CS_wd_qfjf02", "CS_wd_tjq02"} {
+		if got := strings.Join(hitOne(t, f, skill, 1, 1), " | "); strings.Contains(got, "m169(") ||
+			strings.Contains(got, "npc:State=") || strings.Contains(got, "m24(npc,i:56)") {
+			t.Errorf("霸体不该吃 %s 的控制: %s", skill, got)
+		}
+	}
+	if buffs := f.s.buffsOf(npcHandle(f.monster)); len(buffs) != 0 {
+		t.Fatalf("霸体身上不该有受控载体: %+v", buffs)
+	}
+
+	give("CantHitDownEffect")
+	hitOne(t, f, "CS_wd_qfjf02", 1, 1)
+	if f.s.npcControlled(f.monster, "knockdown") {
+		t.Fatal("免疫击倒的 NPC 不该被击倒")
+	}
+	hitOne(t, f, "CS_jh_xfz02", 1, 1)
+	if !f.s.npcControlled(f.monster, "stun") {
+		t.Fatal("免疫击倒不影响击晕")
+	}
+}
+
+// 延后生效：到点才落。
+func TestControlDelay(t *testing.T) {
+	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
+	withHitEffects(t, `  <Property ID="zs_normal_00" Kind="root" Enabled="1" DurMS="2000" DelayMS="400"/>`)
+	if got := strings.Join(hitOne(t, f, basicAttack, 1, 2), " | "); strings.Contains(got, "m169(") {
+		t.Fatalf("延后生效的受控不该随命中落下: %s", got)
+	}
+	if early := f.pump(399 * time.Millisecond); len(early) != 0 {
+		t.Fatalf("没到延后时刻不该有帧: %v", early)
+	}
+	if late := strings.Join(f.pump(2*time.Millisecond), " | "); !strings.HasPrefix(late, "m169(i:0,s:buf_cant_cantmove_01,npc,me,s:test_monster,s:,i:T64,i:") {
+		t.Fatalf("到点应挂载体: %s", late)
+	}
+	if !f.s.npcControlled(f.monster, "root") {
+		t.Fatal("到点后 NPC 应在受控里")
+	}
+}
+
+// 几率：掷不中不落。直接调落控入口——命中管线自己也要摇值，摇值缝给不出「命中照常
+// 落、只有几率判定摇中」（摇值给 0.2 时夹具怪物会架住这一击，受控根本到不了判定）。
+func TestControlChance(t *testing.T) {
+	for _, c := range []struct {
+		roll float64
+		on   bool
+	}{{0.99, false}, {0.2, true}} {
+		f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
+		withHitEffects(t, `  <Property ID="zs_normal_00" Kind="root" Enabled="1" DurMS="2000" Chance="50"/>`)
+		prev := combatRoll // 夹具建好后才换摇值（夹具自己会设成 0.99）
+		combatRoll = func() float64 { return c.roll }
+		t.Cleanup(func() { combatRoll = prev })
+		sink := f.s.sinkFor(f.pl)
+		sink.subject(f.monster)
+		f.s.applyHitControl(sink, npcVictim(f.monster), f.s.controlAt(f.pl, basicAttack, hitBeat{1, 2}), playerHandle(f.pl), f.pl,
+			f.pl.roleState.Position, playerValue(f.pl), hitBeat{1, 2}, false)
+		sink.flush()
+		if got := f.s.npcControlled(f.monster, "root"); got != c.on {
+			t.Errorf("摇值 %.2f 对 50%% 几率：受控 = %v，应为 %v", c.roll, got, c.on)
+		}
+		f.take()
+	}
+}
+
+// 兜底脚本：效果行指向脚本时不走通用引擎，命中交给 on_hit(self, skill, target, beat)；
+// 脚本里 nx_get_hiteffect 查行、nx_control 挂受控（时长由脚本给）。
+func TestControlLuaFallback(t *testing.T) {
+	luaFixture(t, map[string]string{"define.lua": "TYPE_NPC = 4\n", "skill/test_ctrl.lua": `require("define")
+function on_hit(self, skill, target, beat)
+	nx_custom(self, 777, nx_string("on_hit:" .. nx_string(beat) .. ":" .. nx_string(nx_type(target))))
+	local rows = nx_get_hiteffect(skill)
+	nx_custom(self, 777, nx_string("rows:" .. nx_string(#rows) .. ":" .. nx_string(rows[1].kind) .. ":" .. nx_string(rows[1].durMS)))
+	nx_control(target, "stun", 2000)
+end
+`})
+	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "9000"})
+	withHitEffects(t, `  <Property ID="zs_normal_00" Kind="stun" Enabled="1" DurMS="900" Lua="skill/test_ctrl.lua"/>`)
+	castWithScript(t, f, `skill\test_ctrl.lua`)
+	got := strings.Join(f.pump(467*time.Millisecond), " | ")
+	for _, part := range []string{"m777(s:on_hit:1:4)", "m777(s:rows:1:stun:900)",
+		"m169(i:0,s:buf_xuanyun,npc,me,s:test_monster,s:,i:T64,i:8201)", "npc:State=hurt_stun_2"} {
+		if !strings.Contains(got, part) {
+			t.Fatalf("兜底脚本的首击缺 %q:\n%s", part, got)
+		}
+	}
+	// 行里写的 900 毫秒没用上——时长由脚本 nx_control 给的 2000 决定。
+	buffs := f.s.buffsOf(npcHandle(f.monster))
+	if !f.s.npcControlled(f.monster, "stun") || len(buffs) != 1 {
+		t.Fatalf("nx_control 应给 NPC 挂上击晕: %+v", buffs)
+	}
+	if life := buffs[0].expireAt.Sub(combatNow()); life < 1990*time.Millisecond || life > 2010*time.Millisecond {
+		t.Fatalf("nx_control 的时长应为 2000ms: %v", life)
+	}
+	// 第二击（缺省拍之外）：脚本行同样按拍号筛，不再调。
+	if second := strings.Join(f.pump(533*time.Millisecond), " | "); strings.Contains(second, "on_hit") {
+		t.Fatalf("第二击不该再调 on_hit: %s", second)
+	}
+	if end := strings.Join(f.pump(1500*time.Millisecond), " | "); !strings.Contains(end, "m169(i:1,s:buf_xuanyun,npc,me,s:test_monster,s:,i:T64,i:8201)") ||
+		!strings.HasSuffix(end, " | npc:State=") {
+		t.Fatalf("脚本挂的受控到期应摘载体、复位 State: %s", end)
+	}
+}
+
+// ---- 落到玩家身上（玩家打玩家）----
+
+// 击晕落在玩家 b 身上：本人收属性位 / 槽串 / m169 与 State（对端与旁观者也收 State）；
+// 受控期间出招回 9023、用道具零应答、轻功闸关着、行走上报不收编；到期逐项放开。
+func TestControlStunsPlayerAndGatesActions(t *testing.T) {
+	f := newPvpFixture(t)
+	withHitEffects(t, `  <Property ID="zs_normal_00" Kind="stun" Enabled="1" DurMS="3000"/>`)
+	f.jianghu(f.a)
+	f.jianghu(f.b)
+	a, b, c := f.strike()
+	f.drain()
+	pvpHas(t, "b", b, "b:CantMove=1", "b:CantUseQingGong=1", "m169(i:0,s:buf_xuanyun,b,a,s:丁戊己,s:甲乙丙", "b:State=hurt_stun_2")
+	pvpBefore(t, "b", b, "b:CantMove=1", "m169(i:0,s:buf_xuanyun")
+	pvpBefore(t, "b", b, "m169(i:0,s:buf_xuanyun", "b:State=hurt_stun_2")
+	pvpBefore(t, "b", b, "b:State=hurt_stun_2", "m205(a,s:zs_normal_00,b)")
+	pvpHas(t, "a", a, "b:State=hurt_stun_2")
+	pvpHas(t, "c", c, "b:State=hurt_stun_2")
+	if strings.Count(strings.Join(b, " | "), "m169(i:0,s:buf_xuanyun") != 1 {
+		t.Fatalf("普攻第二击不该再挂载体（缺省拍＝首击）:\n%s", strings.Join(b, " | "))
+	}
+	if !f.s.playerControlledBy(f.b, "stun") || f.s.playerControlled(f.a) != 0 {
+		t.Fatal("只有 b 在受控里")
+	}
+	// 出招闸：m1[2,"9023"]，没有别的帧。
+	if got := strings.Join(f.cast(f.b, basicAttack, f.a), " | "); got != "m1(i:2,s:9023)" {
+		t.Fatalf("受控中出招应只回 9023: %s", got)
+	}
+	// 道具闸：对照（没受控的 c）有受理帧，受控的 b 零应答。
+	for _, pl := range []*Player{f.b, f.c} {
+		pl.roleState.BagItems = []rolestate.BagItem{{Slot: 5, ConfigID: "book_CS_base_pgd01", ItemType: 23, ViewID: 1, Amount: 2, MaxAmount: 2, Seq: 1}}
+	}
+	f.s.dispatchCustom(f.c, useMsg(2, 5, 1))
+	if got := f.joined(f.c); got == "" {
+		t.Fatal("对照：没受控的 c 用书应有受理帧")
+	}
+	f.c.itemUseMu.Lock() // 读条流不等真实时钟，直接作废
+	f.c.itemUse = nil
+	f.c.itemUseMu.Unlock()
+	f.drain()
+	f.s.dispatchCustom(f.b, useMsg(2, 5, 1))
+	if got := f.joined(f.b); got != "" {
+		t.Fatalf("受控中用道具应零应答: %s", got)
+	}
+	// 轻功闸：封轻功的位置上。
+	if !f.s.qgControlled(f.b) || f.s.qgControlled(f.c) {
+		t.Fatal("击晕应封 b 的轻功")
+	}
+	// 行走上报闸：服务端位置不动，不回显。
+	f.s.handleMovementUpload(f.b, makeWalkCustom(105, 5, 200))
+	if got := f.joined(f.b); got != "" {
+		t.Fatalf("受控中的行走上报不该回显: %s", got)
+	}
+	if pos := f.b.roleState.Position; pos != [4]float64{101, 5, 200, 0} {
+		t.Fatalf("受控中的行走上报不该改服务端位置: %v", pos)
+	}
+	// 67B 位移包（停步 / 转向上报）同一道闸。
+	f.s.clientActivity(f.b, motionPacket(107, 5, 200, 0))
+	if pos := f.b.roleState.Position; pos != [4]float64{101, 5, 200, 0} {
+		t.Fatalf("受控中的 67B 位移包不该改服务端位置: %v", pos)
+	}
+	f.drain()
+	// 到期：摘载体、State 复位、属性位放开；出招重新受理。夹具时钟一步拨 1 秒，载体
+	// 是 strike 收尾那一刻挂的（3 秒），所以要从 strike 之后满 3 秒。
+	f.pump(3100 * time.Millisecond)
+	a, b, c = f.take(f.a), f.take(f.b), f.take(f.c)
+	for name, line := range map[string][]string{"a": a, "b": b, "c": c} {
+		pvpHas(t, "到期 "+name, line, "b:State=")
+	}
+	if end := strings.Join(b, " | "); !strings.Contains(end, "m169(i:1,s:buf_xuanyun,b,a,s:丁戊己,s:甲乙丙") ||
+		!strings.Contains(end, "b:CantMove=0") {
+		t.Fatalf("到期应摘载体并放开属性位: %s", end)
+	}
+	if f.s.playerControlled(f.b) != 0 || f.s.qgControlled(f.b) {
+		t.Fatal("到期后不该再受控")
+	}
+	if got := strings.Join(f.cast(f.b, basicAttack, f.a), " | "); !strings.Contains(got, "b:CurSkillID="+basicAttack) {
+		t.Fatalf("到期后出招应受理: %s", got)
+	}
+	// 到期后行走上报重新收编。
+	f.s.handleMovementUpload(f.b, makeWalkCustom(105, 5, 200))
+	if pos := f.b.roleState.Position; pos[0] != 105 {
+		t.Fatalf("到期后行走上报应重新收编: %v", pos)
+	}
+}
+
+// 轻功闸：封轻功的受控在身（击晕、禁轻功）腾跃零应答、不扣点；只定身的不封轻功。
+// 载体直接挂到玩家身上（这个夹具的数据树里没有 buff 表）：闸只认载体上的封位标记。
+func TestControlGatesQingGong(t *testing.T) {
+	for _, c := range []struct {
+		kind  string
+		gated bool
+	}{{"banqinggong", true}, {"stun", true}, {"root", false}} {
+		s, pl := qgFixture(t)
+		kind, _ := fullHitEffects(t).Kind(c.kind)
+		qgSetPool(pl, 150)
+		rise := func() int {
+			return len(qgCapture(t, pl, func() { s.handleQingGongAction(pl, qgAction("qinggong_20", 0)) }))
+		}
+		if rise() != 3 || qgPoolOf(pl) != 125 {
+			t.Fatalf("%s 对照：没受控时腾跃应受理并扣 25 点，池 = %d", c.kind, qgPoolOf(pl))
+		}
+		qgSetPool(pl, 150)
+		s.withBuffs(playerHandle(pl), func(list *[]combatBuff) {
+			*list = append(*list, combatBuff{id: "test_control", ctrl: &controlTag{kind: c.kind, block: kind.Block}})
+		})
+		if got := s.qgControlled(pl); got != c.gated {
+			t.Fatalf("%s：封轻功 = %v，应为 %v", c.kind, got, c.gated)
+		}
+		wantFrames, wantPool := 3, 125 // 没封：受理三帧、扣 25 点；封了：零帧、点池留在 150
+		if c.gated {
+			wantFrames, wantPool = 0, 150
+		}
+		if got := rise(); got != wantFrames || qgPoolOf(pl) != wantPool {
+			t.Fatalf("%s：腾跃帧 %d、点池 %d，应为 %d、%d", c.kind, got, qgPoolOf(pl), wantFrames, wantPool)
+		}
+	}
+}
+
+// 击退落在玩家身上：c56 → c78 → 位移记录给本人、攻方与对端；位移是客户端自驱的，
+// 期间的上报照收（服务端位置跟上），到位不覆盖它。
+func TestControlPushesPlayer(t *testing.T) {
+	f := newPvpFixture(t)
+	withHitEffects(t, `  <Property ID="zs_normal_00" Kind="push" Enabled="1"/>`)
+	f.jianghu(f.a)
+	f.cast(f.a, basicAttack, f.b)
+	f.drain()
+	f.pump(467 * time.Millisecond)
+	push := "m24(b,i:56) | m24(b,i:78,a,s:,s:,i:1,f:100000000.000) | " +
+		"alldest(b,101.000,5.000,200.000,o=0.000,spd=2.0,m2=4.0,m3=8.0,f=0x2602)"
+	for _, line := range [][]string{f.take(f.b), f.take(f.a), f.take(f.c)} {
+		pvpHas(t, "击退", line, push)
+	}
+	if f.s.playerControlled(f.b) == 0 || f.s.playerRooted(f.b) {
+		t.Fatal("击退在身：有受控、但不是定身")
+	}
+	// 客户端自驱滑行的上报：照收。
+	f.s.handleMovementUpload(f.b, makeWalkCustom(102, 5, 200))
+	if pos := f.b.roleState.Position; pos[0] != 102 {
+		t.Fatalf("击退在途的行走上报应照收: %v", pos)
+	}
+	f.drain()
+	f.pump(533 * time.Millisecond)
+	for _, line := range [][]string{f.take(f.b), f.take(f.a), f.take(f.c)} {
+		pvpHas(t, "到位", line, "alldest(b,104.000,5.000,200.000,o=1.571,spd=0.0,m2=4.0,m3=8.0,f=0xa)")
+	}
+	if pos := f.b.roleState.Position; pos[0] != 102 {
+		t.Fatalf("上报过的位置以客户端为准，到位不该覆盖: %v", pos)
+	}
+}
+
+// 没上报过的受击者：到位时服务端认终点（旁观者看到它落在哪，服务端就在哪）。
+func TestControlPushesPlayerWithoutReports(t *testing.T) {
+	f := newPvpFixture(t)
+	withHitEffects(t, `  <Property ID="zs_normal_00" Kind="push" Enabled="1"/>`)
+	f.jianghu(f.a)
+	f.strike()
+	f.drain()
+	// 夹具时钟一步拨 1 秒：击退是在 strike 收尾那一刻落的，到位在其后 500ms。
+	f.pump(600 * time.Millisecond)
+	f.drain()
+	if pos := f.b.roleState.Position; pos[0] < 103.99 || pos[0] > 104.01 {
+		t.Fatalf("没上报过的受击者到位应在终点 104: %v", pos)
+	}
+}
+
+// 招架住的一击不受控；写了无视招架的（破架技那类）招架中也生效。
+func TestControlParriedHit(t *testing.T) {
+	for _, c := range []struct {
+		name, flags string
+		controlled  bool
+	}{{"缺省：招架住就不受控", "", false}, {"无视招架：招架中也生效", ` IgnoreParry="1"`, true}} {
+		f := newPvpFixture(t)
+		withHitEffects(t, `  <Property ID="zs_normal_00" Kind="stun" Enabled="1" DurMS="3000"`+c.flags+`/>`)
+		f.jianghu(f.a)
+		f.b.parryMu.Lock()
+		f.b.parrying = true
+		f.b.parryMu.Unlock()
+		_, b, _ := f.strike()
+		if got := f.s.playerControlledBy(f.b, "stun"); got != c.controlled {
+			t.Errorf("%s：受控 = %v", c.name, got)
+		}
+		if has := strings.Contains(strings.Join(b, " | "), "b:State=hurt_stun_2"); has != c.controlled {
+			t.Errorf("%s：State 帧的有无 = %v\n%s", c.name, has, strings.Join(b, " | "))
+		}
+	}
+}
+
+// 受击者正在出招时被击晕：在途施放作废（CurSkillID="" → CurSkillTarget=0，收招的清法）、
+// 补发 skill_break 钩子、余击不再结算。b 带脚本出范围技（判定在 1333ms）；300ms 后 a
+// 出带击晕的普攻，首击（767ms）赶在 b 的判定之前落到。b 出的不是普攻：普攻带击晕的话
+// b 的首击（467ms）会先把 a 打晕，a 这一招就落不下来。
+func TestControlInterruptsPlayerCast(t *testing.T) {
+	luaFixture(t, map[string]string{"define.lua": "TYPE_PLAYER = 2\n", "skill/test_break.lua": `require("define")
+function skill_break(self, skill)
+	nx_custom(self, 777, nx_string("break:" .. nx_string(nx_query_property(skill, "ConfigID"))))
+end
+`})
+	f := newPvpFixture(t)
+	withHitEffects(t, `  <Property ID="zs_normal_00" Kind="stun" Enabled="1" DurMS="3000"/>`)
+	f.jianghu(f.a)
+	f.jianghu(f.b)
+	def, ok := f.s.skillDefinition(f.b, areaSkill)
+	if !ok {
+		t.Fatal("范围技定义缺席")
+	}
+	def.LuaScript = `skill\test_break.lua`
+	frames, followUp := f.s.planSkillCast(f.b, def, skillCast{skill: def.ID, x: 101, y: 5, z: 200, orient: 0})
+	if followUp == nil {
+		t.Fatal("b 的施放未受理")
+	}
+	f.s.sendFrames(f.b, frames)
+	followUp()
+	f.drain()
+	f.pump(300 * time.Millisecond)
+	f.cast(f.a, basicAttack, f.b)
+	f.drain()
+	f.pump(1500 * time.Millisecond) // 过了 b 原定的判定时刻
+	b := f.take(f.b)
+	f.take(f.a)
+	f.take(f.c)
+	pvpHas(t, "b", b, "b:State=hurt_stun_2", "b:CurSkillID=", "b:CurSkillTarget=o:0/0", "m777(s:break:"+areaSkill+")")
+	pvpBefore(t, "b", b, "b:State=hurt_stun_2", "b:CurSkillID=")
+	if hp, _, _ := f.hp(f.a); hp != 1000 {
+		t.Fatalf("b 被打断后判定不该再结算：a 的血 = %d，应为 1000", hp)
+	}
+	if f.b.combat.curSkill != "" {
+		t.Fatalf("b 的出招对象应已清空: %q", f.b.combat.curSkill)
+	}
+}
+
+// ---- NPC 打玩家 ----
+
+// NPC 用带击晕的招打玩家：玩家收属性位 / 槽串 / m169 与 State，出招回 9023。
+func TestControlNpcSkillStunsPlayer(t *testing.T) {
+	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
+	fullHitEffects(t)
+	stun, ok := f.s.skillDefinition(f.pl, "CS_jh_xfz02")
+	if !ok {
+		t.Fatal("CS_jh_xfz02 定义缺席")
+	}
+	f.monster.spawn.Combat.Attrs["SkillID1"] = strconv.Itoa(stun.StaticData)
+	f.monster.spawn.Combat.Attrs["SkillLevel1"] = "1"
+	t.Setenv("NINEYIN_NPC_AI", "on")
+	f.s.npcWake(f.monster, persistKey(f.pl.Conn1, f.pl.Conn2))
+	f.pump(npcReactDelay) // 起手；这一招的判定在 1000ms 之后
+	got := strings.Join(f.pump(1300*time.Millisecond), " | ")
+	for _, part := range []string{"me:CantMove=1", "m169(i:0,s:buf_CS_jh_xfz02,me,npc,s:,s:test_monster", "me:State=hurt_stun_2"} {
+		if !strings.Contains(got, part) {
+			t.Fatalf("NPC 击晕玩家的帧缺 %q:\n%s", part, got)
+		}
+	}
+	if !f.s.playerControlledBy(f.pl, "stun") {
+		t.Fatalf("玩家应在受控里: %s", got)
+	}
+	f.take()
+	f.s.handleSkillCast(f.pl, castMessage(basicAttack, 100, 5, 200, 1.571, f.target(), 101, 5, 200))
+	if reply := stripRows(strings.Join(combatText(f.s, f.pl, f.monster, f.take()), " | ")); reply != "m1(i:2,s:9023)" {
+		t.Fatalf("受控中出招应只回 9023: %s", reply)
+	}
+}

@@ -110,7 +110,9 @@ func (s *Server) clientActivity(pl *Player, frame []byte) bool {
 	s.npcMaterializeOnActivity(pl)
 	if x, y, z, orient, ok := parseMotionPosition(frame); ok {
 		pos := [4]float64{float64(x), float64(y), float64(z), float64(orient)}
-		s.absorbPlayerPosition(pl, pos)
+		if !s.playerRooted(pl) { // 定身 / 击晕 / 击倒中：停步上报不收编（control.go）
+			s.absorbPlayerPosition(pl, pos)
+		}
 		// 67B 位移包＝停步 / 原地转向上报（state 4）：看得到我的人收一条停止记录（presence.go）；
 		// 别的态不转（腾空各态官服另有记录方言）。位移镜像照记（档位判落地；心跳与 m15 同样
 		// 不改空中态）；本人回显只对 m15 上报发（技能包里没有 67B 包，无样本）。
