@@ -71,7 +71,7 @@ func offlineLogCells(off *rolestate.OfflineState, now time.Time) []RecordCell {
 		RecordInt(uint32(clampI64(off.Douceur, 0, 65535))),           // 3 TOTAL_DOUCEUR（u16 线型）
 		RecordString(""),               // 4 TASK_COVERT（被卖文案键；绑票 M9 写）
 		RecordDouble(0),                // 5 TASK_COVERT_DATE
-		RecordNullString(),             // 6 TASK_CONVERT_PLAYER（宽串列空）
+		RecordString(""),               // 6 TASK_CONVERT_PLAYER（宽串列空）
 		RecordString(""),               // 7 NEW_JOB_ID
 		RecordString(off.AdventureKey), // 8 ADVENTURE
 		RecordDouble(DateDouble(unixLocal(off.AdventureDate, now))), // 9 ADVENTURE_DATE

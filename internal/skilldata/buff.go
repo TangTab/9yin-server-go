@@ -17,6 +17,7 @@ package skilldata
 import (
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -101,6 +102,34 @@ func (c *Catalog) Buff(id string, level int) (BuffDefinition, error) {
 func (c *Catalog) BuffExists(id string) bool {
 	_, err := c.Buff(id, 1)
 	return err == nil
+}
+
+// BuffIDsWithPrefix Buff_New 对象行里 ID 以 prefix 开头的 buff ConfigID（字典序）。
+// 「架招 buff 的族内后续 buff」按它找（fssoloworld/stance.go）。整个对象行表的 ID 索引
+// 每份目录只建一次。
+func (c *Catalog) BuffIDsWithPrefix(prefix string) []string {
+	c.buffIndexOnce.Do(func() {
+		seen := map[string]bool{}
+		entries, err := res.ReadDir(filepath.Join(c.dir, filepath.FromSlash(dirBuffNew)))
+		if err != nil {
+			return
+		}
+		for _, entry := range entries {
+			for _, id := range c.table(dirBuffNew + "/" + entry.Name()).ids() {
+				if !seen[id] {
+					seen[id] = true
+					c.buffIDs = append(c.buffIDs, id)
+				}
+			}
+		}
+		sort.Strings(c.buffIDs)
+	})
+	start := sort.SearchStrings(c.buffIDs, prefix)
+	end := start
+	for end < len(c.buffIDs) && strings.HasPrefix(c.buffIDs[end], prefix) {
+		end++
+	}
+	return c.buffIDs[start:end]
 }
 
 // compileBuff 对象行 → 静态包行 → 逐级行。

@@ -131,9 +131,10 @@ type SkillCaster interface {
 	UseSkillToTarget(self Handle, skill Handle, target Handle) bool
 }
 
-// CountBeater 定时器（nx_add_countbeat：间隔毫秒、次数；到点回调脚本函数）。
+// CountBeater 定时器（nx_add_countbeat：间隔毫秒、次数；到点回调脚本函数——
+// callback 在发起调用的那份脚本 script 里找，收一个参数 owner）。
 type CountBeater interface {
-	AddCountBeat(owner Handle, callback string, intervalMS, count int) bool
+	AddCountBeat(owner Handle, script, callback string, intervalMS, count int) bool
 }
 
 // register 登记 nx_* 面与装载器。
@@ -567,11 +568,21 @@ func (vm *VM) fnCreateFromConfig(L *lua.LState) int {
 }
 
 func (vm *VM) fnDestroy(L *lua.LState) int {
-	if h, ok := toHandle(L, 1); ok {
-		L.Push(lua.LBool(vm.world.Destroy(h)))
+	h, ok := toHandle(L, 1)
+	if !ok {
+		L.Push(lua.LBool(false))
 		return 1
 	}
-	L.Push(lua.LBool(false))
+	if h.Kind == KindNPC {
+		// NPC 运行时对象归对打面注销（NpcDuelHost.NpcDestroy）。
+		if host := vm.npcDuelHost("nx_destroy_self"); host != nil {
+			L.Push(lua.LBool(host.NpcDestroy(h)))
+			return 1
+		}
+		L.Push(lua.LBool(false))
+		return 1
+	}
+	L.Push(lua.LBool(vm.world.Destroy(h)))
 	return 1
 }
 
@@ -746,9 +757,25 @@ func (vm *VM) fnAddCountBeat(L *lua.LState) int {
 	ok := false
 	if h, okHandle := toHandle(L, 1); okHandle {
 		if beater, has := vm.world.(CountBeater); has {
-			ok = beater.AddCountBeat(h, L.CheckString(2), int(argValue(L, 3).Number()), int(argValue(L, 4).Number()))
+			ok = beater.AddCountBeat(h, vm.callingScript(L), L.CheckString(2),
+				int(argValue(L, 3).Number()), int(argValue(L, 4).Number()))
 		}
 	}
 	L.Push(lua.LBool(ok))
 	return 1
+}
+
+// callingScript 发起本次 nx_* 调用的 Lua 函数所在的脚本键（按块名取：钩子脚本的
+// 块名就是脚本键）。不在 Lua 函数里（全局块）返回空串＝到全局环境里找回调。
+func (vm *VM) callingScript(L *lua.LState) string {
+	dbg, ok := L.GetStack(1)
+	if !ok {
+		return ""
+	}
+	// 从 Go 侧直接调进来的钩子函数是栈顶帧，gopher-lua 把它报成 "main" 而不是
+	// "Lua"：只排除 Go 函数（"G"）。
+	if _, err := L.GetInfo("S", dbg, nil); err != nil || dbg.What == "G" {
+		return ""
+	}
+	return scriptPath(dbg.Source)
 }

@@ -145,10 +145,55 @@ class TestXSkt(unittest.TestCase):
         s = self._parse("b_action/base/run.xskt", min_bones=100)
         self.assertGreater(s.frame_count, 10)
 
-    def test_v1003_unsupported(self):
-        # v0x1003 (diedown 系列 8 文件) 布局变体未全解 — 应明确报不支持
-        with self.assertRaises(xskt.XSktError):
-            xskt.parse_file(p("b_action/base/0h/fi_0h_diedownloop.xskt"))
+    def test_v1003(self):
+        # v0x1003 旧布局: 无 C 字段 / 挂点无 B / 根与 !T 挂骨带位置、其余仅旋转
+        s = self._parse("b_action/base/0h/fi_0h_diedownloop.xskt", min_bones=100)
+        self.assertEqual(s.version, 0x1003)
+        self.assertTrue(s.bones[0].has_pos)
+        gua = [b for b in s.bones if b.name.endswith("!T")]
+        self.assertGreater(len(gua), 0)
+        for b in s.bones[1:]:
+            if b.kind == 3:
+                self.assertFalse(b.quats or b.poss, f"{b.name}: v0x1003 挂点不应有轨道")
+            elif not b.name.endswith("!T"):
+                self.assertFalse(b.has_pos or b.has_scale, b.name)
+        # f0 即 bind 参考帧: 根骨与 !T 挂骨的位置都应回到 bind
+        for b in (s.bones[0], *gua):
+            self.assertTrue(b.has_pos, b.name)
+            for got, want in zip(b.poss[0], b.bind_pos):
+                self.assertAlmostEqual(got, want, delta=1e-4, msg=b.name)
+
+    def test_b3_full_transform(self):
+        # B=3 = 位置+缩放都带的全浮点变换 (不经欧拉量化)
+        s = self._parse("b_action/hurt/hurtdownloop.xskt", min_bones=100)
+        full = [b for b in s.bones if b.has_pos and b.has_scale]
+        self.assertIn("Bonexz08", [b.name for b in full])
+        self.assertGreater(len(full), 1)
+        for b in full:
+            self.assertEqual(len(b.scales), s.frame_count, b.name)
+            for q in b.quats:
+                self.assertAlmostEqual(math.sqrt(sum(c * c for c in q)), 1.0, delta=1e-3,
+                                       msg=f"{b.name}: 非单位四元数")
+            # f0 与 bind 逐值相同 (全浮点, 无量化误差)
+            for got, want in zip(b.poss[0], b.bind_pos):
+                self.assertAlmostEqual(got, want, delta=1e-6, msg=b.name)
+            for got, want in zip(b.quats[0], b.bind_quat):
+                self.assertAlmostEqual(got, want, delta=1e-6, msg=b.name)
+
+    def test_hurt_dirs_all_parse(self):
+        # b_action/hurt 与 g_action/hurt (含 special/) 下全部动画可解析
+        for g in ("b_action", "g_action"):
+            base = p(g, "hurt")
+            n = 0
+            for dp, _dirs, fns in os.walk(base):
+                for fn in fns:
+                    if not fn.lower().endswith(".xskt"):
+                        continue
+                    full = os.path.join(dp, fn)
+                    with self.subTest(rel=os.path.relpath(full, CHAR_ROOT)):
+                        xskt.parse_file(full)
+                    n += 1
+            self.assertGreater(n, 50, g)
 
     def test_face_skeleton(self):
         s = self._parse("b_face/b_face.xskt", min_bones=30)

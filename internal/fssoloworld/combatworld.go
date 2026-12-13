@@ -296,9 +296,15 @@ func (s *Server) auxByHandle(id uint64) *auxObject {
 	return s.aux[id]
 }
 
-// playerByKey 连接键（persistKey：conn1 在高 32 位）→ 玩家。
+// playerByKey 连接键（persistKey：conn1 在高 32 位）→ 玩家。退到选角的连接
+// （selectreturn.go，连接键还在、角色已离场）当查不到：战斗 / 脚本侧拿着旧键
+// 找人，要与断线同一结果。
 func (s *Server) playerByKey(key uint64) *Player {
-	return s.players.FindByConnect(uint32(key>>32), uint32(key))
+	pl := s.players.FindByConnect(uint32(key>>32), uint32(key))
+	if pl != nil && pl.atSelect {
+		return nil
+	}
+	return pl
 }
 
 func (s *Server) fighterByHandle(handle uint64) *npcFighter {

@@ -72,13 +72,24 @@ func upsertBuff(list []combatBuff, buff combatBuff) []combatBuff {
 	return append(list, buff)
 }
 
+// buffLifePersistent addBuff 的 life 入参哨兵：持久 buff（架招主 buff，stance.go）——没有到期时刻
+// （m169 与槽串的到期位发 0）、不排到期事件，只被替换或清除标志摘掉。life==0 不是持久：
+// 通用挂载（grantBuff）会把「逐级行没写 LifeTime」的 buff 也以 0 传进来，那种历来是挂上即到期。
+const buffLifePersistent time.Duration = -1
+
 // addBuff buff 落挂载点：到期事件与周期触发（effectType 3 且 timerMS>0）
 // 排队，记录表效果落地；返回到期时刻、m169 挂载帧与玩家本人的前导帧（属性位
 // 变化、BufferInfoN 槽串——排在 m169 之前，buffpanel.go；NPC 目标没有）。调用方
 // 决定入汇还是直发。
 func (s *Server) addBuff(target script.Handle, buff combatBuff, life time.Duration, effectType, timerMS int,
 	direct []propEffect, lua script.Caller) (time.Time, []byte, [][]byte) {
-	buff.expireAt = combatNow().Add(life)
+	// 只有明确传 buffLifePersistent 的才是持久 buff；life==0 挂上即到期（见 buffLifePersistent）。
+	persistent := life == buffLifePersistent
+	if persistent {
+		buff.expireAt = time.Time{}
+	} else {
+		buff.expireAt = combatNow().Add(life)
+	}
 	s.withBuffs(target, func(list *[]combatBuff) {
 		for i := range *list {
 			if (*list)[i].id == buff.id {
@@ -99,7 +110,9 @@ func (s *Server) addBuff(target script.Handle, buff combatBuff, life time.Durati
 	for _, effect := range direct {
 		s.applyProperty(buff.caster, target, effect)
 	}
-	s.after(life, func() { s.expireBuff(target, buff) })
+	if !persistent {
+		s.after(life, func() { s.expireBuff(target, buff) })
+	}
 	expiry := buff.expireAt
 	if effectType == 3 && timerMS > 0 {
 		s.after(time.Duration(timerMS)*time.Millisecond, func() { s.buffTick(target, buff, timerMS) })
@@ -179,17 +192,35 @@ func (s *Server) applyProperty(caster, target script.Handle, effect propEffect) 
 // buffFrame m169 加/摘帧：[169, 0 挂/1 摘, buffID, 目标, 施法者, 目标名,
 // 施法者名, 到期毫秒(1601 纪元), Category]。
 func (s *Server) buffFrame(add bool, target script.Handle, buff combatBuff) []byte {
+	var flag int32 = buffFlagRemove
+	if add {
+		flag = buffFlagAdd
+	}
+	return s.buffFrameFlag(flag, target, buff)
+}
+
+// m169 首参的标志：0 挂 / 1 摘 / 2 叠层或刷新（叠层 buff 在身时再挂，官服
+// 队伍.pcapng 1102.806 / 1108.047）。
+const (
+	buffFlagAdd    = 0
+	buffFlagRemove = 1
+	buffFlagStack  = 2
+)
+
+// buffFrameFlag 带标志的 m169 帧。持久 buff（没有到期时刻）到期位发 0（官服架招
+// 主 buff：初始账号登陆-任务-入门 1037.686）。
+func (s *Server) buffFrameFlag(flag int32, target script.Handle, buff combatBuff) []byte {
 	targetIdent, targetName, _ := s.identOf(target)
 	casterIdent, casterName, _ := s.identOf(buff.caster)
-	flag := int32(1)
-	if add {
-		flag = 0
+	expiry := int64(0)
+	if !buff.expireAt.IsZero() {
+		expiry = filetimeMS(buff.expireAt)
 	}
 	frame, err := entergen.CustomMessageFrame(169, entergen.CustomInt(flag), entergen.CustomString(buff.id),
 		entergen.CustomObject(targetIdent.objectID, targetIdent.ownerID),
 		entergen.CustomObject(casterIdent.objectID, casterIdent.ownerID),
 		entergen.CustomString(targetName), entergen.CustomString(casterName),
-		entergen.CustomInt64(filetimeMS(buff.expireAt)), entergen.CustomInt(int32(buff.category)))
+		entergen.CustomInt64(expiry), entergen.CustomInt(int32(buff.category)))
 	if err != nil {
 		return nil
 	}

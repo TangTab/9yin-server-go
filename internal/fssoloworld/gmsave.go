@@ -24,6 +24,11 @@ func (s *Server) sendRoleSave(pl *Player) bool {
 		// 真人。全仓 159 处调用点（位移收编的 2s 节流也在内）在此一并挡住。
 		return true
 	}
+	if pl.retired.Load() {
+		// 角色已退到选角（selectreturn.go）：离场那一刻存过档了，旧对象上在途
+		// 定时器的补存只会拿旧会话的档盖掉重进后的新档。
+		return true
+	}
 	if pl.roleSaveHeld > 0 {
 		// 连续使用期间压住（itemusebatch.go withHeldRoleSave）：批末统一补存一次。
 		pl.roleSaveMissed = true

@@ -62,7 +62,7 @@ func TestCombatStaggerBeatHitReaction(t *testing.T) {
 	got := f.pump(1280 * time.Millisecond)
 	want := wantText([]string{"view41.1:CurTargetCount=1", "me:FP=2", "me:SP=2", f.aggro(),
 		f.hit17(areaSkill, "SkillNormal", hp-f.hp()), "m18(npc,s:hurt_half,i:0,me)", "me:MaxHits=1",
-		"m24(npc,i:40,s:body_hit_3_self,me)", "m205(me,s:" + areaSkill + ",npc)", "me:CurSkillID=",
+		"m24(npc,i:40,s:body_hit_3_self,me)", "m205(me,s:" + areaSkill + ",npc)", npcHurtFrame("npc", 400, 367, 33, 0), "me:CurSkillID=",
 		"me:LastObject=npc", "me:AutoSelectObject=npc"})
 	if wantText(got) != want {
 		t.Fatalf("首次交手的受击帧序不符:\n got: %s\nwant: %s", wantText(got), want)
@@ -74,7 +74,8 @@ func TestCombatStaggerBeatHitReaction(t *testing.T) {
 	hp = f.hp()
 	got = f.pump(1280 * time.Millisecond)
 	want = wantText([]string{"view41.1:CurTargetCount=1", "me:FP=4", "me:SP=4", "me:rec114[0.1]=T",
-		f.hit17(areaSkill, "SkillNormal", hp-f.hp()), "m24(npc,i:40,s:body_hit_3_self,me)", "m205(me,s:" + areaSkill + ",npc)", "me:CurSkillID="})
+		f.hit17(areaSkill, "SkillNormal", hp-f.hp()), "m24(npc,i:40,s:body_hit_3_self,me)", "m205(me,s:" + areaSkill + ",npc)",
+		npcHurtFrame("npc", 400, 334, 33, 383.5), "me:CurSkillID="})
 	if wantText(got) != want {
 		t.Fatalf("再次命中的受击帧序不符:\n got: %s\nwant: %s", wantText(got), want)
 	}
@@ -92,7 +93,7 @@ func TestCombatDefaultStaggerSendsHurtActionEveryHit(t *testing.T) {
 	got := combatText(f.s, f.pl, f.monster, f.take())
 	want := wantText([]string{"view41.1:CurTargetCount=1", "me:FP=2", "me:SP=2", f.aggro(),
 		f.hit17(skill, "SkillNormal", hp-f.hp()), "m18(npc,s:hurt_half,i:0,me)", "me:MaxHits=1",
-		"m205(me,s:" + skill + ",npc)"})
+		"m205(me,s:" + skill + ",npc)", npcHurtFrame("npc", 2000, 1750, 250, 0)})
 	if wantText(got) != want {
 		t.Fatalf("第 1 击帧序不符:\n got: %s\nwant: %s", wantText(got), want)
 	}
@@ -101,7 +102,7 @@ func TestCombatDefaultStaggerSendsHurtActionEveryHit(t *testing.T) {
 	got = combatText(f.s, f.pl, f.monster, f.take())
 	want = wantText([]string{"me:FP=4", "me:SP=4", "me:rec114[0.1]=T",
 		f.hit17(skill, "SkillNormal", hp-f.hp()), "m18(npc,s:hurt_half,i:0,me)", "m24(me,i:10,i:2)", "me:MaxHits=2",
-		"m205(me,s:" + skill + ",npc)", "me:CurSkillID="})
+		"m205(me,s:" + skill + ",npc)", npcHurtFrame("npc", 2000, 1500, 250, 1875), "me:CurSkillID="})
 	if wantText(got) != want {
 		t.Fatalf("第 2 击帧序不符:\n got: %s\nwant: %s", wantText(got), want)
 	}
@@ -118,6 +119,7 @@ func TestCombatComboCarriesAcrossCasts(t *testing.T) {
 	f.s.handleSkillCast(f.pl, castMessage(basicAttack, 100, 5, 200, 1.571, f.target(), 101, 5, 200))
 	f.take()
 	got := f.pump(467 * time.Millisecond)
+	// 接招首击：血 365 → 91、淤血线 382.5 → 95，与 cqgf04 那一击之后的（91 / 95）相同——不重发。
 	want := wantText([]string{"view41.1:CurTargetCount=1", "me:FP=4", "me:SP=4", "me:rec114[0.1]=T", hitNormal,
 		"m24(me,i:10,i:2)", "me:MaxHits=2", "m205(me,s:zs_normal_00,npc)"})
 	if wantText(got) != want {
@@ -125,7 +127,7 @@ func TestCombatComboCarriesAcrossCasts(t *testing.T) {
 	}
 	got = f.pump(533 * time.Millisecond)
 	want = wantText([]string{"me:FP=6", "me:SP=6", "me:rec114[0.1]=T", hitNormal,
-		"m24(me,i:10,i:3)", "me:MaxHits=3", "m205(me,s:zs_normal_00,npc)", "me:CurSkillID="})
+		"m24(me,i:10,i:3)", "me:MaxHits=3", "m205(me,s:zs_normal_00,npc)", npcHurtFrame("npc", 400, 363, 2, 382.5), "me:CurSkillID="})
 	if wantText(got) != want {
 		t.Fatalf("接招末击帧序不符:\n got: %s\nwant: %s", wantText(got), want)
 	}
@@ -145,10 +147,11 @@ func TestCombatComboResetsAfterWindow(t *testing.T) {
 	cast()
 	got := f.pump(467 * time.Millisecond)
 	want := wantText([]string{"view41.1:CurTargetCount=1", "me:FP=6", "me:SP=6", "me:rec114[0.1]=T",
-		hitNormal, "m205(me,s:zs_normal_00,npc)"})
+		hitNormal, "m205(me,s:zs_normal_00,npc)", npcHurtFrame("npc", 400, 394, 2, 397)})
 	if wantText(got) != want {
 		t.Fatalf("超窗后的首击帧序不符:\n got: %s\nwant: %s", wantText(got), want)
 	}
+	// 末击：血 392 → 98、淤血线 396 → 99，与上一击的（98 / 99）相同——不重发。
 	got = f.pump(533 * time.Millisecond)
 	want = wantText([]string{"me:FP=8", "me:SP=8", "me:rec114[0.1]=T", hitNormal,
 		"m24(me,i:10,i:2)", "m205(me,s:zs_normal_00,npc)", "me:CurSkillID="})
@@ -201,7 +204,7 @@ func TestCombatDodgeBreaksCombo(t *testing.T) {
 	got = wantText(combatText(f.s, f.pl, f.monster, f.take()))
 	want := wantText([]string{"view41.1:CurTargetCount=1", "me:FP=6", "me:SP=6", "me:rec114[0.1]=T",
 		f.hit17(basicAttack, "SkillNormal", hp-f.hp()), "m24(me,i:10,i:2)", "me:MaxHits=2",
-		"m205(me,s:zs_normal_00,npc)", "me:CurSkillID="})
+		"m205(me,s:zs_normal_00,npc)", npcHurtFrame("npc", 400, 382, 5, 393.5), "me:CurSkillID="})
 	if got != want {
 		t.Fatalf("被闪避后的第 2 次命中帧序不符:\n got: %s\nwant: %s", got, want)
 	}
@@ -286,7 +289,8 @@ func TestCombatMultiTargetRageAndComboPerTarget(t *testing.T) {
 		"m24(" + o + ",i:37,s:npc_foundplayer)", "m24(" + o + ",i:17,i:33,i:0,i:0,s:" + areaSkill + ",s:SkillNormal,s:test_monster,s:,i:0)",
 		"m18(" + o + ",s:hurt_half,i:0,me)", "m24(me,i:10,i:2)", "me:MaxHits=2",
 		"m24(" + o + ",i:40,s:body_hit_3_self,me)",
-		"m205(me,s:" + areaSkill + ",npc," + o + ")", "me:CurSkillID=",
+		"m205(me,s:" + areaSkill + ",npc," + o + ")",
+		"allprop(" + npcHurtEntry("npc", 400, 367, 33, 0) + ";" + npcHurtEntry(o, 400, 367, 33, 0) + ")", "me:CurSkillID=",
 		"me:LastObject=npc", "me:AutoSelectObject=npc"})
 	if wantText(got) != want {
 		t.Fatalf("多目标命中帧序不符:\n got: %s\nwant: %s", wantText(got), want)

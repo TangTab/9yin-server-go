@@ -77,6 +77,29 @@ func TestRecordFrames(t *testing.T) {
 	}
 }
 
+// TestRecordFramesNarrowStringNeverZeroLength 窄串列的线型长度恒 ≥ 1（含结尾
+// NUL）——线型里没有「0 长度串」。客户端记录行解码器（fxnet2.dll）读完长度
+// 先取 data[len-1] 验结尾 NUL，长度 0 时读到缓冲区前 4GiB 处：地址没映射就
+// 访问违例（2026-12-12 真机：1341 两行杀怪目标行的 scene 列是 0 长度串，客户端
+// 当场崩）；官服九份抓包 58 行目标表的空串一律是「长度 1 + NUL」。
+func TestRecordFramesNarrowStringNeverZeroLength(t *testing.T) {
+	empty, word := "", "ab"
+	for _, c := range []struct {
+		name string
+		cell *RecordCell
+		want []byte
+	}{
+		{"缺省格", nil, []byte{1, 0, 0, 0, 0}},
+		{"零值格", &RecordCell{}, []byte{1, 0, 0, 0, 0}},
+		{"空串", &RecordCell{Text: &empty}, []byte{1, 0, 0, 0, 0}},
+		{`"ab"`, &RecordCell{Text: &word}, []byte{3, 0, 0, 0, 'a', 'b', 0}},
+	} {
+		if got := appendRecordCell(nil, 7, c.cell); !bytes.Equal(got, c.want) {
+			t.Errorf("窄串列%s = %x, want %x", c.name, got, c.want)
+		}
+	}
+}
+
 // TestAvatarFrame 化身 0x46：头布局 + 字段数覆盖（41 基础 + 5 技能×17
 // 列；运行内功身份对只在 CurNeiGong 非空时出现——白板建号无书不带，
 // 注入运行书后带）+ 女号 Photo 覆盖。

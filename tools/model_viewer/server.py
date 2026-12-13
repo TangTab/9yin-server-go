@@ -54,6 +54,16 @@ def get_catalog(roots: dict):
                     print(f"目录缓存加载: {CATALOG_CACHE}")
                 except (OSError, ValueError) as e:
                     print(f"目录缓存损坏 ({e}), 重新构建")
+                if _state["catalog"] is not None:
+                    # 缓存里的失败动画按当前解析器重新判定 (缓存不回写).
+                    # 单独兜异常: 刷新出错不能被当成「缓存损坏」而触发全量重建
+                    try:
+                        n = resindex.revalidate_anims(_state["catalog"], Handler.fm)
+                    except Exception as e:
+                        n = 0
+                        print(f"动画状态刷新失败 ({e})")
+                    if n:
+                        print(f"动画状态随解析器刷新: {n} 条转为可解析")
             if _state["catalog"] is None:
                 _state["catalog"] = resindex.build_catalog(
                     root=roots["root"], weapons_root=roots["weapons"],

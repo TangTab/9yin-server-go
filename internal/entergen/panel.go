@@ -412,6 +412,9 @@ func buffSource(buff rolestate.ActiveBuff) attrspace.Source {
 		if !ok {
 			return
 		}
+		// 叠层 buff（Stacks>1）每层各算一份：直加 / 百分比行按层累加（格挡触发的后续
+		// buff 叠层，fssoloworld/stance.go）。
+		times := max(buff.Stacks, 1)
 		seen := map[string]bool{}
 		for _, group := range [2][]string{definition, level} {
 			for _, pid := range group {
@@ -420,8 +423,10 @@ func buffSource(buff rolestate.ActiveBuff) attrspace.Source {
 				}
 				seen[pid] = true
 				if pack, found := packs.Prop(pid); found {
-					for _, row := range pack.Rows {
-						out.Row(row)
+					for i := 0; i < times; i++ {
+						for _, row := range pack.Rows {
+							out.Row(row)
+						}
 					}
 				}
 			}

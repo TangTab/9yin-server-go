@@ -505,6 +505,8 @@ func (s *Server) channelWave(pl *Player, state *channelState, index int, victim 
 	}
 	if killed {
 		sink.npcDeathAllProps([]*npcFighter{victim})
+	} else if landed {
+		sink.npcHurtAllProps([]*npcFighter{victim}) // 非致死：掉血帧（与 hitNPC 同一条淤血线）
 	}
 	st.mu.Lock()
 	open := st.channel == state

@@ -200,6 +200,17 @@ func LocationFrame(objectID, ownerID uint32, x, y, z, orient float32) []byte {
 	return msg
 }
 
+// UnlinkFrame 0x25 解除链接（9B：[0x25][obj u32][own u32]）。官服退到选角的
+// 离场簇里对玩家对象发一条，紧挨 0x1F 之前（资料\初始账号登陆-任务-入门2
+// 8032 线 606.298：`25 69 c4 01 09 bd b4 93 00` → 0x1F；四份样本同形）。
+func UnlinkFrame(objectID, ownerID uint32) []byte {
+	msg := make([]byte, 9)
+	msg[0] = 0x25
+	binary.LittleEndian.PutUint32(msg[1:], objectID)
+	binary.LittleEndian.PutUint32(msg[5:], ownerID)
+	return msg
+}
+
 // ---- 记录族 ----
 
 // RecordCell 0x11 行的一格（六型载体，b-line recordCell 同构）。本类型是
@@ -212,7 +223,6 @@ func RecordInt64(v int64) RecordCell    { return RecordCell{Int64: &v} }
 func RecordByte(v uint32) RecordCell    { return RecordCell{Byte: &v} }
 func RecordDouble(v float64) RecordCell { return RecordCell{Double: &v} }
 func RecordString(v string) RecordCell  { return RecordCell{Text: &v} }
-func RecordNullString() RecordCell      { return RecordCell{NullText: true} }
 
 // RecordFloat32 f32 列（官方表 colType 5）的一格：借 Double 载体，编码时收成 float32。
 func RecordFloat32(v float32) RecordCell {
@@ -323,10 +333,12 @@ func appendRecordCell(msg []byte, colType byte, cell *RecordCell) []byte {
 			return binary.LittleEndian.AppendUint64(msg, 0)
 		}
 		return binary.LittleEndian.AppendUint64(msg, math.Float64bits(*cell.Double))
+	// 窄串长度恒 ≥ 1（含结尾 NUL），线型里没有「0 长度串」。客户端记录行
+	// 解码器（fxnet2.dll）读完长度先取 data[len-1] 验结尾 NUL，长度 0 时读到
+	// 缓冲区前 4GiB 处——地址没映射就访问违例（2026-12-12 真机：交 1347 接
+	// 1341，两行杀怪目标行的 scene 列是 0 长度串，客户端当场崩）；官服九份
+	// 抓包 58 行目标表的空串一律是「长度 1 + NUL」。
 	case 7: // 窄串
-		if cell != nil && cell.NullText {
-			return binary.LittleEndian.AppendUint32(msg, 0)
-		}
 		if cell == nil || cell.Text == nil {
 			msg = binary.LittleEndian.AppendUint32(msg, 1)
 			return append(msg, 0)

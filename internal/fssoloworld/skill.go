@@ -149,6 +149,11 @@ type combatState struct {
 	// buffSlots 身上通用 buff 占用的 BufferInfo 槽（槽号 → buff ConfigID；
 	// buffpanel.go：取第一个空槽，摘除时释放）。
 	buffSlots map[int]string
+	// stance 在身的架招（出架招时记下主 buff 的 ConfigID；格挡成功时按它找后续 buff，
+	// stance.go）。状态型只作索引：用时仍在战斗列表里核一遍在不在；效果型没有 buff，
+	// 认这个记录本身。stanceLevel 是出招时的招式等级（后续 buff 的逐级行用）。
+	stance      string
+	stanceLevel int
 	// normalSteps 技能 ID → 连招动作轮转下标（流程包 HitAction 列表；按
 	// 技能各自轮转——别的技能施放不推进普攻的连招序号）。
 	normalSteps map[string]int
@@ -789,7 +794,17 @@ func (s *Server) planSkillCast(pl *Player, def skilldata.Definition, cast skillC
 		b.prop("CurIsAirSkill", entergen.ByteValue(4))
 	}
 	st.castAir = airCast
-	b.skillTarget(cast.targetKey(), st)
+	if stanceIsSelf(def) {
+		// 自身架招以自己为目标（TargetType=2，m211 不带目标）：官服受理簇带 CurSkillTarget=
+		// 自己、判定帧清（初始账号登陆-任务-入门 1037.157 / 1037.686；stance.go）。要选目标的
+		// 格挡反击打击技（也是 EffectType=3）照常带目标。
+		id := b.playerIdent()
+		b.skillTarget(uint64(id.objectID)|uint64(id.ownerID)<<32, st)
+	} else {
+		b.skillTarget(cast.targetKey(), st)
+	}
+	// 出招受理即松手动格挡：松开簇排在 CurSkillTarget 之后、冷却行之前（parry.go）。
+	s.releaseParryOnCastLocked(pl, st, b)
 	if def.NoLimit {
 		// 静态包 NoLimit=1：施法中不锁行动（太极剑舞、暗器普攻这类可移动技）。
 		// 客户端只认这个属性——动作播放链读它（fxgamelogic sub_12882660），不发
@@ -907,6 +922,12 @@ func (s *Server) planSkillCast(pl *Player, def skilldata.Definition, cast skillC
 		// 命中计划在受理帧落地后登记（帧编码失败时不登记）；出招锁至少
 		// 撑到末击（抓包：CurSkillID 在末击帧之后才清）。
 		lastHit := s.scheduleSkillHits(pl, def, cast, action, 0)
+		if lastHit == 0 && stanceIsSelf(def) {
+			// 招式表没有这个动作的判定节拍、流程包也没写命中时间（带 buff 的架招里 41 个
+			// 如此）：架招没有打击目标，按常见架招的判定时刻（缠身 Hits=500ms）自己排
+			// 一拍——不排的话架招 buff 永远挂不上。
+			lastHit = s.scheduleHitPlan(pl, def, cast, hitPlan{times: []time.Duration{stanceFallbackHit}, action: action}, 0)
+		}
 		s.scheduleFinish(pl, def, seq, locked, lastHit)
 	}
 }

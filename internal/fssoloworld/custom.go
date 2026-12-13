@@ -21,6 +21,8 @@ package fssoloworld
 //	292 Z 拔刀 / 收刀（零参）：翻 LogicState 0↔2，单属性帧应答（warning.go）；
 //	291 切攻击模式 [291, 1 和平|2 江湖]（落档；本人 0x10、旁观者 0x2D、克隆人跟着切；pkmode.go）；
 //	293 攻击保护 [293, 项, 勾]（落档；本人 0x10 IsProtect*，不广播；pkmode.go）；
+//	305 返回选择角色 [305, 1 预检|0 确认]（预检不应答；确认＝角色离场＋0x04
+//	    角色清单，连接不断；selectreturn.go）；
 //	972 单机引导步骤 [972, 4|5]（新手副本黑幕窗点选：初出茅庐／再战江湖，
 //	    guide.go）；
 //	950 新手帮助步骤完成 [950, 0, "<下一步>"]（回写 HelpStepID，guide.go）；
@@ -58,6 +60,7 @@ const (
 	clientCustomItemExchange    int32 = 111
 	clientCustomNewRide         int32 = 266 // 新坐骑（激活/勾选/宝箱/上马，mount.go）
 	clientCustomRideSkill       int32 = 961 // 骑术技能（坐骑快捷栏，mount.go）
+	clientCustomCheckedSelect   int32 = 305 // 返回选择角色 [305, 1 预检|0 确认]（selectreturn.go）
 )
 
 // 梳妆阁（attire.go）：保存形象 / 显示档位。
@@ -105,6 +108,18 @@ func (s *Server) clientCustom(pl *Player, frame []byte) bool {
 // 视口对账 + roleState.Position 写回）；21B 头 + TVarList 形态才消费，
 // 其余活动流量原样放行（返回 false 交默认分支簿记）。
 func (s *Server) clientActivity(pl *Player, frame []byte) bool {
+	// 退到选角后的连接（selectreturn.go）：角色已离场，活动消息一概不受理（官服离场簇
+	// 开始后这条连接上的对时 / 位移都没有应答）。闸设在入口——67B 位移包不走下面的
+	// dispatchCustom，在途的起跳 / 腾空上报会落到新的选角对象上，空中态 / 朝向镜像与
+	// 视口位置被带进重选后的会话。
+	if pl.atSelect {
+		opcode, length := byte(0), 0
+		if len(frame) > 0 {
+			opcode, length = frame[0], len(frame)
+		}
+		s.trace("activity ignored at role select client=%d opcode=0x%02X len=%d", pl.Conn1, opcode, length)
+		return true
+	}
 	// NPC 物化就绪屏障：ClientReady 后首条上行活动消息（含 67B 位移包）
 	// =stage_main lua 已在跑，触发挂账的物化（幂等）。
 	s.npcMaterializeOnActivity(pl)
@@ -139,6 +154,12 @@ func (s *Server) dispatchCustom(pl *Player, message entergen.CustomInbound) {
 		return
 	}
 	id := message.Values[0].Int32
+	if pl.atSelect {
+		// 退到选角后的连接（selectreturn.go）：角色已离场。op0x0A 路径在 clientActivity
+		// 入口已经拦过，这里管的是 op0x1E（自定义配置上传之类）与直接调进来的。
+		s.trace("custom %d ignored at role select client=%d", id, pl.Conn1)
+		return
+	}
 	switch id {
 	case clientCustomSaveCustomizing:
 		s.handleCustomizingUpload(pl, message)
@@ -261,6 +282,10 @@ func (s *Server) dispatchCustom(pl *Player, message entergen.CustomInbound) {
 		if s.requireRoleState(pl, id) {
 			s.handleSetPKProtect(pl, message)
 		}
+	case clientCustomCheckedSelect:
+		// msg305 返回选择角色 [305, 1 预检|0 确认]（selectreturn.go）：预检不应答
+		// （官服口径，客户端等满 10 秒自行确认）；确认＝角色离场 + 0x04 角色清单。
+		s.handleCheckedSelectRole(pl, message)
 	case clientCustomUseSkill:
 		// msg211 技能施放：受理/超距/冷却/MP 闸门与帧簇（skill.go）。
 		s.handleSkillCast(pl, message)

@@ -102,15 +102,21 @@ func (s *Server) accountLogonReply(p []byte) bool {
 	// storeRolesList 统一下行 0x04——有角角色列表/无角 41B 基座）。
 	// store 未连接（启动竞态/断连）时兜底直发无角 0x04——客户端
 	// 不至卡在登录页无应答。
-	req := make([]byte, 72)
-	binary.LittleEndian.PutUint32(req[0:], clientID)
-	binary.LittleEndian.PutUint32(req[4:], serial)
-	copy(req[8:], pl.Account)
-	if !s.inner.SendToAllStore(0, 0x10, req) {
+	if !s.inner.SendToAllStore(0, 0x10, accountRolesQuery(clientID, serial, pl.Account)) {
 		s.trace("(SoloWorld::PlayerStateGetting)store absent, no-role fallback client=%d", clientID)
 		s.sendRolesFrame(pl, nil)
 	}
 	return true
+}
+
+// accountRolesQuery 账号角色清单请求（0x10 QueryAccount ≥72B：{client, serial,
+// account}）。登录过门、删角后刷新、退到选角三处同一条。
+func accountRolesQuery(clientID, serial uint32, account string) []byte {
+	req := make([]byte, 72)
+	binary.LittleEndian.PutUint32(req[0:], clientID)
+	binary.LittleEndian.PutUint32(req[4:], serial)
+	copy(req[8:], account)
+	return req
 }
 
 // accountLogoffReply store 0x26 回执（簿记面）。
@@ -129,6 +135,9 @@ var clientSendObserver func(pl *Player, frame []byte)
 func (s *Server) sendToClientRaw(pl *Player, frame []byte) {
 	if pl.State == PlShadow {
 		return // 离线化身没有连接：任何下行都是编码错误的信号，直接丢。
+	}
+	if pl.retired.Load() {
+		return // 角色已退到选角（selectreturn.go）：旧对象上在途定时器的帧不落线路。
 	}
 	if pl.outSink != nil {
 		// 下行暂存期（itemuse.go collectFrames）：帧并入调用方帧序，不落线路。

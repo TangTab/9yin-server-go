@@ -64,7 +64,7 @@ func TestCombatBasicAttackHitsOnZhaoshiBeats(t *testing.T) {
 
 	got := f.pump(467 * time.Millisecond)
 	want := "view41.1:CurTargetCount=1 | me:FP=2 | me:SP=2 | " + f.aggro() + " | " + hitNormal +
-		" | me:MaxHits=1 | m205(me,s:zs_normal_00,npc)"
+		" | me:MaxHits=1 | m205(me,s:zs_normal_00,npc) | " + npcHurtFrame("npc", 100, 98, 2, 0)
 	if strings.Join(got, " | ") != want {
 		t.Fatalf("首击帧序不符:\n got: %s\nwant: %s", strings.Join(got, " | "), want)
 	}
@@ -77,7 +77,8 @@ func TestCombatBasicAttackHitsOnZhaoshiBeats(t *testing.T) {
 
 	got = f.pump(533 * time.Millisecond)
 	want = "me:FP=4 | me:SP=4 | me:rec114[0.1]=T | " + hitNormal +
-		" | m24(me,i:10,i:2) | me:MaxHits=2 | m205(me,s:zs_normal_00,npc) | me:CurSkillID="
+		" | m24(me,i:10,i:2) | me:MaxHits=2 | m205(me,s:zs_normal_00,npc) | " + npcHurtFrame("npc", 100, 96, 2, 99) +
+		" | me:CurSkillID="
 	if strings.Join(got, " | ") != want {
 		t.Fatalf("末击帧序不符:\n got: %s\nwant: %s", strings.Join(got, " | "), want)
 	}
@@ -100,7 +101,7 @@ func TestCombatFramesIgnoreRealTimeStall(t *testing.T) {
 
 	got := f.pump(467 * time.Millisecond)
 	want := "view41.1:CurTargetCount=1 | me:FP=2 | me:SP=2 | " + f.aggro() + " | " + hitNormal +
-		" | me:MaxHits=1 | m205(me,s:zs_normal_00,npc)"
+		" | me:MaxHits=1 | m205(me,s:zs_normal_00,npc) | " + npcHurtFrame("npc", 100, 98, 2, 0)
 	if strings.Join(got, " | ") != want {
 		t.Fatalf("真实时间流逝后的首击帧序不符:\n got: %s\nwant: %s", strings.Join(got, " | "), want)
 	}
@@ -118,17 +119,19 @@ func TestCombatLockSkillHitsAndAttachesBuff(t *testing.T) {
 
 	got := f.pump(433 * time.Millisecond)
 	want := "view41.1:CurTargetCount=1 | me:FP=2 | me:SP=2 | me:rec114[0.1]=T | " + hit +
-		" | me:MaxHits=1 | m205(me,s:CS_jh_cqgf01,npc)"
+		" | me:MaxHits=1 | m205(me,s:CS_jh_cqgf01,npc) | " + npcHurtFrame("npc", 100, 92, 8, 0)
 	if strings.Join(got, " | ") != want {
 		t.Fatalf("首击帧序不符:\n got: %s\nwant: %s", strings.Join(got, " | "), want)
 	}
 	got = f.pump(167 * time.Millisecond)
-	want = "me:FP=4 | me:SP=4 | me:rec114[0.1]=T | " + hit + " | m24(me,i:10,i:2) | me:MaxHits=2 | m205(me,s:CS_jh_cqgf01,npc)"
+	want = "me:FP=4 | me:SP=4 | me:rec114[0.1]=T | " + hit + " | m24(me,i:10,i:2) | me:MaxHits=2 | m205(me,s:CS_jh_cqgf01,npc) | " +
+		npcHurtFrame("npc", 100, 84, 8, 96)
 	if strings.Join(got, " | ") != want {
 		t.Fatalf("第 2 击帧序不符:\n got: %s\nwant: %s", strings.Join(got, " | "), want)
 	}
 	got = f.pump(300 * time.Millisecond)
-	want = "me:FP=6 | me:SP=6 | me:rec114[0.1]=T | " + hit + " | m24(me,i:10,i:3) | me:MaxHits=3 | m205(me,s:CS_jh_cqgf01,npc)" +
+	want = "me:FP=6 | me:SP=6 | me:rec114[0.1]=T | " + hit + " | m24(me,i:10,i:3) | me:MaxHits=3 | m205(me,s:CS_jh_cqgf01,npc) | " +
+		npcHurtFrame("npc", 100, 76, 8, 92) +
 		" | me:CurSkillID= | m169(i:0,s:buf_CS_jh_cqgf01,npc,me,s:test_monster,s:,i:T64,i:73)" +
 		" | me:CurSkillTarget=o:0/0 | m189(me)"
 	if strings.Join(got, " | ") != want {
@@ -570,7 +573,7 @@ func TestCombatRushLandingEngages(t *testing.T) {
 	hit := "m24(npc,i:17,i:8,i:0,i:0,s:CS_jh_cqgf01,s:SkillLock,s:test_monster,s:,i:0)"
 	got = wantText(f.pump(433 * time.Millisecond))
 	want := wantText([]string{"view41.1:CurTargetCount=1", "me:FP=2", "me:SP=2", "me:rec114[0.1]=T", hit,
-		"me:MaxHits=1", "m205(me,s:CS_jh_cqgf01,npc)"})
+		"me:MaxHits=1", "m205(me,s:CS_jh_cqgf01,npc)", npcHurtFrame("npc", 9000, 8992, 8, 0)})
 	if got != want {
 		t.Fatalf("落地后首击应只刷新关系行:\n got: %s\nwant: %s", got, want)
 	}
@@ -745,7 +748,8 @@ end
 	// nx_add_buffer 在钩子里即时下发 m169 挂载帧；命中簇随后按序落地。
 	want := "m169(i:0,s:buf_CS_jh_cqgf01,npc,me,s:test_monster,s:,i:T64,i:73)" +
 		" | view41.1:CurTargetCount=1 | me:FP=2 | me:SP=2 | " + f.aggro() +
-		" | m24(npc,i:17,i:3,i:0,i:0,s:zs_normal_00,s:SkillNormal,s:test_monster,s:,i:0) | me:MaxHits=1 | m205(me,s:zs_normal_00,npc)" +
+		" | m24(npc,i:17,i:3,i:0,i:0,s:zs_normal_00,s:SkillNormal,s:test_monster,s:,i:0) | me:MaxHits=1 | m205(me,s:zs_normal_00,npc) | " +
+		npcHurtFrame("npc", 100, 97, 3, 0) +
 		" | me:CurSkillID="
 	if strings.Join(got, " | ") != want {
 		t.Fatalf("钩子结算帧序不符:\n got: %s\nwant: %s", strings.Join(got, " | "), want)
@@ -787,7 +791,7 @@ end
 	// 脚本发起的帧即时下发（同 TestCombatSkillLuaHooks），打断帧先于本击帧簇。
 	got := combatText(f.s, f.pl, f.monster, f.take())
 	want := "me:CurSkillID= | view41.1:CurTargetCount=1 | me:FP=2 | me:SP=2 | " + f.aggro() + " | " + hitNormal +
-		" | me:MaxHits=1 | m205(me,s:zs_normal_00,npc)"
+		" | me:MaxHits=1 | m205(me,s:zs_normal_00,npc) | " + npcHurtFrame("npc", 100, 98, 2, 0)
 	if strings.Join(got, " | ") != want {
 		t.Fatalf("打断帧序不符:\n got: %s\nwant: %s", strings.Join(got, " | "), want)
 	}
@@ -827,11 +831,18 @@ end
 	}
 
 	// 1 级：20 + 1×2 = 22；攻击者是 Sender（玩家），100 → 78 → 56 → 34。
-	// 每跳处理里才排下一跳，按一跳一步推进时钟（线上泵节拍远小于跳间隔）。
+	// 每跳处理里才排下一跳，按一跳一步推进时钟（线上泵节拍远小于跳间隔）。每跳之后跟一帧
+	// 掉血（淤血线每跳下移伤害的一半：89 → 78 → 67）。
 	hit := "m24(npc,i:22,i:22,i:0,i:0,s:buf_CS_jh_cqgf01,s:Buffer,s:test_monster,s:)"
+	var bruise float64 // 这一跳之前的淤血线（0＝满血）
 	for n, hp := range []int{78, 56, 34} {
-		if got := f.pump(time.Second); strings.Join(got, " | ") != hit || f.hp() != hp {
-			t.Fatalf("第 %d 跳 = %v, HP = %d; want [%s], HP %d", n+1, got, f.hp(), hit, hp)
+		if bruise <= 0 {
+			bruise = 100
+		}
+		want := hit + " | " + npcHurtFrame("npc", 100, hp, 22, bruise)
+		bruise = max(bruise-11, float64(hp))
+		if got := f.pump(time.Second); strings.Join(got, " | ") != want || f.hp() != hp {
+			t.Fatalf("第 %d 跳 = %v, HP = %d; want [%s], HP %d", n+1, got, f.hp(), want, hp)
 		}
 	}
 	if got := f.pump(500 * time.Millisecond); strings.Join(got, " | ") !=

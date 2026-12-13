@@ -415,10 +415,19 @@ func (vm *VM) fnGoHome(L *lua.LState) int {
 
 func (vm *VM) fnMoveTo(L *lua.LState) int {
 	ok := false
+	self, valid := toHandle(L, 1)
+	x, y, z, orient := argValue(L, 2).Number(), argValue(L, 3).Number(), argValue(L, 4).Number(), argValue(L, 5).Number()
+	if valid && self.Kind == KindNPC {
+		// NPC 对象：跑到本场景的某点（对打面的脚本动作；服务端挪玩家位置的帧方言仍无样本）。
+		if host := vm.npcDuelHost("nx_moveto"); host != nil {
+			ok = host.NpcMoveTo(self, x, y, z, orient)
+		}
+		L.Push(lua.LBool(ok))
+		return 1
+	}
 	if actions := vm.sceneActions("nx_moveto"); actions != nil {
-		if self, valid := toHandle(L, 1); valid {
-			ok = actions.MoveTo(self, argValue(L, 2).Number(), argValue(L, 3).Number(),
-				argValue(L, 4).Number(), argValue(L, 5).Number())
+		if valid {
+			ok = actions.MoveTo(self, x, y, z, orient)
 		}
 	}
 	L.Push(lua.LBool(ok))

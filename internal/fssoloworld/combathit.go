@@ -98,11 +98,16 @@ func skillAction(st *combatState, def skilldata.Definition) string {
 // scheduleSkillHits 受理后登记命中计划，返回末击时刻（无计划返回 0）。
 // base = 自受理到计划原点的偏移。
 func (s *Server) scheduleSkillHits(pl *Player, def skilldata.Definition, cast skillCast, action string, base time.Duration) time.Duration {
-	if !combatEnabled() {
-		return 0
-	}
 	plan := s.skillHitPlan(action, def)
 	if !plan.valid() {
+		return 0
+	}
+	return s.scheduleHitPlan(pl, def, cast, plan, base)
+}
+
+// scheduleHitPlan 按命中计划登记各击（调用方已确认计划有效），返回末击时刻。
+func (s *Server) scheduleHitPlan(pl *Player, def skilldata.Definition, cast skillCast, plan hitPlan, base time.Duration) time.Duration {
+	if !combatEnabled() {
 		return 0
 	}
 	st := &pl.combat
@@ -174,6 +179,7 @@ func (s *Server) armCalmLocked(st *combatState, pl *Player, now time.Time) {
 //	       [受击动作 m18] → [m24 10 / MaxHits] → [m24 40]（击杀另见 hitNPC）→
 //	[末击] 收招
 //	m205[攻击者,技能,全部目标…]（玩家排在 NPC 前面：官服范围技 3011.322）→
+//	非致死 NPC 的掉血 0x2D[HPRatio, HitHPRatio]（npcHurtAllProps）→
 //	生存值 0x2D（攻方与受击的玩家；官服在 m205 之后 ~0.3s）
 //
 // 单目标的帧序细节在 hitNPC / hitPlayer；NPC 目标先入各自的子汇，命中确定后按上
@@ -197,6 +203,16 @@ func (s *Server) resolveSkillHit(pl *Player, def skilldata.Definition, cast skil
 		if err == nil && len(out) > 0 && out[0].Number() == 0 {
 			return
 		}
+	}
+	if stanceIsSelf(def) {
+		// 自身架招没有打击目标，不进命中结算：只在末拍给自己挂架招 buff 后收招（stance.go）。
+		// EffectType=3 里要选目标 / 锁定技的是格挡反击的打击技，照常走下面的命中结算。
+		if index == len(plan.times) {
+			sink := s.sinkFor(pl)
+			s.stanceFrame(pl, def, sink)
+			sink.flush()
+		}
+		return
 	}
 
 	players := s.skillPlayerTargets(pl, def, cast)
@@ -259,6 +275,14 @@ func (s *Server) resolveSkillHit(pl *Player, def skilldata.Definition, cast skil
 	}
 	sink.pubCustom(205, values...)
 	sink.npcDeathAllProps(killed)
+	// 非致死目标的掉血帧（官服完整引导-女 #6227：m205 之后 [目标: HPRatio, HitHPRatio]）。
+	wounded := make([]*npcFighter, 0, len(hit))
+	for _, item := range hit {
+		if !item.killed {
+			wounded = append(wounded, item.f)
+		}
+	}
+	sink.npcHurtAllProps(wounded)
 	// 生存值 0x2D：攻方与受击的玩家变了的那几项给对端（peermirror.go；机器人有自己的
 	// 属性镜像）。
 	s.vitalsMirror(pl, sink)
@@ -435,9 +459,12 @@ func (s *Server) hitNPC(pl *Player, def skilldata.Definition, f *npcFighter, hur
 	f.wakeDue = false
 	if first {
 		f.logic = logicFighting
-		f.target = persistKey(pl.Conn1, pl.Conn2)
+		if !f.heldLocked() {
+			f.target = persistKey(pl.Conn1, pl.Conn2) // 延时指令在身的只进战斗态，不把玩家当对手
+		}
 	}
 	f.fightAt = now
+	f.hurtBy[persistKey(pl.Conn1, pl.Conn2)] = true // 近期攻击者（NPC 补刀时的击杀归属，npcduel.go）
 	f.mu.Unlock()
 	s.ensureLiveLocked(st, pl)
 	entered := noteFightLocked(st, now)
@@ -447,7 +474,8 @@ func (s *Server) hitNPC(pl *Player, def skilldata.Definition, f *npcFighter, hur
 		st.live.relations = append(st.live.relations, fightRelation{target: key, at: now})
 		row = len(st.live.relations) - 1
 	} else {
-		st.live.relations[row].at = now
+		// 交上手了：发现关系转普通关系（npcduel.go npcFoundPlayer）。
+		st.live.relations[row].at, st.live.relations[row].found = now, false
 	}
 	s.armCalmLocked(st, pl, now)
 	st.mu.Unlock()
@@ -458,6 +486,11 @@ func (s *Server) hitNPC(pl *Player, def skilldata.Definition, f *npcFighter, hur
 	targetName := f.spawn.ConfigID
 	result := s.rollHit(pl, def, f, hurt, count, skillObj)
 	result = botPinDamage(pl, result) // AI 玩家 dmg=：每击固定伤害，只换数值（botconfig.go）
+	// 新手副本里的暗器普攻：每击固定伤害（guidedart.go）。
+	pin := guideDartPin(pl, def)
+	if pin > 0 && !result.Miss {
+		result.Damage = pin
+	}
 	if result.Miss {
 		st.mu.Lock()
 		comboMissLocked(&st.live)
@@ -481,6 +514,7 @@ func (s *Server) hitNPC(pl *Player, def skilldata.Definition, f *npcFighter, hur
 
 	spec := hitSpecOf(def.ID)
 	dealt := int(result.Damage)
+	var shown int // m24 17 记的伤害：缺省同实际掉血（固定伤害的暗器记配置值，见下）
 	f.mu.Lock()
 	if f.dead {
 		f.mu.Unlock()
@@ -494,11 +528,20 @@ func (s *Server) hitNPC(pl *Player, def skilldata.Definition, f *npcFighter, hur
 		return false, false
 	}
 	dealt = min(dealt, f.hp)
+	if pin > 0 {
+		// 固定伤害的暗器：m24 17 记配置值，不按剩余血截（官服这一帧记的也是公式值：一镖打死
+		// 46 血的护院、帧里是 6）；别的命中照旧记实际掉血。
+		shown = int(pin)
+	} else {
+		shown = dealt
+	}
 	f.hp -= dealt
 	killed := f.hp <= 0
 	var clearState, wasCasting bool
 	if killed {
 		clearState, wasCasting = killNpcLocked(f, now)
+	} else {
+		f.noteHurtLocked(dealt) // 淤血线（掉血帧在 m205 之后发：resolveSkillHit / skillflash.go channelWave）
 	}
 	f.mu.Unlock()
 	var removals [][]byte
@@ -524,7 +567,7 @@ func (s *Server) hitNPC(pl *Player, def skilldata.Definition, f *npcFighter, hur
 	// m24 17 的第 5 值是技能静态包的 DamageType（五个抓包 36 个技能逐一吻合：
 	// 锦衣 hyjf 系 = 2、逍遥 / 清风 = 3、外功 = 0）；第 4 值官服偶有非零
 	//（挑战包 hyjf08 的 204 / 598），语义未定，恒 0。
-	sink.pubCustom(24, sink.npcValue(f), entergen.CustomInt(17), entergen.CustomInt(int32(dealt)),
+	sink.pubCustom(24, sink.npcValue(f), entergen.CustomInt(17), entergen.CustomInt(int32(shown)),
 		entergen.CustomInt(0), entergen.CustomInt(int32(def.DamageType)), entergen.CustomString(def.ID),
 		entergen.CustomString(string(def.Script)), entergen.CustomString(targetName),
 		entergen.CustomString(pl.Name), entergen.CustomInt(int32(btoi(result.Crit))))

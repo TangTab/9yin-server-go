@@ -288,11 +288,15 @@ func (s *Server) buffSkillPacks(st *rolestate.RoleState) []string {
 			continue
 		}
 		seen := map[string]bool{}
+		// 叠层 buff（Stacks>1）每层各算一份（与属性包同口径，stance.go）。
+		times := max(buff.Stacks, 1)
 		for _, group := range [2][]string{def, level} {
 			for _, pid := range group {
 				if pid != "" && !seen[pid] {
 					seen[pid] = true
-					out = append(out, pid)
+					for i := 0; i < times; i++ {
+						out = append(out, pid)
+					}
 				}
 			}
 		}

@@ -12,8 +12,12 @@ package fssoloworld
 //	          现合成 Count 只、围着触发器中心刷出来；一轮只刷一次。
 //	          认「停下」不认「路过」：追踪栏的自动寻路从赵子亟那边跑向 (172,6,-124)，
 //	          直线正好穿过另一个触发器 museborn_ydtx_2 的圆——跑着过去就刷的话打手
-//	          落在半道上，人跑到指定位置反而看不到怪。官服抓包里玩家也是站在点上
-//	          等了十几秒打手才出现（文案：「如果附近没打手，请耐心等待」）。
+//	          落在半道上，人跑到指定位置反而看不到怪。
+//	          站定之后不是马上出怪（官服 1341 那一场：177.3 秒停住 → 191.2 秒横幅
+//	          「有村民从村口大门逃出来了，快去保护」→ 194.1 秒打手出现）：出怪前
+//	          taskSpawnCueLead 发一次 on_task_wait、出怪后发 on_task_spawn，演出
+//	          （村民逃、打手去追打）由任务脚本在这两个钩子里排（npcduellua.go；
+//	          lua/task/task1341.lua）。中途挪开就作废重计。
 //	步骤怪	这一步在场景里摆了猎杀行要的那只怪（模板是战斗类）：1341 的 518＝迟谷
 //	          摆在湖滩 (155,5.7,-101)、1343 的 519 护院×3 与 520 韩枫、1346 的 521
 //	          崔仁兴、1349 的 534 木桩。这一步成为当前步就刷在摆点上；怪带着自己的
@@ -24,12 +28,17 @@ package fssoloworld
 // 房子）不算刷得出——杀了也记不上。同时摆了怪和触发器的步骤（518）按怪走：官服文案
 // 是「迟谷出现在湖滩」，怪就摆在湖滩；拿触发器当闸的话，玩家不路过那一片就永远不刷。
 //
-// 放开范围：缺省只有 1341「营救村民」（官服流程对过：进触发器物化打手 → 打手死后约
-// 3 秒迟谷出现在湖滩摆点）。链上其余杀怪步（1343 / 1346 / 1349）数据同构、规则通用，
-// 但官服那几场是带 NPC 助手的剧情战（1346 是八个杀手＋崔仁兴），没对过之前照旧占位；
-// NINEYIN_TASK_SPAWN_TASKS 追加任务号（guide＝全部引导链任务）。刷不出来的杀怪步
-//（没摆、没有猎杀目标、刷失败）照旧走占位推进（NINEYIN_TASK_STUB）。开关
-// NINEYIN_TASK_SPAWN=off 整块关停。AI 玩家不走这条路（它们不会走到点上、也不打任务怪）。
+// 放开范围：缺省 1341「营救村民」与 1343「攻克救火」（官服流程都对过。1341：进触发器物化
+// 打手 → 打手死后约 3 秒迟谷出现在湖滩摆点。1343：接取后 4.3 秒三只护院出现在屋顶三个
+// 摆点 → 用暗器击杀 → 与 NPC 3042 对话领水桶 → 灭火（523 占位）→ 韩枫出现在摆点；完整
+// 引导-女 309.3 接取 / 313.7 护院 / 402.1 韩枫。2026-12-13 起 1343 缺省放开，此前只放
+// 1341、1343 整场占位——第二段领了暗器之后屋顶不出怪就是这个原因）。链上其余杀怪步
+//（1346 / 1349）数据同构、规则通用，但官服那几场是带 NPC 助手的剧情战（1346 是八个
+// 杀手＋崔仁兴），没对过之前照旧占位；NINEYIN_TASK_SPAWN_TASKS 追加任务号（guide＝全部
+// 引导链任务）。刷不出来的杀怪步（没摆、没有猎杀目标、刷失败）照旧走占位推进
+//（NINEYIN_TASK_STUB）。开关 NINEYIN_TASK_SPAWN=off 整块关停。AI 玩家不走这条路（它们
+// 不会走到点上、也不打任务怪）。真怪在场时下线＝这一场作废、重登到接取 NPC 重置
+//（taskreset.go）。
 //
 // 怪的强度：战斗行按 NPC 模板行的等级对齐（taskSpawnLeveled；npcfeed/levelstats.go）。
 // 打手 / 护院是 1 级、迟谷 9 级，FightID 都指 280（61 级的尉迟九骏，血 38056）——官服
@@ -59,6 +68,7 @@ import (
 	"time"
 
 	"github.com/lizhanyin/9yin-server-go/internal/npcfeed"
+	"github.com/lizhanyin/9yin-server-go/internal/script"
 	"github.com/lizhanyin/9yin-server-go/internal/taskdata"
 )
 
@@ -70,10 +80,13 @@ const (
 	taskSpawnTasksEnv = "NINEYIN_TASK_SPAWN_TASKS"
 	// npcLevelStatsEnv off＝任务怪的战斗行不按等级对齐（战斗行原值）。
 	npcLevelStatsEnv = "NINEYIN_NPC_LEVEL_STATS"
+	// taskSpawnWaitEnv 到点站定之后多久出怪（秒；0＝站定就刷）。只管「围着触发器
+	// 现合成」的那类步骤。
+	taskSpawnWaitEnv = "NINEYIN_TASK_SPAWN_WAIT"
 )
 
 // taskSpawnDefaultTasks 缺省放开真刷怪的任务（见文件头「放开范围」）。
-const taskSpawnDefaultTasks = "1341"
+const taskSpawnDefaultTasks = "1341,1343"
 
 func taskSpawnEnabled() bool { return os.Getenv(taskSpawnEnv) != "off" }
 
@@ -112,7 +125,26 @@ const (
 	taskSpawnIdleDwell = 1500 * time.Millisecond
 	// taskSpawnRestMove 挪出这么远（米）就算还在走——慢走 1.5 米/秒，两条上报就超了。
 	taskSpawnRestMove = 0.3
+	// taskSpawnWaitDefault 玩家停住之后多久出怪：官服 1341 那一场玩家 177.3 秒在触发
+	// 器圆心停住（客户端停步上报）、194.1 秒打手出现，隔 16.8 秒（任务表里没有这个
+	// 时长，是演出脚本的延时）。计时从停住那一下起算，不含「认出停下」的时限。
+	taskSpawnWaitDefault = 16800 * time.Millisecond
+	// taskSpawnCueLead 出怪前多久发 on_task_wait（官服横幅 191.2 秒，在出怪前 2.9 秒）。
+	taskSpawnCueLead = 2900 * time.Millisecond
 )
+
+// taskSpawnWait 到点出怪的等待时长（NINEYIN_TASK_SPAWN_WAIT 秒；0＝不等）。
+func taskSpawnWait() time.Duration {
+	raw := strings.TrimSpace(os.Getenv(taskSpawnWaitEnv))
+	if raw == "" {
+		return taskSpawnWaitDefault
+	}
+	seconds, err := strconv.ParseFloat(raw, 64)
+	if err != nil || seconds <= 0 {
+		return 0
+	}
+	return time.Duration(seconds * float64(time.Second))
+}
 
 // taskSpawnTrigger 区域触发器（平面圆）。
 type taskSpawnTrigger struct {
@@ -147,6 +179,9 @@ type taskSpawnSession struct {
 	restAt time.Time
 	restX  float64
 	restZ  float64
+	// waitCued / waited 到点等待：出怪前那一拍（on_task_wait）发过没有；这一轮等过
+	// 没有（重刷的一轮不再等）。
+	waitCued, waited bool
 }
 
 // taskSpawnPlanOf 杀怪步在 scene 里的刷怪方案；刷不出来返回 false。
@@ -361,6 +396,7 @@ func (s *Server) taskSpawnPoll(pl *Player, pos [4]float64, dwell time.Duration) 
 			// 每秒一眼没等到时限不能续上——一眼一秒、时限一秒半，续上就永远到不了。
 			if ss.restAt.IsZero() || math.Hypot(pos[0]-ss.restX, pos[2]-ss.restZ) >= taskSpawnRestMove {
 				ss.restAt, ss.restX, ss.restZ = now, pos[0], pos[2]
+				ss.waitCued = false // 挪过窝：等待重新计，横幅到点重发
 			}
 			if now.Sub(ss.restAt) < dwell {
 				continue
@@ -371,7 +407,8 @@ func (s *Server) taskSpawnPoll(pl *Player, pos [4]float64, dwell time.Duration) 
 }
 
 // taskSpawnFire 按会话的方案刷怪。到点刷怪的步骤要玩家此刻在触发器里，不在就等；
-// 其余的刷在摆点上。调用方持 taskMu。
+// 站定之后还要等满 taskSpawnWait（出怪前 taskSpawnCueLead 发一次 on_task_wait）；
+// 其余的刷在摆点上。刷完发 on_task_spawn(player, taskid, step, npc…)。调用方持 taskMu。
 func (s *Server) taskSpawnFire(pl *Player, taskID uint32, ss *taskSpawnSession, pos [4]float64) {
 	spawns := ss.plan.monsters
 	if ss.plan.synth != nil {
@@ -383,6 +420,10 @@ func (s *Server) taskSpawnFire(pl *Player, taskID uint32, ss *taskSpawnSession, 
 			}
 		}
 		if inside < 0 {
+			ss.waitCued = false // 离开触发器：这一轮的等待作废，回来重新计
+			return
+		}
+		if !s.taskSpawnWaited(pl, taskID, ss) {
 			return
 		}
 		spawns = s.taskSpawnSynthSpawns(ss.plan.synth, &ss.plan.triggers[inside], pos)
@@ -412,15 +453,96 @@ func (s *Server) taskSpawnFire(pl *Player, taskID uint32, ss *taskSpawnSession, 
 	ss.spawned = true
 	ss.respawnAt = time.Now().Add(taskSpawnRespawn)
 	s.trace("task spawn: 任务 %d 步骤 %d 刷怪 %d 只（%s）client=%d", taskID, ss.step, len(objects), spawns[0].ConfigID, pl.Conn1)
+	s.taskSpawnHook(pl, taskID, ss, objects)
+}
+
+// taskSpawnWaited 到点等待走完没有（走完＝可以出怪）。等待从玩家上一次「换位置」
+// 起算（taskSpawnPoll 的 restAt）：站着不动才累计，挪开过就重新计；重刷的一轮
+// （waited）不再等。出怪前 taskSpawnCueLead 发一次 on_task_wait（等待被改得不足这么
+// 长的，跟出怪同一刻发，不漏）。调用方持 taskMu。
+func (s *Server) taskSpawnWaited(pl *Player, taskID uint32, ss *taskSpawnSession) bool {
+	wait := taskSpawnWait()
+	if wait <= 0 || ss.waited {
+		return true
+	}
+	now := time.Now()
+	if ss.restAt.IsZero() {
+		ss.restAt = now
+	}
+	elapsed := now.Sub(ss.restAt)
+	if !ss.waitCued && elapsed >= wait-taskSpawnCueLead {
+		ss.waitCued = true
+		if task, ok := s.npcTaskCatalogOf().TaskByID(int(taskID)); ok {
+			s.taskStageFire(pl, task, ss.step, hookTaskWait, script.Int(int64(ss.plan.synth.count)))
+		}
+	}
+	if elapsed >= wait {
+		ss.waited = true
+		return true
+	}
+	return false
+}
+
+// taskSpawnHook 刷怪之后的演出钩子 on_task_spawn(player, taskid, step, npc…)：刷出来
+// 的对象按序跟在后面（句柄取战斗体——没建过的这里建）。脚本没定义就是没钩子。
+func (s *Server) taskSpawnHook(pl *Player, taskID uint32, ss *taskSpawnSession, objects []uint32) {
+	task, ok := s.npcTaskCatalogOf().TaskByID(int(taskID))
+	if !ok {
+		return
+	}
+	var npcs []script.Value
+	for _, id := range objects {
+		if spawn, ok := s.dynamic.spawnOf(ss.scene, id); ok {
+			npcs = append(npcs, script.Ref(npcHandle(s.fighterFor(ss.scene, spawn))))
+		}
+	}
+	s.taskStageFire(pl, task, ss.step, hookTaskSpawn, npcs...)
+}
+
+// taskSpawnOfficialLife 官服帧反推出来的任务怪血上限（按配置号）。等级标准表取的是同级的
+// 普通强度行里的众数（1 级 MaxLife=51，482 行），个别怪官服不是这个数：
+//
+//	Npcborn003005 韩家护院（1343 第一步 519，1 级）＝46：官服完整引导-女 #6216–#6316
+//	  第三只挨 16 / 8 / 8 / 8 / 6 死，逐击 0x2D 的 HPRatio 65 / 47 / 30 / 13、HitHPRatio
+//	  82 / 73 / 65 / 56——只有上限 46 能同时对上（51 的话是 68 / 52 / 37 / 11）；
+//	  前两只是一镖一个（#5934 / #5975）。暗器在新手副本里固定 50 点（guidedart.go）
+//	  也靠这个数：51 血的话一镖剩 1 点、追出 5 米又归位回满，镖永远打不死。1341 的打手
+//	  （NpcBorn003011）官服同样是 46（#3789–#3819：挨 8 / 8 / 8，HPRatio 82 / 65 / 47），
+//	  这里没动它（1341 那一场是按 51 验过的，暗器在 1341 也用不上）。
+var taskSpawnOfficialLife = map[string]int{
+	"Npcborn003005": 46,
 }
 
 // taskSpawnLeveled 任务怪的战斗行按 NPC 模板行的等级对齐（npcfeed/levelstats.go）：
-// 模板行等级与战斗行等级不同的，血上限 / 命中 / 闪避 / 防御 / 伤害换成那一级的标准值。
-// 没有战斗行、等级相同、归纳不出标准表、开关关着都原样返回。
+// 模板行等级与战斗行等级不同的，血上限 / 命中 / 闪避 / 防御 / 伤害换成那一级的标准值；
+// 之后换上官服帧反推的血上限（taskSpawnOfficialLife）。没有战斗行原样返回。
 func (s *Server) taskSpawnLeveled(spawn npcfeed.Spawn) npcfeed.Spawn {
-	if spawn.Combat == nil || os.Getenv(npcLevelStatsEnv) == "off" {
+	if spawn.Combat == nil {
 		return spawn
 	}
+	if os.Getenv(npcLevelStatsEnv) != "off" {
+		spawn = s.taskSpawnAligned(spawn)
+	}
+	// 官服帧反推的血上限与等级对齐是两件事：对齐没做（开关关着 / 等级本来就同 / 归纳不出
+	// 标准表）也照换。配置号不分大小写（同本文件其余按配置号找的地方）；战斗行是共享的，先抄一份。
+	for configID, life := range taskSpawnOfficialLife {
+		if !strings.EqualFold(configID, spawn.ConfigID) || spawn.Combat.Int("MaxLife") == life {
+			continue
+		}
+		row := *spawn.Combat
+		row.Attrs = make(map[string]string, len(spawn.Combat.Attrs)+1)
+		for name, value := range spawn.Combat.Attrs {
+			row.Attrs[name] = value
+		}
+		row.Attrs["MaxLife"] = strconv.Itoa(life)
+		spawn.Combat = &row
+	}
+	return spawn
+}
+
+// taskSpawnAligned 战斗行按等级对齐：模板行等级与战斗行等级不同的换成那一级的标准值；
+// 等级相同、归纳不出标准表的原样返回（开关由调用方判）。
+func (s *Server) taskSpawnAligned(spawn npcfeed.Spawn) npcfeed.Spawn {
 	level, err := strconv.Atoi(strings.TrimSpace(spawn.Template["Level"]))
 	if err != nil || level <= 0 || spawn.Combat.Int("Level") == level {
 		return spawn
@@ -460,13 +582,28 @@ func (s *Server) taskSpawnSynthSpawns(synth *taskSpawnSynth, anchor *taskSpawnTr
 		if err != nil || !attackable(spawn) {
 			continue
 		}
-		// 怪物族：尸体停留按模板 DestroyTime 走，与摆点上的步骤怪同一口径。不主动索敌
-		//（合成的摆放行没有警戒范围）——打手站在触发器旁等人来打；官服那一场它去追
-		// 村民是剧情演出，本服没有。
+		// 怪物族：尸体停留按模板 DestroyTime 走，与摆点上的步骤怪同一口径。警戒范围：
+		// 合成的摆放行没有 WakeupRange、战斗行没有 AlarmRange 的，按模板 SpringRange
+		//（打手 40——官服 1341 那一场它出现 1.2 秒后发现玩家）。它去追村民是演出，由
+		// 任务脚本指（on_task_spawn → nx_npc_fight 带延时，npcduellua.go）；指了之后
+		// 只做发现、不打玩家。
 		spawn.Monster = true
+		if spawn.AggroRadius() <= 0 && spawn.Combat.Int("AlarmRange") <= 0 {
+			if radius, err := strconv.Atoi(strings.TrimSpace(spawn.Template["SpringRange"])); err == nil && radius > 0 &&
+				taskSpawnProactive(spawn.Template) {
+				spawn.Aggressive, spawn.Wake = true, float32(radius)
+			}
+		}
 		out = append(out, spawn)
 	}
 	return out
+}
+
+// taskSpawnProactive 模板是不是主动的（NotPositive 空或 0；判据同 npcfeed 摆放怪的
+// aggressiveOf）。
+func taskSpawnProactive(template map[string]string) bool {
+	value := strings.TrimSpace(template["NotPositive"])
+	return value == "" || value == "0"
 }
 
 // taskSpawnOne 把一只任务怪放进玩家的场景：对象号现取、登记成它的运行时对象

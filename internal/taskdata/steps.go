@@ -112,11 +112,13 @@ func buildStep(typ, typeID string, row, story map[string]string) (Step, bool) {
 		return 1
 	}
 	// 目标行编码口径（官服四种样本）：交互 scene=DialogID；剧情/特殊
-	// scene 是空串（长度 1）、带超链接；杀怪 scene 是 0 长度串、无超链接。
+	// scene 是空串（长度 1）、带超链接；杀怪 scene 是空串、无超链接（官服
+	// #2845 / #2846：两列都是「长度 1 + NUL」——2026-12-12 订正，此前记成
+	// 「杀怪 scene 是 0 长度串」系误读，发出去客户端解码即越界）。
 	// 采集/用物/护送/问答无样本，计数类目标（采集/用物）从杀怪、NPC 目标
 	// 类（问答/护送）从交互。
 	npc := Step{Index: iniInt(typeID), MaxNum: 1, HasLink: true}
-	counted := Step{Index: iniInt(typeID), MaxNum: 1, NullScene: true}
+	counted := Step{Index: iniInt(typeID), MaxNum: 1}
 	empty := Step{Index: iniInt(typeID), MaxNum: 1, HasLink: true}
 	switch typ {
 	case "hunter":

@@ -823,6 +823,9 @@ type ActiveBuff struct {
 	// 的非 HP 行：CantMove / DodgeProb…），随 buff 进面板来源（entergen.buffSource）；
 	// HP 行不在这里（挂载即改 / 周期改走 combatbuff.go）。
 	ScriptRows []BuffScriptRow `json:"scriptRows,omitempty"`
+	// Stacks 叠层层数（逐级行 OverlayCount>0 的 buff 在身时再挂：层数累加到上限，
+	// 属性包与技能参数包按层数放大；0＝不叠层）。跨登录保留的随存档回来（stance.go）。
+	Stacks int `json:"stacks,omitempty"`
 	// Slot 会话内分到的 BufferInfo 槽号（0＝没有；不存档，登录重挂时重分）。
 	Slot int `json:"-"`
 }

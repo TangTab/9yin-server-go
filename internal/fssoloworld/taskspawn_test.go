@@ -45,11 +45,14 @@ var (
 )
 
 // newTaskSpawnFixture 新手副本里已进场（视口簿记建好）的在线玩家，站在 taskSpawnAway。
+// 站定之后的出怪等待关掉——这里核的是「停下」判据与刷怪 / 撤场，等待本身在
+// npcduel_test.go（TestTaskSpawnWaitCueAndSpawn）。
 func newTaskSpawnFixture(t *testing.T, conn uint32) (*Server, *Player, *[][]byte) {
 	t.Helper()
 	s := newNpcTestServer(t)
 	taskTestNoTimers(t)
 	t.Setenv("NINEYIN_LOOT_MODE", "off")
+	t.Setenv("NINEYIN_TASK_SPAWN_WAIT", "0")
 	if s.npcTaskCatalogOf() == nil {
 		t.Fatal("任务目录缺席")
 	}
@@ -596,6 +599,7 @@ func TestTaskSpawnSceneLifecycle(t *testing.T) {
 	s := newNpcTestServer(t)
 	taskTestNoTimers(t)
 	t.Setenv("NINEYIN_LOOT_MODE", "off")
+	t.Setenv("NINEYIN_TASK_SPAWN_WAIT", "0")
 	pl := newTaskSpawnPlayer(t, s, 47)
 	blankTasks(pl)
 	pl.roleState.Position = taskSpawnThugSpot // 人已经走到触发器里
@@ -653,6 +657,7 @@ func TestTaskSpawnTransferAbandons(t *testing.T) {
 	t.Cleanup(func() { pl.State = PlOffline })
 	taskTestNoTimers(t)
 	t.Setenv("NINEYIN_LOOT_MODE", "off")
+	t.Setenv("NINEYIN_TASK_SPAWN_WAIT", "0")
 	blankTasks(pl)
 	pl.roleState.Scene, pl.roleState.Resource = `ini\scene\`+taskSpawnScene, taskSpawnScene
 	pl.npcScene, pl.npcVisible = taskSpawnScene, map[uint32]bool{}
@@ -729,7 +734,7 @@ func TestTaskSpawnYieldsWhenNotApplicable(t *testing.T) {
 	s, pl, _ = newTaskSpawnFixture(t, 50)
 	taskObjectiveCatalog(t, taskdata.Task{ID: 9003, Title: "非引导", AcceptNpc: "WorldNpc00001", SubmitNpc: "WorldNpc00001",
 		AcceptMenuKey: "CanAcceptMenu_9003", TitleKey: "title_9003", Steps: []taskdata.Step{
-			{Subtype: taskdata.StepHunter, Index: 522, Order: 1, MaxNum: 1, Key: taskSpawnThugID, NullScene: true, TrackInfo: "hunterinfo_522"},
+			{Subtype: taskdata.StepHunter, Index: 522, Order: 1, MaxNum: 1, Key: taskSpawnThugID, TrackInfo: "hunterinfo_522"},
 		}})
 	blankTasks(pl)
 	pl.roleState.Position = taskSpawnThugSpot
@@ -876,23 +881,48 @@ func TestTaskSpawnPlanSynthetic(t *testing.T) {
 	}
 }
 
-// 放开范围：缺省只有 1341，1343 这类没对过官服流程的照旧占位；NINEYIN_TASK_SPAWN_TASKS
-// 放开之后才刷。
+// 放开范围：缺省 1341 与 1343（2026-12-13 起；此前只放 1341——第二段领了暗器之后屋顶
+// 不出怪）；1346 这类没对过官服流程的照旧占位，NINEYIN_TASK_SPAWN_TASKS 放开之后才刷，
+// 显式给了任务表就按表来。
 func TestTaskSpawnDefaultTasks(t *testing.T) {
 	s, pl, _ := newTaskSpawnFixture(t, 54)
 	completePreTasks(s, pl, 1343)
 	if !s.acceptNPCTask(pl, 1343, "test") {
 		t.Fatal("接取 1343 失败")
 	}
-	if len(pl.taskSpawns) != 0 || len(taskSpawnMonsters(s, pl)) != 0 {
-		t.Fatalf("1343 缺省不该刷: %+v", pl.taskSpawns)
+	if monsters := taskSpawnMonsters(s, pl); len(monsters) != 3 {
+		t.Fatalf("1343 缺省应刷出 519 的护院三只: %+v", monsters)
 	}
 	s.npcTaskStubTick(pl, 1343)
-	if track := pl.roleState.TaskTrackOf(1343); track.Step != 1 || len(track.Cur) != 1 || track.Cur[0] != 1 {
-		t.Fatalf("1343 缺省应照旧占位推进: %+v", track)
+	if track := pl.roleState.TaskTrackOf(1343); track.Step != 1 || len(track.Cur) != 0 {
+		t.Fatalf("缺省放开的 519 是真怪，占位推进不该记: %+v", track)
 	}
 
 	s, pl, _ = newTaskSpawnFixture(t, 55)
+	completePreTasks(s, pl, 1346)
+	if !s.acceptNPCTask(pl, 1346, "test") {
+		t.Fatal("接取 1346 失败")
+	}
+	s.npcTaskStubTick(pl, 1346) // 事件步 568 占位过去，杀怪步 521 成为当前步
+	if ss := pl.taskSpawns[1346]; ss != nil || len(taskSpawnMonsters(s, pl)) != 0 {
+		t.Fatalf("1346 缺省不该刷: %+v", ss)
+	}
+	s.npcTaskStubTick(pl, 1346)
+	if track := pl.roleState.TaskTrackOf(1346); track.Step != 3 || track.Cur[1] != 1 {
+		t.Fatalf("1346 缺省应照旧占位推进: %+v", track)
+	}
+
+	s, pl, _ = newTaskSpawnFixture(t, 57)
+	t.Setenv("NINEYIN_TASK_SPAWN_TASKS", "1341")
+	completePreTasks(s, pl, 1343)
+	if !s.acceptNPCTask(pl, 1343, "test") {
+		t.Fatal("接取 1343 失败")
+	}
+	if len(pl.taskSpawns) != 0 || len(taskSpawnMonsters(s, pl)) != 0 {
+		t.Fatalf("显式任务表里没有 1343 就不该刷: %+v", pl.taskSpawns)
+	}
+
+	s, pl, _ = newTaskSpawnFixture(t, 58)
 	t.Setenv("NINEYIN_TASK_SPAWN_TASKS", "guide")
 	completePreTasks(s, pl, 1343)
 	if !s.acceptNPCTask(pl, 1343, "test") {
@@ -915,6 +945,60 @@ func TestTaskSpawnLevelStatsSwitch(t *testing.T) {
 	}
 	if hp := s.fighterFor(taskSpawnScene, monsters[0]).maxHPLocked(); hp != 38056 {
 		t.Errorf("开关关着应取战斗行原值: 血上限 = %d, want 38056", hp)
+	}
+}
+
+// 官服帧反推的血上限（taskspawn.go taskSpawnOfficialLife）不依赖等级对齐：对齐开关关着、
+// 战斗行等级本来就与模板行相同，护院都该是 46 血；配置号不分大小写；共享的战斗行不被改。
+// （初版把换血写在等级对齐函数的后半段，那两种情形提前返回、46 不生效。）
+func TestTaskSpawnOfficialLifeWithoutLevelAlignment(t *testing.T) {
+	s, _, _ := newTaskSpawnFixture(t, 298)
+	templates, combat, err := npcfeed.LoadStore(npcfeed.ResolveRoot())
+	if err != nil {
+		t.Fatalf("装载模板: %v", err)
+	}
+	spawn, err := npcfeed.SpawnFromTemplate(templates, combat, taskResetGuardID, nil, nil, 0, 100, 5, 100, 0)
+	if err != nil {
+		t.Fatalf("模板 %s: %v", taskResetGuardID, err)
+	}
+	fightID := strings.TrimSpace(spawn.Template["FightID"])
+	raw := spawn.Combat.Int("MaxLife")
+	if raw == 46 || combat[fightID].Int("MaxLife") != raw {
+		t.Fatalf("前提：战斗行原值不是 46（实得 %d）", raw)
+	}
+	if got := s.taskSpawnLeveled(spawn).Combat.Int("MaxLife"); got != 46 {
+		t.Fatalf("按等级对齐之后应换上官服血上限 46，实得 %d", got)
+	}
+	// 对齐开关关着：战斗行不按等级换，血上限照换。
+	t.Setenv("NINEYIN_NPC_LEVEL_STATS", "off")
+	got := s.taskSpawnLeveled(spawn).Combat
+	if got.Int("MaxLife") != 46 || got.Int("Level") != spawn.Combat.Int("Level") {
+		t.Fatalf("开关关着：等级取战斗行原值 %d、血上限 46，实得 %d / %d",
+			spawn.Combat.Int("Level"), got.Int("Level"), got.Int("MaxLife"))
+	}
+	t.Setenv("NINEYIN_NPC_LEVEL_STATS", "")
+	// 对齐不发生：战斗行等级本来就跟模板行相同。
+	same := spawn
+	same.Combat = &npcfeed.CombatRow{ID: spawn.Combat.ID, Attrs: map[string]string{}}
+	for name, value := range spawn.Combat.Attrs {
+		same.Combat.Attrs[name] = value
+	}
+	same.Combat.Attrs["Level"] = strings.TrimSpace(same.Template["Level"])
+	if got := s.taskSpawnLeveled(same).Combat.Int("MaxLife"); got != 46 {
+		t.Fatalf("等级本来就同：血上限也应换上 46，实得 %d", got)
+	}
+	// 配置号不分大小写（本文件按配置号找的惯例）。
+	upper := spawn
+	upper.ConfigID = strings.ToUpper(taskResetGuardID)
+	if got := s.taskSpawnLeveled(upper).Combat.Int("MaxLife"); got != 46 {
+		t.Fatalf("配置号大写也应命中: 实得 %d", got)
+	}
+	// 共享的战斗行没被改；传进来的那一行也没被改（换血上限写在抄的那一份上）。
+	if combat[fightID].Int("MaxLife") != raw {
+		t.Fatalf("共享的战斗行被改了: %d → %d", raw, combat[fightID].Int("MaxLife"))
+	}
+	if spawn.Combat.Int("MaxLife") != raw {
+		t.Fatalf("传入的战斗行被改了: %d → %d", raw, spawn.Combat.Int("MaxLife"))
 	}
 }
 
@@ -943,7 +1027,7 @@ func TestTaskSpawnShortfallRespawns(t *testing.T) {
 	}
 	taskObjectiveCatalog(t, taskdata.Task{ID: 9005, IsGuide: true, AutoSubmit: true, AcceptNpc: "WorldNpc00001", SubmitNpc: "WorldNpc00001",
 		AcceptMenuKey: "CanAcceptMenu_9005", TitleKey: "title_9005",
-		Steps: []taskdata.Step{{Subtype: taskdata.StepHunter, Index: 9005, Order: 1, MaxNum: 2, Key: taskSpawnThugID, NullScene: true, TrackInfo: "hunterinfo_522"}}})
+		Steps: []taskdata.Step{{Subtype: taskdata.StepHunter, Index: 9005, Order: 1, MaxNum: 2, Key: taskSpawnThugID, TrackInfo: "hunterinfo_522"}}})
 	if !s.acceptNPCTask(pl, 9005, "test") {
 		t.Fatal("接取 9005 失败")
 	}

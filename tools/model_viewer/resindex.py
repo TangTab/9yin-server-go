@@ -519,14 +519,7 @@ def _add_anim(fm, anims, key, names, gender, cat, meta=None):
             "status": "ok", "error": None,
             "enterTime": None, "leaveTime": None, "baseSpeed": None, "triggers": 0,
         }
-        try:
-            s = xskt.parse_file(fm.by_key[key], decode_tracks=False)
-            e["frames"] = s.frame_count
-            e["duration"] = round(s.duration, 2)
-            e["bones"] = len(s.bones)
-        except Exception as ex:
-            e["status"] = "unsupported" if "版本" in str(ex) or "v0x1003" in str(ex) else "error"
-            e["error"] = str(ex)[:120]
+        _probe_anim(fm, key, e)
         anims[key] = e
     for n in names:
         if n not in e["names"]:
@@ -537,6 +530,38 @@ def _add_anim(fm, anims, key, names, gender, cat, meta=None):
                 e[k] = v if v is not None else e.get(k)
     # 多名字时按性别保持一致
     return e
+
+
+def _probe_anim(fm: FileMap, key: str, e: dict) -> None:
+    """动画头探测 → 帧数/时长/骨数写进条目; 失败 → status=unsupported(版本) / error + error."""
+    try:
+        s = xskt.parse_file(fm.by_key[key], decode_tracks=False)
+        e["frames"] = s.frame_count
+        e["duration"] = round(s.duration, 2)
+        e["bones"] = len(s.bones)
+    except Exception as ex:
+        e["status"] = "unsupported" if "版本" in str(ex) else "error"
+        e["error"] = str(ex)[:120]
+
+
+def revalidate_anims(cat: dict, fm: FileMap) -> int:
+    """缓存目录里解析失败的动画条目按当前解析器重新判定.
+
+    解析器升级后不必重建目录 (全量重建要数分钟, 且资源树不全时会丢条目).
+    只动 status != ok 的条目: 文件已不在的保留原状, 仍失败的换成当前报错.
+    返回转为 ok 的条数; counts.animsOk 一并刷新.
+    """
+    n = 0
+    anims = cat.get("anims", [])
+    for e in anims:
+        if e.get("status") == "ok" or e["id"] not in fm.by_key:
+            continue
+        e["status"], e["error"] = "ok", None
+        _probe_anim(fm, e["id"], e)
+        if e["status"] == "ok":
+            n += 1
+    cat.setdefault("counts", {})["animsOk"] = sum(1 for a in anims if a["status"] == "ok")
+    return n
 
 
 def build_catalog(root: str = None, weapons_root: str = None, resources_root: str = None,

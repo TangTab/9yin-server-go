@@ -85,8 +85,9 @@ catalog 模型 id / 武器目录 ──匹配──▶ 中文名 (文本表 QNam
 | XVAM (.xmod) | 0x1002 | 全解 9632/19425（char 6591/6649 + weapon 2144/2243 + effect 897/10533；顶点步长 32/56B 自适应、UV 恒在记录末 8B、u16 三角列表、4 槽蒙皮权重或无权重刚体、骨名 blob、材质区自适应；**尾部对象恢复**：头部两处 nObj 不一致/少计时（b_bgsjh004: 1 vs 2）后续对象被当不透明尾巴跳过 → 候选扫描+严格整文件验证恢复，子网格序号跨对象全局续编，117 件找回丢几何；**Bitmaptexture 材质方言**（b_fbjianghu032 系）：贴图为成对 `[len"Bitmaptexture"][len"xxx.dds"]` 记录而非裸串序列，循环兼容两方言，69 件由不可解转全解） |
 | XVAM (.xmod) | classId=3 节点链 | 武器 dummy/粒子点（w0_start/pose_*/L_Weapon*）：节点布局不规则，按 cls∈{1,2}+tag 候选扫描+整文件验证跳过（ rescued 766 件）；纯节点文件不支持 |
 | XVAM (.xmod) | 0x1000 | test/ 目录 5 件，顶点布局未解，标记不支持 |
-| XSAM (.xskt) | 0x1005 | 全解（递归骨树、bind 变换、B 轨道 0/1/2 三型、C 轨道开关、挂点 44B+18B） |
-| XSAM (.xskt) | 0x1003 / 0x2000 / 0x3000 / 0x5000 | 布局变体未全解（约 250 个 diedown 等），标记不支持 |
+| XSAM (.xskt) | 0x1005 | 全解（递归骨树、bind 变换、B 轨道 0/1/2/3 四型、C 轨道开关、挂点 44B+18B；12337 文件中 12263 可解，其余 74 个布局变体未解，见下） |
+| XSAM (.xskt) | 0x1003 | 全解 124/124（旧版布局：无 C 字段、挂点无 B 字段；帧形态由节点类别决定，见下） |
+| XSAM (.xskt) | 0x2000 / 0x3000 / 0x5000 | 头布局不同（非密集采样），共 122 个，标记不支持 |
 | DDS | DXT1/3/5 | 传统格式全支持（three.js DDSLoader） |
 
 关键定版细节（详见 `format/xmod.py` / `format/xskt.py` 文件头注释）：
@@ -95,8 +96,16 @@ catalog 模型 id / 武器目录 ──匹配──▶ 中文名 (文本表 QNam
   常量 π/2/65535 + `d3dx9!D3DXQuaternionRotationYawPitchRoll(out, Yaw=s1, Pitch=s0, Roll=s2)`）：
   `angle = i16 × 2π/65535`，`quat = qy(yaw)·qx(pitch)·qz(roll)`。
   验证：tpose/run/stand/jump 全 112 骨 f0 与 bind 偏差 0.0°（f0 即 bind 参考帧，f1..N−1 为动画本体）
-- **B 轨道型**：0=6B 纯欧拉；2=18B `[欧拉 i16×3][pos f32×3]`；1=18B `[欧拉 i16×3][scale f32×3]`
-  （欧拉在前，f32 尾巴在后）；A=3 B=6 挂点 44B bind + 18B 轨道；C=轨道开关（half 系 0=无轨道）
+- **B 轨道型**（位掩码：bit1=带位置、bit0=带缩放）：0=6B 纯欧拉；2=18B `[欧拉 i16×3][pos f32×3]`；
+  1=18B `[欧拉 i16×3][scale f32×3]`（欧拉在前，f32 尾巴在后）；
+  **3=40B `[pos f32×3][quat xyzw f32×4][scale f32×3]`**（位置缩放都带 → 全浮点变换，不经欧拉量化；
+  12 文件里用在 `Bonexz*` / `BoneQ*` / `BoneHAIR*` 等物理骨与 `!T` 挂骨上，帧 0 与 bind 逐值相同）；
+  挂点 A=3：B=0 无轨道，B≠0 为 44B bind + 18B/帧轨道；C=轨道开关（half 系 0=无轨道）
+- **v0x1003（旧版）与 0x1005 的差异**（全树 124 文件逐一精确到 EOF）：没有 C 字段，B 只见 0/1、仅当轨道开关；
+  挂点（A==3）**没有 B 字段**（名后直接 bind 40B，恒无轨道）；帧形态不由标志位给出而由节点类别决定——
+  根骨与名以 `!T` 结尾的挂骨（`BoneGua*!T`）为 18B/帧 `[欧拉][位置]`，其余骨骼 6B/帧 `[欧拉]`。
+  观测：122 个根骨带位置、733 个 `!T` 骨带位置、12931 个普通骨仅旋转、198 个骨无轨道（2 个 half 文件）；
+  没有缩放轨道。同批 0x1005 文件里 `Bip01 Spine` 等普通骨也会带位置轨道，0x1003 没有这种骨
 - **顶点步长**（身体/时装大库定版）：vflags(首 u16) bit0x2000 → 56B，否则 32B（另有 36/24B 罕见变体）；
   **UV 恒在记录末 8 字节**（32B→@24、56B→@48；56B 的 f6..f10 为切线/次级通道，
   以三角形 UV 连续性实测定位 —— 用错通道会渲染成平灰色）
@@ -119,7 +128,7 @@ catalog 模型 id / 武器目录 ──匹配──▶ 中文名 (文本表 QNam
 format/xmod.py     XVAM 解析器        format/xskt.py   XSAM 解析器
 format/ddsinfo.py  DDS 头探测         resindex.py      目录/索引链扫描 (catalog.json)
 server.py          HTTP 服务+API      static/          three.js 前端 (vendor 已内置)
-test_format.py     解析器回归测试 (16 用例, NINEYIN_CHAR_ROOT 指向资源根即激活)
+test_format.py     解析器回归测试 (18 用例, NINEYIN_CHAR_ROOT 指向资源根即激活; 含 hurt 两目录全解用例)
 shot.js            无头 Chrome CDP 截图 (node shot.js <url> <out.png> [waitMs] [状态表达式])
 drive.js           无头 Chrome CDP 驱动 (node drive.js <url> <out.png> '<expr>'… 逐步执行+截图)
 ```
@@ -134,6 +143,13 @@ drive.js           无头 Chrome CDP 驱动 (node drive.js <url> <out.png> '<exp
 ## 已知边界
 
 - 约 110 件 char + 99 件武器 .xmod 尚未解出（多布局混排/纯节点/0x1001），目录中标错误徽章。
+- 动画未解的还剩：0x1005 共 74 个（布局变体未解：27 个失步在根骨轨道后，其余失步在文件中段；
+  主要在 skill 48 / interact 14，都不在 hurt 两目录里）、0x2000 / 0x3000 / 0x5000 共 122 个（头布局不同）。
+  目录中标 ✕。
+- **目录缓存与解析器升级**：`catalog.json` 加载时，其中解析失败的动画条目会按**当前**解析器重新判定
+  （`resindex.revalidate_anims`，秒级，不回写缓存文件）——解析器升级后重启服务即可，不必重建目录。
+  `--rebuild` 是按当前资源树**全量重建**：资源树不全时（例如 `obj/` 下只有 `char`）重建会把武器 / 特效条目
+  全部丢掉并覆盖缓存文件，补全资源树后再重建。
 - 武器挂手骨为握柄原点假设（正确的挂点骨 `Tpose_handR_01`/`Tpose_back_01` 只在 434 骨的
   tpose.xskt 里、动作骨架没有），剑类握柄在原点基本正确，斧等个别武器角度/位置会偏；
   故**不默认装配武器**，需要时手动点选。武器自身的 .xskt/composite.ini 染色变体未接入。

@@ -672,6 +672,22 @@ func (s *Server) playerLeave(p *Player) {
 	s.players.RemovePlayer(p.Conn1, p.Conn2)
 }
 
+// leaveWorld 角色离场（断线 entryClientClosed / 退到选角 selectreturn.go 共用）：
+// 存档 → 离开副本实例 → 公共离线链（playerLeave）。retire＝退到选角：连接不断，
+// 出册后旧对象上在途定时器的帧 / 存档都要丢（断线靠连接已断挡）。
+func (s *Server) leaveWorld(pl *Player, retire bool) {
+	// 0x04 下线存档（GM 热改后的 roleState 权威快照落库；无 roleState
+	// 的未进场会话跳过）。存档发出后不等待回执（0x03 trace 簿记）。
+	if pl.haveRoleState {
+		s.taskResetExitDrop(pl) // 真怪在场时下线：可重置的引导战斗任务这一场作废，只改档（taskreset.go）
+		s.sendRoleSave(pl)      // 副本实例内：锚点替换在此生效（gmsave.go）
+	}
+	pl.retired.Store(retire)
+	s.cloneLeaveOnDisconnect(pl) // 副本实例销毁（断线不回跳，clonescene.go）
+	pl.cloneFlow = nil           // 进本读条在途的到点 AfterFunc 校验不过即空转
+	s.playerLeave(pl)            // 队伍自散 / 踢馆作废 / 采集收尾都在里面
+}
+
 // OpenServer 官方 OpenServer：CanOpen→Opened + SendOpenConnect(entry id2=0)。
 func (s *Server) OpenServer() bool {
 	s.mu.Lock()

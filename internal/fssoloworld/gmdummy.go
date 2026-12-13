@@ -343,6 +343,7 @@ func (s *Server) releasePlayerDummies(pl *Player) {
 // 也挂这里（cloneprogress.go cloneOnNpcDeath、tiguan.go tiguanOnNpcDeath——踢馆
 // 只在这里记进度，出结果推到下一拍：这一栈上不能注销对象，尸体清理由下面排）。
 func (s *Server) afterNpcDeath(f *npcFighter, killer *Player) {
+	s.npcDuelReleaseVictimsSoon(f) // 正被它打着的不还手的，下一拍脱身（npcduel.go）
 	// AI 玩家补刀：掉落归属（generateNpcLoot 取击杀者名）、副本进度、击杀记录
 	// 都归它的生成者——机器人自己不拾取、不存档，掉落箱绑在它名下真人捡不了
 	// （botlogin.go botOwner）。

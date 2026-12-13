@@ -25,9 +25,11 @@ package fssoloworld
 //	          m24[目标,17,穿透后伤害…]。
 //	buff      m169[0 挂/1 摘,buffID,目标,施法者,目标名,施法者名,到期毫秒,Category]。
 //
-// NPC 非致死时的 HP 暂不逐击推属性帧；致死时经 0x2D 同步 HPRatio=0 /
-// HitHPRatio=0 / Dead=1 / LastObject=0（官服女号包 / 挑战包 0x2D 实证）；
-// 实时 HP/HPRatio 属性帧只发给受击玩家本人。
+// NPC 非致死命中也经 0x2D 同步 HPRatio / HitHPRatio（官服完整引导-女 #6227 /
+// #6241 / #6244 / #6278：m205 之后 [目标: HPRatio, HitHPRatio]，淤血线每击下移
+// 实际掉血的一半、不低于当前血——combatcore.go npcHurtAllProps）；致死时经 0x2D
+// 同步 HPRatio=0 / HitHPRatio=0 / Dead=1 / LastObject=0（官服女号包 / 挑战包
+// 0x2D 实证）；玩家自己的实时 HP/HPRatio 属性帧只发给本人。
 //
 // 每击结算与技能钩子走 Lua 引擎（internal/script）：公式 → 未命中 → 暴击
 // → 招架；引擎不可用时回退 Go 面板×倍率。NINEYIN_COMBAT=off 关停全部
@@ -70,11 +72,17 @@ const (
 // 战斗节拍常量（抓包观测；标注推断处无直接帧证）。时长一律是
 // time.Duration 类型——与裸毫秒/纳秒混用即编译报错。
 const (
-	// hitSPGain 命中一次攻击者得怒/战意（FP/SP 成对帧，恒 +2）。
+	// hitSPGain 打人命中一次（对方没格挡）攻击者得怒：打怪时战意与它成对同值（官服
+	// FP/SP 成对帧，恒 +2；gainSPLocked），玩家打玩家只管怒（战意另见 pvpAggressorFocus）。
 	hitSPGain = 2
-	// hitTakenSPGain 被击未招架 +1、招架 +4（抓包 225.883：19 → 23）。
+	// 怒气增长四条（用户 2026-12-13 裁决，进度 §173）：被打没格挡 +1、格挡 +2；打人对方
+	// 格挡 0、没格挡 +2。格挡被揍这一条官服帧是 +4（抓包 225.883：19 → 23、队伍包
+	// 2911.011），不照搬。
 	hitTakenSPGain   = 1
-	parryTakenSPGain = 4
+	parryTakenSPGain = 2
+	// parryFocusGain 招架成功一次受击者得战意（官服 225.883 / 2911.011：FP+2）。与上面
+	// 两个怒的常量分开：四条规则只管怒，改怒的数值不该带动战意。
+	parryFocusGain   = 2
 	parryValuePerHit = 5 // 招架一次掉 5 点耐力（72 → 67）
 	// fightRelationLeadMS fight_relation_rec 第 2 列 = (now + 此值) 的低 16 位
 	// （女号包 49 个样本对钟后中位 36862ms，抖动 ±50ms）。
@@ -112,7 +120,7 @@ const (
 // combatEnabled NINEYIN_COMBAT=off 关停战斗结算。
 func combatEnabled() bool { return os.Getenv("NINEYIN_COMBAT") != "off" }
 
-// npcAIEnabled NINEYIN_NPC_AI=off 关停 NPC 战斗 AI（仇恨/追击/起手/脱战；
+// npcAIEnabled NINEYIN_NPC_AI=off 关停 NPC 战斗 AI（仇恨/追击/起手/脱战/对打；
 // 玩家侧命中结算照常）——真机 A/B 开关：NPC 还手表现不对时不必回滚代码
 // 即可对照。
 func npcAIEnabled() bool { return os.Getenv("NINEYIN_NPC_AI") != "off" }
@@ -139,6 +147,11 @@ type combatBuff struct {
 	endFightClear   bool   // 脱战清除
 	leaveSceneClear bool   // 离场清除
 	slot            int    // 玩家身上的 BufferInfo 槽号（0＝没有分到）
+	// overlay 叠加上限（逐级行 OverlayCount；0＝不叠层），stacks 当前层数（不叠层的恒 0）：
+	// 叠层 buff 在身时再挂层数 +1 到上限、到期刷新，属性包与技能参数包按层数放大
+	//（格挡触发的后续 buff，stance.go）。
+	overlay int
+	stacks  int
 	// scriptRows 脚本挂 buff 时写的属性记录表行（非 HP；进面板来源，luabuff.go）
 	// cmdSubs 脚本在 EventEffectRec 登记的命令号（COMMAND_*；命令驱动的 buffer_timer）
 	// hits 计次型（EffectType 2）已计的事件数
@@ -152,6 +165,9 @@ type combatBuff struct {
 type fightRelation struct {
 	target uint64
 	at     time.Time
+	// found 只有发现、还没交手的关系（索敌发现那一刻登记的，npcduel.go
+	// npcFoundPlayer）：对手还在战斗态就不按空闲超时回收。
+	found bool
 }
 
 // playerLive 玩家战斗生存态（combatState.mu 护；连接生命周期，不落库）。
@@ -218,7 +234,7 @@ type npcFighter struct {
 	deathAt  time.Time
 	deathSeq int // 每次死亡递增：作废前一次死亡的脱战/清尸/重生定时器
 	logic    int
-	target   uint64 // 仇恨目标（玩家连接键；0 = 无）
+	target   uint64 // 仇恨目标（玩家连接键，或 npcTargetNPC|战斗体句柄＝NPC；0 = 无）
 	fightAt  time.Time
 	wakeDue  bool // 锁定技受理时登记了交手、还手决策留到首击（combatcore.go lockEngageLocked）
 	cast     *npcCast
@@ -246,6 +262,15 @@ type npcFighter struct {
 	loot *npcLootBox
 	// gather 采集点本轮刷新的次数簿记（lifegather.go；f.mu 护；重生时清）
 	gather *gatherNodeState
+	// duel NPC 对打状态（对手是 NPC 时的决策去重、受击方的格挡、脚本移动；
+	// npcduel.go；f.mu 护；懒建）
+	duel *npcDuel
+	// bruise 淤血线（血量单位）：玩家打中后每击下移实际掉血的一半、不低于当前血，
+	// HitHPRatio 给的就是它（combatcore.go noteHurtLocked）；0＝满血没建过。
+	// 归位回满血 / 重生时清。f.mu 护。
+	bruise float64
+	// hpShown / hitShown 最近一次下发的血 / 淤血线比值（-1＝没发过）：比值没变不重发。
+	hpShown, hitShown int32
 }
 
 // combatFrame 带可见性标记的下行帧：private 只发攻击者本人，public 同时

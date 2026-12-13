@@ -197,7 +197,8 @@ func TestFlashChannelFullRun(t *testing.T) {
 		cantFrames("0"), cantFrames("1"),
 		[]string{f.selfSlot(), selfBuffAdd, "me:SP=70", victimHurt, victimBuffAdd,
 			"m24(npc,i:71,npc,s:,i:1,me,f:30.000,f:0.000,s:,f:0.000,s:)",
-			"m205(me,s:" + flashSkill + ",npc)", "me:CurSkillID=", "me:CurSkillTarget=o:0/0"}))
+			"m205(me,s:" + flashSkill + ",npc)", npcHurtFrame("npc", 1000000, 999821, 179, 0),
+			"me:CurSkillID=", "me:CurSkillTarget=o:0/0"}))
 	if wantText(got) != want {
 		t.Fatalf("波 1 帧序不符:\n got: %s\nwant: %s", wantText(got), want)
 	}

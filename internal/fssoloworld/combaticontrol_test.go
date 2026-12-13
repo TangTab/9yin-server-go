@@ -69,7 +69,7 @@ func TestItemSkillCastNormalSkillHasNoPositionFrames(t *testing.T) {
 	got = wantText(f.pump(533 * time.Millisecond))
 	want = wantText([]string{"view41.1:CurTargetCount=1", "me:FP=2", "me:SP=2", f.aggro(),
 		f.hit17("skill_musejuben_2", "SkillNormal", hp-f.hp()), "m18(npc,s:hurt_half,i:0,me)", "me:MaxHits=1",
-		"m205(me,s:skill_musejuben_2,npc)", "me:LastObject=npc", "me:AutoSelectObject=npc"})
+		"m205(me,s:skill_musejuben_2,npc)", npcHurtFrame("npc", 2000, 1750, 250, 0), "me:LastObject=npc", "me:AutoSelectObject=npc"})
 	if got != want {
 		t.Fatalf("m270 首击帧序不符:\n got: %s\nwant: %s", got, want)
 	}
@@ -77,7 +77,7 @@ func TestItemSkillCastNormalSkillHasNoPositionFrames(t *testing.T) {
 	got = wantText(f.pump(434 * time.Millisecond))
 	want = wantText([]string{"me:FP=4", "me:SP=4", "me:rec114[0.1]=T", f.hit17("skill_musejuben_2", "SkillNormal", hp-f.hp()),
 		"m18(npc,s:hurt_half,i:0,me)", "m24(me,i:10,i:2)", "me:MaxHits=2", "m205(me,s:skill_musejuben_2,npc)",
-		"me:CurSkillID="})
+		npcHurtFrame("npc", 2000, 1500, 250, 1875), "me:CurSkillID="})
 	if got != want {
 		t.Fatalf("m270 末击帧序不符:\n got: %s\nwant: %s", got, want)
 	}
@@ -110,7 +110,8 @@ func TestItemSkillCastLockSkillUsesLockPackageAction(t *testing.T) {
 	hp := f.hp()
 	got = wantText(f.pump(1634 * time.Millisecond))
 	want = wantText([]string{"view41.1:CurTargetCount=1", "me:FP=2", "me:SP=36", "me:rec114[0.1]=T",
-		f.hit17("skill_musejuben_8", "SkillLock", hp-f.hp()), "me:MaxHits=1", "m205(me,s:skill_musejuben_8,npc)"})
+		f.hit17("skill_musejuben_8", "SkillLock", hp-f.hp()), "me:MaxHits=1", "m205(me,s:skill_musejuben_8,npc)",
+		npcHurtFrame("npc", 9000, 8650, 350, 0)})
 	if got != want {
 		t.Fatalf("m270 锁定技首击帧序不符:\n got: %s\nwant: %s", got, want)
 	}
@@ -212,7 +213,7 @@ func TestQuestPushPullSkillControl(t *testing.T) {
 		"m169(i:0,s:buf_skill_musejuben_42,npc,me,s:test_monster,s:,i:T64,i:4198405)",
 		"npc:State=hurt_stun_2",
 		"m169(i:0,s:buf_CS_wd_tjq08,npc,me,s:test_monster,s:,i:T64,i:8201)",
-		"m205(me,s:skill_musejuben_4,npc)", "me:LastObject=npc", "me:AutoSelectObject=npc"})
+		"m205(me,s:skill_musejuben_4,npc)", npcHurtFrame("npc", 9000, 7834, 1166, 0), "me:LastObject=npc", "me:AutoSelectObject=npc"})
 	if got != want {
 		t.Fatalf("首击受控帧序不符:\n got: %s\nwant: %s", got, want)
 	}
@@ -226,7 +227,7 @@ func TestQuestPushPullSkillControl(t *testing.T) {
 		"m169(i:0,s:buf_skill_musejuben_42,npc,me,s:test_monster,s:,i:T64,i:4198405)",
 		"m24(npc,i:56)", "m24(npc,i:78,me,s:,s:,i:1,f:100000000.000)",
 		"alldest(npc,101.000,5.000,200.000,o=0.000,spd=2.0,m2=4.0,m3=8.0,f=0x2602)",
-		"m205(me,s:skill_musejuben_4,npc)"})
+		"m205(me,s:skill_musejuben_4,npc)", npcHurtFrame("npc", 9000, 6668, 1166, 8417)})
 	if got != want {
 		t.Fatalf("第 2 拍击退帧序不符:\n got: %s\nwant: %s", got, want)
 	}
@@ -250,7 +251,7 @@ func TestQuestPushPullSkillControl(t *testing.T) {
 		"m169(i:0,s:buf_skill_musejuben_42,npc,me,s:test_monster,s:,i:T64,i:4198405)",
 		"m24(npc,i:56)", "m24(npc,i:78,me,s:,s:,i:2,f:100000000.000)",
 		"alldest(npc,105.300,5.000,200.000,o=1.571,spd=8.0,m2=7.8,m3=30.4,f=0x2602)",
-		"m205(me,s:skill_musejuben_4,npc)", "me:CurSkillID=",
+		"m205(me,s:skill_musejuben_4,npc)", npcHurtFrame("npc", 9000, 5502, 1166, 7834), "me:CurSkillID=",
 		"m169(i:1,s:buf_fixed_red,me,me,s:,s:,i:T64,i:0)", "me:BufferInfo3=",
 		"me:CantBeSkillLocked=0", "me:CantBeSkillMustLocked=0"})
 	if got != want {
@@ -288,7 +289,8 @@ func TestQuestControlInterruptsCastingNpc(t *testing.T) {
 	f.s.resolveSkillHit(f.pl, def, cast, pushPullPlan(), 1, seq)
 	got := wantText(combatText(f.s, f.pl, f.monster, f.take()))
 	want := " | npc:State=hurt_stun_2 | npc:State= | npc:CurSkillID= | m189(npc) | m24(npc,i:56) | " +
-		"m169(i:0,s:buf_CS_wd_tjq08,npc,me,s:test_monster,s:,i:T64,i:8201) | m205(me,s:skill_musejuben_4,npc)" +
+		"m169(i:0,s:buf_CS_wd_tjq08,npc,me,s:test_monster,s:,i:T64,i:8201) | m205(me,s:skill_musejuben_4,npc) | " +
+		npcHurtFrame("npc", 9000, 7834, 1166, 0) +
 		" | me:LastObject=npc | me:AutoSelectObject=npc"
 	if !strings.HasSuffix(got, want) {
 		t.Fatalf("打断出招的受击者帧序不符:\n got: %s\nwant 尾部: %s", got, want)

@@ -20,6 +20,7 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/npcfeed"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+	"github.com/lizhanyin/9yin-server-go/internal/taskdata"
 )
 
 // newTaskTestPlayer 带角色态（真建号种子）的在线玩家，玩家身份取官服抓包
@@ -520,8 +521,8 @@ func TestTaskSyncOfficialOrder(t *testing.T) {
 		"12 DEL Accepted row=0",
 		"m209 8 1347",
 		`m1 1 "9631" "title_1347"`,
-		recordRow(0, 1341, 1, 522, 1, 0, 1, "NpcBorn003011", "<null>", "hunterinfo_522", 0, ""),
-		recordRow(1, 1341, 1, 518, 2, 0, 1, "bossborn003001", "<null>", "hunterinfo_518", 0, ""),
+		recordRow(0, 1341, 1, 522, 1, 0, 1, "NpcBorn003011", `""`, "hunterinfo_522", 0, ""),
+		recordRow(1, 1341, 1, 518, 2, 0, 1, "bossborn003001", `""`, "hunterinfo_518", 0, ""),
 		`m1 2 "Borninfo_1341_11"`, // 接取横幅：记录行之后、NPC 标记之前（官服 #2848）
 		`11 Accepted row=0 id=1341 status=0 track=1 step=0 accept="funnpcborn003036" submit="funnpcborn003036"`,
 		"13 Accepted row=0 c8=1",
@@ -1146,5 +1147,110 @@ func TestTaskRewardPersistedInEnterCluster(t *testing.T) {
 	}
 	if live != 2 {
 		t.Fatalf("人物数据批/化身帧里带 LiveGroove_5=5000 的帧数 = %d, want 2", live)
+	}
+}
+
+// zeroLengthNarrowColumns 记录加行帧（0x11，一行）行体里 0 长度窄串所在的
+// 列号：按官方列型逐列走过行体。
+func zeroLengthNarrowColumns(frame []byte) []int {
+	schema, ok := clientdata.RecordSchemaByIndex(int(binary.LittleEndian.Uint16(frame[10:])))
+	if !ok || frame[0] != 0x11 || binary.LittleEndian.Uint16(frame[14:]) != 1 {
+		panic(fmt.Sprintf("不是单行记录加行帧: %x", frame[:16]))
+	}
+	var cols []int
+	b := frame[16:]
+	for col, typ := range schema.ColumnTypes {
+		n := 0
+		switch typ {
+		case 1:
+			n = 1
+		case 2:
+			n = 2
+		case 3, 5:
+			n = 4
+		case 4, 6, 9:
+			n = 8
+		case 7, 8:
+			n = int(binary.LittleEndian.Uint32(b))
+			if typ == 7 && n == 0 {
+				cols = append(cols, col)
+			}
+			n += 4
+		default:
+			panic(fmt.Sprintf("记录 %s 第 %d 列线型 %d", schema.Name, col, typ))
+		}
+		b = b[n:]
+	}
+	return cols
+}
+
+// TestTaskRecordGuideKillRowsFromCatalogMatchOfficial 引导链 1341 的两行杀怪
+// 目标行走目录装载器（taskdata buildStep）→ 编码器，与官服接取簇（完整引导-女
+// #2845 / #2846）逐字节一致：scene 与 hyperlink 两列的空串都是「长度 1 + NUL」。
+// entergen 那边的对拍用例手工构造 Step，盖不到装载器给计数类步骤置的标志——
+// 2026-12-12 真机「交 1347 接 1341 客户端当场崩」就是装载器置的 NullScene 让
+// scene 列写成 0 长度串（客户端记录行解码器取 data[len-1] 越界）。
+func TestTaskRecordGuideKillRowsFromCatalogMatchOfficial(t *testing.T) {
+	s := newNpcTestServer(t)
+	catalog := s.npcTaskCatalogOf()
+	if catalog == nil {
+		t.Fatal("任务目录缺席")
+	}
+	steps := catalog.StepsForTask(1341)
+	if len(steps) != 2 {
+		t.Fatalf("1341 步骤行数 = %d, want 2", len(steps))
+	}
+	want := []struct {
+		stamp int64
+		frame string
+	}{
+		{1439888320513, "1100f30000352a1000001e00000001003d050000010000000a0200000100000000000000010000000e0000004e7063426f726e3030333031310001000000000f00000068756e746572696e666f5f35323200000000000100000000012808404f01000000000000000000000100000000"},
+		{1439888316417, "1100f30000352a1000001e00010001003d05000001000000060200000200000000000000010000000f000000626f7373626f726e3030333030310001000000000f00000068756e746572696e666f5f35313800000000000100000000011808404f01000000000000000000000100000000"},
+	}
+	for i, row := range want {
+		frame, err := entergen.TaskRecordRowFrame(0x350000F3, 0x0000102A, uint16(i), 1341, steps[i],
+			entergen.TaskRecordView{}, row.stamp)
+		if err != nil {
+			t.Fatalf("1341 第 %d 行目标行编码失败: %v", i+1, err)
+		}
+		if got := hex.EncodeToString(frame); got != row.frame {
+			t.Fatalf("1341 第 %d 行目标行（官服 #%d）与官服不一致:\n got %s\nwant %s", i+1, 2845+i, got, row.frame)
+		}
+	}
+}
+
+// TestTaskRecordRowsNeverZeroLengthNarrowString 目标表行的窄串列不许是 0 长度。
+// 客户端记录行解码器（fxnet2.dll）读完长度先取 data[len-1] 验结尾 NUL，长度
+// 0 时读到缓冲区前 4GiB 处：地址没映射就访问违例（11-28 同样两行没崩，只是
+// 那块地址恰好有映射）。官服九份抓包 58 行目标表的空串一律是「长度 1 + NUL」。
+// 目录装载器给出的每一种步骤行都过一遍编码器，按官方列型解回来核长度。
+func TestTaskRecordRowsNeverZeroLengthNarrowString(t *testing.T) {
+	s := newNpcTestServer(t)
+	catalog := s.npcTaskCatalogOf()
+	if catalog == nil {
+		t.Fatal("任务目录缺席")
+	}
+	rows, bad := 0, 0
+	catalog.EachTask(func(task taskdata.Task) bool {
+		for k, step := range catalog.StepsForTask(task.ID) {
+			frame, err := entergen.TaskRecordRowFrame(1, 1, 0, uint32(task.ID), step, entergen.TaskRecordView{}, 0)
+			if err != nil {
+				t.Fatalf("任务 %d 第 %d 步目标行编码失败: %v", task.ID, k+1, err)
+			}
+			rows++
+			if cols := zeroLengthNarrowColumns(frame); len(cols) > 0 {
+				if bad < 8 {
+					t.Errorf("任务 %d 第 %d 步（子类型 %d、Key %s）目标行的窄串列 %v 是 0 长度", task.ID, k+1, step.Subtype, step.Key, cols)
+				}
+				bad++
+			}
+		}
+		return true
+	})
+	if bad > 0 {
+		t.Fatalf("%d/%d 行目标表行带 0 长度窄串", bad, rows)
+	}
+	if rows == 0 {
+		t.Fatal("目录里没有任何步骤行，用例没走到编码器")
 	}
 }

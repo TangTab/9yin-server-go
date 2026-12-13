@@ -43,8 +43,7 @@ type Step struct {
 	Order     int    // 步骤序（1 起，SubFunction.Order）
 	MaxNum    int    // 目标次数（杀怪 Count／采集 Count／用物 ProCount；其余 1）
 	Key       string // NPC／怪物／物品配置 ID
-	Scene     string // 交互步＝DialogID 键；其余空
-	NullScene bool   // scene 列是 0 长度串（杀怪类）；其余为空串或 DialogID 键
+	Scene     string // 交互步＝DialogID 键；其余空（线上同为「长度 1 + NUL」的空串）
 	TrackInfo string // 目标文案键（hunterinfo_…／interactinfo_…／storyinfo_…）
 	OkMenu    string // 交互步确认行文案键（InteractiveList.OkMenu，okmenu_<步骤号>）
 	HasLink   bool   // 带超链接串 "<任务号>_<子类型>_<Key>"（无则空串）

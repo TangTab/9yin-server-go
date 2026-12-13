@@ -16,9 +16,11 @@ package entergen
 //	Task_Record（目标表，15 列）
 //	  id | subtype | index | order | curnum | maxnum | key | scene |
 //	  trackinfo | flags | hyperlink | stamp(int64) | 0 | 0 | ""
-//	  scene 列交互步＝DialogID、剧情/特殊＝空串（长度 1）、计数类目标（杀怪）
-//	  ＝0 长度串；hyperlink 列无超链接时是空串；flags 杀怪步成为当前步置
-//	  1，一步完成先 +32 再 +48；stamp 低 20 位 = (index & 0x3FF) << 10 |
+//	  scene 列交互步＝DialogID、其余（剧情/特殊/杀怪等计数类）＝空串（长度
+//	  1 + NUL；官服 #1537 剧情步、#2845 杀怪步）；hyperlink 列无超链接时
+//	  是空串。行里没有 0 长度窄串——客户端解不了（2026-12-12 订正：此前
+//	  把杀怪步记成 0 长度串系误读官服字节）；flags 杀怪步成为当前步置 1，
+//	  一步完成先 +32 再 +48；stamp 低 20 位 = (index & 0x3FF) << 10 |
 //	  subtype，高位是服务端计时戳。
 //	Task_Completed（完成位图，单列 int32）
 //	  行 = 任务号 / 32，位 = 任务号 % 32（官服五处更新一致：1340 → 行 41
@@ -153,10 +155,7 @@ type TaskRecordView struct {
 // 以外的部分入列）。
 func TaskRecordCells(taskID uint32, step taskdata.Step, view TaskRecordView, stamp int64) []RecordCell {
 	scene, hyperlink := RecordString(""), RecordString("")
-	switch {
-	case step.NullScene:
-		scene = RecordNullString()
-	case step.Scene != "":
+	if step.Scene != "" {
 		scene = RecordString(step.Scene)
 	}
 	if step.HasLink {

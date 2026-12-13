@@ -43,10 +43,18 @@ func (s *Server) applyDamage(attacker, defender script.Handle, result script.Hit
 			f.hp -= dealt
 			if killed = f.hp <= 0; killed {
 				clearState, wasCasting = killNpcLocked(f, combatNow())
+			} else {
+				f.noteHurtLocked(dealt) // 淤血线（掉血帧在伤害帧之后发，与技能命中同一条）
 			}
 		}
 		f.mu.Unlock()
-		if healed || dealt <= 0 {
+		if healed {
+			// 回血也把血条带回去（掉血帧发出去过的怪才发，npcHurtAllProps 里判）；没有伤害帧。
+			sink.npcHurtAllProps([]*npcFighter{f})
+			sink.flush()
+			return 0
+		}
+		if dealt <= 0 {
 			return 0
 		}
 		sink.subject(f)
@@ -79,6 +87,8 @@ func (s *Server) applyDamage(attacker, defender script.Handle, result script.Hit
 			s.afterNpcDeath(f, attackerPlayer)
 			sink.npcDeathAllProps([]*npcFighter{f})
 			s.taskKillProgress(attackerPlayer, f, sink) // 任务杀怪步记进度（死亡帧之后）
+		} else {
+			sink.npcHurtAllProps([]*npcFighter{f}) // 非致死：掉血帧（与技能命中同一条淤血线）
 		}
 		if killed && !src.byBuff {
 			s.fireBuffCommand(attacker, cmdKillTarget, attacker, float64(dealt), 0)

@@ -70,6 +70,12 @@ func TestBuffPacksInPanel(t *testing.T) {
 					t.Errorf("PhyDefAdd 增量 = %d, want 100（两个来源各 +50）", got)
 				}
 			}},
+		{"buf_CS_bg_wch01_quan 1 级（格挡触发的后续 buff，包 16567 外功命中 +3）",
+			[]rolestate.ActiveBuff{buff("buf_CS_bg_wch01_quan", 1)},
+			func(t *testing.T, p Panel) { slot(t, p, "PhyHitProbAdd", 3) }},
+		{"buf_CS_bg_wch01_quan 叠 3 层：属性包每层各算一份",
+			[]rolestate.ActiveBuff{{ConfigID: "buf_CS_bg_wch01_quan", Level: 1, Stacks: 3}},
+			func(t *testing.T, p Panel) { slot(t, p, "PhyHitProbAdd", 9) }},
 		{"buf_weak 6 级：移速 -60%（mode 1 单写加成位，取 RunSpeed 3.9 的 −60%）",
 			[]rolestate.ActiveBuff{buff("buf_weak", 6)},
 			func(t *testing.T, p Panel) {

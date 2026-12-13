@@ -245,9 +245,10 @@ func (s *Server) fighterFor(scene string, spawn npcfeed.Spawn) *npcFighter {
 	space := newNPCSpace(spawn, &attrspace.EvalContext{Expr: true, Formula: s.attrFormulaEval})
 	f := &npcFighter{
 		handle: handle, spawn: spawn, scene: catalog.dir, catalog: catalog, logic: logicNormal,
-		pos:    [4]float64{float64(spawn.X), float64(spawn.Y), float64(spawn.Z), float64(spawn.Orient)},
-		space:  space,
-		hurtBy: map[uint64]bool{},
+		pos:     [4]float64{float64(spawn.X), float64(spawn.Y), float64(spawn.Z), float64(spawn.Orient)},
+		space:   space,
+		hurtBy:  map[uint64]bool{},
+		hpShown: -1, hitShown: -1, // 掉血帧还没发过（npcHurtAllProps）
 	}
 	f.hp = f.maxHPLocked()
 	catalog.combat[spawn.ObjectID] = f
@@ -509,6 +510,78 @@ func (k *frameSink) npcDeathAllProps(killed []*npcFighter) {
 	k.pub(entergen.ServerAllPropFrame(entries))
 }
 
+// noteHurtLocked NPC 挨了非致死的一击（dealt＝实际掉血）之后的淤血线：每击下移实际掉血的
+// 一半、不低于当前血；线还没建过（0）取挨打前的血。对打引擎自己记的那条线（npcduel.go
+// npcDuel.bruise）比这条高就接上去——同一个 NPC 只有一条淤血线。调用方持 f.mu。
+func (f *npcFighter) noteHurtLocked(dealt int) {
+	if f.duel != nil && f.duel.bruise > f.bruise {
+		f.bruise = f.duel.bruise
+	}
+	if f.bruise <= 0 {
+		f.bruise = float64(f.hp + dealt)
+	}
+	f.bruise = max(f.bruise-float64(dealt)/2, float64(f.hp))
+}
+
+// hpRatioOf 血量比值（0–100，向下取整）：淤血线带半点（单数伤害的一半），按浮点算再截断；
+// 先把线截成整数会低一格。
+func hpRatioOf(hp float64, maxHP int) int32 {
+	if maxHP <= 0 {
+		return 0
+	}
+	return int32(hp * 100 / float64(maxHP))
+}
+
+// npcHurtAllProps 非致死命中后经 0x2D 同步血量与淤血线（官服完整引导-女：1343 第三只
+// 护院 46 血挨 16 / 8 / 8 / 8，m205 之后依次 HPRatio 65 / 47 / 30 / 13、HitHPRatio
+// 82 / 73 / 65 / 56；1341 打手 46 血每击 8：82 / 65 / 47，淤血线 91 / 82 / 73）。比值与上次下发的
+// 相同的不重发；已死亡的跳过（死亡帧另走 npcDeathAllProps）。回血（combatdamage.go 的治疗）
+// 也走这里把血条带回去；满血又没发过掉血帧的不发（没掉过血就被治疗）。
+func (k *frameSink) npcHurtAllProps(struck []*npcFighter) {
+	if len(struck) == 0 {
+		return
+	}
+	var entries []entergen.AllPropEntry
+	for _, f := range struck {
+		if f == nil {
+			continue
+		}
+		f.mu.Lock()
+		if f.dead {
+			f.mu.Unlock()
+			continue
+		}
+		maxHP := f.maxHPLocked()
+		ratio, hit := hpRatioOf(float64(f.hp), maxHP), hpRatioOf(f.bruise, maxHP)
+		hit = max(hit, ratio) // 淤血线不低于当前血
+		if ratio == 100 && hit == 100 && f.hpShown < 0 {
+			f.mu.Unlock()
+			continue // 满血、也没发过掉血帧：客户端只知道物化帧里的满血，不用发
+		}
+		changed := ratio != f.hpShown || hit != f.hitShown
+		if changed {
+			f.hpShown, f.hitShown = ratio, hit
+		}
+		f.mu.Unlock()
+		if !changed {
+			continue
+		}
+		k.subject(f)
+		entries = append(entries, entergen.AllPropEntry{
+			ObjectID: f.spawn.ObjectID,
+			OwnerID:  f.spawn.OwnerID,
+			Props: []entergen.IndexedProperty{
+				entergen.NamedProperty("HPRatio", entergen.Int32Value(ratio)),
+				entergen.NamedProperty("HitHPRatio", entergen.Int32Value(hit)),
+			},
+		})
+	}
+	if len(entries) == 0 {
+		return
+	}
+	k.pub(entergen.ServerAllPropFrame(entries))
+}
+
 // engageFrames 玩家与 NPC 的交手帧：首次交手 = NPC 进战斗态 → 关系行加行 →
 // 玩家进战斗态 → 发现目标（抓包 215.577）；否则只刷新关系行。行号与各项
 // 标志由调用方在 combatState.mu 内定好。
@@ -566,7 +639,10 @@ func (s *Server) lockEngageLocked(pl *Player, st *combatState, b *frameBuilder, 
 			if err == nil {
 				broadcast = append(broadcast, engageBroadcast{npc: f, frames: [][]byte{frame}})
 			}
-			f.logic, f.target = logicFighting, key
+			f.logic = logicFighting
+			if !f.heldLocked() {
+				f.target = key // 延时指令在身的只进战斗态，不把玩家当对手（npcduel.go npcHoldOrder）
+			}
 			f.fightAt, f.wakeDue = now, true
 		}
 		f.mu.Unlock()
@@ -824,10 +900,12 @@ func (s *Server) playerCalm(pl *Player) {
 	}
 	b := newFrameBuilder(pl)
 	// 活动停满关系行超时 → 关系行全删；否则只清对手已死（别人击杀）的行——玩家
-	// 对手的行等到超时（不在场的玩家对手视同已走）。
+	// 对手的行等到超时（不在场的玩家对手视同已走）。发现关系（只有发现、还没
+	// 交手）例外：对手还在战斗态就不回收——官服 1341 那场打手发现玩家后 12.6 秒
+	// 没交手，关系行一直在（npcduel.go npcFoundPlayer）。
 	dropped := dropRelationsLocked(pl, st, b, func(row fightRelation) bool {
 		if idle >= delay {
-			return true
+			return !s.npcFoundHeld(row)
 		}
 		if s.relationIsPlayer(pl, row.target) {
 			return false
@@ -835,11 +913,15 @@ func (s *Server) playerCalm(pl *Player) {
 		f := s.npcByKey(row.target)
 		return f == nil || f.isDead()
 	})
-	if idle < delay && len(st.live.relations) > 0 {
-		// 对手还在：保持战斗态，等关系行超时（排到名义时刻，检查晚到不顺延）。
-		if at := fightAt.Add(delay); !st.calmAt.Equal(at) {
-			st.calmAt, st.live.calmDelay = at, delay
-			s.after(at.Sub(combatNow()), func() { s.playerCalm(pl) })
+	if len(st.live.relations) > 0 {
+		// 对手还在（含只剩发现关系）：保持战斗态。没到关系行超时的排到名义时刻再
+		// 查（检查晚到不顺延）；只剩发现关系的不排计时——它们由对手脱战 / 死亡
+		// 回收（npcFoundReleased / npcFoundTick）。
+		if idle < delay {
+			if at := fightAt.Add(delay); !st.calmAt.Equal(at) {
+				st.calmAt, st.live.calmDelay = at, delay
+				s.after(at.Sub(combatNow()), func() { s.playerCalm(pl) })
+			}
 		}
 		st.mu.Unlock()
 		s.sendFrames(pl, b.frames)

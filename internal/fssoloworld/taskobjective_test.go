@@ -42,7 +42,7 @@ func killObjectiveFixture(t *testing.T, steps []taskdata.Step) (*combatFixture, 
 	t.Setenv("NINEYIN_TASK_STUB", "off")
 	if steps == nil {
 		steps = []taskdata.Step{
-			{Subtype: taskdata.StepHunter, Index: 1, Order: 1, MaxNum: 1, Key: "TEST_MONSTER", NullScene: true, TrackInfo: "hunterinfo_9001"},
+			{Subtype: taskdata.StepHunter, Index: 1, Order: 1, MaxNum: 1, Key: "TEST_MONSTER", TrackInfo: "hunterinfo_9001"},
 			{Subtype: taskdata.StepInteract, Index: 2, Order: 2, MaxNum: 1, Key: "WorldNpc00001", Scene: "DialogID_9001",
 				TrackInfo: "interactinfo_9001", OkMenu: "okmenu_2", HasLink: true},
 		}
@@ -98,7 +98,7 @@ func TestTaskKillProgress(t *testing.T) {
 		t.Fatal("接取 9001 失败")
 	}
 	assertLines(t, taskSyncLines(t, f.take()), []string{
-		`11 Record row=0 id=9001 sub=1 idx=1 order=1 cur=0 max=1 key="TEST_MONSTER" scene=<null> track="hunterinfo_9001" flags=0 link=""`,
+		`11 Record row=0 id=9001 sub=1 idx=1 order=1 cur=0 max=1 key="TEST_MONSTER" scene="" track="hunterinfo_9001" flags=0 link=""`,
 		`11 Record row=1 id=9001 sub=3 idx=2 order=2 cur=0 max=1 key="WorldNpc00001" scene="DialogID_9001" track="interactinfo_9001" flags=0 link="9001_3_WorldNpc00001"`,
 		`11 Accepted row=0 id=9001 status=0 track=1 step=0 accept="WorldNpc00001" submit="WorldNpc00001"`,
 		"13 Accepted row=0 c8=1",
@@ -141,7 +141,7 @@ func TestTaskKillProgress(t *testing.T) {
 // 目标不是任务要的怪：不记。
 func TestTaskKillProgressOtherTarget(t *testing.T) {
 	f, _, target := killObjectiveFixture(t, []taskdata.Step{
-		{Subtype: taskdata.StepHunter, Index: 1, Order: 1, MaxNum: 1, Key: "other_monster", NullScene: true, TrackInfo: "hunterinfo_9001"},
+		{Subtype: taskdata.StepHunter, Index: 1, Order: 1, MaxNum: 1, Key: "other_monster", TrackInfo: "hunterinfo_9001"},
 	})
 	if !f.s.acceptNPCTask(f.pl, 9001, "test") {
 		t.Fatal("接取 9001 失败")
@@ -160,7 +160,7 @@ func TestTaskKillProgressOtherTarget(t *testing.T) {
 // 要两只：一只只记 curnum，不 task_ok。
 func TestTaskKillProgressCountsToMax(t *testing.T) {
 	f, me, _ := killObjectiveFixture(t, []taskdata.Step{
-		{Subtype: taskdata.StepHunter, Index: 1, Order: 1, MaxNum: 2, Key: "test_monster", NullScene: true, TrackInfo: "hunterinfo_9001"},
+		{Subtype: taskdata.StepHunter, Index: 1, Order: 1, MaxNum: 2, Key: "test_monster", TrackInfo: "hunterinfo_9001"},
 	})
 	if !f.s.acceptNPCTask(f.pl, 9001, "test") {
 		t.Fatal("接取 9001 失败")
@@ -177,7 +177,7 @@ func TestTaskKillProgressCountsToMax(t *testing.T) {
 // 引导任务在占位下（缺省 guide）：真打了先记上，之后占位推进到点不再记。
 func TestTaskKillProgressGuideStubNoDouble(t *testing.T) {
 	f, me, target := killObjectiveFixture(t, []taskdata.Step{
-		{Subtype: taskdata.StepHunter, Index: 1, Order: 1, MaxNum: 1, Key: "test_monster", NullScene: true, TrackInfo: "hunterinfo_9001"},
+		{Subtype: taskdata.StepHunter, Index: 1, Order: 1, MaxNum: 1, Key: "test_monster", TrackInfo: "hunterinfo_9001"},
 	})
 	taskTestNoTimers(t)
 	t.Setenv("NINEYIN_TASK_STUB", "guide")
@@ -212,7 +212,7 @@ func TestTaskCollectRecount(t *testing.T) {
 	t.Setenv("NINEYIN_TASK_STUB", "off")
 	taskObjectiveCatalog(t, taskdata.Task{ID: 9002, Title: "收集工具", AcceptNpc: "WorldNpc00001", SubmitNpc: "WorldNpc00001",
 		AcceptMenuKey: "CanAcceptMenu_9002", TitleKey: "title_9002", Steps: []taskdata.Step{
-			{Subtype: taskdata.StepCollect, Index: 1, Order: 1, MaxNum: 3, Key: "TOOL_KG_01", NullScene: true, TrackInfo: "collectinfo_9002"},
+			{Subtype: taskdata.StepCollect, Index: 1, Order: 1, MaxNum: 3, Key: "TOOL_KG_01", TrackInfo: "collectinfo_9002"},
 			{Subtype: taskdata.StepInteract, Index: 2, Order: 2, MaxNum: 1, Key: "WorldNpc00001", Scene: "DialogID_9002",
 				TrackInfo: "interactinfo_9002", OkMenu: "okmenu_2", HasLink: true},
 		}})
@@ -226,7 +226,7 @@ func TestTaskCollectRecount(t *testing.T) {
 		t.Fatal("接取 9002 失败")
 	}
 	assertLines(t, taskObjectiveLines(taskSyncLines(t, *frames)), []string{
-		`11 Record row=0 id=9002 sub=2 idx=1 order=1 cur=0 max=3 key="TOOL_KG_01" scene=<null> track="collectinfo_9002" flags=0 link=""`,
+		`11 Record row=0 id=9002 sub=2 idx=1 order=1 cur=0 max=3 key="TOOL_KG_01" scene="" track="collectinfo_9002" flags=0 link=""`,
 		`11 Record row=1 id=9002 sub=3 idx=2 order=2 cur=0 max=1 key="WorldNpc00001" scene="DialogID_9002" track="interactinfo_9002" flags=0 link="9002_3_WorldNpc00001"`,
 		`11 Accepted row=0 id=9002 status=0 track=1 step=0 accept="WorldNpc00001" submit="WorldNpc00001"`,
 		"13 Accepted row=0 c8=1",
@@ -273,7 +273,7 @@ func TestTaskCollectRecountOnAcceptAndEnter(t *testing.T) {
 	t.Setenv("NINEYIN_TASK_STUB", "off")
 	taskObjectiveCatalog(t, taskdata.Task{ID: 9002, Title: "收集工具", AcceptNpc: "WorldNpc00001", SubmitNpc: "WorldNpc00001",
 		AcceptMenuKey: "CanAcceptMenu_9002", TitleKey: "title_9002", Steps: []taskdata.Step{
-			{Subtype: taskdata.StepCollect, Index: 1, Order: 1, MaxNum: 3, Key: "TOOL_KG_01", NullScene: true, TrackInfo: "collectinfo_9002"},
+			{Subtype: taskdata.StepCollect, Index: 1, Order: 1, MaxNum: 3, Key: "TOOL_KG_01", TrackInfo: "collectinfo_9002"},
 		}})
 	pl := newTaskTestPlayer(t, 31)
 	blankTasks(pl)
@@ -310,7 +310,7 @@ func TestTaskCollectRecountUnderTaskLock(t *testing.T) {
 	t.Setenv("NINEYIN_TASK_STUB", "off")
 	taskObjectiveCatalog(t, taskdata.Task{ID: 9002, Title: "收集工具", AcceptNpc: "WorldNpc00001", SubmitNpc: "WorldNpc00001",
 		AcceptMenuKey: "CanAcceptMenu_9002", TitleKey: "title_9002", Steps: []taskdata.Step{
-			{Subtype: taskdata.StepCollect, Index: 1, Order: 1, MaxNum: 3, Key: "TOOL_KG_01", NullScene: true, TrackInfo: "collectinfo_9002"},
+			{Subtype: taskdata.StepCollect, Index: 1, Order: 1, MaxNum: 3, Key: "TOOL_KG_01", TrackInfo: "collectinfo_9002"},
 		}})
 	pl := newTaskTestPlayer(t, 31)
 	blankTasks(pl)
@@ -358,7 +358,7 @@ func TestTaskUseItemProgressViaMsg31(t *testing.T) {
 	t.Setenv("NINEYIN_TASK_STUB", "off")
 	taskObjectiveCatalog(t, taskdata.Task{ID: 9006, Title: "服丹", AcceptNpc: "WorldNpc00001", SubmitNpc: "WorldNpc00001",
 		AcceptMenuKey: "CanAcceptMenu_9006", TitleKey: "title_9006", Steps: []taskdata.Step{
-			{Subtype: taskdata.StepUseItem, Index: 1, Order: 1, MaxNum: 2, Key: danFacultyItem, NullScene: true, TrackInfo: "useinfo_9006"},
+			{Subtype: taskdata.StepUseItem, Index: 1, Order: 1, MaxNum: 2, Key: danFacultyItem, TrackInfo: "useinfo_9006"},
 		}})
 	blankTasks(f.pl)
 	if !f.s.acceptNPCTask(f.pl, 9006, "test") {
@@ -423,7 +423,7 @@ func TestTaskUseItemProgressViaMsg31(t *testing.T) {
 // 的倍数往前赶。
 func TestTaskStubStackedTimers(t *testing.T) {
 	f, _, _ := killObjectiveFixture(t, []taskdata.Step{
-		{Subtype: taskdata.StepHunter, Index: 1, Order: 1, MaxNum: 1, Key: "test_monster", NullScene: true, TrackInfo: "hunterinfo_9001"},
+		{Subtype: taskdata.StepHunter, Index: 1, Order: 1, MaxNum: 1, Key: "test_monster", TrackInfo: "hunterinfo_9001"},
 	})
 	taskTestNoTimers(t)
 	t.Setenv("NINEYIN_TASK_STUB", "guide")
@@ -471,7 +471,7 @@ func TestTaskStubStackedTimers(t *testing.T) {
 // 战斗汇的收尾（不是此刻直发）。
 func TestTaskKillProgressBotOwner(t *testing.T) {
 	f, _, target := killObjectiveFixture(t, []taskdata.Step{
-		{Subtype: taskdata.StepHunter, Index: 1, Order: 1, MaxNum: 1, Key: "test_monster", NullScene: true, TrackInfo: "hunterinfo_9001"},
+		{Subtype: taskdata.StepHunter, Index: 1, Order: 1, MaxNum: 1, Key: "test_monster", TrackInfo: "hunterinfo_9001"},
 	})
 	if !f.s.acceptNPCTask(f.pl, 9001, "test") {
 		t.Fatal("接取 9001 失败")
@@ -539,7 +539,7 @@ func collectSourceFixture(t *testing.T) *combatFixture {
 	t.Setenv("NINEYIN_TASK_STUB", "off")
 	taskObjectiveCatalog(t, taskdata.Task{ID: 9003, Title: "采药", AcceptNpc: "WorldNpc00001", SubmitNpc: "WorldNpc00001",
 		AcceptMenuKey: "CanAcceptMenu_9003", TitleKey: "title_9003", Steps: []taskdata.Step{
-			{Subtype: taskdata.StepCollect, Index: 1, Order: 1, MaxNum: 2, Key: "tool_kg_01", NullScene: true,
+			{Subtype: taskdata.StepCollect, Index: 1, Order: 1, MaxNum: 2, Key: "tool_kg_01",
 				TrackInfo: "collectinfo_9003", Source: "TEST_MONSTER"},
 		}})
 	blankTasks(f.pl)

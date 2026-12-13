@@ -12,6 +12,10 @@ import (
 // Cell 记录行的一格（六型载体；构造用 entergen.RecordInt / RecordDouble / …，
 // 那边的 RecordCell 就是本类型的别名）。表对格按值持有：写入、读回、操作
 // 日志三处互不共享指针，经指针改写读回的格不会波及表内。
+//
+// 串列没有「0 长度」形态：空串也是「长度 1（宽串 2）+ NUL」。客户端记录行
+// 解码器对 0 长度串取 data[len-1] 验结尾 NUL 会越界读（2026-12-12 真机：1341
+// 杀怪目标行 scene 列写成 0 长度，客户端当场崩），原先的 NullText 载体已删。
 type Cell struct {
 	Int      *uint32
 	Int64    *int64
@@ -19,9 +23,6 @@ type Cell struct {
 	Double   *float64
 	Text     *string
 	IsObject bool
-	// NullText 长度为 0 的窄串（区别于「长度 1、仅 NUL」的空串）：官服
-	// Task_Record 行里缺席的串列是 0 长度。
-	NullText bool
 }
 
 // Op 行操作类型。
@@ -332,7 +333,7 @@ func (r *Record) checkCell(col int, cell Cell) error {
 	case 6: // f64
 		ok = cell.Double != nil
 	case 7, 8: // 窄串 / 宽串
-		ok = cell.Text != nil || cell.NullText
+		ok = cell.Text != nil
 	}
 	if !ok {
 		return fmt.Errorf("%w: %s 第 %d 列（列型 %d）的格载体不符", ErrCells, r.schema.Name, col, colType)

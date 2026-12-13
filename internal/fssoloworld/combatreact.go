@@ -272,14 +272,23 @@ func (s *Server) releaseSelfBuffLocked(pl *Player, st *combatState) [][]byte {
 }
 
 // buffSlotFrame 玩家 buff 槽串帧 BufferInfoN：在身时为
-// "静态包ID,目标对象,own,等级,到期(1601 纪元毫秒),0"（各段大写十六进制），
+// "静态包ID,目标对象,own,等级,到期(1601 纪元毫秒),层数"（各段大写十六进制），
 // 摘除后为空串——槽 4 上是运行内功的常驻 buff 时不抹空（buffpanel.go
-// clearedBuffSlotText）。
+// clearedBuffSlotText）。到期位：持久 buff 发 0（架招主 buff）；末段：叠层 buff
+// 是层数（首次挂即 1），其余恒 0（官服队伍.pcapng 1102.806 / 入门 1543.803）。
 func (s *Server) buffSlotFrame(pl *Player, slot int, buff combatBuff, staticData int) []byte {
 	text := ""
 	ident := pl.wireIdent().orFixed()
 	if buff.id != "" {
-		text = fmt.Sprintf("%X,%X,%X,%d,%X,0", staticData, ident.objectID, ident.ownerID, buff.level, filetimeMS(buff.expireAt))
+		var expiry int64
+		stacks := 0
+		if !buff.expireAt.IsZero() {
+			expiry = filetimeMS(buff.expireAt)
+		}
+		if buff.overlay > 0 {
+			stacks = max(buff.stacks, 1)
+		}
+		text = fmt.Sprintf("%X,%X,%X,%d,%X,%d", staticData, ident.objectID, ident.ownerID, buff.level, expiry, stacks)
 	} else {
 		text = s.clearedBuffSlotText(pl, slot, entergen.Identity{ObjectID: ident.objectID, OwnerID: ident.ownerID})
 	}

@@ -241,9 +241,6 @@ func (s *Server) luaRecordValues(pl *Player, row int) ([]script.Value, bool) {
 				cur = track.Cur[k]
 			}
 			scene := step.Scene
-			if step.NullScene {
-				scene = ""
-			}
 			flags := int64(0)
 			if cur >= npcTaskStepMax(step) {
 				flags = int64(entergen.TaskRecordFlagDone)

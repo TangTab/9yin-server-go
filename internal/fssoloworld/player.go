@@ -262,6 +262,15 @@ type Player struct {
 	// 它分流——除此之外它就是普通在线玩家（NPC 索敌 / 命中链 / 每秒 tick 对它
 	// 原样生效）。下场后标记保留、只置 retired（在途定时器的帧仍要被丢弃）。
 	bot *botState
+	// atSelect 退到选角后的连接对象（selectreturn.go）：连接还在、角色已离场。
+	// 置位期间按连接键找「这个玩家」的战斗 / 脚本路径（playerByKey）一律当
+	// 不在线——与断线同义；选角（clientChooseRole）时清。只在事件循环上读写。
+	atSelect bool
+	// retired 角色已退到选角、对象已出册（selectreturn.go）：在途定时器经它发的
+	// 帧和存档一律丢弃。断线路径靠连接已断挡住这类帧，退到选角时连接没断。
+	// 写只在事件循环上；读还在两个定时器协程上（m26 看门狗、任务影像重发直接调
+	// sendToClient，不经事件循环），所以用原子量。
+	retired atomic.Bool
 }
 
 // jingMaiSession 经脉每秒结算的会话态。

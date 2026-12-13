@@ -349,6 +349,7 @@ func (vm *VM) registerExt() {
 		L.SetGlobal(name, L.NewFunction(vm.wrap(fn)))
 	}
 	vm.registerCultivation() // 修炼族（丹药脚本；api_cultivation.go）
+	vm.registerNpcDuel()     // NPC 对打（nx_npc_*；api_npcduel.go）
 	vm.registerStubs()
 }
 

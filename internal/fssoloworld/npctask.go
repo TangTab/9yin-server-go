@@ -31,7 +31,9 @@ package fssoloworld
 //   201 提交确认=完成簇（taskrecord.go）；
 //   500 剧情窗第 1 段／交互步确认（按任务当前步类型分流）；
 //   501..599 剧情窗 N 的续行：点击发窗 N+1，末窗续行=剧情步完成；
-//   601..699 剧情中断关窗。
+//   601..699 剧情中断关窗；
+//   700 重置任务（作废过的可重置引导战斗任务、出在任务自己的接取 NPC 上；
+//       taskreset.go）：点击＝从头再接。
 //
 // 任务状态同步（已接/目标行、步进、完成、追踪）见 taskrecord.go。
 
@@ -61,6 +63,9 @@ const (
 	npcTaskFlagStoryContinueBase int32 = 500
 	npcTaskFlagStoryLeaveBase    int32 = 600
 	npcTaskStoryMaxSegments      int32 = 99
+	// npcTaskFlagUncomplete 重置任务行（form_talk_data.lua g_menu_id.task_uncomplete；
+	// taskreset.go）：作废过的引导战斗任务在它自己的接取 NPC 上出这一行，点击从头再接。
+	npcTaskFlagUncomplete int32 = 700
 	// npcStoryLeaveTextDefault 剧情离行缺省文本键（源表 LeaveTextID 列几乎
 	// 恒 9607）。
 	npcStoryLeaveTextDefault = "9607"
@@ -73,6 +78,7 @@ type npcTaskLine struct {
 	TaskID    int
 	Submit    bool   // 200 可提交行
 	StoryID   string // 500 行：当前剧情步的剧情组 ID（story_menu_<组 ID>）
+	Reset     bool   // 700 行：重置任务（taskreset.go）
 	AcceptKey string // 100 行文案键（任务主表 CanAcceptMenu）
 }
 
@@ -159,13 +165,32 @@ func (s *Server) npcTaskStepWindow(catalog *taskdata.Catalog, pl *Player, config
 		}
 		return task, step, true
 	}
-	return taskdata.Task{}, taskdata.Step{}, false
+	// 绑定表只收接取 / 提交 / 剧情 NPC，交互步的目标 NPC 不一定在里面（1343 的 575：找
+	// funnpcborn003042 领水桶，它的绑定是空的）——再按本人已接的任务找一遍，任务号小的优先。
+	var found taskdata.Task
+	var foundStep taskdata.Step
+	for _, id := range pl.roleState.TaskAccepted {
+		task, ok := catalog.TaskByID(int(id))
+		if !ok || (found.ID != 0 && task.ID >= found.ID) {
+			continue
+		}
+		step, at := npcTaskStepAt(task, pl.roleState.TaskTrackOf(id), configID)
+		if !at || step.Subtype != taskdata.StepInteract || step.Scene == "" {
+			continue
+		}
+		found, foundStep = task, step
+	}
+	if found.ID == 0 {
+		return taskdata.Task{}, taskdata.Step{}, false
+	}
+	return found, foundStep, true
 }
 
 // npcTaskLines NPC 的主窗任务行集：绑定且在目录里的任务按 TID 升序——
 // 已接且当前步是本 NPC 的剧情步=500 行；已接且可提交（非自动提交）=200
-// 行；未接、有接取文案且前置闸放行=100 行。已接的交互步、已交且不能再接的
-// 任务、无接取文案的未接任务与前置没齐的不出行。截断至上限。
+// 行；未接、有接取文案且前置闸放行=100 行；作废过的可重置引导战斗任务、点的
+// 是它自己的接取 NPC=700 重置行（taskreset.go）。已接的交互步、已交且不能再
+// 接的任务、无接取文案的未接任务与前置没齐的不出行。截断至上限。
 func (s *Server) npcTaskLines(catalog *taskdata.Catalog, pl *Player, configID string, limit int) []npcTaskLine {
 	if catalog == nil || limit < 0 || strings.TrimSpace(configID) == "" {
 		return nil
@@ -196,6 +221,10 @@ func (s *Server) npcTaskLines(catalog *taskdata.Catalog, pl *Player, configID st
 		}
 		if s.npcTaskDone(pl, task) {
 			continue // 已交；可重复任务这一轮到了照旧出接取行（taskrepeat.go）
+		}
+		if s.npcTaskResettable(pl, catalog, task, configID) {
+			lines = append(lines, npcTaskLine{TaskID: task.ID, Reset: true})
+			continue // 作废过的可重置任务：出重置行（它本来也没有接取文案）
 		}
 		// 主表 NotShowMenu（字典「（支线专用）1 不显示接任务菜单」）：这种任务从别的
 		// 路径接（道具、活动界面…），主窗不出接取行。
@@ -247,6 +276,9 @@ func (s *Server) autoAcceptChainStarts(catalog *taskdata.Catalog, pl *Player, co
 	var added []int
 	for _, task := range catalog.TasksForNPC(configID) {
 		tid := uint32(task.ID)
+		if _, reset := taskResetGuide[task.ID]; reset && taskResetEnabled() {
+			continue // 可重置的引导战斗任务不首谈即接：作废之后由接取 NPC 的重置行重接（taskreset.go）
+		}
 		if task.AcceptMenuKey != "" || !(task.ChainRoot || task.ChainDriven) || pl.taskAcceptedContains(tid) || pl.taskCompletedContains(tid) {
 			continue
 		}
@@ -292,6 +324,9 @@ func npcTaskMenuFrames(lines []npcTaskLine) ([][]byte, error) {
 			flag, textKey = npcTaskFlagSubmit, "CompleteMenu_"+strconv.Itoa(line.TaskID)
 		case line.StoryID != "":
 			flag, textKey = npcTaskFlagDoing, "story_menu_"+line.StoryID
+		case line.Reset:
+			// 重置行：首键 ui_reset_task（「重置任务[{@0:task}]」）、次键 title_<TID> 作格式化参数。
+			flag, textKey = npcTaskFlagUncomplete, "ui_reset_task"
 		default:
 			if line.AcceptKey != "" {
 				textKey = line.AcceptKey
@@ -393,6 +428,8 @@ func (s *Server) handleNPCTaskMark(pl *Player, menu *npcActiveMenu, mark int32) 
 	case flag == npcTaskFlagSubmitChoice:
 		s.completeNPCTask(pl, taskID, npcTaskCompleteTail{npc: npc, closeTalk: true})
 		s.clearNPCMenu(pl)
+	case flag == npcTaskFlagUncomplete:
+		s.npcTaskReset(pl, menu, spawn.ConfigID, taskID) // 重置任务（taskreset.go）
 	case flag == npcTaskFlagDoing:
 		s.npcTaskConfirm(pl, menu, taskID, 1)
 	case flag > npcTaskFlagStoryContinueBase && flag <= npcTaskFlagStoryContinueBase+npcTaskStoryMaxSegments:

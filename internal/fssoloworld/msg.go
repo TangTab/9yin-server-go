@@ -86,14 +86,9 @@ func (s *Server) entryClientClosed(id1 uint32, p []byte) bool {
 		s.inner.SendToAllStore(0, 0x37,
 			accountLogoffFrame(clientID, serial, session, pl.Account))
 	}
-	// 0x04 下线存档（GM 热改后的 roleState 权威快照落库；无 roleState
-	// 的未进场会话跳过）。存档发出后不等待回执（0x03 trace 簿记）。
-	if pl.haveRoleState {
-		s.sendRoleSave(pl) // 副本实例内：锚点替换在此生效（gmsave.go）
-	}
-	s.cloneLeaveOnDisconnect(pl) // 副本实例销毁（断线不回跳，clonescene.go）
-	pl.cloneFlow = nil           // 进本读条在途的到点 AfterFunc 校验不过即空转
-	s.playerLeave(pl)            // 队伍自散 / 踢馆作废 / 采集收尾都在里面（server.go）
+	// 存档 → 离开副本实例 → playerLeave 清场（server.go leaveWorld）——byName
+	// 陈旧项即在此释放，重登同名角色不再被 "player already in game" 静默拒绝。
+	s.leaveWorld(pl, false)
 	return true
 }
 
@@ -110,6 +105,13 @@ func (s *Server) entryClientMessage(id1 uint32, p []byte) bool {
 	pl := s.players.FindByConnect(clientID, serial)
 	if pl == nil {
 		pl = s.players.AddPlayer(clientID, serial, "")
+	}
+	// 退到选角后的连接（selectreturn.go）：角色已离场，选角页上只认 selectPageOps 里
+	// 的几样，其余一概不受理——在途的 0x07 点击、0x0A 活动、0x1E 自定义没有角色可作用，
+	// 迟到的 0x09（切图加载中途退的）落到无档分支会把 golden 就绪簇发给选角页。
+	if pl.atSelect && !selectPageOps[mt] {
+		s.trace("select return: client=%d 选角页上的 op 0x%02X 忽略", clientID, mt+1)
+		return true
 	}
 	switch mt {
 	case clientMsgGetVerify:
@@ -238,6 +240,7 @@ func (s *Server) clientChooseRole(pl *Player, body []byte) bool {
 		s.trace("(SoloWorld::PlayerStateLogged)player already in game")
 		return false
 	}
+	pl.atSelect = false // 退到选角后重选：连接键从这一刻起又指一个要进场的玩家
 	s.players.SetupPlayerName(pl.Conn1, pl.Conn2, name)
 	s.players.SetPlayerState(pl, PlChoosing)
 	// 离线化身接管（offlineavatar.go）：化身存档先于查档走同一条 store 连接
@@ -611,13 +614,11 @@ func (s *Server) storeDelete(id1 uint32, p []byte) bool {
 		s.players.SetPlayerState(pl, PlLogged)
 	}
 	// 清单刷新（0x10 → 0x0D → 有角/无角 0x04）
-	req := make([]byte, 72)
-	binary.LittleEndian.PutUint32(req[0:], clientID)
-	binary.LittleEndian.PutUint32(req[4:], serial)
+	var account string
 	if pl != nil {
-		copy(req[8:], pl.Account)
+		account = pl.Account
 	}
-	s.inner.SendToAllStore(0, 0x10, req)
+	s.inner.SendToAllStore(0, 0x10, accountRolesQuery(clientID, serial, account))
 	return true
 }
 
@@ -697,8 +698,9 @@ func (s *Server) memberLeaveGame(id1 uint32, p []byte) bool {
 	clientID := binary.LittleEndian.Uint32(p[0:])
 	serial := binary.LittleEndian.Uint32(p[4:])
 	if pl := s.players.FindByConnect(clientID, serial); pl != nil {
-		// 不发 0x0C（2026-11-22 晚对齐 2433：离场零额外帧——客户端退到
-		// 选角直接断 TCP，帧送不到；重登序官方口径也无清场帧）。
+		// 不发 0x0C（2026-11-22 晚对齐 2433：这条离场零额外帧；重登序官方口径也
+		// 无清场帧）。客户端「返回选择角色」不走这里——连接不断，走 C2S 305 →
+		// selectreturn.go（离场帧 + 0x04 角色清单）。
 		s.playerLeave(pl)
 	}
 	return true

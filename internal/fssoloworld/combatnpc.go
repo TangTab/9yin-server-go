@@ -7,13 +7,13 @@ package fssoloworld
 //
 //	发现目标  NPC.LogicState=1 → 玩家关系行加行 → 玩家.LogicState=1 →
 //	          m24[npc,37,"npc_foundplayer"]
-//	追击      NPC.State="run"（位置经 0x1F 广播）
+//	追击      NPC.State="run"＋0x21 移动记录（目的地＋速度，客户端自己走；npcpursuit.go）
 //	起手      NPC.CurSkillID=技能 → CurSkillTarget=玩家 → [0x1F] →
 //	          m20[npc,动作,玩家,0,0.0]（动作 = 流程包 HitAction 轮转）
 //	命中      m24[玩家,17,伤害,0,0,技能,"SkillNormal",玩家名,NPC名,0]
 //	          → 玩家 HitHPRatio/HitHP → m205[npc,技能,玩家] → 收招
 //	          （NPC.CurSkillID="" → CurSkillTarget=None → m189[npc]）
-//	招架      m24[玩家,8,1,npc,技能,玩家名,NPC名] → 招架耐力 −5、怒 +4 →
+//	招架      m24[玩家,8,1,npc,技能,玩家名,NPC名] → 招架耐力 −5、怒 +2（用户裁决，官服帧 +4） →
 //	          穿透伤害照走 m24 17
 //	闪避      玩家 LastAttackerNpc/LastDodge → m24[玩家,7,1,npc,技能,…,100]
 //	脱战      NPC.LogicState=0
@@ -85,6 +85,14 @@ func (s *Server) npcWake(f *npcFighter, target uint64) {
 		f.mu.Unlock()
 		return
 	}
+	if f.heldLocked() {
+		// 脚本的延时指令在身：只进战斗态，不把人当对手（到点按指令去打脚本指的那个，
+		// npcduel.go npcHoldOrder）。记了对手的话，打它的人过一会儿关系超时就会把它
+		// 脱战、延时指令跟着被静默取消。
+		f.logic, f.fightAt = logicFighting, combatNow()
+		f.mu.Unlock()
+		return
+	}
 	f.logic = logicFighting
 	f.target = target
 	f.fightAt = combatNow()
@@ -102,6 +110,13 @@ func (s *Server) npcReact(f *npcFighter) {
 
 // npcThink NPC 战斗决策：目标失效/超时 → 脱战；超距 → 追击；贴身 → 起手。
 func (s *Server) npcThink(f *npcFighter) {
+	if s.npcDuelHeld(f) {
+		return // 脚本的延时指令在身：到点才出手（npcduel.go npcEngageAfter）
+	}
+	if s.npcDuelTargeted(f) {
+		s.npcDuelThink(f) // 对手是 NPC：另一条决策与命中链（npcduel.go）
+		return
+	}
 	pl := s.playerByKey(f.target)
 	now := combatNow()
 	f.mu.Lock()
@@ -132,8 +147,8 @@ func (s *Server) npcThink(f *npcFighter) {
 	target := pl.roleState.Position
 	dx, dz := target[0]-f.pos[0], target[2]-f.pos[2]
 	distance := math.Hypot(dx, dz)
-	// 目标拉开且久未交手 → 脱战回归。
-	if now.Sub(f.fightAt) >= npcCalmDelay && distance > npcAttackRange*4 {
+	// 目标拉开且久未交手 → 脱战回归（主动怪追警戒范围内的目标不算逃走，npcpursuit.go）。
+	if now.Sub(f.fightAt) >= npcCalmDelay && distance > npcAttackRange*4 && !s.npcHoldsTarget(f, target) {
 		f.mu.Unlock()
 		s.npcCalm(f, "target escaped")
 		return
@@ -146,7 +161,18 @@ func (s *Server) npcThink(f *npcFighter) {
 			s.npcCalm(f, "chase range")
 			return
 		}
-		// 追击：向目标推进一步，位置经 0x1F 广播，State=run。
+		if npcFixed(f) {
+			// 固定不动的怪：不挪窝，原地转身盯着目标等它进身（npcpursuit.go）。
+			// 朝向没变 npcFaceFrame 回 nil：空帧不能入汇（下发时越界）。
+			if face := npcFaceFrame(f, target); face != nil {
+				sink.add(face, nil, false)
+			}
+			f.mu.Unlock()
+			s.after(npcChaseStep, func() { s.npcThink(f) })
+			sink.flush()
+			return
+		}
+		// 追击：向目标推进一步，位移经 0x21 移动记录广播（目的地＋速度），State=run。
 		speed := npcRunSpeed(f)
 		step := min(distance-2.0, speed*npcChaseStep.Seconds())
 		if norm := math.Hypot(dx, dz); norm > 1e-6 {
@@ -158,22 +184,38 @@ func (s *Server) npcThink(f *npcFighter) {
 			f.moving = true
 			sink.npcProp(f, "State", entergen.StringValue(enterRUN))
 		}
-		sink.add(entergen.LocationFrame(f.spawn.ObjectID, f.spawn.OwnerID,
-			float32(f.pos[0]), float32(f.pos[1]), float32(f.pos[2]), float32(f.pos[3])), nil, false)
+		at := f.pos
+		at[3] = npcHeading(f.pos, target)
+		sink.subject(f)
+		sink.add(npcMoveFrame(f, at, speed), nil, false)
 		f.mu.Unlock()
 		s.after(npcChaseStep, func() { s.npcThink(f) })
 		sink.flush()
 		return
 	}
-	// 贴身且过了起手间隔：起手。
+	// 贴身：固定不动的怪先转向目标（追过来的怪行进中就朝着目标了；官服迟谷 #4038 转身
+	// 在 #4057 起手之前），再停步（State 清回、客户端走完最后一步停在服务端的位置上）。
+	if npcFixed(f) {
+		if face := npcFaceFrame(f, target); face != nil { // 朝向没变回 nil，空帧不入汇
+			sink.add(face, nil, false)
+		}
+	}
+	if f.moving {
+		f.moving = false
+		sink.subject(f)
+		sink.npcProp(f, "State", entergen.StringValue(""))
+	}
+	// 过了起手间隔才起手。
 	if now.Before(f.nextCast) {
 		f.mu.Unlock()
 		s.after(npcChaseStep, func() { s.npcThink(f) })
+		sink.flush()
 		return
 	}
 	refs := s.npcSkills(f)
 	if len(refs) == 0 {
 		f.mu.Unlock()
+		sink.flush()
 		return
 	}
 	f.step++
@@ -181,8 +223,6 @@ func (s *Server) npcThink(f *npcFighter) {
 	if len(ref.def.Flow.HitActions) > 0 {
 		ref.action = ref.def.Flow.HitActions[(f.step-1)%len(ref.def.Flow.HitActions)]
 	}
-	wasMoving := f.moving
-	f.moving = false
 	f.castSeq++
 	f.cast = &npcCast{skill: ref.def, action: ref.action, seq: f.castSeq}
 	f.cast.aux = s.registerAux(&auxObject{kind: script.HelperSkill, config: ref.def.ID, script: ref.def.LuaScript,
@@ -193,9 +233,6 @@ func (s *Server) npcThink(f *npcFighter) {
 	sink.subject(f)
 	sink.npcProp(f, "CurSkillID", entergen.StringValue(ref.def.ID))
 	sink.npcProp(f, "CurSkillTarget", entergen.ObjectValue(ident.objectID, ident.ownerID))
-	if wasMoving {
-		sink.npcProp(f, "State", entergen.StringValue(""))
-	}
 	sink.add(entergen.LocationFrame(f.spawn.ObjectID, f.spawn.OwnerID,
 		float32(f.pos[0]), float32(f.pos[1]), float32(f.pos[2]), float32(f.pos[3])), nil, false)
 	sink.pubCustom(20, sink.npcValue(f), entergen.CustomString(ref.action), sink.playerObject(),
@@ -210,12 +247,13 @@ func (s *Server) npcThink(f *npcFighter) {
 	sink.flush()
 }
 
-// npcRunSpeed 追击速度（m/s）：战斗行 RunSpeed（十分之一米单位）/10，缺省 4.5。
+// npcRunSpeed 追击速度（m/s）：战斗行 RunSpeed 是四分之一米单位（22 → 5.5 米/秒，官服
+// 打手线上的速度），缺省 4.5。
 func npcRunSpeed(f *npcFighter) float64 {
 	speed := 4.5
 	if f.spawn.Combat != nil {
 		if value := f.spawn.Combat.Int("RunSpeed"); value > 0 {
-			speed = float64(value) / 10
+			speed = float64(value) / npcSpeedUnit
 		}
 	}
 	return math.Max(speed, 1.0)
@@ -251,7 +289,8 @@ func (s *Server) npcResolveHit(f *npcFighter, seq int, ref npcSkillRef, plan hit
 	if relation < 0 {
 		st.live.relations = append(st.live.relations, fightRelation{target: key, at: now})
 	} else {
-		st.live.relations[relation].at = now
+		// 交上手了：发现关系转普通关系（npcduel.go npcFoundPlayer）。
+		st.live.relations[relation].at, st.live.relations[relation].found = now, false
 	}
 	props := make(map[string]float64, len(s.playerPanel(pl))+6)
 	for name, value := range s.playerPanel(pl) {
@@ -284,7 +323,7 @@ func (s *Server) npcResolveHit(f *npcFighter, seq int, ref npcSkillRef, plan hit
 	// 帧序按结果分形（抓包 218.058 / 225.883 / 223.954）：
 	//
 	//	闪避  LastAttackerNpc → LastDodge → m24 7 → 关系行
-	//	招架  m24 8 → 关系行 → 怒 +4 → 招架耐力 −5 → 战意 +2 → HP
+	//	招架  m24 8 → 关系行 → 怒 +2 → 招架耐力 −5 → 战意 +2 → HP
 	//	命中  怒 +1 → HP → 关系行
 	//
 	// 其后（未闪避）m24 17。
@@ -299,15 +338,19 @@ func (s *Server) npcResolveHit(f *npcFighter, seq int, ref npcSkillRef, plan hit
 			sink.priv("LogicState", entergen.ByteValue(logicFighting))
 		}
 	}
-	applyHit := func() {
+	applyHit := func() []entergen.IndexedProperty {
 		// PvE 不把玩家打倒：致命伤钳到 1 点（重伤 / 休克只有 PvP，pvp.go）；淤血线不下移
 		// （官服淤血样本全是玩家打的）。
 		st.live.hp = max(st.live.hp-int(result.Damage), 1)
+		var props []entergen.IndexedProperty
 		if r, ok := st.live.hpRatioChange(); ok {
-			sink.priv("HPRatio", entergen.Int32Value(r))
+			props = append(props, entergen.NamedProperty("HPRatio", entergen.Int32Value(r)))
 		}
-		sink.priv("HP", entergen.Int32Value(int32(st.live.hp)))
+		return append(props, entergen.NamedProperty("HP", entergen.Int32Value(int32(st.live.hp))))
 	}
+	// parriedFrames 招架一击的生存值帧（怒 / 招架耐力 / 战意 / 血）：数值在锁里结、帧在
+	// 锁外发——架招 buff 在身时格挡触发的后续 buff 簇排在它们之前（官服入序，stance.go）。
+	var parriedFrames []entergen.IndexedProperty
 	switch {
 	case result.Miss:
 		sink.priv("LastAttackerNpc", entergen.StringValue(f.spawn.ConfigID))
@@ -323,23 +366,34 @@ func (s *Server) npcResolveHit(f *npcFighter, seq int, ref npcSkillRef, plan hit
 		relationFrame()
 		if st.live.sp < st.live.maxSP {
 			st.live.sp = min(st.live.sp+parryTakenSPGain, st.live.maxSP)
-			sink.priv("SP", entergen.Int32Value(int32(st.live.sp)))
+			parriedFrames = append(parriedFrames, entergen.NamedProperty("SP", entergen.Int32Value(int32(st.live.sp))))
 		}
 		st.live.parry = max(st.live.parry-parryValuePerHit, 0)
-		sink.priv("ParryRatio", entergen.Int32Value(hpRatio(st.live.parry, int(maxParry))))
-		sink.priv("ParryValue", entergen.Int32Value(int32(st.live.parry)))
+		parriedFrames = append(parriedFrames,
+			entergen.NamedProperty("ParryRatio", entergen.Int32Value(hpRatio(st.live.parry, int(maxParry)))),
+			entergen.NamedProperty("ParryValue", entergen.Int32Value(int32(st.live.parry))))
 		if st.live.fp < st.live.maxSP {
-			st.live.fp = min(st.live.fp+hitSPGain, st.live.maxSP)
-			sink.priv("FP", entergen.Int32Value(int32(st.live.fp)))
+			st.live.fp = min(st.live.fp+parryFocusGain, st.live.maxSP)
+			parriedFrames = append(parriedFrames, entergen.NamedProperty("FP", entergen.Int32Value(int32(st.live.fp))))
 		}
-		applyHit()
+		parriedFrames = append(parriedFrames, applyHit()...)
 	default:
 		if st.live.sp < st.live.maxSP {
 			st.live.sp = min(st.live.sp+hitTakenSPGain, st.live.maxSP)
 			sink.priv("SP", entergen.Int32Value(int32(st.live.sp)))
 		}
-		applyHit()
+		for _, p := range applyHit() {
+			sink.priv(p.Name, p.Value)
+		}
 		relationFrame()
+	}
+	st.mu.Unlock()
+	if result.Parried {
+		// 架招 buff 在身：格挡触发的后续 buff 簇（没有架招 buff 时零帧）。
+		s.stanceParryTrigger(pl, npcHandle(f), sink)
+		for _, p := range parriedFrames {
+			sink.priv(p.Name, p.Value)
+		}
 	}
 	if !result.Miss {
 		sink.pubCustom(24, sink.playerObject(), entergen.CustomInt(17), entergen.CustomInt(int32(result.Damage)),
@@ -347,7 +401,6 @@ func (s *Server) npcResolveHit(f *npcFighter, seq int, ref npcSkillRef, plan hit
 			entergen.CustomString(class), entergen.CustomString(pl.Name), entergen.CustomString(f.spawn.ConfigID),
 			entergen.CustomInt(int32(btoi(result.Crit))))
 	}
-	st.mu.Unlock()
 	// NPC 命中附带 debuff（破架等）：判定簇之后、m205 之前，被招架的一击
 	// 同样生效（combatreact.go npcHitSpecs；帧序 jn1 3229-3247）。
 	if !result.Miss {
@@ -423,9 +476,20 @@ func (s *Server) npcCalm(f *npcFighter, reason string) {
 		f.mu.Unlock()
 		return
 	}
+	prev, hadDuel := f.target, f.duel != nil // 先记下对手：下一行就清了
 	f.logic, f.target, f.cast, f.fightAt = logicNormal, 0, nil, time.Time{}
 	f.wakeDue = false
+	if hadDuel {
+		f.duel.calmLocked()
+	}
 	f.mu.Unlock()
+	if npcTargetIsNPC(prev) {
+		// 对手是 NPC：它没有别的对手就退出战斗态（npcduel.go）。
+		if t := s.fighterByHandle(prev &^ npcTargetNPC); t != nil {
+			s.npcDuelRelease(t)
+		}
+	}
+	s.npcFoundReleased(f) // 被它发现过、还没交手的玩家：删关系行，同刻进警戒态
 	s.npcBroadcast(f, npcProperty(f, "LogicState", entergen.ByteValue(logicNormal)))
 	s.trace("combat: npc %s 脱战（%s）", f.spawn.ConfigID, reason)
 	if !passive(f.spawn) {
@@ -445,7 +509,8 @@ func (s *Server) npcCalmFor(f *npcFighter, target uint64) {
 	}
 }
 
-// npcBroadcast 给同场景看得见该 NPC 的全部玩家下发帧。
+// npcBroadcast 给同场景看得见该 NPC 的全部玩家下发帧（空帧跳过：编码失败回的 nil
+// 直接下发会越界）。
 func (s *Server) npcBroadcast(f *npcFighter, frames ...[]byte) {
 	for _, pl := range s.players.Snapshot() {
 		if pl.State != PlOnline {
@@ -458,6 +523,9 @@ func (s *Server) npcBroadcast(f *npcFighter, frames ...[]byte) {
 			continue
 		}
 		for _, frame := range frames {
+			if len(frame) == 0 {
+				continue // 空帧不下发（sendToClientRaw 要读帧头）
+			}
 			s.sendToClient(pl, frame)
 		}
 	}
@@ -475,24 +543,38 @@ func npcProperty(f *npcFighter, name string, value entergen.PropertyValue) []byt
 // npcReturn 走回出生点（每拍推进一步；到位后恢复姿态并回满血）。
 func (s *Server) npcReturn(f *npcFighter) {
 	f.mu.Lock()
-	if f.dead || f.logic == logicFighting {
+	if f.dead || f.logic == logicFighting || (f.duel != nil && f.duel.travelOwned) {
 		f.mu.Unlock()
-		return
+		return // 脚本移动接管了（npcduel.go npcTravelTo）：归位链作废，不来回拽
 	}
 	home := [4]float64{float64(f.spawn.X), float64(f.spawn.Y), float64(f.spawn.Z), float64(f.spawn.Orient)}
 	dx, dz := home[0]-f.pos[0], home[2]-f.pos[2]
 	var frames [][]byte
 	var removals [][]byte
 	if math.Hypot(dx, dz) <= 0.5 {
+		wasMoving := f.moving
 		// 回满血前把身上的 buff 逐个摘掉（发 m169 摘帧），不静默清空。
 		for _, buff := range f.buffs {
 			removals = append(removals, s.buffFrame(false, npcHandle(f), buff))
 		}
 		f.clearBuffSourcesLocked()
+		// 回满血前血确实少了（玩家打的、对打引擎打的都算——对打引擎的掉血帧不走比值缓存）：
+		// 发一帧把血条补满。本来就满血、也没发过掉血帧的不发。
+		wounded := f.hp < f.maxHPLocked() || f.hpShown >= 0
 		f.pos, f.hp, f.buffs, f.moving = home, f.maxHPLocked(), nil, false
+		f.bruise = 0
+		if wounded {
+			f.hpShown, f.hitShown = -1, -1
+			frames = append(frames, npcAllProps(f,
+				entergen.NamedProperty("HPRatio", entergen.Int32Value(100)),
+				entergen.NamedProperty("HitHPRatio", entergen.Int32Value(100))))
+		}
 		rest := f.spawn.RestAction()
 		if frame := npcProperty(f, "State", entergen.StringValue(rest)); frame != nil {
 			frames = append(frames, frame)
+		}
+		if wasMoving { // 追击 / 归位途中到的家：停步记录跟在姿态之后（先状态后运动目的地）
+			frames = append(frames, npcStopFrame(f, f.pos))
 		}
 	} else {
 		step := min(math.Hypot(dx, dz), npcRunSpeed(f)*npcChaseStep.Seconds())
@@ -503,8 +585,9 @@ func (s *Server) npcReturn(f *npcFighter) {
 			f.moving = true
 			frames = append(frames, npcProperty(f, "State", entergen.StringValue(enterRUN)))
 		}
-		frames = append(frames, entergen.LocationFrame(f.spawn.ObjectID, f.spawn.OwnerID,
-			float32(f.pos[0]), float32(f.pos[1]), float32(f.pos[2]), float32(f.pos[3])))
+		at := f.pos
+		at[3] = npcHeading(f.pos, home)
+		frames = append(frames, npcMoveFrame(f, at, npcRunSpeed(f)))
 		s.after(npcChaseStep, func() { s.npcReturn(f) })
 	}
 	f.mu.Unlock()
@@ -576,8 +659,10 @@ func (s *Server) npcRespawn(f *npcFighter, deathSeq int) {
 	}
 	f.clearBuffSourcesLocked()
 	f.dead, f.hp, f.buffs = false, f.maxHPLocked(), nil
+	f.bruise, f.hpShown, f.hitShown = 0, -1, -1 // 重新物化：血条从头来（combatcore.go npcHurtAllProps）
 	f.logic, f.target, f.cast, f.fightAt, f.moving = logicNormal, 0, nil, time.Time{}, false
 	f.stunUntil, f.knockbacks = time.Time{}, 0
+	f.duel = nil   // 对打状态从头来（npcduel.go）
 	f.stunSeq++    // 死前的硬直收尾回调作废
 	f.gather = nil // 采集点回场：次数簿记重来（lifegather.go）
 	f.pos = [4]float64{float64(f.spawn.X), float64(f.spawn.Y), float64(f.spawn.Z), float64(f.spawn.Orient)}
@@ -619,9 +704,11 @@ func (s *Server) npcRespawn(f *npcFighter, deathSeq int) {
 // 就是「头目出现在湖滩」、玩家进它的警戒范围它就打过来；木桩 / 踢馆怪 / 脚本
 // 对象不在此列（照旧只在被打时还手）。
 func (s *Server) npcAggroTick() {
+	s.npcFoundTick() // 发现关系的核对（NPC 索敌关着时对手死了也要收）
 	if !combatEnabled() || !npcAIEnabled() {
 		return // 仇恨属于 NPC AI：NINEYIN_NPC_AI=off 的 A/B 开关关着时索敌也停
 	}
+	seen := map[string]bool{} // 模板 EnemyNpcRec 自动结仇按场景一眼（npcduel.go）
 	for _, pl := range s.players.Snapshot() {
 		if pl.State != PlOnline || s.npcTaskMoviePlaying(pl) {
 			continue
@@ -631,6 +718,11 @@ func (s *Server) npcAggroTick() {
 		pl.npcMu.Unlock()
 		if scene == "" {
 			continue
+		}
+		if !seen[scene] {
+			seen[scene] = true
+			s.npcEnemyRecTick(scene)
+			s.npcDuelSweep(scene) // 打它的人已经不在了的，脱身（npcduel.go）
 		}
 		pos := pl.roleState.Position
 		for _, spawn := range s.sceneNPCCatalog(scene).spawns {
@@ -656,7 +748,9 @@ func (s *Server) npcTryAggro(scene string, spawn npcfeed.Spawn, pl *Player, pos 
 		return
 	}
 	if f := s.fighterFor(scene, spawn); !f.isDead() && f.logicState() == logicNormal {
+		// 延时指令在身的只进战斗态、不把玩家当对手（npcWake 里挡），发现簇照做。
 		s.npcWake(f, persistKey(pl.Conn1, pl.Conn2))
+		s.npcFoundPlayer(f, pl) // 发现那一刻就登记交手（npcduel.go）
 	}
 }
 

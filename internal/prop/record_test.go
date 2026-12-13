@@ -90,7 +90,9 @@ func TestValidationRejectsMisplacedCarrier(t *testing.T) {
 	if rec.Len() != 0 || rec.PendingOps() != 0 {
 		t.Fatal("被拒的写入不该留行、不该记操作")
 	}
-	// 零值格放行（编码为零值）；串列的 NULL 串放行。
+	// 零值格放行（编码为零值）；串列没有「0 长度」形态——串列给别的载体
+	// 拒收（2026-12-12：原先放行的 NullText 载体会编码成 0 长度窄串，客户端
+	// 解码越界，已删）。
 	text, err := New("Repute_Record") // str / int32 / int32
 	if err != nil {
 		t.Fatal(err)
@@ -98,8 +100,8 @@ func TestValidationRejectsMisplacedCarrier(t *testing.T) {
 	if _, err := text.Append(Cell{}, Cell{}, Cell{}); err != nil {
 		t.Fatalf("零值格应放行：%v", err)
 	}
-	if _, err := text.Append(Cell{NullText: true}, i32(1), i32(0)); err != nil {
-		t.Fatalf("NULL 串应放行：%v", err)
+	if _, err := text.Append(i32(1), i32(1), i32(0)); !errors.Is(err, ErrCells) {
+		t.Fatalf("串列给 int 载体应报 ErrCells，得 %v", err)
 	}
 }
 

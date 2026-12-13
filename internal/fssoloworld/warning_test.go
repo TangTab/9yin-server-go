@@ -143,7 +143,8 @@ func TestLockItemSkillFromNormalEngages(t *testing.T) {
 	hp := f.hp()
 	got = wantText(f.pump(1634 * time.Millisecond))
 	want := wantText([]string{"view41.1:CurTargetCount=1", "me:FP=2", "me:SP=36", "me:rec114[0.1]=T",
-		f.hit17("skill_musejuben_8", "SkillLock", hp-f.hp()), "me:MaxHits=1", "m205(me,s:skill_musejuben_8,npc)"})
+		f.hit17("skill_musejuben_8", "SkillLock", hp-f.hp()), "me:MaxHits=1", "m205(me,s:skill_musejuben_8,npc)",
+		npcHurtFrame("npc", 9000, 8650, 350, 0)})
 	if got != want {
 		t.Fatalf("首击应只刷新关系行、不重发交手帧:\n got: %s\nwant: %s", got, want)
 	}

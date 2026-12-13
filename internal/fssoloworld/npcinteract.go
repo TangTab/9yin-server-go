@@ -22,6 +22,7 @@ package fssoloworld
 
 import (
 	"encoding/binary"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -154,16 +155,48 @@ func npcServiceLabel(mark uint16) string {
 // 完——就绪屏障=ClientReady 后**首条上行活动消息**（op0x0A/0x1E 到达
 // 即 stage_main 已在跑）；固定延时不可靠（场景资源加载时长不定）。
 // 30s 兜底防客户端哑巴永不物化。
+//
+// 屏障之外还有一个下限（2026-12-13）：官服建首批 NPC 不跟着头几条活动
+// 消息走，而是 ClientReady 后 1.04–1.10 秒（手里九份官服抓包 16 次进场，
+// 15 次落在这里、一次 1.28；tmp/spawn59635/readygap.py）。头几条活动消息
+// 就建＝比官服早一秒出场（新手副本里赵子亟跟三只触发器是这一批）。
 
 var (
 	npcPendingMu  sync.Mutex
-	npcPendingSet = map[uint32]*Player{} // connID → 待物化玩家
+	npcPendingSet = map[uint32]*npcPending{} // connID → 待物化玩家
 )
 
-// npcMaterializeArm clientReady 挂账（30s 兜底强制物化）。
+// npcPending 一笔物化挂账：不早于哪一刻发、到点的定时器排过没有。定时器
+// 按这笔账的指针认账——同一连接重新进场会换一笔，旧定时器到点不动新账。
+type npcPending struct {
+	pl        *Player
+	notBefore time.Time
+	timer     bool // 活动消息到了、下限没到：到点的定时器排过了（后面的活动消息不再排）
+}
+
+// npcMaterializeDelay ClientReady 到建 NPC 的最短间隔，缺省官服口径 1060 毫秒
+// （16 次进场的中位）；NINEYIN_NPC_DEFER_MS 改，0＝首条活动消息一到就建。
+func npcMaterializeDelay() time.Duration {
+	value := strings.TrimSpace(os.Getenv("NINEYIN_NPC_DEFER_MS"))
+	if value == "" {
+		return 1060 * time.Millisecond
+	}
+	n, err := strconv.Atoi(value)
+	if err != nil || n < 0 {
+		return 1060 * time.Millisecond
+	}
+	return time.Duration(n) * time.Millisecond
+}
+
+// npcMaterializeArm clientReady 挂账（30s 兜底强制物化）。首批 NPC 不早于
+// ClientReady＋npcMaterializeDelay；AI 玩家没有客户端要等，挂账即可发。
 func (s *Server) npcMaterializeArm(pl *Player) {
+	notBefore := time.Now()
+	if pl.bot == nil {
+		notBefore = notBefore.Add(npcMaterializeDelay())
+	}
 	npcPendingMu.Lock()
-	npcPendingSet[pl.Conn1] = pl
+	npcPendingSet[pl.Conn1] = &npcPending{pl: pl, notBefore: notBefore}
 	npcPendingMu.Unlock()
 	time.AfterFunc(30*time.Second, func() { s.npcMaterializeFallback(pl) })
 }
@@ -172,7 +205,8 @@ func (s *Server) npcMaterializeArm(pl *Player) {
 // （下线即撤账见 npcMaterializeDisarm；同 conn 重登后旧定时器不动新账）。
 func (s *Server) npcMaterializeFallback(pl *Player) {
 	npcPendingMu.Lock()
-	pending := npcPendingSet[pl.Conn1] == pl
+	p := npcPendingSet[pl.Conn1]
+	pending := p != nil && p.pl == pl
 	delete(npcPendingSet, pl.Conn1)
 	npcPendingMu.Unlock()
 	if !pending {
@@ -195,13 +229,46 @@ func (s *Server) npcMaterializeDisarm(pl *Player) {
 	npcPendingMu.Unlock()
 }
 
-// npcMaterializeOnActivity 首条上行活动消息触发（幂等；已物化直通）。
+// npcMaterializeOnActivity 首条上行活动消息触发（幂等；已物化直通）。屏障
+// 过了但官服那一秒还没到：只记一笔、排一个到点的定时器，到点再发
+// （npcMaterializeDue）；下限已过（或 AI 玩家）就地发。
 func (s *Server) npcMaterializeOnActivity(pl *Player) {
 	npcPendingMu.Lock()
-	_, pending := npcPendingSet[pl.Conn1]
+	p := npcPendingSet[pl.Conn1]
+	if p == nil || p.pl != pl {
+		npcPendingMu.Unlock()
+		return
+	}
+	wait := time.Until(p.notBefore)
+	if wait > 0 {
+		due := !p.timer
+		p.timer = true
+		npcPendingMu.Unlock()
+		if due {
+			time.AfterFunc(wait, func() { s.onEventLoop(func() { s.npcMaterializeDue(p) }) })
+		}
+		return
+	}
 	delete(npcPendingSet, pl.Conn1)
 	npcPendingMu.Unlock()
-	if !pending {
+	s.npcMaterializeSend(pl, "activity")
+}
+
+// npcMaterializeDue 挂账到期（事件循环上）：账还是这一笔才发——下线撤了账、
+// 重新进场换了账的都不发；人还在线且仍在册才物化（退到选角的账不撤，靠这个
+// 挡；同兜底）。
+func (s *Server) npcMaterializeDue(p *npcPending) {
+	npcPendingMu.Lock()
+	mine := npcPendingSet[p.pl.Conn1] == p
+	if mine {
+		delete(npcPendingSet, p.pl.Conn1)
+	}
+	npcPendingMu.Unlock()
+	if !mine {
+		return
+	}
+	pl := p.pl
+	if pl.State != PlOnline || s.players.FindByConnect(pl.Conn1, pl.Conn2) != pl {
 		return
 	}
 	s.npcMaterializeSend(pl, "activity")

@@ -15,17 +15,20 @@ package fssoloworld
 //	受击方关系行加 / 刷新〔私〕 → 受击方 LogicState=1 → 攻方关系行加 / 刷新〔私〕 →
 //	攻方 LogicState=1 → 受击方还击关系表加 / 刷新〔私〕（对方是正当防卫就不记）→
 //	闪避   攻方 FP+2 → m24[受击者,7,1,攻方,技能,受击者名,攻方名,102]
-//	招架   m24[受击者,8,1,攻方,技能,受击者名,攻方名] → 受击者 SP+4 / 招架耐力 −5 / FP+2 / 血
+//	招架   m24[受击者,8,1,攻方,技能,受击者名,攻方名] → 受击者 SP+2 / 招架耐力 −5 / FP+2 / 血
 //	       → m24[受击者,17,穿透后伤害,0,伤害系,技能,逻辑类,受击者名,攻方名,暴击] → 连击
 //	命中   [m24 12 破架提示] → 攻方战意 / 怒 → 受击者血 → m24 17 →
 //	       [受击者淤血线〔私〕] → m18 → [m24 10 连击〔私〕] →
 //	       [破架：挂 buf_CantParry → 摘 BuffInParry → 松架簇，都只给受击者] → [m24 40 特效]
 //	其后   m205[攻方,技能,目标…]（玩家排在 NPC 前面）；生存值另以 0x2D 给对端（peermirror.go）
 //
-// 得失    进攻方命中 FP+3（怒不动）；正当防卫的一方命中 SP+2（战意不动）；目标闪避 FP+2；
-//          受击未招架 SP+1；招架 SP+4、FP+2、招架耐力 −5，攻方不得战意也不得怒、连击照记
-//          （2911.494 第二击被招架后 m24[A,10,2]）。官服样本里「正当防卫」的一方同时是和平
-//          模式，两种读法分不开，这里按是不是正当防卫分。
+// 得失    打人命中（对方没格挡）怒 +2，进攻方、正当防卫同值；战意只有进攻方 +3；目标闪避
+//          FP+2；受击未招架 SP+1；招架 SP+2、FP+2、招架耐力 −5，攻方不得战意也不得怒、连击照记
+//          （2911.494 第二击被招架后 m24[A,10,2]）。怒这四条是用户 2026-12-13 的裁决（进度
+//          §173），与官服帧有两处不同：官服招架 SP+4、进攻方命中怒不动（A 线 2921.347 只有
+//          FP=3；样本里正当防卫的一方同时是和平模式，两种读法分不开。§173 审查对过 A 线：
+//          2911–2934 A 的怒气帧一帧没有、2934.912 脱战只推 FP=0，即这场怒气全程 0——不是
+//          满怒不发；进攻方命中玩家的样本只有这一条）。
 // 比值帧  HPRatio / HitHPRatio 只在比值跨档时发，HP / HitHP 每次变化都发（2916.118 跨档带
 //          HPRatio，2918.842 / 2919.312 同档只发数值；hpRatioChange / hitRatioChange）。
 // 淤血    HitHP＝回血上限：被玩家打中下移 ⌊实际掉的血 / 2⌋（6→3、9→4、4→2、2→1）；站立回血
@@ -58,7 +61,7 @@ package fssoloworld
 // 解释，一律按 1 ＋ FP+2）、命中时官服发两帧 HP（2921.338：28266→28272、3012.088：848→849，
 // 净掉血＝m24 17 的伤害，这里只发净值）、对端的 buff 槽（BufferInfo3–11 官服经 0x2D 可见，
 // 这里没镜像；CantBeSkillLocked 两位官服在 0x2D，这里按 0x10 转）、m24 17 的第四参（官服
-// 600，这里 0）、m24 12 的旁观者形、FP+3 与 SP+2 的读法、攻方命中簇里的经脉提示
+// 600，这里 0）、m24 12 的旁观者形、攻方命中簇里的经脉提示
 // m1 [2,"8066"]（「战斗可以获得真气…」，经脉那一面的事，这里没发）。
 //
 // 看官服帧的坑：tmp/freshman/timeline.py 旧版把自定义值里的 float32（类型 4）当 int64 读，
@@ -104,10 +107,10 @@ const (
 	// playerPvPCalmDelay 玩家对手的关系行超时（官服 10.04s / 9.96s 删行）；NPC 对手仍是
 	// playerCalmDelay（5s）。删行后照例再过 npcCalmDelay 进警戒态（12.0～13.1s）。
 	playerPvPCalmDelay = 10 * time.Second
-	// PvP 的战意 / 怒得失（官服两条线逐帧）：进攻方命中 FP+3、正当防卫命中 SP+2、
-	// 目标闪避 FP+2（怒不动）；受击方的得失与 NPC 命中同值（combat.go）。
+	// PvP 的战意得失（官服两条线逐帧）：进攻方命中 FP+3、目标闪避 FP+2（怒不动）。怒与
+	// NPC 命中同值（combat.go）：打人命中 +2——官服只有正当防卫的一方命中 SP+2、进攻方
+	// 怒不动，用户裁决进攻方同样 +2（进度 §173）。
 	pvpAggressorFocus = 3
-	pvpDefenderRage   = 2
 	pvpDodgeFocus     = 2
 	// pvpDodgeFlag m24 7 末位：玩家闪避是 102（NPC 闪避是 100）。
 	pvpDodgeFlag = 102
@@ -610,20 +613,28 @@ func (s *Server) hitPlayer(pl *Player, def skilldata.Definition, victim *Player,
 	var bruise []entergen.IndexedProperty
 	record := false
 	if result.Parried {
-		// 招架：判定帧 → 受击者怒 +4 / 招架耐力 −5 / 战意 +2 / 血（B 线 2911.011）。
+		// 招架：判定帧 → 受击者怒 +2（官服 +4，用户裁决）/ 招架耐力 −5 / 战意 +2 / 血（B 线 2911.011）。
 		sink.playerCustom(victim, 24, playerValue(victim), entergen.CustomInt(8), entergen.CustomInt(1), playerValue(pl),
 			entergen.CustomString(def.ID), entergen.CustomWideString(victim.Name), entergen.CustomWideString(pl.Name))
 		if wasSitting {
 			sink.exitSitFrames(victim)
 		}
+		vitals := len(sink.frames)
 		vst.mu.Lock()
 		gainRageLocked(vst, parryTakenSPGain, vpriv)
 		vst.live.parry = max(vst.live.parry-parryValuePerHit, 0)
 		vpriv("ParryRatio", entergen.Int32Value(hpRatio(vst.live.parry, maxParry)))
 		vpriv("ParryValue", entergen.Int32Value(int32(vst.live.parry)))
-		gainFocusLocked(vst, hitSPGain, vpriv)
+		gainFocusLocked(vst, parryFocusGain, vpriv)
 		lost, fell, bruise = s.damageVictim(victim, vst, akey, dealt, 0, sink, vpriv)
 		vst.mu.Unlock()
+		// 架招 buff 在身：格挡触发的后续 buff 簇（stance.go；没有架招 buff 时零帧），排在
+		// 招架的生存值帧之前（官服入门 1543.803 / 队伍 1099.302：m24 8 → 关系行 → 后续簇 →
+		// 怒 / 招架耐力 / 战意 / 血）。生存值帧要在锁内算，先入汇的这段整段后移。玩家打
+		// 玩家没有官服样本，入序照被怪打的那两份。
+		follow := len(sink.frames)
+		s.stanceParryTrigger(victim, playerHandle(pl), sink)
+		sink.rotateAfter(vitals, follow)
 		// 被招架也算连击（官服 2911.494：m24 17 之后 m24[A,10,2]）；攻方不得战意也不得怒。
 		st.mu.Lock()
 		record = noteComboLocked(st, now)
@@ -636,13 +647,14 @@ func (s *Server) hitPlayer(pl *Player, def skilldata.Definition, victim *Player,
 			frame, err = breakNotice(victim, victim.Name, pl.Name, def.ID)
 			sink.peerProps(victim, frame, err)
 		}
-		// 命中：攻方先得（A 线 2921.347：FP=3；重伤样本 B 线 3115.148：正当防卫 SP=2）。
+		// 命中：攻方先得。打人、对方没格挡 → 怒 +2，进攻方与正当防卫同值（用户裁决；官服
+		// 只有正当防卫的一方 SP+2，B 线 3115.148）；战意只给进攻方 +3（A 线 2921.347：FP=3）。
+		// 帧序 FP 先于 SP，与打怪同一对（combat.go hitSPGain）。
 		st.mu.Lock()
-		if justified {
-			gainRageLocked(st, pvpDefenderRage, sink.priv)
-		} else {
+		if !justified {
 			gainFocusLocked(st, pvpAggressorFocus, sink.priv)
 		}
+		gainRageLocked(st, hitSPGain, sink.priv)
 		record = noteComboLocked(st, now)
 		st.mu.Unlock()
 		if wasSitting {

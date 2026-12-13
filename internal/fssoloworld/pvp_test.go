@@ -341,7 +341,7 @@ func TestPvpFreshManTargetIsProtected(t *testing.T) {
 // TestPvpLandedHitFrameOrder 进攻方命中（官服 A 线 2921.347 / B 线 2921.338 / 范围技 3011.322）：
 //
 //	a  首击 CurTargetCount → 受击者 LogicState=1 → 关系行加行 → 自己 LogicState=1 → FP+3 →
-//	   m24 17 → 连击 → m205；受击者的生存值 0x2D 跟在 m205 之后
+//	   SP+2（打人、对方没格挡）→ m24 17 → 连击 → m205；受击者的生存值 0x2D 跟在 m205 之后
 //	b  关系行加行 → 自己 LogicState=1 → 攻方 LogicState=1 → 还击关系表加行 → SP+1 → 血 →
 //	   自动选中攻方 → m24 17 → 淤血线 → m205。比值只在跨档时发：第二拍 998→996 仍是
 //	   99%，只有 HP / HitHP 数值帧（官服 2918.842 / 2919.312）
@@ -352,29 +352,29 @@ func TestPvpLandedHitFrameOrder(t *testing.T) {
 	a, b, c := f.strike()
 	pvpCheck(t, "a", a,
 		"view41.1:CurTargetCount=1", "b:LogicState=1", "a:rec114+row0{c0="+pvpKeyB+",c1=T}", "a:LogicState=1",
-		"a:FP=3", pvpHit("b", "a", 2), "a:MaxHits=1", "m205(a,s:zs_normal_00,b)",
+		"a:FP=3", "a:SP=2", pvpHit("b", "a", 2), "a:MaxHits=1", "m205(a,s:zs_normal_00,b)",
 		"allprop(b:SP=1,HPRatio=99,HitHPRatio=99,LastObject=a)",
-		"a:rec114[0.1]=T", "a:FP=6", pvpHit("b", "a", 2), "m24(a,i:10,i:2)", "a:MaxHits=2", "m205(a,s:zs_normal_00,b)",
+		"a:rec114[0.1]=T", "a:FP=6", "a:SP=4", pvpHit("b", "a", 2), "m24(a,i:10,i:2)", "a:MaxHits=2", "m205(a,s:zs_normal_00,b)",
 		"allprop(b:SP=2)", "a:CurSkillID=")
 	pvpCheck(t, "b", b,
 		"b:rec114+row0{c0="+pvpKeyA+",c1=T}", "b:LogicState=1", "a:LogicState=1",
 		"b:rec115+row0{c0="+pvpKeyA+",c1=T,c2=甲乙丙}", "b:SP=1", "b:HPRatio=99", "b:HP=998",
 		"b:LastObject=a", "b:AutoSelectObject=a", pvpHit("b", "a", 2), "b:HitHPRatio=99", "b:HitHP=999",
-		"m205(a,s:zs_normal_00,b)", "allprop(a:FP=3,LastObject=b)",
+		"m205(a,s:zs_normal_00,b)", "allprop(a:SP=2,FP=3,LastObject=b)",
 		"b:rec114[0.1]=T", "b:rec115[0.1]=T", "b:SP=2", "b:HP=996", pvpHit("b", "a", 2), "b:HitHP=998",
-		"m205(a,s:zs_normal_00,b)", "allprop(a:FP=6)")
+		"m205(a,s:zs_normal_00,b)", "allprop(a:SP=4,FP=6)")
 	pvpCheck(t, "c", c,
-		"b:LogicState=1", "a:LogicState=1", pvpHit("b", "a", 2), "m205(a,s:zs_normal_00,b)", "allprop(a:FP=3,LastObject=b)",
+		"b:LogicState=1", "a:LogicState=1", pvpHit("b", "a", 2), "m205(a,s:zs_normal_00,b)", "allprop(a:SP=2,FP=3,LastObject=b)",
 		"allprop(b:SP=1,HPRatio=99,HitHPRatio=99,LastObject=a)", pvpHit("b", "a", 2), "m205(a,s:zs_normal_00,b)",
-		"allprop(a:FP=6)", "allprop(b:SP=2)")
+		"allprop(a:SP=4,FP=6)", "allprop(b:SP=2)")
 	if hp, hitHP, down := f.hp(f.b); hp != 996 || hitHP != 998 || down != 0 {
 		t.Fatalf("b 血 %d 淤血线 %d 倒地 %d", hp, hitHP, down)
 	}
 }
 
-// TestPvpParriedHitFrameOrder 受击者在招架：m24 8 → 受击者 SP+4 / 招架耐力 −5 / FP+2 / 血 →
+// TestPvpParriedHitFrameOrder 受击者在招架：m24 8 → 受击者 SP+2 / 招架耐力 −5 / FP+2 / 血 →
 // m24 17（穿透后 1 点）→ 连击 → m205；攻方不得战意也不得怒，但连击照记（官服 2911.011 /
-// 2911.494：第二击被招架后 m24[A,10,2]）。
+// 2911.494：第二击被招架后 m24[A,10,2]）。怒的 +2 是用户裁决，官服帧是 +4。
 func TestPvpParriedHitFrameOrder(t *testing.T) {
 	f := newPvpFixture(t)
 	f.jianghu(f.a)
@@ -386,16 +386,16 @@ func TestPvpParriedHitFrameOrder(t *testing.T) {
 	pvpCheck(t, "a", a,
 		"view41.1:CurTargetCount=1", "b:LogicState=1", "a:rec114+row0{c0="+pvpKeyB+",c1=T}", "a:LogicState=1",
 		parried, pvpHit("b", "a", 1), "a:MaxHits=1", "m205(a,s:zs_normal_00,b)",
-		"allprop(b:SP=4,ParryRatio=93,FP=2,HPRatio=99,LastObject=a)",
+		"allprop(b:SP=2,ParryRatio=93,FP=2,HPRatio=99,LastObject=a)",
 		"a:rec114[0.1]=T", parried, pvpHit("b", "a", 1), "m24(a,i:10,i:2)", "a:MaxHits=2", "m205(a,s:zs_normal_00,b)",
-		"allprop(b:SP=8,ParryRatio=86,FP=4)", "a:CurSkillID=")
+		"allprop(b:SP=4,ParryRatio=86,FP=4)", "a:CurSkillID=")
 	pvpCheck(t, "b", b,
 		"b:rec114+row0{c0="+pvpKeyA+",c1=T}", "b:LogicState=1", "a:LogicState=1",
 		"b:rec115+row0{c0="+pvpKeyA+",c1=T,c2=甲乙丙}",
-		parried, "b:SP=4", "b:ParryRatio=93", "b:ParryValue=67", "b:FP=2", "b:HPRatio=99", "b:HP=999",
+		parried, "b:SP=2", "b:ParryRatio=93", "b:ParryValue=67", "b:FP=2", "b:HPRatio=99", "b:HP=999",
 		"b:LastObject=a", "b:AutoSelectObject=a", pvpHit("b", "a", 1), "m205(a,s:zs_normal_00,b)",
 		"allprop(a:LastObject=b)",
-		"b:rec114[0.1]=T", "b:rec115[0.1]=T", parried, "b:SP=8", "b:ParryRatio=86", "b:ParryValue=62",
+		"b:rec114[0.1]=T", "b:rec115[0.1]=T", parried, "b:SP=4", "b:ParryRatio=86", "b:ParryValue=62",
 		"b:FP=4", "b:HP=998", pvpHit("b", "a", 1), "m205(a,s:zs_normal_00,b)")
 	if hp, hitHP, _ := f.hp(f.b); hp != 998 || hitHP != 1000 {
 		t.Fatalf("招架不掉淤血线：血 %d 淤血线 %d", hp, hitHP)
@@ -479,19 +479,19 @@ func TestPvpInjuryThenDeathThenRelive(t *testing.T) {
 	a, b, _ := f.strike() // 第一拍 3→1，第二拍打空
 	pvpCheck(t, "a", a,
 		"view41.1:CurTargetCount=1", "b:LogicState=1", "a:rec114+row0{c0="+pvpKeyB+",c1=T}", "a:LogicState=1",
-		"a:FP=3", pvpHit("b", "a", 2), "a:MaxHits=1", "m205(a,s:zs_normal_00,b)",
+		"a:FP=3", "a:SP=2", pvpHit("b", "a", 2), "a:MaxHits=1", "m205(a,s:zs_normal_00,b)",
 		"allprop(b:SP=1,HitHPRatio=99,LastObject=a)",
-		"a:rec114[0.1]=T", "a:FP=6", pvpHit("b", "a", 1), "b:LogicState=121", "b:State=hurt_spitout",
+		"a:rec114[0.1]=T", "a:FP=6", "a:SP=4", pvpHit("b", "a", 1), "b:LogicState=121", "b:State=hurt_spitout",
 		"m1(i:2,s:30220,w:丁戊己)", "m18(b,s:hurt_half,i:0,a)",
 		"m205(a,s:zs_normal_00,b)", "allprop(b:SP=2,HitHPRatio=50,CantAttack=1)", "a:CurSkillID=")
 	pvpCheck(t, "b", b,
 		"b:rec114+row0{c0="+pvpKeyA+",c1=T}", "b:LogicState=1", "a:LogicState=1",
 		"b:rec115+row0{c0="+pvpKeyA+",c1=T,c2=甲乙丙}", "b:SP=1", "b:HP=1",
 		"b:LastObject=a", "b:AutoSelectObject=a", pvpHit("b", "a", 2), "b:HitHPRatio=99", "b:HitHP=999",
-		"m205(a,s:zs_normal_00,b)", "allprop(a:FP=3,LastObject=b)",
+		"m205(a,s:zs_normal_00,b)", "allprop(a:SP=2,FP=3,LastObject=b)",
 		"b:rec114[0.1]=T", "b:rec115[0.1]=T", "b:SP=2", "b:HP=0", pvpHit("b", "a", 1), "b:HitHPRatio=50", "b:HitHP=500",
 		"b:LogicState=121", "b:State=hurt_spitout", "b:CantAttack=1", "m18(b,s:hurt_half,i:0,a)",
-		"m205(a,s:zs_normal_00,b)", "allprop(a:FP=6)")
+		"m205(a,s:zs_normal_00,b)", "allprop(a:SP=4,FP=6)")
 	if hp, hitHP, down := f.hp(f.b); hp != 0 || hitHP != 500 || down != logicInjury {
 		t.Fatalf("重伤：血 %d 淤血线 %d 倒地 %d", hp, hitHP, down)
 	}
@@ -508,7 +508,7 @@ func TestPvpInjuryThenDeathThenRelive(t *testing.T) {
 	f.drain()
 	f.pump(time.Second)
 	pvpCheck(t, "a", f.take(f.a),
-		"view41.1:CurTargetCount=1", "b:LogicState=121", "b:LogicState=121", "a:rec114[0.1]=T", "a:FP=9",
+		"view41.1:CurTargetCount=1", "b:LogicState=121", "b:LogicState=121", "a:rec114[0.1]=T", "a:FP=9", "a:SP=6",
 		"m1(i:2,s:30207,w:丁戊己)", "m24(a,i:15,i:1)", "m1(i:1,s:19638)", "m1(i:27,s:90078,s:BaseEvent_1,s:group_karma_2)",
 		"a:rec114-row0", "m24(b,i:29,a,w:丁戊己,w:甲乙丙)", "b:LogicState=120", "m18(b,s:hurt_half,i:0,a)",
 		"m205(a,s:zs_normal_00,b)", "allprop(b:SP=0,HitHPRatio=0,MPRatio=0,CantAttack=0,Dead=1)",
@@ -517,7 +517,7 @@ func TestPvpInjuryThenDeathThenRelive(t *testing.T) {
 		"b:LogicState=121", "b:LogicState=121", "b:rec115[0.1]=T", "m24(b,i:29,a,w:丁戊己,w:甲乙丙)", "b:LogicState=120",
 		"m18(b,s:hurt_half,i:0,a)", "b:SP=0", "b:MPRatio=0", "b:MP=0", "b:Dead=1",
 		"b:CantAttack=0", "b:HitHPRatio=0", "b:HitHP=0",
-		"m205(a,s:zs_normal_00,b)", "allprop(a:FP=9)", "a:CurSkillTarget=o:0/0")
+		"m205(a,s:zs_normal_00,b)", "allprop(a:SP=6,FP=9)", "a:CurSkillTarget=o:0/0")
 	if hp, hitHP, down := f.hp(f.b); hp != 0 || hitHP != 0 || down != logicDied {
 		t.Fatalf("休克：血 %d 淤血线 %d 倒地 %d", hp, hitHP, down)
 	}
@@ -712,8 +712,9 @@ func TestPvpJustifiedDefense(t *testing.T) {
 	f.pump(4 * time.Second)
 	pvpHas(t, "b", f.take(f.b), "b:LogicState=2")
 	f.drain()
-	// 原先的进攻方起身后（江湖模式不受门限）再动手：仍是进攻——战意 FP+3、不得怒，
-	// b 的还击关系表重新记他（b 击杀 a 的那一拍删过他的行：官服 3131.832 rec115 删行）。
+	// 原先的进攻方起身后（江湖模式不受门限）再动手：仍是进攻——战意 FP+3；打人命中的怒 +2
+	// 进攻方与防卫方同值（用户裁决，官服帧进攻方怒不动）；b 的还击关系表重新记他
+	// （b 击杀 a 的那一拍删过他的行：官服 3131.832 rec115 删行）。
 	if got := pvpGm(t, f.s, "relive", "甲乙丙"); !strings.Contains(got, "已起身") {
 		t.Fatalf("gm relive 应答：%q", got)
 	}
@@ -726,8 +727,8 @@ func TestPvpJustifiedDefense(t *testing.T) {
 	if got := f.joined(f.b); !strings.Contains(got, "b:rec115+row0{c0="+pvpKeyA+",c1=T,c2=甲乙丙}") {
 		t.Fatalf("b 的还击关系表应重新加行：%s", got)
 	}
-	if got := f.joined(f.a); !strings.Contains(got, "a:FP=3") || strings.Contains(got, "a:SP=") {
-		t.Fatalf("原进攻方再动手应得战意不得怒：%s", got)
+	if got := f.joined(f.a); !strings.Contains(got, "a:FP=3 | a:SP=2") {
+		t.Fatalf("原进攻方再动手应得战意与怒（FP+3、SP+2）：%s", got)
 	}
 	// 时效 120s：过了之后和平模式再被拒。
 	f.pump(130 * time.Second)
@@ -761,9 +762,9 @@ func TestPvpCalm(t *testing.T) {
 		t.Fatalf("10s 受击方删行：%s", got)
 	}
 	f.pump(2 * time.Second)
-	pvpHas(t, "a", f.take(f.a), "a:LogicState=2", "a:FP=0", "allprop(b:SP=0)")
+	pvpHas(t, "a", f.take(f.a), "a:LogicState=2", "a:FP=0", "a:SP=0", "allprop(b:SP=0)")
 	pvpHas(t, "b", f.take(f.b), "b:LogicState=2", "b:SP=0", "a:LogicState=2")
-	pvpHas(t, "c", f.take(f.c), "a:LogicState=2", "b:LogicState=2", "allprop(a:FP=0)", "allprop(b:SP=0)")
+	pvpHas(t, "c", f.take(f.c), "a:LogicState=2", "b:LogicState=2", "allprop(a:SP=0,FP=0)", "allprop(b:SP=0)")
 }
 
 // ---- 淤血与回血 ----
@@ -1047,7 +1048,7 @@ func TestPvpReliveZeroesFocus(t *testing.T) {
 	f.b.parryMu.Lock()
 	f.b.parrying = true
 	f.b.parryMu.Unlock()
-	f.strike() // 两拍都被招架：b 得 SP+8 / FP+4，血 3→1
+	f.strike() // 两拍都被招架：b 得 SP+4 / FP+4，血 3→1
 	f.b.parryMu.Lock()
 	f.b.parrying = false
 	f.b.parryMu.Unlock()

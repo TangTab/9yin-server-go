@@ -55,7 +55,7 @@ func assertFrame(t *testing.T, got []byte, err error, want string, what string) 
 
 func TestTaskRecordRowMatchesOfficial(t *testing.T) {
 	// 目标行四种形态（剧情 #1537、交互 #1988、杀怪 #2423/#2424、特殊
-	// #3575、剧情步居中 #3576）：行号、各列编码（含 0 长度串）与 stamp
+	// #3575、剧情步居中 #3576）：行号、各列编码（空串都是「长度 1 + NUL」，
 	// 低 20 位逐字节一致。stamp 传入官服原值（函数只保留其低 20 位以外
 	// 的部分）。
 	const story1340 = "1100f30000352a1000001e00000001003c05000006000000e20100000100000000000000010000001100000066756e6e7063626f726e3030333033310001000000000e00000073746f7279696e666f5f343832000000000018000000313334305f365f66756e6e7063626f726e30303330333100068807004f01000000000000000000000100000000"
@@ -74,7 +74,7 @@ func TestTaskRecordRowMatchesOfficial(t *testing.T) {
 	frame, err = TaskRecordRowFrame(officialPlayer.ObjectID, officialPlayer.OwnerID, 0, 1341,
 		taskdata.Step{Subtype: taskdata.StepHunter, Index: 522, Order: 1, MaxNum: 1, Key: "NpcBorn003011", TrackInfo: "hunterinfo_522"},
 		TaskRecordView{}, 1439888320513)
-	assertFrame(t, frame, err, hunter522, "1341 杀怪步目标行（#2423，scene 为 0 长度串、无超链接）")
+	assertFrame(t, frame, err, hunter522, "1341 杀怪步目标行（#2423，scene / hyperlink 都是空串）")
 
 	const special2061 = "1100f30000352a1000001e00010001003e05000008000000cb0000000200000000000000010000000500000032303631000100000000110000007370656369616c696e666f5f3230363100000000000c000000313334325f385f3230363100082c03804f01000000000000000000000100000000"
 	frame, err = TaskRecordRowFrame(officialPlayer.ObjectID, officialPlayer.OwnerID, 1, 1342,

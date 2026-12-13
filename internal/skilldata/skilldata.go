@@ -213,6 +213,11 @@ type Catalog struct {
 	defs     map[defKey]defEntry
 	buffsMu  sync.Mutex
 	buffs    map[buffKey]buffEntry
+	// buffIDs / stanceIDs 懒建的全量索引（BuffIDsWithPrefix / StanceSkillIDs）。
+	buffIndexOnce sync.Once
+	buffIDs       []string
+	stanceOnce    sync.Once
+	stanceIDs     []string
 }
 
 type defKey struct {
@@ -372,6 +377,52 @@ func (c *Catalog) SkillIDByStaticData(staticData int) (string, bool) {
 	}
 	id := strings.TrimSpace(row.text("SkillId"))
 	return id, id != ""
+}
+
+// SkillEffectTypeStance 招式类别「架招」（静态包 EffectType：0 无类别 / 1 实招 /
+// 2 虚招 / 3 架招）。
+const SkillEffectTypeStance = 3
+
+// StanceSkillIDs 架招招式的 ConfigID 全集（静态行 EffectType=3）：经 StaticToId 映射
+// 得到的招式，加上 wuji_<招式>（武技）这类对象行自带 StaticData、不在映射表里的变体
+// 行。官服出架招时在判定帧给施放者挂同名 buff（fssoloworld/stance.go）；这里给「全量
+// 架招族」取文案用，每份目录只算一次。
+func (c *Catalog) StanceSkillIDs() []string {
+	c.stanceOnce.Do(func() {
+		seen := map[string]bool{}
+		add := func(id string) {
+			if id = strings.TrimSpace(id); id != "" && !seen[id] {
+				seen[id] = true
+				c.stanceIDs = append(c.stanceIDs, id)
+			}
+		}
+		static := c.table(fileStatic)
+		for _, sid := range static.ids() {
+			if row, ok := static.lookup(sid); ok && row.int("EffectType", 0) == SkillEffectTypeStance {
+				if mapped, ok := c.table(fileStaticToID).lookup(sid); ok {
+					add(mapped.text("SkillId"))
+				}
+			}
+		}
+		for _, class := range c.classes {
+			objects := c.table(dirNew + "/" + string(class) + ".xml")
+			for _, id := range objects.ids() {
+				if !strings.HasPrefix(id, "wuji_") {
+					continue
+				}
+				object, ok := objects.lookup(id)
+				if !ok {
+					continue
+				}
+				if row, ok := static.lookup(strconv.Itoa(object.int("StaticData", 0))); ok &&
+					row.int("EffectType", 0) == SkillEffectTypeStance {
+					add(id)
+				}
+			}
+		}
+		sort.Strings(c.stanceIDs)
+	})
+	return c.stanceIDs
 }
 
 // EventPackOf 技能定义的事件包（逐级行 EventProcess → Skill_Flow.xml 同表

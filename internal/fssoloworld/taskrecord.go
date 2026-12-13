@@ -285,6 +285,15 @@ func (s *Server) npcTaskMarkOf(catalog *taskdata.Catalog, pl *Player, configID s
 		if pl.taskAcceptedContains(tid) || s.npcTaskDone(pl, task) {
 			continue
 		}
+		if _, reset := taskResetGuide[task.ID]; reset && taskResetEnabled() {
+			// 可重置的引导战斗任务：可接标记跟着重置行走，只出在它自己的接取 NPC 上
+			//（taskreset.go）。
+			if s.npcTaskResettable(pl, catalog, task, configID) {
+				state |= npcTaskMarkAccept
+				break
+			}
+			continue
+		}
 		if s.npcTaskOfferable(pl, catalog, task) {
 			state |= npcTaskMarkAccept
 			break // 这一段只置可接位：置上了，后面的任务不用再判
@@ -486,8 +495,9 @@ func (s *Server) npcTaskAccept(pl *Player, taskID int, how string) bool {
 	s.sendRoleSave(pl)
 	s.npcTaskAutoSteps(pl, uint32(taskID))
 	// 接取引导影像只在官服有样本的两种触发后播（进场自动接取、完成簇内的
-	// 链式接取）；对话中接取不播——半秒后的 m8 会把刚开的对话窗关掉。
-	if how != "链根首谈" && how != "对话接取" {
+	// 链式接取）；对话中接取 / 重置任务不播——半秒后的 m8 会把刚开的对话窗
+	// 关掉（1341 头一回的剧情也不该在重置时重播）。
+	if how != "链根首谈" && how != "对话接取" && how != "重置任务" {
 		s.npcTaskScheduleMovie(pl, task)
 	}
 	return true
