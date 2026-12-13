@@ -210,8 +210,9 @@ func (s *Server) resolveSkillHit(pl *Player, def skilldata.Definition, cast skil
 	}
 	// 玩家目标：帧直接进主汇（排在 NPC 目标之前）；after 收帧汇冲掉之后才能做的事
 	//（松架 / 摘 buff / 自动起身）。
-	// 命中附带的受控（control.go）：这一击的受控行查一次，各目标共用。
-	at, control := hitBeat{index, len(plan.times)}, s.controlAt(pl, def.ID, hitBeat{index, len(plan.times)})
+	// 命中附带的受控（control.go）：这一击的受控行查一次（按出招人的等级），各目标共用。
+	at := hitBeat{index, len(plan.times)}
+	control := s.controlAt(def.ID, castSkillLevel(pl, def.ID), at, pl)
 	var after []func()
 	var struck []*Player
 	for _, victim := range players {

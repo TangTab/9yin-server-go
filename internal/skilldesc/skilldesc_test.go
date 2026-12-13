@@ -16,6 +16,7 @@ var testVocab = Vocab{
 	"disarm":      {"缴械", "无法攻击", "无法使用武器攻击"},
 	"push":        {"击退", "震退"},
 	"launch":      {"击飞", "震飞", "挑飞"},
+	"pull":        {"拉近", "拉至", "拉到", "拉扯", "拉拽", "拖拽", "拽至", "拖至", "牵引"},
 	"knockdown":   {"击倒", "摔倒"},
 }
 
@@ -198,7 +199,7 @@ func TestNonEffectsAreRejected(t *testing.T) {
 	whyed(t, "选择1/2/3名玩家,使其带有冰buff,结束后对周围造成伤害并定身", "root/reactive")
 	whyed(t, "使招式【空穴来风】附加特殊击飞效果", "launch/modifier")
 	whyed(t, "使旋风移动速度提升并使【旋风扫叶】定身效果延长2秒", "root/modifier")
-	whyed(t, "击退敌方效果变更为拉近敌方", "push/modifier")
+	whyed(t, "击退敌方效果变更为拉近敌方", "push/modifier", "pull/modifier")
 	whyed(t, "江湖中流传的点穴绝招", "stun/modifier")
 	whyed(t, "击飞状态恢复正常", "launch/modifier")
 	whyed(t, "封招效果12秒内无法再次触发", "silence/modifier")
@@ -268,4 +269,39 @@ func TestVocabConflictRejected(t *testing.T) {
 	if _, err := NewMatcher(Vocab{}); err == nil {
 		t.Fatal("空词表应报错")
 	}
+}
+
+// 拉近按种类表的词表解析；「未招架」「最后一击」与别的种类同一套判语；自己飞过去的不算
+// 目标受控。
+func TestPull(t *testing.T) {
+	one(t, "将目标拉至身边", Effect{Kind: "pull", Target: TargetVictim})
+	one(t, "拉拽前方一个目标至身前", Effect{Kind: "pull", Target: TargetVictim})
+	one(t, "招式最后一击可将未招架目标拉近身边", Effect{Kind: "pull", Target: TargetVictim, Unparried: true, Beat: BeatLast})
+	one(t, "并将周围10米都所有未格挡目标牵引至周围5米区域内", Effect{Kind: "pull", Target: TargetVictim, Unparried: true, Dist: 5})
+	allEnabled(t, "可将未招架目标拉近身边并击倒", "pull", "knockdown")
+	// 自己飞过去的不算目标受控。（「拉扯影响范围20米」这种只说作用范围的解析器分不出来，
+	// 产物行是开着的，由 HitEffect_Override.xml 关——skill_clone034_yhc_ywx09。）
+	for _, e := range mustMatcher(t).Parse("并将自己牵引至其身边，顺势造成伤害") {
+		if e.Kind == "pull" && e.Target == TargetVictim {
+			t.Errorf("自己牵引到自己身边不该算作用到目标的拉近: %+v", e)
+		}
+	}
+}
+
+// 描述里的米：击退目标3米、击飞30米、牵引至周围5米区域内是距离；「垂直向上击飞周围8米
+// 的玩家」「拉扯影响范围20米」「周围3米范围内」是作用范围，不当距离。真实描述里最多的
+// 两种作用范围写法（各几千处）也在这里：「前方5米区域内」「身前5米内」。
+func TestMetersOf(t *testing.T) {
+	for text, want := range map[string]float64{
+		"目标3米": 3, "所有目标8米": 8, "至周围5米区域内": 5,
+		"周围8米的玩家": 0, "影响范围20米": 0, "周围3米范围内的所有目标": 0, "周围15米未招架目标": 0, "身边": 0,
+		"前方5米范围内敌人": 0, "身前5米内未招架": 0, "对身前5米敌人": 5,
+	} {
+		if got := metersOf(text); got != want {
+			t.Errorf("metersOf(%q) = %v, want %v", text, got, want)
+		}
+	}
+	one(t, "招式可击退目标5米", Effect{Kind: "push", Target: TargetVictim, Dist: 5})
+	one(t, "垂直向上击飞周围8米的玩家", Effect{Kind: "launch", Target: TargetVictim})
+	one(t, "若玩家未招架则向上击飞30米", Effect{Kind: "launch", Target: TargetVictim, Dist: 30, Unparried: true})
 }

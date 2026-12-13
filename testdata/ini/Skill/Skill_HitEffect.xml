@@ -6,6 +6,8 @@
     DurMS      受控时长（毫秒）；DelayMS 延迟；Chance 几率（百分比，缺省 100）
     Target     victim 受击者（缺省）/ attacker 出招的人；Beat 空 = 缺省拍 / all 每击 / last 最后一击 / 数字 = 第几击
     Unparried  只对没招架住的生效；IgnoreParry 招架中也生效
+    Dist       位移距离（米）：描述写了「击退 / 击飞 N 米」「牵引至周围 N 米区域内」的才有，
+               「周围 / 范围内 / 内 N 米」是作用范围、不算；其余位移参数取种类缺省；拉近恒按「停在离攻击者这么远」算
     Buff       载体 buff（空 = 种类兜底）；Word Clause 依据原文
 -->
 <Object>
@@ -124,6 +126,7 @@
 	<Property ID="CS_dh_txxhjp02" Level="0" Kind="launch" Enabled="1" DurMS="1500" Unparried="1" Source="desc" Word="击飞" Clause="招式可击飞未招架目标"/>
 	<Property ID="CS_dh_txxhjp02_hide" Level="0" Kind="launch" Enabled="1" DurMS="1500" Unparried="1" Source="desc" Word="击飞" Clause="招式可击飞未招架目标"/>
 	<Property ID="CS_dh_txxhjp03" Level="0" Kind="stun" Enabled="1" DurMS="3000" Beat="last" Buff="buf_CS_dh_txxhjp03_01" Source="desc" Word="眩晕" Clause="招式首次命中目标将其眩晕3秒"/>
+	<Property ID="CS_dh_txxhjp03" Level="0" Kind="pull" Enabled="1" DurMS="850" Beat="last" Source="desc" Word="拉近" Clause="招式最后一击可将目标拉近身边"/>
 	<Property ID="CS_dh_txxhjp04" Level="0" Kind="silence" Enabled="1" DurMS="3000" Buff="buf_CS_dh_txxhjp04_01" Source="desc" Word="封招" Clause="使其封招3秒"/>
 	<Property ID="CS_dm_fmgf03" Level="0" Kind="launch" Enabled="1" DurMS="1500" Unparried="1" Source="desc" Word="震飞" Clause="震飞身前5米内未招架的敌人"/>
 	<Property ID="CS_dm_fmgf03_hide" Level="0" Kind="launch" Enabled="1" DurMS="1500" Unparried="1" Source="desc" Word="震飞" Clause="对身前5米范围内的敌人造成伤害包并震飞未招架的敌人"/>
@@ -131,6 +134,7 @@
 	<Property ID="CS_dm_fmgf08" Level="0" Kind="push" Enabled="1" DurMS="500" Beat="all" Unparried="1" Source="desc" Word="击退" Clause="招式每击可击退未招架的地面敌人"/>
 	<Property ID="CS_dm_fmgf08" Level="0" Kind="launch" Enabled="0" DurMS="2000" Beat="all" Unparried="1" Buff="buf_CS_dm_fmgf08_01" Cond="带条件：未招架的空中或水中的敌人" Source="desc" Word="击飞" Clause="招式每击亦可击飞未招架的空中或水中的敌人"/>
 	<Property ID="CS_dm_qys01" Level="0" Kind="knockdown" Enabled="0" DurMS="2000" Cond="带条件：破防成功可" Source="desc" Word="击倒" Clause="破防成功可击倒目标"/>
+	<Property ID="CS_dm_qys04" Level="0" Kind="pull" Enabled="1" DurMS="850" Unparried="1" Source="desc" Word="拉近" Clause="可将未招架目标拉近身边并击倒"/>
 	<Property ID="CS_dm_qys04" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Unparried="1" Source="desc" Word="击倒" Clause="可将未招架目标拉近身边并击倒"/>
 	<Property ID="CS_dm_qys08" Level="0" Kind="push" Enabled="1" DurMS="500" Unparried="1" Source="desc" Word="击退" Clause="击退未招架目标"/>
 	<Property ID="CS_dm_qys08" Level="0" Kind="noparry" Enabled="1" DurMS="3000" Unparried="1" Source="desc" Word="无法招架" Clause="并使其3秒内无法招架"/>
@@ -144,6 +148,7 @@
 	<Property ID="CS_dy_sdyjl07" Level="0" Kind="noparry" Enabled="1" DurMS="2000" Unparried="1" Source="desc" Word="无法招架" Clause="使其无法招架2秒"/>
 	<Property ID="CS_em_jdmz02" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="招式对自己使用还可击飞周边敌人"/>
 	<Property ID="CS_em_jdmz07" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="使用该招式可击飞目标"/>
+	<Property ID="CS_em_lbc01_hide" Level="0" Kind="pull" Enabled="1" DurMS="2000" Unparried="1" Source="desc" Word="拉近" Clause="同时招式可拉近周围15米范围内最多5名未招架目标（自身怒气大于50时"/>
 	<Property ID="CS_em_lbc03" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="眩晕" Clause="使其陷入眩晕"/>
 	<Property ID="CS_em_lbc03_hide" Level="0" Kind="stun" Enabled="1" DurMS="3000" Unparried="1" Source="desc" Word="眩晕" Clause="使其陷入眩晕"/>
 	<Property ID="CS_em_lbc03_sky" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="眩晕" Clause="强大的冲击力令自己周围的敌方单位眩晕"/>
@@ -253,6 +258,8 @@
 	<Property ID="CS_em_pxcyz07_hide" Level="18" Kind="*" Enabled="0" Source="desc"/>
 	<Property ID="CS_em_pxcyz07_hide" Level="19" Kind="*" Enabled="0" Source="desc"/>
 	<Property ID="CS_em_pxcyz08" Level="0" Kind="root" Enabled="0" DurMS="1500" Cond="带条件：被短暂" Source="desc" Word="定身" Clause="被短暂定身并减少身法"/>
+	<Property ID="CS_em_pxcyz08_hide" Level="0" Kind="pull" Enabled="1" DurMS="850" Unparried="1" Source="desc" Word="拉近" Clause="迸发侵蚀对目标造成伤害包并拉近未招架目标"/>
+	<Property ID="CS_em_pxcyz08_hide_sky" Level="0" Kind="pull" Enabled="1" DurMS="850" Unparried="1" Source="desc" Word="拉近" Clause="迸发侵蚀对目标造成伤害包并拉近未招架目标"/>
 	<Property ID="CS_em_qcc03" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="击倒" Clause="可击倒目标"/>
 	<Property ID="CS_em_qcc04" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="对周身5米范围内的敌人造成伤害包并连续击飞"/>
 	<Property ID="CS_em_qcc07" Level="0" Kind="stun" Enabled="1" DurMS="2000" Unparried="1" Buff="buf_CS_em_qcc07" Source="desc" Word="昏迷" Clause="可致使对方昏迷2秒"/>
@@ -333,6 +340,7 @@
 	<Property ID="CS_jh_cjhyy03" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Beat="last" Unparried="1" Source="desc" Word="击倒" Clause="最后一击将击倒未招架的目标"/>
 	<Property ID="CS_jh_cjhyy05" Level="0" Kind="disarm" Enabled="1" DurMS="2000" Unparried="1" Source="desc" Word="缴械" Clause="并使未招架的敌人缴械2秒"/>
 	<Property ID="CS_jh_cjhyy07" Level="0" Kind="banqinggong" Enabled="1" DurMS="3000" Buff="buf_CS_jh_cjhyy07" Source="desc" Word="禁轻功" Clause="使其禁轻功3秒"/>
+	<Property ID="CS_jh_cljf03" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="将周围目标拉至身边并造成伤害包"/>
 	<Property ID="CS_jh_cljf07" Level="0" Kind="silence" Enabled="1" DurMS="1000" Target="attacker" Buff="buf_CS_jh_cljf07_3" Source="desc" Word="封招" Clause="将攻击者封招1秒"/>
 	<Property ID="CS_jh_cqgf02" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="击倒" Clause="会将其击倒并附加额外伤害"/>
 	<Property ID="CS_jh_cqgf04" Level="0" Kind="launch" Enabled="0" DurMS="1500" Cond="带条件：站立不稳的敌人" Source="desc" Word="击飞" Clause="招式可击飞站立不稳的敌人"/>
@@ -387,6 +395,7 @@
 	<Property ID="CS_jh_fgy06" Level="0" Kind="banqinggong" Enabled="1" DurMS="3000" Unparried="1" Buff="buf_CS_jh_fgy06_jqg" Source="desc" Word="禁轻功" Clause="未招架的目标将禁轻功3秒"/>
 	<Property ID="CS_jh_flxmz03" Level="0" Kind="stun" Enabled="1" DurMS="2000" Buff="buf_CS_jh_flxmz03_3" Source="desc" Word="眩晕" Clause="使目标眩晕2秒"/>
 	<Property ID="CS_jh_flxmz07" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="持续向自身方向击飞,每次击飞消耗一层“雷隐”"/>
+	<Property ID="CS_jh_fmp03" Level="0" Kind="pull" Enabled="1" DurMS="850" Unparried="1" Source="desc" Word="拉近" Clause="并将未招架敌方持续拉近"/>
 	<Property ID="CS_jh_fmp03" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Beat="last" Unparried="1" Source="desc" Word="击倒" Clause="招式最后一击将击倒全部未招架目标"/>
 	<Property ID="CS_jh_fmp07" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="击倒" Clause="将其击倒"/>
 	<Property ID="CS_jh_fmp07_hide" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="击倒" Clause="将其击倒"/>
@@ -512,6 +521,7 @@
 	<Property ID="CS_jh_jgsj08_npc" Level="0" Kind="launch" Enabled="1" DurMS="1500" Unparried="1" Source="desc" Word="击飞" Clause="攻击周围敌人并击飞所有未招架敌方"/>
 	<Property ID="CS_jh_jhdf02" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="同时将范围内地面目标击飞"/>
 	<Property ID="CS_jh_jhdf03" Level="0" Kind="stun" Enabled="1" DurMS="1000" Buff="buf_CS_jh_jhdf03" Source="desc" Word="昏迷" Clause="并使范围内地面目标昏迷1秒"/>
+	<Property ID="CS_jh_jhdf03" Level="0" Kind="pull" Enabled="0" DurMS="850" Unparried="1" Cond="带条件：处于心魔，挖宝，禁地玩法时，招式影响范围扩大2米，招式起手时可" Source="desc" Word="拉近" Clause="招式起手时可拉近周围15米未招架目标"/>
 	<Property ID="CS_jh_jhdf08" Level="0" Kind="banqinggong" Enabled="1" DurMS="4000" Buff="buf_CS_jh_jhdf08_range" Source="desc" Word="无法使用轻功" Clause="并使其减速50%、无法使用轻功"/>
 	<Property ID="CS_jh_jhsyd03" Level="0" Kind="noparry" Enabled="0" DurMS="3000" Cond="带条件：若目标处于破防" Source="desc" Word="不可招架" Clause="若目标处于破防不可招架状态"/>
 	<Property ID="CS_jh_jhsyd07" Level="0" Kind="silence" Enabled="0" DurMS="3500" Chance="0" Buff="buf_CS_jh_jhsyd07_01" Cond="几率没给数值" Source="desc" Word="无法出招" Clause="有一定几率无法出招"/>
@@ -539,25 +549,25 @@
 	<Property ID="CS_jh_jsjf03" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="数道凌厉剑气可持续击退、击晕前方10米范围内敌人"/>
 	<Property ID="CS_jh_jsjf03" Level="0" Kind="stun" Enabled="1" DurMS="2000" Buff="buf_CS_jh_jsjf03" Source="desc" Word="击晕" Clause="数道凌厉剑气可持续击退、击晕前方10米范围内敌人"/>
 	<Property ID="CS_jh_jsjf03_hide" Level="0" Kind="stun" Enabled="1" DurMS="500" Buff="buf_CS_jh_jsjf03_hide" Source="desc" Word="击晕" Clause="数道凌厉剑气可持续击晕前方10米范围内敌人"/>
-	<Property ID="CS_jh_jsjf03_hide_1" Level="1" Kind="*" Enabled="0" Source="desc"/>
-	<Property ID="CS_jh_jsjf03_hide_1" Level="2" Kind="*" Enabled="0" Source="desc"/>
-	<Property ID="CS_jh_jsjf03_hide_1" Level="3" Kind="*" Enabled="0" Source="desc"/>
-	<Property ID="CS_jh_jsjf03_hide_1" Level="4" Kind="*" Enabled="0" Source="desc"/>
-	<Property ID="CS_jh_jsjf03_hide_1" Level="5" Kind="*" Enabled="0" Source="desc"/>
-	<Property ID="CS_jh_jsjf03_hide_1" Level="6" Kind="*" Enabled="0" Source="desc"/>
-	<Property ID="CS_jh_jsjf03_hide_1" Level="7" Kind="*" Enabled="0" Source="desc"/>
-	<Property ID="CS_jh_jsjf03_hide_1" Level="8" Kind="*" Enabled="0" Source="desc"/>
-	<Property ID="CS_jh_jsjf03_hide_1" Level="9" Kind="*" Enabled="0" Source="desc"/>
-	<Property ID="CS_jh_jsjf03_hide_1" Level="10" Kind="*" Enabled="0" Source="desc"/>
-	<Property ID="CS_jh_jsjf03_hide_1" Level="11" Kind="*" Enabled="0" Source="desc"/>
-	<Property ID="CS_jh_jsjf03_hide_1" Level="12" Kind="*" Enabled="0" Source="desc"/>
-	<Property ID="CS_jh_jsjf03_hide_1" Level="13" Kind="*" Enabled="0" Source="desc"/>
-	<Property ID="CS_jh_jsjf03_hide_1" Level="14" Kind="*" Enabled="0" Source="desc"/>
-	<Property ID="CS_jh_jsjf03_hide_1" Level="15" Kind="*" Enabled="0" Source="desc"/>
-	<Property ID="CS_jh_jsjf03_hide_1" Level="16" Kind="*" Enabled="0" Source="desc"/>
-	<Property ID="CS_jh_jsjf03_hide_1" Level="17" Kind="*" Enabled="0" Source="desc"/>
-	<Property ID="CS_jh_jsjf03_hide_1" Level="18" Kind="*" Enabled="0" Source="desc"/>
-	<Property ID="CS_jh_jsjf03_hide_1" Level="19" Kind="*" Enabled="0" Source="desc"/>
+	<Property ID="CS_jh_jsjf03_hide_1" Level="1" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉近" Clause="数道凌厉剑气可持续拉近目标"/>
+	<Property ID="CS_jh_jsjf03_hide_1" Level="2" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉近" Clause="数道凌厉剑气可持续拉近目标"/>
+	<Property ID="CS_jh_jsjf03_hide_1" Level="3" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉近" Clause="数道凌厉剑气可持续拉近目标"/>
+	<Property ID="CS_jh_jsjf03_hide_1" Level="4" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉近" Clause="数道凌厉剑气可持续拉近目标"/>
+	<Property ID="CS_jh_jsjf03_hide_1" Level="5" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉近" Clause="数道凌厉剑气可持续拉近目标"/>
+	<Property ID="CS_jh_jsjf03_hide_1" Level="6" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉近" Clause="数道凌厉剑气可持续拉近目标"/>
+	<Property ID="CS_jh_jsjf03_hide_1" Level="7" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉近" Clause="数道凌厉剑气可持续拉近目标"/>
+	<Property ID="CS_jh_jsjf03_hide_1" Level="8" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉近" Clause="数道凌厉剑气可持续拉近目标"/>
+	<Property ID="CS_jh_jsjf03_hide_1" Level="9" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉近" Clause="数道凌厉剑气可持续拉近目标"/>
+	<Property ID="CS_jh_jsjf03_hide_1" Level="10" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉近" Clause="数道凌厉剑气可持续拉近目标"/>
+	<Property ID="CS_jh_jsjf03_hide_1" Level="11" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉近" Clause="数道凌厉剑气可持续拉近目标"/>
+	<Property ID="CS_jh_jsjf03_hide_1" Level="12" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉近" Clause="数道凌厉剑气可持续拉近目标"/>
+	<Property ID="CS_jh_jsjf03_hide_1" Level="13" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉近" Clause="数道凌厉剑气可持续拉近目标"/>
+	<Property ID="CS_jh_jsjf03_hide_1" Level="14" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉近" Clause="数道凌厉剑气可持续拉近目标"/>
+	<Property ID="CS_jh_jsjf03_hide_1" Level="15" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉近" Clause="数道凌厉剑气可持续拉近目标"/>
+	<Property ID="CS_jh_jsjf03_hide_1" Level="16" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉近" Clause="数道凌厉剑气可持续拉近目标"/>
+	<Property ID="CS_jh_jsjf03_hide_1" Level="17" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉近" Clause="数道凌厉剑气可持续拉近目标"/>
+	<Property ID="CS_jh_jsjf03_hide_1" Level="18" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉近" Clause="数道凌厉剑气可持续拉近目标"/>
+	<Property ID="CS_jh_jsjf03_hide_1" Level="19" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉近" Clause="数道凌厉剑气可持续拉近目标"/>
 	<Property ID="CS_jh_jsjf04" Level="0" Kind="root" Enabled="0" DurMS="2000" Cond="带条件：击破敌人招架时：" Source="desc" Word="定身" Clause="击破敌人招架时：定身2秒"/>
 	<Property ID="CS_jh_jsjf04_hide" Level="0" Kind="root" Enabled="0" DurMS="2000" Cond="带条件：击破敌人招架时：" Source="desc" Word="定身" Clause="击破敌人招架时：定身2秒"/>
 	<Property ID="CS_jh_jsjf05" Level="0" Kind="launch" Enabled="1" DurMS="1000" Buff="buf_CS_jh_jsjf05_03" Source="desc" Word="击飞" Clause="最后一次斩击可击飞目标"/>
@@ -675,7 +685,7 @@
 	<Property ID="CS_jh_llt03" Level="10" Kind="silence" Enabled="0" DurMS="5000" Cond="带条件：当投掷点数为小时" Source="desc" Word="封招" Clause="当投掷点数为小时：攻击附加封招、禁轻功效果"/>
 	<Property ID="CS_jh_llt03" Level="11" Kind="silence" Enabled="0" DurMS="5000" Cond="带条件：当投掷点数为小时" Source="desc" Word="封招" Clause="当投掷点数为小时：攻击附加封招、禁轻功效果"/>
 	<Property ID="CS_jh_llt03" Level="12" Kind="silence" Enabled="0" DurMS="5000" Cond="带条件：当投掷点数为小时" Source="desc" Word="封招" Clause="当投掷点数为小时：攻击附加封招、禁轻功效果"/>
-	<Property ID="CS_jh_llt05" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="招式可击退目标5米"/>
+	<Property ID="CS_jh_llt05" Level="0" Kind="push" Enabled="1" DurMS="500" Dist="5" Source="desc" Word="击退" Clause="招式可击退目标5米"/>
 	<Property ID="CS_jh_lsbm04" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Unparried="1" Source="desc" Word="击倒" Clause="招式命中未招架目标则将其击倒"/>
 	<Property ID="CS_jh_lybj03" Level="0" Kind="root" Enabled="0" DurMS="3000" Cond="带条件：拨弦震气向前，对身前25米范围内的敌人造成伤害包，破除敌人防御时使其" Source="desc" Word="定身" Clause="破除敌人防御时使其定身3秒"/>
 	<Property ID="CS_jh_lybj05" Level="0" Kind="push" Enabled="0" DurMS="500" Unparried="1" Cond="带条件：自身存在3层及以上震地时，招式可主动施展：消耗3层震地，震起周围尘土，形成半径5米的乱雾区域" Source="desc" Word="击退" Clause="同时击退周围未招架的敌人"/>
@@ -709,6 +719,7 @@
 	<Property ID="CS_jh_lydgd03" Level="13" Kind="root" Enabled="1" DurMS="1000" Buff="buf_CS_jh_lydgd03_ds" Source="desc" Word="定身" Clause="对其造成定身（定身效果随着时间缓慢消失）效果"/>
 	<Property ID="CS_jh_lydgd03" Level="13" Kind="noparry" Enabled="1" DurMS="5000" Source="desc" Word="无法招架" Clause="并使其无法招架持续5秒"/>
 	<Property ID="CS_jh_lydgd04" Level="0" Kind="silence" Enabled="1" DurMS="2000" Beat="1" Unparried="1" Buff="buf_CS_jh_lydgd04_02" Source="desc" Word="封招" Clause="招式第一击封招未招架的敌人2秒"/>
+	<Property ID="CS_jh_lydgd04" Level="0" Kind="pull" Enabled="1" DurMS="850" Beat="2" Unparried="1" Source="desc" Word="拉扯" Clause="第二击将其拉扯至身前"/>
 	<Property ID="CS_jh_lydgd05" Level="1" Kind="*" Enabled="0" Source="desc"/>
 	<Property ID="CS_jh_lydgd05" Level="2" Kind="*" Enabled="0" Source="desc"/>
 	<Property ID="CS_jh_lydgd05" Level="3" Kind="*" Enabled="0" Source="desc"/>
@@ -818,8 +829,11 @@
 	<Property ID="CS_jh_sbz04" Level="0" Kind="stun" Enabled="0" DurMS="1000" Chance="0" Buff="buf_CS_jh_sbz04_2" Cond="带条件：油滑之式，姿势拉风，招架成功时" Source="desc" Word="昏迷" Clause="有几率使其昏迷"/>
 	<Property ID="CS_jh_sf03" Level="0" Kind="banqinggong" Enabled="0" DurMS="3000" Buff="buf_CS_jh_sf03" Cond="带条件：抛射棋子对目标造成伤害包,击破目标招架时可使其3秒内" Source="desc" Word="无法使用轻功" Clause="抛射棋子对目标造成伤害包,击破目标招架时可使其3秒内无法使用轻功"/>
 	<Property ID="CS_jh_sf06" Level="0" Kind="stun" Enabled="1" DurMS="2000" Unparried="1" Buff="buf_CS_jh_sf06_04" Source="desc" Word="击晕" Clause="击晕点选范围内未招架敌人2秒造成伤害包并放置圣梅棋局：圣梅棋局存在时"/>
+	<Property ID="CS_jh_sf06" Level="0" Kind="pull" Enabled="1" DurMS="850" Unparried="1" Source="desc" Word="拉近" Clause="并将未招架敌人拉近并击飞"/>
 	<Property ID="CS_jh_sf06" Level="0" Kind="launch" Enabled="1" DurMS="2000" Unparried="1" Buff="buf_CS_jh_sf06_04" Source="desc" Word="击飞" Clause="并将未招架敌人拉近并击飞"/>
+	<Property ID="CS_jh_sf06_hide" Level="0" Kind="pull" Enabled="1" DurMS="850" Unparried="1" Source="desc" Word="拉近" Clause="并将未招架敌人拉近并击飞"/>
 	<Property ID="CS_jh_sf06_hide" Level="0" Kind="launch" Enabled="1" DurMS="1500" Unparried="1" Source="desc" Word="击飞" Clause="并将未招架敌人拉近并击飞"/>
+	<Property ID="CS_jh_sf06_hide_npc" Level="0" Kind="pull" Enabled="1" DurMS="850" Unparried="1" Source="desc" Word="拉近" Clause="并将未招架敌人拉近并击飞"/>
 	<Property ID="CS_jh_sf06_hide_npc" Level="0" Kind="launch" Enabled="1" DurMS="1500" Unparried="1" Source="desc" Word="击飞" Clause="并将未招架敌人拉近并击飞"/>
 	<Property ID="CS_jh_sfgp03" Level="0" Kind="launch" Enabled="0" DurMS="1500" Cond="带条件：抛射棋子对目标造成伤害包,击破目标招架时可" Source="desc" Word="击飞" Clause="抛射棋子对目标造成伤害包,击破目标招架时可击飞目标"/>
 	<Property ID="CS_jh_sfgp04" Level="1" Kind="*" Enabled="0" Source="desc"/>
@@ -849,8 +863,11 @@
 	<Property ID="CS_jh_sfgp04" Level="12" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="击倒" Clause="点射目标及其周围5米内敌人造成伤害包并为其添加1分钟的噬阳状态：【九阳·绝学】套路的击飞击倒击退效果失效"/>
 	<Property ID="CS_jh_sfgp04" Level="12" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="点射目标及其周围5米内敌人造成伤害包并为其添加1分钟的噬阳状态：【九阳·绝学】套路的击飞击倒击退效果失效"/>
 	<Property ID="CS_jh_sfgp06" Level="0" Kind="stun" Enabled="1" DurMS="2000" Unparried="1" Buff="buf_CS_jh_sfgp06_04" Source="desc" Word="击晕" Clause="击晕点选范围内未招架敌人3秒造成伤害包并放置圣梅棋局及两枚圣梅棋子：圣梅棋局存在时"/>
+	<Property ID="CS_jh_sfgp06" Level="0" Kind="pull" Enabled="1" DurMS="850" Unparried="1" Source="desc" Word="拉近" Clause="并将未招架敌人拉近并击飞"/>
 	<Property ID="CS_jh_sfgp06" Level="0" Kind="launch" Enabled="1" DurMS="2000" Unparried="1" Buff="buf_CS_jh_sfgp06_04" Source="desc" Word="击飞" Clause="并将未招架敌人拉近并击飞"/>
+	<Property ID="CS_jh_sfgp06_hide" Level="0" Kind="pull" Enabled="1" DurMS="850" Unparried="1" Source="desc" Word="拉近" Clause="并将未招架敌人拉近并击飞"/>
 	<Property ID="CS_jh_sfgp06_hide" Level="0" Kind="launch" Enabled="1" DurMS="1500" Unparried="1" Source="desc" Word="击飞" Clause="并将未招架敌人拉近并击飞"/>
+	<Property ID="CS_jh_sfgp06_hide_npc" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉近" Clause="并将其拉近并击飞"/>
 	<Property ID="CS_jh_sfgp06_hide_npc" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="并将其拉近并击飞"/>
 	<Property ID="CS_jh_sfgp07" Level="1" Kind="*" Enabled="0" Source="desc"/>
 	<Property ID="CS_jh_sfgp07" Level="2" Kind="*" Enabled="0" Source="desc"/>
@@ -964,6 +981,7 @@
 	<Property ID="CS_jh_sjjc09" Level="0" Kind="stun" Enabled="1" DurMS="3000" Beat="all" Unparried="1" Source="desc" Word="昏迷" Clause="招式每击皆可使未招架的敌人昏迷3秒"/>
 	<Property ID="CS_jh_sjjc09_sky" Level="0" Kind="stun" Enabled="1" DurMS="3000" Beat="all" Unparried="1" Source="desc" Word="昏迷" Clause="招式每击皆可使未招架的敌人昏迷3秒"/>
 	<Property ID="CS_jh_slbwj04" Level="0" Kind="stun" Enabled="0" DurMS="1000" Buff="buf_CS_jh_slbwj04_01" Cond="带条件：击破目标招架时，给其添加“神龙威慑”状态" Source="desc" Word="眩晕" Clause="并造成1秒眩晕"/>
+	<Property ID="CS_jh_slbwj06" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="牵引" Clause="将周围目标牵引至身边"/>
 	<Property ID="CS_jh_sxjj03" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="击飞身前5米范围内的敌人并造成伤害包"/>
 	<Property ID="CS_jh_sxjj05" Level="0" Kind="stun" Enabled="1" DurMS="2000" Buff="buf_CS_jh_sxjj05_02" Source="desc" Word="昏迷" Clause="使目标昏迷2秒并清除“无间”状态"/>
 	<Property ID="CS_jh_sxjj06" Level="0" Kind="banqinggong" Enabled="1" DurMS="2000" Buff="buf_CS_jh_sxjj06" Source="desc" Word="禁轻功" Clause="对周围5米范围内的敌人造成伤害包并禁轻功2秒"/>
@@ -1019,7 +1037,14 @@
 	<Property ID="CS_jh_tlq05" Level="19" Kind="root" Enabled="0" DurMS="4000" Cond="带条件：击破招架时" Source="desc" Word="无法移动" Clause="并使其4秒内无法移动"/>
 	<Property ID="CS_jh_tlw01" Level="0" Kind="root" Enabled="1" DurMS="2000" Source="desc" Word="定身" Clause="定身2秒"/>
 	<Property ID="CS_jh_tlw04" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Beat="1" Source="desc" Word="击倒" Clause="舞刺将翱将翔：第一击可击倒敌人"/>
-	<Property ID="CS_jh_tlw06" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="可击退目标3米"/>
+	<Property ID="CS_jh_tlw06" Level="1" Kind="push" Enabled="1" DurMS="500" Dist="3" Source="desc" Word="击退" Clause="可击退目标3米"/>
+	<Property ID="CS_jh_tlw06" Level="2" Kind="push" Enabled="1" DurMS="500" Dist="4" Source="desc" Word="击退" Clause="可击退目标4米"/>
+	<Property ID="CS_jh_tlw06" Level="3" Kind="push" Enabled="1" DurMS="500" Dist="5" Source="desc" Word="击退" Clause="可击退目标5米"/>
+	<Property ID="CS_jh_tlw06" Level="4" Kind="push" Enabled="1" DurMS="500" Dist="6" Source="desc" Word="击退" Clause="可击退目标6米"/>
+	<Property ID="CS_jh_tlw06" Level="5" Kind="push" Enabled="1" DurMS="500" Dist="7" Source="desc" Word="击退" Clause="可击退目标7米"/>
+	<Property ID="CS_jh_tlw06" Level="6" Kind="push" Enabled="1" DurMS="500" Dist="7" Source="desc" Word="击退" Clause="可击退目标7米"/>
+	<Property ID="CS_jh_tlw06" Level="7" Kind="push" Enabled="1" DurMS="500" Dist="7" Source="desc" Word="击退" Clause="可击退目标7米"/>
+	<Property ID="CS_jh_tlw06" Level="8" Kind="push" Enabled="1" DurMS="500" Dist="7" Source="desc" Word="击退" Clause="可击退目标7米"/>
 	<Property ID="CS_jh_tmby03" Level="0" Kind="silence" Enabled="1" DurMS="2000" Buff="buf_CS_jh_tmby03_01_fz" Source="desc" Word="封招" Clause="使目标封招2秒"/>
 	<Property ID="CS_jh_tmby04" Level="1" Kind="*" Enabled="0" Source="desc"/>
 	<Property ID="CS_jh_tmby04" Level="2" Kind="*" Enabled="0" Source="desc"/>
@@ -1063,6 +1088,7 @@
 	<Property ID="CS_jh_txd08" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Unparried="1" Source="desc" Word="击倒" Clause="对周围敌人造成伤害包同时击倒未招架敌方"/>
 	<Property ID="CS_jh_tzp05" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="击倒" Clause="将其击倒"/>
 	<Property ID="CS_jh_tzp05_hide" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="击倒" Clause="将其击倒"/>
+	<Property ID="CS_jh_tzp06" Level="0" Kind="pull" Enabled="1" DurMS="850" Unparried="1" Source="desc" Word="拉近" Clause="并将未招架敌方持续拉近"/>
 	<Property ID="CS_jh_tzp06" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Beat="last" Unparried="1" Source="desc" Word="击倒" Clause="招式最后一击将击倒全部未招架目标"/>
 	<Property ID="CS_jh_whjf02" Level="0" Kind="knockdown" Enabled="0" DurMS="2000" Beat="last" Cond="带条件：存在“西风残照”状态的目标" Source="desc" Word="击倒" Clause="招式最后一击可击倒存在“西风残照”状态的目标"/>
 	<Property ID="CS_jh_whjf03" Level="0" Kind="knockdown" Enabled="0" DurMS="2000" Cond="带条件：存在“沧波万顷”状态的敌人" Source="desc" Word="击倒" Clause="招式可击倒存在“沧波万顷”状态的敌人"/>
@@ -1083,6 +1109,8 @@
 	<Property ID="CS_jh_wsgf06" Level="0" Kind="root" Enabled="1" DurMS="3000" Buff="buf_CS_jh_wsgf06" Source="desc" Word="定身" Clause="使其定身3秒"/>
 	<Property ID="CS_jh_wsgf07" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Unparried="1" Source="desc" Word="击倒" Clause="将其击倒"/>
 	<Property ID="CS_jh_wshtz02" Level="0" Kind="knockdown" Enabled="0" DurMS="2000" Cond="带条件：成功击破敌人招架可" Source="desc" Word="击倒" Clause="成功击破敌人招架可击倒对方"/>
+	<Property ID="CS_jh_wshtz07" Level="0" Kind="pull" Enabled="1" DurMS="850" Unparried="1" Source="desc" Word="拉近" Clause="同时拉近未招架敌人"/>
+	<Property ID="CS_jh_wshtz08" Level="0" Kind="pull" Enabled="1" DurMS="850" Beat="last" Source="desc" Word="拉近" Clause="同时可缓慢拉近周身敌人"/>
 	<Property ID="CS_jh_wshtz08" Level="0" Kind="launch" Enabled="1" DurMS="1500" Beat="last" Source="desc" Word="击飞" Clause="最后一击击飞敌人"/>
 	<Property ID="CS_jh_wxjj02" Level="0" Kind="banqinggong" Enabled="1" DurMS="3000" Buff="buf_CS_jh_wxjj02" Source="desc" Word="禁轻功" Clause="使目标禁轻功3秒"/>
 	<Property ID="CS_jh_wxjj05" Level="0" Kind="stun" Enabled="1" DurMS="2000" Buff="buf_CS_jh_wxjj05_1" Source="desc" Word="晕眩" Clause="晕眩目标2秒"/>
@@ -1308,13 +1336,19 @@
 	<Property ID="CS_jh_yxfj04" Level="0" Kind="launch" Enabled="0" DurMS="1500" Unparried="1" Cond="带条件：自身处于拔剑状态时：剑气可" Source="desc" Word="击飞" Clause="自身处于拔剑状态时：剑气可击飞未招架目标"/>
 	<Property ID="CS_jh_yxfj04_hide" Level="0" Kind="launch" Enabled="0" DurMS="1500" Unparried="1" Cond="带条件：自身处于拔剑状态时：剑气可" Source="desc" Word="击飞" Clause="自身处于拔剑状态时：剑气可击飞未招架目标"/>
 	<Property ID="CS_jh_yxfj06" Level="0" Kind="stun" Enabled="0" DurMS="3000" Buff="buf_CS_jh_yxfj06" Cond="带条件：击破敌人招架时：将其" Source="desc" Word="击晕" Clause="击破敌人招架时：将其击晕3秒"/>
+	<Property ID="CS_jh_yxfj06" Level="0" Kind="pull" Enabled="0" DurMS="850" Cond="带条件：击破敌人招架时" Source="desc" Word="拖拽" Clause="并将其拖拽至身边"/>
 	<Property ID="CS_jh_yxfj06_hide" Level="0" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：击破敌人招架时：将其" Source="desc" Word="击晕" Clause="击破敌人招架时：将其击晕3秒"/>
+	<Property ID="CS_jh_yxfj06_hide" Level="0" Kind="pull" Enabled="0" DurMS="850" Cond="带条件：击破敌人招架时" Source="desc" Word="拖拽" Clause="并将其拖拽至身边"/>
 	<Property ID="CS_jh_yybtbf03" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Unparried="1" Source="desc" Word="击倒" Clause="该招式可击倒身前未招架的敌人"/>
 	<Property ID="CS_jh_yybtbf06" Level="0" Kind="knockdown" Enabled="0" DurMS="2000" Beat="all" Unparried="1" Cond="带条件：自身“笔意”状态超过6层时，该招式可主动施展，并消耗6层“笔意”" Source="desc" Word="击倒" Clause="招式每击可击倒未及招架的的敌人"/>
 	<Property ID="CS_jh_yybtbf06_hide" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Beat="all" Unparried="1" Source="desc" Word="击倒" Clause="招式每击可击倒未及招架的的敌人"/>
+	<Property ID="CS_jh_yybtbf08" Level="0" Kind="pull" Enabled="0" DurMS="850" Beat="all" Unparried="1" Cond="带条件：“墨影”：对周围敌人造成阳伤害，“墨影”出现时会将敌人往其中心" Source="desc" Word="拉扯" Clause="“墨影”出现时会将敌人往其中心拉扯"/>
 	<Property ID="CS_jh_yybtbf08" Level="0" Kind="stun" Enabled="1" DurMS="2000" Beat="all" Unparried="1" Source="desc" Word="昏迷" Clause="且“墨影”每击会使未招架的敌人昏迷2秒（昏迷效果会越来越弱）"/>
+	<Property ID="CS_jh_yybtbf08_hide" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉扯" Clause="拉扯并点穴周围敌人"/>
 	<Property ID="CS_jh_yybtbf08_hide" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="点穴" Clause="拉扯并点穴周围敌人"/>
 	<Property ID="CS_jh_yydf03" Level="0" Kind="stun" Enabled="1" DurMS="3000" Buff="buf_CS_jh_yydf03" Source="desc" Word="昏迷" Clause="昏迷周围8米内敌人3秒（昏迷效果递减）"/>
+	<Property ID="CS_jh_yydf03" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="【“仁者无敌” ：将周围20米内最多5个敌人拉至身边"/>
+	<Property ID="CS_jh_yydf03_hide" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="将周围20米内最多5个敌人拉至身边"/>
 	<Property ID="CS_jh_yydf03_hide" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="昏迷" Clause="并昏迷3秒（昏迷效果递减）"/>
 	<Property ID="CS_jh_yydf07" Level="0" Kind="banqinggong" Enabled="0" DurMS="5000" Buff="buf_CS_jh_yydf07" Cond="带条件：击破敌人招架时：" Source="desc" Word="禁轻功" Clause="击破敌人招架时：禁轻功5秒"/>
 	<Property ID="CS_jh_yydf07_hide" Level="0" Kind="banqinggong" Enabled="0" DurMS="5000" Cond="带条件：击破敌人招架时：" Source="desc" Word="禁轻功" Clause="击破敌人招架时：禁轻功5秒"/>
@@ -1467,6 +1501,7 @@
 	<Property ID="CS_jlqj_zfd07_sky" Level="3" Kind="banqinggong" Enabled="0" DurMS="3000" Unparried="1" Cond="带条件：招式命中的敌人使其获得1层 无情状态" Source="desc" Word="禁轻功" Clause="使其禁轻功3秒"/>
 	<Property ID="CS_jw_yrz01" Level="0" Kind="root" Enabled="1" DurMS="3000" Unparried="1" Source="desc" Word="定身" Clause="并使未招架敌方定身3秒"/>
 	<Property ID="CS_jw_yrz07" Level="0" Kind="stun" Enabled="1" DurMS="3000" Unparried="1" Buff="buf_CS_jw_yrz07_yun" Source="desc" Word="击晕" Clause="若目标未招架则击晕其3秒"/>
+	<Property ID="CS_jw_yrz07" Level="0" Kind="pull" Enabled="1" DurMS="850" Unparried="1" IgnoreParry="1" Source="desc" Word="拉近" Clause="则将未招架目标拉近"/>
 	<Property ID="CS_jw_yrz08" Level="0" Kind="root" Enabled="1" DurMS="3000" Unparried="1" Source="desc" Word="定身" Clause="造成伤害包并定身周围未招架目标"/>
 	<Property ID="CS_jy_dqd03" Level="0" Kind="noparry" Enabled="0" DurMS="3000" Cond="带条件：若目标处于破防" Source="desc" Word="不可招架" Clause="若目标处于破防不可招架状态"/>
 	<Property ID="CS_jy_dqd07" Level="0" Kind="silence" Enabled="0" DurMS="3500" Chance="0" Buff="buf_CS_jy_dqd07_01" Cond="几率没给数值" Source="desc" Word="无法出招" Clause="有一定几率无法出招"/>
@@ -1474,8 +1509,10 @@
 	<Property ID="CS_jy_shd07" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="击退范围内目标"/>
 	<Property ID="CS_jy_tdshs03" Level="0" Kind="root" Enabled="1" DurMS="3000" Buff="buf_CS_jy_tdshs03_1" Source="desc" Word="定身" Clause="对起飞区域5米范围内敌人造成伤害并定身3秒"/>
 	<Property ID="CS_jy_tdshs03" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Unparried="1" Source="desc" Word="击倒" Clause="未招架的敌人将被击倒"/>
+	<Property ID="CS_jy_tdshs05_hide" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉扯" Clause="缠敌拉扯"/>
+	<Property ID="CS_jy_tdshs05_hide_1" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉扯" Clause="缠敌拉扯"/>
 	<Property ID="CS_jy_xsd04" Level="0" Kind="silence" Enabled="1" DurMS="1000" Unparried="1" Buff="buf_CS_jy_xsd04_fz" Source="desc" Word="封招" Clause="命中未招架敌方可额外将其短暂封招"/>
-	<Property ID="CS_jy_xyl06" Level="0" Kind="push" Enabled="1" DurMS="500" Unparried="1" Source="desc" Word="击退" Clause="未招架的敌人将被击退3米"/>
+	<Property ID="CS_jy_xyl06" Level="0" Kind="push" Enabled="1" DurMS="500" Unparried="1" Dist="3" Source="desc" Word="击退" Clause="未招架的敌人将被击退3米"/>
 	<Property ID="CS_jy_yzq04" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="击倒" Clause="并将其击倒"/>
 	<Property ID="CS_jy_yzq07" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="击倒" Clause="击倒范围内敌人并附加“啄目争珠”相同的效果"/>
 	<Property ID="CS_jyqj_yzq04" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="击倒" Clause="并将其击倒"/>
@@ -1487,6 +1524,7 @@
 	<Property ID="CS_jz_lyfh04" Level="0" Kind="root" Enabled="0" DurMS="5000" Chance="25" Cond="带条件：落剑归位，身剑为一，招架成功时，有25%几率反震目标" Source="desc" Word="定身" Clause="有25%几率反震目标：使其定身5秒"/>
 	<Property ID="CS_jz_lyfh05" Level="0" Kind="banqinggong" Enabled="1" DurMS="5000" Buff="buf_CS_jz_lyfh05" Source="desc" Word="无法使用轻功" Clause="并使其双腿麻痹：减速并无法使用轻功"/>
 	<Property ID="CS_jz_qljg01" Level="0" Kind="stun" Enabled="1" DurMS="1500" Beat="all" Unparried="1" Source="desc" Word="眩晕" Clause="招式每击短暂眩晕未招架目标"/>
+	<Property ID="CS_jz_qljg01" Level="0" Kind="pull" Enabled="1" DurMS="850" Unparried="1" Source="desc" Word="拉近" Clause="将未招架目标拉近至身边"/>
 	<Property ID="CS_jz_qljg02" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Beat="1" Unparried="1" Source="desc" Word="击倒" Clause="飞身而起击倒目标（青莲剑歌-《望庐山瀑布》：每15秒只能触发一次）"/>
 	<Property ID="CS_jz_qljg04" Level="0" Kind="root" Enabled="0" DurMS="3000" Cond="带条件：对身前5米敌方造成伤害包，击破目标防御时使其" Source="desc" Word="定身" Clause="击破目标防御时使其定身"/>
 	<Property ID="CS_jz_qljg08" Level="0" Kind="launch" Enabled="1" DurMS="1500" Unparried="1" Source="desc" Word="击飞" Clause="对目标敌人造成伤害包并将未招架目标击飞"/>
@@ -1509,6 +1547,7 @@
 	<Property ID="CS_kl_kwjj04" Level="0" Kind="stun" Enabled="1" DurMS="3000" Unparried="1" Source="desc" Word="昏迷" Clause="未招架的目标将昏迷3秒"/>
 	<Property ID="CS_kl_syl01" Level="0" Kind="launch" Enabled="0" DurMS="1500" Unparried="1" Cond="带条件：浓墨焕彩状态下，成功施展招式后将会自动释放一次【白日昭昭·焕彩】" Source="desc" Word="击飞" Clause="成功施展招式后将会自动释放一次【白日昭昭·焕彩】：获得黄霸体并击飞周围未招架敌人"/>
 	<Property ID="CS_kl_syl01_hide" Level="0" Kind="launch" Enabled="1" DurMS="1500" Unparried="1" Source="desc" Word="击飞" Clause="获得黄霸体并击飞周围未招架敌人"/>
+	<Property ID="CS_kl_syl02" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="可将15米范围内的单个敌人拉至身边后进行攻击"/>
 	<Property ID="CS_kl_syl03_hide" Level="0" Kind="launch" Enabled="1" DurMS="1500" Unparried="1" Source="desc" Word="击飞" Clause="招式将持续击飞未招架目标"/>
 	<Property ID="CS_kl_syl06" Level="0" Kind="banqinggong" Enabled="0" DurMS="3000" Buff="buf_CS_kl_syl06" Cond="带条件：破防成功使其" Source="desc" Word="禁轻功" Clause="破防成功使其禁轻功3秒"/>
 	<Property ID="CS_kl_syl06" Level="0" Kind="root" Enabled="0" DurMS="3000" Cond="带条件：破防成功将" Source="desc" Word="定身" Clause="破防成功将定身敌人3秒"/>
@@ -1598,6 +1637,7 @@
 	<Property ID="CS_nlb_yzx06" Level="0" Kind="root" Enabled="1" DurMS="2000" Source="desc" Word="定身" Clause="并使其定身2秒"/>
 	<Property ID="CS_nlb_yzx07" Level="0" Kind="stun" Enabled="1" DurMS="2000" Unparried="1" Buff="buf_CS_nlb_yzx07" Source="desc" Word="眩晕" Clause="并眩晕其2秒"/>
 	<Property ID="CS_nlb_yzx08" Level="0" Kind="root" Enabled="0" DurMS="3000" Cond="带条件：若敌人受到本套路招式的" Source="desc" Word="定身" Clause="若敌人受到本套路招式的定身效果影响"/>
+	<Property ID="CS_nlb_yzx08" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="可将20米范围内的单个敌人拉至身边后进行攻击"/>
 	<Property ID="CS_qjss_wd01" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="震飞" Clause="继而震飞"/>
 	<Property ID="CS_qy_lyjyj05" Level="0" Kind="banqinggong" Enabled="0" DurMS="3000" Unparried="1" Buff="buf_CS_qy_lyjyj05_1" Cond="带条件：命中目标时，若敌方不存在“玉蟾不谙”状态，则为其" Source="desc" Word="禁轻功" Clause="则为其添加“南园风雨”状态：失明和禁轻功1.5秒"/>
 	<Property ID="CS_qy_lyjyj06" Level="0" Kind="banqinggong" Enabled="0" DurMS="3000" Unparried="1" Cond="带条件：明月不谙离别苦，斜光到晓穿朱户，腾空并刺向选定范围，对范围内的敌人造成伤害包并使的敌人处于“玉蟾不谙”状态" Source="desc" Word="禁轻功" Clause="对范围内的敌人造成伤害包并使未招架的敌人处于“玉蟾不谙”状态：失明和禁轻功3秒"/>
@@ -1706,7 +1746,9 @@
 	<Property ID="CS_sl_dmgf06" Level="20" Kind="knockdown" Enabled="1" DurMS="2000" Unparried="1" IgnoreParry="1" Source="desc" Word="击倒" Clause="击倒点选地面所有未招架敌人并造成伤害包"/>
 	<Property ID="CS_sl_dmgf07" Level="0" Kind="stun" Enabled="1" DurMS="3000" Unparried="1" Buff="buf_CS_sl_dmgf07" Source="desc" Word="眩晕" Clause="斩击目标造成伤害包并眩晕未招架目标3秒"/>
 	<Property ID="CS_sl_dmgf07_sky" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="眩晕" Clause="使地面范围内的敌人陷入眩晕3秒"/>
+	<Property ID="CS_sl_fmy04" Level="0" Kind="pull" Enabled="0" DurMS="850" Unparried="1" IgnoreParry="1" Cond="带条件：旃檀积蓄至10缕时：使【大日临空】射程增加至20米并可在招式起手时无视招架" Source="desc" Word="拉近" Clause="旃檀积蓄至10缕时：使【大日临空】射程增加至20米并可在招式起手时无视招架拉近敌方"/>
 	<Property ID="CS_sl_fmy05" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Unparried="1" Source="desc" Word="击倒" Clause="对周围7米范围内敌人造成伤害包并击倒周围未招架敌人"/>
+	<Property ID="CS_sl_fmy08_hide" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉近" Clause="拉近目标并对目标造成伤害包"/>
 	<Property ID="CS_sl_lhq03" Level="1" Kind="*" Enabled="0" Source="desc"/>
 	<Property ID="CS_sl_lhq03" Level="2" Kind="*" Enabled="0" Source="desc"/>
 	<Property ID="CS_sl_lhq03" Level="3" Kind="*" Enabled="0" Source="desc"/>
@@ -1726,10 +1768,13 @@
 	<Property ID="CS_sl_lhq03" Level="17" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="击飞对方"/>
 	<Property ID="CS_sl_lhq03" Level="18" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="击飞对方"/>
 	<Property ID="CS_sl_lhq03" Level="19" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="击飞对方"/>
+	<Property ID="CS_sl_lzs07" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="将目标拉至身边"/>
 	<Property ID="CS_sl_wtgf05" Level="0" Kind="stun" Enabled="1" DurMS="1000" Buff="buf_CS_sl_wtgf05" Source="desc" Word="眩晕" Clause="并使之短暂眩晕"/>
 	<Property ID="CS_slqj_djgq02" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="昏迷" Clause="可令周围5米内敌人昏迷3秒"/>
 	<Property ID="CS_slqj_djgq03" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="击飞前方敌人"/>
 	<Property ID="CS_slqj_djgq04" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="摔倒" Clause="摔倒敌人并造成伤害包"/>
+	<Property ID="CS_slzp_lzs07" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="将目标拉至身边"/>
+	<Property ID="CS_slzp_lzs07" Level="0" Kind="pull" Enabled="1" DurMS="850" Beat="last" Unparried="1" Source="desc" Word="拉近" Clause="招式不再拉近目标"/>
 	<Property ID="CS_slzp_lzs08" Level="0" Kind="launch" Enabled="1" DurMS="1500" Unparried="1" Source="desc" Word="击飞" Clause="并将未招架目标击飞"/>
 	<Property ID="CS_ssg_bhjtz01" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Beat="6" Unparried="1" Source="desc" Word="击倒" Clause="第六击击倒敌人"/>
 	<Property ID="CS_ssg_bhjtz02" Level="0" Kind="stun" Enabled="1" DurMS="3000" Buff="buf_CS_ssg_bhjtz02_02" Source="desc" Word="昏迷" Clause="使触碰到的敌人（最多3人）如陷虚空：昏迷3秒"/>
@@ -1792,6 +1837,7 @@
 	<Property ID="CS_wd_tjj08" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="至阴一击,剑气波及到的敌人会被击退"/>
 	<Property ID="CS_wd_tjj09" Level="0" Kind="banqinggong" Enabled="0" DurMS="5000" Buff="buf_CS_wd_tjj09" Cond="带条件：被击落的目标5秒内" Source="desc" Word="无法使用轻功" Clause="被击落的目标5秒内无法使用轻功"/>
 	<Property ID="CS_wd_tjq02" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="可以击飞目标"/>
+	<Property ID="CS_wd_tjq04" Level="0" Kind="pull" Enabled="0" DurMS="850" Target="attacker" Cond="带条件：防守架势：若目标身中“黏劲”，则招架成功自己运用走劲" Source="desc" Word="牵引" Clause="则招架成功自己运用走劲：顺势把攻击者劲力牵引至另一边"/>
 	<Property ID="CS_wd_tjq08" Level="0" Kind="launch" Enabled="1" DurMS="7000" Buff="buf_CS_wd_tjq08" Source="desc" Word="震飞" Clause="继而震飞"/>
 	<Property ID="CS_wd_zwdmj01" Level="0" Kind="stun" Enabled="1" DurMS="3000" Beat="all" Unparried="1" Source="desc" Word="击晕" Clause="招式每击击晕周围未招架敌方并使空中敌人落地"/>
 	<Property ID="CS_wd_zwdmj08" Level="0" Kind="stun" Enabled="1" DurMS="1500" Unparried="1" Source="desc" Word="击晕" Clause="命中未招架的敌人短暂击晕并将其击飞"/>
@@ -1799,6 +1845,7 @@
 	<Property ID="CS_wdqj_tjj08" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="至阴一击,剑气波及到的敌人会被击退"/>
 	<Property ID="CS_wdqj_tjj09" Level="0" Kind="banqinggong" Enabled="0" DurMS="5000" Cond="带条件：被击落的目标5秒内" Source="desc" Word="无法使用轻功" Clause="被击落的目标5秒内无法使用轻功"/>
 	<Property ID="CS_wdzp_tjq02" Level="0" Kind="launch" Enabled="1" DurMS="1500" Unparried="1" Source="desc" Word="击飞" Clause="可以击飞未招架目标"/>
+	<Property ID="CS_wdzp_tjq04" Level="0" Kind="pull" Enabled="0" DurMS="850" Target="attacker" Cond="带条件：防守架势：若目标身中“黏劲”，则招架成功自己运用走劲" Source="desc" Word="牵引" Clause="则招架成功自己运用走劲：顺势把攻击者劲力牵引至另一边"/>
 	<Property ID="CS_wdzp_tjq08" Level="0" Kind="launch" Enabled="1" DurMS="7000" Buff="buf_CS_wdzp_tjq08" Source="desc" Word="震飞" Clause="继而震飞"/>
 	<Property ID="CS_wh_hxw02" Level="0" Kind="banqinggong" Enabled="1" DurMS="3000" Beat="last" Unparried="1" Buff="buf_CS_wh_hxw02" Source="desc" Word="禁轻功" Clause="使目标禁轻功3秒"/>
 	<Property ID="CS_wh_hxw07" Level="0" Kind="root" Enabled="1" DurMS="2000" Source="desc" Word="定身" Clause="使其定身2秒"/>
@@ -1814,6 +1861,7 @@
 	<Property ID="CS_wx_qxxz02" Level="0" Kind="silence" Enabled="0" DurMS="3000" Cond="带条件：破防成功时使其" Source="desc" Word="封招" Clause="破防成功时使其封招并定身"/>
 	<Property ID="CS_wx_qxxz02" Level="0" Kind="root" Enabled="0" DurMS="3000" Cond="带条件：破防成功时使其封招并" Source="desc" Word="定身" Clause="破防成功时使其封招并定身"/>
 	<Property ID="CS_wx_qxxz03" Level="0" Kind="silence" Enabled="1" DurMS="3000" Beat="1" Unparried="1" Source="desc" Word="封招" Clause="招式第一击将未招架敌人封招"/>
+	<Property ID="CS_wx_qxxz03" Level="0" Kind="pull" Enabled="1" DurMS="850" Beat="2" Unparried="1" Source="desc" Word="拉近" Clause="第二击将未招架敌人拉近并定身"/>
 	<Property ID="CS_wx_qxxz03" Level="0" Kind="root" Enabled="1" DurMS="3000" Beat="2" Unparried="1" Source="desc" Word="定身" Clause="第二击将未招架敌人拉近并定身"/>
 	<Property ID="CS_wx_qxxz04" Level="0" Kind="root" Enabled="0" DurMS="1000" Unparried="1" Cond="带条件：招式收招时若自身存在“祖灵庇佑”则使未招架目标" Source="desc" Word="定身" Clause="招式收招时若自身存在“祖灵庇佑”则使未招架目标定身1秒"/>
 	<Property ID="CS_wx_qxxz06" Level="0" Kind="knockdown" Enabled="1" DurMS="10000" Unparried="1" Source="desc" Word="击倒" Clause="并击倒10秒内受到本套路定身封招状态影响的未招架玩家"/>
@@ -1844,6 +1892,7 @@
 	<Property ID="CS_xjz_wmcf03_hide" Level="0" Kind="banqinggong" Enabled="1" DurMS="2000" Buff="buf_CS_xjz_wmcf03_hide_1" Source="desc" Word="禁轻功" Clause="同时创出乾坤气场：持续伤害、禁轻功"/>
 	<Property ID="CS_xjz_wmcf03_hide" Level="0" Kind="root" Enabled="1" DurMS="2000" Source="desc" Word="定身" Clause="将被定身2秒"/>
 	<Property ID="CS_xjz_wmcf04" Level="0" Kind="banqinggong" Enabled="1" DurMS="5000" Buff="buf_CS_xjz_wmcf04" Source="desc" Word="禁轻功" Clause="禁轻功"/>
+	<Property ID="CS_xjz_wmcf06" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉拽" Clause="拉拽前方一个目标至身前"/>
 	<Property ID="CS_xjz_wmcf06" Level="0" Kind="launch" Enabled="1" DurMS="1000" Buff="buf_CS_xjz_wmcf06" Source="desc" Word="击飞" Clause="并将其击飞"/>
 	<Property ID="CS_xmg_pyj05" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Unparried="1" Source="desc" Word="击倒" Clause="强大的冲劲会击倒未招架目标"/>
 	<Property ID="CS_xmg_pyj06" Level="0" Kind="root" Enabled="0" DurMS="3000" Cond="带条件：双剑虚点，对前方5米范围内敌人造成伤害包，击破敌人招架时使其" Source="desc" Word="定身" Clause="击破敌人招架时使其定身3秒"/>
@@ -1851,6 +1900,7 @@
 	<Property ID="CS_xmg_xtxjf04" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Unparried="1" Source="desc" Word="击倒" Clause="招式可击倒未招架敌人"/>
 	<Property ID="CS_xmg_xtxjf05" Level="0" Kind="root" Enabled="1" DurMS="3000" Source="desc" Word="定身" Clause="使范围内敌人定身3秒"/>
 	<Property ID="CS_xt_gqml03" Level="0" Kind="stun" Enabled="1" DurMS="3000" Unparried="1" Buff="buf_CS_xt_gqml03_1" Source="desc" Word="昏迷" Clause="途中未招架的敌人将被添加“武雄怒”效果：昏迷3秒"/>
+	<Property ID="CS_xt_gqml03" Level="0" Kind="pull" Enabled="0" DurMS="850" Unparried="1" Cond="带条件：存在“武雄怒”效果的敌人" Source="desc" Word="拉至" Clause="将存在“武雄怒”效果的敌人拉至身边"/>
 	<Property ID="CS_xt_gqml03" Level="0" Kind="knockdown" Enabled="1" DurMS="3000" Unparried="1" Buff="buf_CS_xt_gqml03_1" Source="desc" Word="击倒" Clause="击倒范围内未招架的敌人"/>
 	<Property ID="CS_xt_gqml03" Level="0" Kind="silence" Enabled="1" DurMS="2000" Unparried="1" Buff="buf_CS_xt_gqml03_sky" Source="desc" Word="封招" Clause="目标将封招2秒"/>
 	<Property ID="CS_xt_gqml03_hide" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Unparried="1" Source="desc" Word="击倒" Clause="击倒范围内未招架的敌人"/>
@@ -1887,6 +1937,7 @@
 	<Property ID="CS_xt_yjjx04" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Unparried="1" Source="desc" Word="击倒" Clause="招式可击倒未招架敌人"/>
 	<Property ID="CS_xt_yjjx04_hide" Level="0" Kind="silence" Enabled="1" DurMS="3000" Beat="2" Unparried="1" Source="desc" Word="封招" Clause="技能持续将未招架目标封招"/>
 	<Property ID="CS_xt_yjjx04_hide" Level="0" Kind="root" Enabled="1" DurMS="3000" Beat="2" Unparried="1" Source="desc" Word="定身" Clause="第二击若目标仍未招架则定身"/>
+	<Property ID="CS_xt_yjjx04_hide" Level="0" Kind="pull" Enabled="1" DurMS="850" Beat="2" Unparried="1" Source="desc" Word="拉近" Clause="最后若其未招架则将其拉近至自己身前"/>
 	<Property ID="CS_xt_yjjx06" Level="0" Kind="noparry" Enabled="1" DurMS="3000" Unparried="1" Buff="buf_CS_xt_yjjx06_01" Source="desc" Word="无法招架" Clause="强大的气劲会对周围敌人造成伤害包并使未招架敌人3秒内无法招架"/>
 	<Property ID="CS_xt_yjjx06_hide" Level="0" Kind="noparry" Enabled="1" DurMS="3000" Unparried="1" Source="desc" Word="无法招架" Clause="强大的气劲会对周围敌人造成伤害包并使未招架敌人3秒内无法招架"/>
 	<Property ID="CS_xt_yjjx07" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Unparried="1" Source="desc" Word="击倒" Clause="对周围敌人造成伤害包并击倒未招架敌人"/>
@@ -1985,17 +2036,24 @@
 	<Property ID="CS_yh_hsqs06" Level="0" Kind="root" Enabled="1" DurMS="3000" Source="desc" Word="定身" Clause="并给敌人添加“飞花”状态：定身3秒"/>
 	<Property ID="CS_yhwq_hsqs06" Level="0" Kind="root" Enabled="1" DurMS="3000" Source="desc" Word="定身" Clause="并给敌人添加“飞花”状态：定身3秒"/>
 	<Property ID="CS_ym_mwcq06" Level="0" Kind="launch" Enabled="0" DurMS="1500" Cond="带条件：若成功破除敌人防御可" Source="desc" Word="击飞" Clause="若成功破除敌人防御可击飞敌人"/>
-	<Property ID="CS_ym_mwcq07" Level="1" Kind="*" Enabled="0" Source="desc"/>
-	<Property ID="CS_ym_mwcq07" Level="2" Kind="*" Enabled="0" Source="desc"/>
-	<Property ID="CS_ym_mwcq07" Level="3" Kind="*" Enabled="0" Source="desc"/>
-	<Property ID="CS_ym_mwcq07" Level="4" Kind="*" Enabled="0" Source="desc"/>
-	<Property ID="CS_ym_mwcq07" Level="5" Kind="*" Enabled="0" Source="desc"/>
+	<Property ID="CS_ym_mwcq07" Level="1" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="将周围8米范围的敌人拉至身边造成伤害包"/>
+	<Property ID="CS_ym_mwcq07" Level="2" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="将周围8米范围的敌人拉至身边造成伤害包"/>
+	<Property ID="CS_ym_mwcq07" Level="3" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="将周围8米范围的敌人拉至身边造成伤害包"/>
+	<Property ID="CS_ym_mwcq07" Level="4" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="将周围8米范围的敌人拉至身边造成伤害包"/>
+	<Property ID="CS_ym_mwcq07" Level="5" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="将周围8米范围的敌人拉至身边造成伤害包"/>
+	<Property ID="CS_ym_mwcq07" Level="6" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="将周围8米范围的敌人拉至身边造成伤害包"/>
 	<Property ID="CS_ym_mwcq07" Level="6" Kind="knockdown" Enabled="0" DurMS="2000" Chance="0" Cond="几率没给数值" Source="desc" Word="摔倒" Clause="气场范围内敌对目标使用轻功有较大几率摔倒（滞留阵法时间越长"/>
+	<Property ID="CS_ym_mwcq07" Level="7" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="将周围8米范围的敌人拉至身边造成伤害包"/>
 	<Property ID="CS_ym_mwcq07" Level="7" Kind="knockdown" Enabled="0" DurMS="2000" Chance="0" Cond="几率没给数值" Source="desc" Word="摔倒" Clause="气场范围内敌对目标使用轻功有较大几率摔倒（滞留阵法时间越长"/>
+	<Property ID="CS_ym_mwcq07" Level="8" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="将周围8米范围的敌人拉至身边造成伤害包"/>
 	<Property ID="CS_ym_mwcq07" Level="8" Kind="knockdown" Enabled="0" DurMS="2000" Chance="0" Cond="几率没给数值" Source="desc" Word="摔倒" Clause="气场范围内敌对目标使用轻功有较大几率摔倒（滞留阵法时间越长"/>
+	<Property ID="CS_ym_mwcq07" Level="9" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="将周围8米范围的敌人拉至身边造成伤害包"/>
 	<Property ID="CS_ym_mwcq07" Level="9" Kind="knockdown" Enabled="0" DurMS="2000" Chance="0" Cond="几率没给数值" Source="desc" Word="摔倒" Clause="气场范围内敌对目标使用轻功有较大几率摔倒（滞留阵法时间越长"/>
+	<Property ID="CS_ym_mwcq07" Level="10" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="将周围8米范围的敌人拉至身边造成伤害包"/>
 	<Property ID="CS_ym_mwcq07" Level="10" Kind="knockdown" Enabled="0" DurMS="2000" Chance="0" Cond="几率没给数值" Source="desc" Word="摔倒" Clause="气场范围内敌对目标使用轻功有较大几率摔倒（滞留阵法时间越长"/>
+	<Property ID="CS_ym_mwcq07" Level="11" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="将周围8米范围的敌人拉至身边造成伤害包"/>
 	<Property ID="CS_ym_mwcq07" Level="11" Kind="knockdown" Enabled="0" DurMS="2000" Chance="0" Cond="几率没给数值" Source="desc" Word="摔倒" Clause="气场范围内敌对目标使用轻功有较大几率摔倒（滞留阵法时间越长"/>
+	<Property ID="CS_ym_mwcq07" Level="12" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="将周围8米范围的敌人拉至身边造成伤害包"/>
 	<Property ID="CS_ym_mwcq07" Level="12" Kind="knockdown" Enabled="0" DurMS="2000" Chance="0" Cond="几率没给数值" Source="desc" Word="摔倒" Clause="气场范围内敌对目标使用轻功有较大几率摔倒（滞留阵法时间越长"/>
 	<Property ID="CS_ym_mwcq08" Level="0" Kind="banqinggong" Enabled="0" DurMS="4000" Cond="带条件：处于" Source="desc" Word="禁轻功" Clause="阵法范围内组队成员处于禁轻功、定身或昏迷状态遭受攻击时"/>
 	<Property ID="CS_ym_mwcq08" Level="0" Kind="root" Enabled="0" DurMS="3000" Cond="带条件：处于禁轻功、" Source="desc" Word="定身" Clause="阵法范围内组队成员处于禁轻功、定身或昏迷状态遭受攻击时"/>
@@ -2088,6 +2146,7 @@
 	<Property ID="Npc_df_dfwfj08" Level="0" Kind="disarm" Enabled="1" DurMS="3000" Beat="last" Source="desc" Word="缴械" Clause="最后一击可打坏其武器使其缴械3秒"/>
 	<Property ID="Npc_dh_txxhjp02" Level="0" Kind="launch" Enabled="1" DurMS="1500" Unparried="1" Source="desc" Word="击飞" Clause="招式可击飞未招架目标"/>
 	<Property ID="Npc_dh_txxhjp03" Level="0" Kind="stun" Enabled="1" DurMS="3000" Beat="last" Source="desc" Word="眩晕" Clause="招式首次命中目标将其眩晕3秒"/>
+	<Property ID="Npc_dh_txxhjp03" Level="0" Kind="pull" Enabled="1" DurMS="850" Beat="last" Source="desc" Word="拉近" Clause="招式最后一击可将目标拉近身边"/>
 	<Property ID="Npc_dh_txxhjp04" Level="0" Kind="silence" Enabled="1" DurMS="3000" Source="desc" Word="封招" Clause="使其封招3秒"/>
 	<Property ID="Npc_dy_sdyjl02" Level="0" Kind="launch" Enabled="0" DurMS="1500" Cond="带条件：破防成功使其" Source="desc" Word="击飞" Clause="破防成功使其击飞"/>
 	<Property ID="Npc_dy_sdyjl04" Level="0" Kind="root" Enabled="1" DurMS="2000" Source="desc" Word="定身" Clause="并定身2秒"/>
@@ -2186,6 +2245,7 @@
 	<Property ID="Npc_jh_gwc07" Level="0" Kind="launch" Enabled="1" DurMS="1500" Beat="all" Source="desc" Word="击飞" Clause="招式每击可击飞周围敌人"/>
 	<Property ID="Npc_jh_gymmc03" Level="0" Kind="banqinggong" Enabled="1" DurMS="2000" Source="desc" Word="禁轻功" Clause="对其造成2秒禁轻功效果"/>
 	<Property ID="Npc_jh_gymmc04" Level="0" Kind="silence" Enabled="1" DurMS="2000" Beat="1" Unparried="1" Source="desc" Word="封招" Clause="招式第一击封招未招架的敌人2秒"/>
+	<Property ID="Npc_jh_gymmc04" Level="0" Kind="pull" Enabled="1" DurMS="850" Beat="2" Unparried="1" Source="desc" Word="拉扯" Clause="第二击将其拉扯至身前"/>
 	<Property ID="Npc_jh_gymmc06" Level="0" Kind="banqinggong" Enabled="1" DurMS="4000" Source="desc" Word="无法使用轻功" Clause="并使其无法使用轻功"/>
 	<Property ID="Npc_jh_gymmc07" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Unparried="1" Source="desc" Word="击倒" Clause="后两击可击倒未招架的敌人"/>
 	<Property ID="Npc_jh_hyjf07" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="击倒" Clause="击倒范围内敌人"/>
@@ -2235,7 +2295,7 @@
 	<Property ID="Npc_jh_llt01" Level="0" Kind="root" Enabled="0" DurMS="5000" Cond="带条件：当投掷点数为单时：攻击附带" Source="desc" Word="定身" Clause="当投掷点数为单时：攻击附带定身效果"/>
 	<Property ID="Npc_jh_llt02" Level="0" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：击破目标招架时" Source="desc" Word="眩晕" Clause="眩晕目标"/>
 	<Property ID="Npc_jh_llt03" Level="0" Kind="silence" Enabled="0" DurMS="3000" Cond="带条件：当投掷点数为小时" Source="desc" Word="封招" Clause="当投掷点数为小时：攻击附加封招、禁轻功效果（无视目标招架）"/>
-	<Property ID="Npc_jh_llt05" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="招式可击退目标5米"/>
+	<Property ID="Npc_jh_llt05" Level="0" Kind="push" Enabled="1" DurMS="500" Dist="5" Source="desc" Word="击退" Clause="招式可击退目标5米"/>
 	<Property ID="Npc_jh_lyg02" Level="0" Kind="push" Enabled="1" DurMS="500" Beat="all" Unparried="1" Source="desc" Word="击退" Clause="每击可击退目标一小段距离"/>
 	<Property ID="Npc_jh_lyg02_hide" Level="0" Kind="push" Enabled="1" DurMS="500" Unparried="1" Source="desc" Word="击退" Clause="并击退未招架目标"/>
 	<Property ID="Npc_jh_lyg03" Level="0" Kind="push" Enabled="1" DurMS="500" Unparried="1" IgnoreParry="1" Source="desc" Word="击退" Clause="招式可击退未招架目标"/>
@@ -2309,7 +2369,14 @@
 	<Property ID="Npc_jh_tlq05" Level="0" Kind="root" Enabled="0" DurMS="2000" Cond="带条件：击破招架时" Source="desc" Word="无法移动" Clause="并使其2秒内无法移动"/>
 	<Property ID="Npc_jh_tlw01" Level="0" Kind="root" Enabled="1" DurMS="2000" Source="desc" Word="定身" Clause="定身2秒"/>
 	<Property ID="Npc_jh_tlw04" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Beat="1" Source="desc" Word="击倒" Clause="舞刺将翱将翔：第一击可击倒敌人"/>
-	<Property ID="Npc_jh_tlw06" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="可击退目标3米"/>
+	<Property ID="Npc_jh_tlw06" Level="1" Kind="push" Enabled="1" DurMS="500" Dist="3" Source="desc" Word="击退" Clause="可击退目标3米"/>
+	<Property ID="Npc_jh_tlw06" Level="2" Kind="push" Enabled="1" DurMS="500" Dist="4" Source="desc" Word="击退" Clause="可击退目标4米"/>
+	<Property ID="Npc_jh_tlw06" Level="3" Kind="push" Enabled="1" DurMS="500" Dist="5" Source="desc" Word="击退" Clause="可击退目标5米"/>
+	<Property ID="Npc_jh_tlw06" Level="4" Kind="push" Enabled="1" DurMS="500" Dist="6" Source="desc" Word="击退" Clause="可击退目标6米"/>
+	<Property ID="Npc_jh_tlw06" Level="5" Kind="push" Enabled="1" DurMS="500" Dist="7" Source="desc" Word="击退" Clause="可击退目标7米"/>
+	<Property ID="Npc_jh_tlw06" Level="6" Kind="push" Enabled="1" DurMS="500" Dist="7" Source="desc" Word="击退" Clause="可击退目标7米"/>
+	<Property ID="Npc_jh_tlw06" Level="7" Kind="push" Enabled="1" DurMS="500" Dist="7" Source="desc" Word="击退" Clause="可击退目标7米"/>
+	<Property ID="Npc_jh_tlw06" Level="8" Kind="push" Enabled="1" DurMS="500" Dist="7" Source="desc" Word="击退" Clause="可击退目标7米"/>
 	<Property ID="Npc_jh_tmjt06" Level="0" Kind="banqinggong" Enabled="1" DurMS="4000" Buff="buf_Npc_jh_tmjt06_range" Source="desc" Word="无法使用轻功" Clause="并使其无法使用轻功"/>
 	<Property ID="Npc_jh_ttg02" Level="0" Kind="launch" Enabled="1" DurMS="1500" IgnoreParry="1" Source="desc" Word="击飞" Clause="且无视格挡击飞"/>
 	<Property ID="Npc_jh_ttg03" Level="0" Kind="launch" Enabled="0" DurMS="1500" Cond="带条件：第3次" Source="desc" Word="击飞" Clause="第3次会将其击飞"/>
@@ -2376,15 +2443,25 @@
 	<Property ID="Npc_jh_yxfj04_hide" Level="19" Kind="launch" Enabled="0" DurMS="1500" Unparried="1" Cond="带条件：自身处于拔剑状态时：剑气可" Source="desc" Word="击飞" Clause="自身处于拔剑状态时：剑气可击飞未招架目标"/>
 	<Property ID="Npc_jh_yxfj04_hide" Level="20" Kind="*" Enabled="0" Source="desc"/>
 	<Property ID="Npc_jh_yxfj06" Level="1" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：击破敌人招架时：将其" Source="desc" Word="击晕" Clause="击破敌人招架时：将其击晕3秒"/>
+	<Property ID="Npc_jh_yxfj06" Level="1" Kind="pull" Enabled="0" DurMS="850" Cond="带条件：击破敌人招架时" Source="desc" Word="拖拽" Clause="并将其拖拽至身边"/>
 	<Property ID="Npc_jh_yxfj06" Level="2" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：击破敌人招架时：将其" Source="desc" Word="击晕" Clause="击破敌人招架时：将其击晕3秒"/>
+	<Property ID="Npc_jh_yxfj06" Level="2" Kind="pull" Enabled="0" DurMS="850" Cond="带条件：击破敌人招架时" Source="desc" Word="拖拽" Clause="并将其拖拽至身边"/>
 	<Property ID="Npc_jh_yxfj06" Level="3" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：击破敌人招架时：将其" Source="desc" Word="击晕" Clause="击破敌人招架时：将其击晕3秒"/>
+	<Property ID="Npc_jh_yxfj06" Level="3" Kind="pull" Enabled="0" DurMS="850" Cond="带条件：击破敌人招架时" Source="desc" Word="拖拽" Clause="并将其拖拽至身边"/>
 	<Property ID="Npc_jh_yxfj06" Level="4" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：击破敌人招架时：将其" Source="desc" Word="击晕" Clause="击破敌人招架时：将其击晕3秒"/>
+	<Property ID="Npc_jh_yxfj06" Level="4" Kind="pull" Enabled="0" DurMS="850" Cond="带条件：击破敌人招架时" Source="desc" Word="拖拽" Clause="并将其拖拽至身边"/>
 	<Property ID="Npc_jh_yxfj06" Level="5" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：击破敌人招架时：将其" Source="desc" Word="击晕" Clause="击破敌人招架时：将其击晕3秒"/>
+	<Property ID="Npc_jh_yxfj06" Level="5" Kind="pull" Enabled="0" DurMS="850" Cond="带条件：击破敌人招架时" Source="desc" Word="拖拽" Clause="并将其拖拽至身边"/>
 	<Property ID="Npc_jh_yxfj06" Level="6" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：击破敌人招架时：将其" Source="desc" Word="击晕" Clause="击破敌人招架时：将其击晕3秒"/>
+	<Property ID="Npc_jh_yxfj06" Level="6" Kind="pull" Enabled="0" DurMS="850" Cond="带条件：击破敌人招架时" Source="desc" Word="拖拽" Clause="并将其拖拽至身边"/>
 	<Property ID="Npc_jh_yxfj06" Level="7" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：击破敌人招架时：将其" Source="desc" Word="击晕" Clause="击破敌人招架时：将其击晕3秒"/>
+	<Property ID="Npc_jh_yxfj06" Level="7" Kind="pull" Enabled="0" DurMS="850" Cond="带条件：击破敌人招架时" Source="desc" Word="拖拽" Clause="并将其拖拽至身边"/>
 	<Property ID="Npc_jh_yxfj06" Level="8" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：击破敌人招架时：将其" Source="desc" Word="击晕" Clause="击破敌人招架时：将其击晕3秒"/>
+	<Property ID="Npc_jh_yxfj06" Level="8" Kind="pull" Enabled="0" DurMS="850" Cond="带条件：击破敌人招架时" Source="desc" Word="拖拽" Clause="并将其拖拽至身边"/>
 	<Property ID="Npc_jh_yxfj06" Level="9" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：击破敌人招架时：将其" Source="desc" Word="击晕" Clause="击破敌人招架时：将其击晕3秒"/>
+	<Property ID="Npc_jh_yxfj06" Level="9" Kind="pull" Enabled="0" DurMS="850" Cond="带条件：击破敌人招架时" Source="desc" Word="拖拽" Clause="并将其拖拽至身边"/>
 	<Property ID="Npc_jh_yxfj06" Level="10" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：击破敌人招架时：将其" Source="desc" Word="击晕" Clause="击破敌人招架时：将其击晕3秒"/>
+	<Property ID="Npc_jh_yxfj06" Level="10" Kind="pull" Enabled="0" DurMS="850" Cond="带条件：击破敌人招架时" Source="desc" Word="拖拽" Clause="并将其拖拽至身边"/>
 	<Property ID="Npc_jh_yxfj06" Level="11" Kind="*" Enabled="0" Source="desc"/>
 	<Property ID="Npc_jh_yxfj06" Level="12" Kind="*" Enabled="0" Source="desc"/>
 	<Property ID="Npc_jh_yxfj06" Level="13" Kind="*" Enabled="0" Source="desc"/>
@@ -2396,26 +2473,47 @@
 	<Property ID="Npc_jh_yxfj06" Level="19" Kind="*" Enabled="0" Source="desc"/>
 	<Property ID="Npc_jh_yxfj06" Level="20" Kind="*" Enabled="0" Source="desc"/>
 	<Property ID="Npc_jh_yxfj06_hide" Level="1" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：击破敌人招架时：将其" Source="desc" Word="击晕" Clause="击破敌人招架时：将其击晕3秒"/>
+	<Property ID="Npc_jh_yxfj06_hide" Level="1" Kind="pull" Enabled="0" DurMS="850" Cond="带条件：击破敌人招架时" Source="desc" Word="拖拽" Clause="并将其拖拽至身边"/>
 	<Property ID="Npc_jh_yxfj06_hide" Level="2" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：击破敌人招架时：将其" Source="desc" Word="击晕" Clause="击破敌人招架时：将其击晕3秒"/>
+	<Property ID="Npc_jh_yxfj06_hide" Level="2" Kind="pull" Enabled="0" DurMS="850" Cond="带条件：击破敌人招架时" Source="desc" Word="拖拽" Clause="并将其拖拽至身边"/>
 	<Property ID="Npc_jh_yxfj06_hide" Level="3" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：击破敌人招架时：将其" Source="desc" Word="击晕" Clause="击破敌人招架时：将其击晕3秒"/>
+	<Property ID="Npc_jh_yxfj06_hide" Level="3" Kind="pull" Enabled="0" DurMS="850" Cond="带条件：击破敌人招架时" Source="desc" Word="拖拽" Clause="并将其拖拽至身边"/>
 	<Property ID="Npc_jh_yxfj06_hide" Level="4" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：击破敌人招架时：将其" Source="desc" Word="击晕" Clause="击破敌人招架时：将其击晕3秒"/>
+	<Property ID="Npc_jh_yxfj06_hide" Level="4" Kind="pull" Enabled="0" DurMS="850" Cond="带条件：击破敌人招架时" Source="desc" Word="拖拽" Clause="并将其拖拽至身边"/>
 	<Property ID="Npc_jh_yxfj06_hide" Level="5" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：击破敌人招架时：将其" Source="desc" Word="击晕" Clause="击破敌人招架时：将其击晕3秒"/>
+	<Property ID="Npc_jh_yxfj06_hide" Level="5" Kind="pull" Enabled="0" DurMS="850" Cond="带条件：击破敌人招架时" Source="desc" Word="拖拽" Clause="并将其拖拽至身边"/>
 	<Property ID="Npc_jh_yxfj06_hide" Level="6" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：击破敌人招架时：将其" Source="desc" Word="击晕" Clause="击破敌人招架时：将其击晕3秒"/>
+	<Property ID="Npc_jh_yxfj06_hide" Level="6" Kind="pull" Enabled="0" DurMS="850" Cond="带条件：击破敌人招架时" Source="desc" Word="拖拽" Clause="并将其拖拽至身边"/>
 	<Property ID="Npc_jh_yxfj06_hide" Level="7" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：击破敌人招架时：将其" Source="desc" Word="击晕" Clause="击破敌人招架时：将其击晕3秒"/>
+	<Property ID="Npc_jh_yxfj06_hide" Level="7" Kind="pull" Enabled="0" DurMS="850" Cond="带条件：击破敌人招架时" Source="desc" Word="拖拽" Clause="并将其拖拽至身边"/>
 	<Property ID="Npc_jh_yxfj06_hide" Level="8" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：击破敌人招架时：将其" Source="desc" Word="击晕" Clause="击破敌人招架时：将其击晕3秒"/>
+	<Property ID="Npc_jh_yxfj06_hide" Level="8" Kind="pull" Enabled="0" DurMS="850" Cond="带条件：击破敌人招架时" Source="desc" Word="拖拽" Clause="并将其拖拽至身边"/>
 	<Property ID="Npc_jh_yxfj06_hide" Level="9" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：击破敌人招架时：将其" Source="desc" Word="击晕" Clause="击破敌人招架时：将其击晕3秒"/>
+	<Property ID="Npc_jh_yxfj06_hide" Level="9" Kind="pull" Enabled="0" DurMS="850" Cond="带条件：击破敌人招架时" Source="desc" Word="拖拽" Clause="并将其拖拽至身边"/>
 	<Property ID="Npc_jh_yxfj06_hide" Level="10" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：击破敌人招架时：将其" Source="desc" Word="击晕" Clause="击破敌人招架时：将其击晕3秒"/>
+	<Property ID="Npc_jh_yxfj06_hide" Level="10" Kind="pull" Enabled="0" DurMS="850" Cond="带条件：击破敌人招架时" Source="desc" Word="拖拽" Clause="并将其拖拽至身边"/>
 	<Property ID="Npc_jh_yxfj06_hide" Level="11" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：击破敌人招架时：将其" Source="desc" Word="击晕" Clause="击破敌人招架时：将其击晕3秒"/>
+	<Property ID="Npc_jh_yxfj06_hide" Level="11" Kind="pull" Enabled="0" DurMS="850" Cond="带条件：击破敌人招架时" Source="desc" Word="拖拽" Clause="并将其拖拽至身边"/>
 	<Property ID="Npc_jh_yxfj06_hide" Level="12" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：击破敌人招架时：将其" Source="desc" Word="击晕" Clause="击破敌人招架时：将其击晕3秒"/>
+	<Property ID="Npc_jh_yxfj06_hide" Level="12" Kind="pull" Enabled="0" DurMS="850" Cond="带条件：击破敌人招架时" Source="desc" Word="拖拽" Clause="并将其拖拽至身边"/>
 	<Property ID="Npc_jh_yxfj06_hide" Level="13" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：击破敌人招架时：将其" Source="desc" Word="击晕" Clause="击破敌人招架时：将其击晕3秒"/>
+	<Property ID="Npc_jh_yxfj06_hide" Level="13" Kind="pull" Enabled="0" DurMS="850" Cond="带条件：击破敌人招架时" Source="desc" Word="拖拽" Clause="并将其拖拽至身边"/>
 	<Property ID="Npc_jh_yxfj06_hide" Level="14" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：击破敌人招架时：将其" Source="desc" Word="击晕" Clause="击破敌人招架时：将其击晕3秒"/>
+	<Property ID="Npc_jh_yxfj06_hide" Level="14" Kind="pull" Enabled="0" DurMS="850" Cond="带条件：击破敌人招架时" Source="desc" Word="拖拽" Clause="并将其拖拽至身边"/>
 	<Property ID="Npc_jh_yxfj06_hide" Level="15" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：击破敌人招架时：将其" Source="desc" Word="击晕" Clause="击破敌人招架时：将其击晕3秒"/>
+	<Property ID="Npc_jh_yxfj06_hide" Level="15" Kind="pull" Enabled="0" DurMS="850" Cond="带条件：击破敌人招架时" Source="desc" Word="拖拽" Clause="并将其拖拽至身边"/>
 	<Property ID="Npc_jh_yxfj06_hide" Level="16" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：击破敌人招架时：将其" Source="desc" Word="击晕" Clause="击破敌人招架时：将其击晕3秒"/>
+	<Property ID="Npc_jh_yxfj06_hide" Level="16" Kind="pull" Enabled="0" DurMS="850" Cond="带条件：击破敌人招架时" Source="desc" Word="拖拽" Clause="并将其拖拽至身边"/>
 	<Property ID="Npc_jh_yxfj06_hide" Level="17" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：击破敌人招架时：将其" Source="desc" Word="击晕" Clause="击破敌人招架时：将其击晕3秒"/>
+	<Property ID="Npc_jh_yxfj06_hide" Level="17" Kind="pull" Enabled="0" DurMS="850" Cond="带条件：击破敌人招架时" Source="desc" Word="拖拽" Clause="并将其拖拽至身边"/>
 	<Property ID="Npc_jh_yxfj06_hide" Level="18" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：击破敌人招架时：将其" Source="desc" Word="击晕" Clause="击破敌人招架时：将其击晕3秒"/>
+	<Property ID="Npc_jh_yxfj06_hide" Level="18" Kind="pull" Enabled="0" DurMS="850" Cond="带条件：击破敌人招架时" Source="desc" Word="拖拽" Clause="并将其拖拽至身边"/>
 	<Property ID="Npc_jh_yxfj06_hide" Level="19" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：击破敌人招架时：将其" Source="desc" Word="击晕" Clause="击破敌人招架时：将其击晕3秒"/>
+	<Property ID="Npc_jh_yxfj06_hide" Level="19" Kind="pull" Enabled="0" DurMS="850" Cond="带条件：击破敌人招架时" Source="desc" Word="拖拽" Clause="并将其拖拽至身边"/>
 	<Property ID="Npc_jh_yxfj06_hide" Level="20" Kind="*" Enabled="0" Source="desc"/>
 	<Property ID="Npc_jh_yydf03" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="昏迷" Clause="昏迷周围8米内敌人3秒（昏迷效果递减）"/>
+	<Property ID="Npc_jh_yydf03" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="【“仁者无敌” ：将周围20米内最多5个敌人拉至身边"/>
+	<Property ID="Npc_jh_yydf03_hide" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="将周围20米内最多5个敌人拉至身边"/>
 	<Property ID="Npc_jh_yydf03_hide" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="昏迷" Clause="并昏迷3秒（昏迷效果递减）"/>
 	<Property ID="Npc_jh_yydf07" Level="0" Kind="banqinggong" Enabled="0" DurMS="5000" Cond="带条件：击破敌人招架时：" Source="desc" Word="禁轻功" Clause="击破敌人招架时：禁轻功5秒"/>
 	<Property ID="Npc_jh_yydf07_hide" Level="0" Kind="banqinggong" Enabled="0" DurMS="5000" Cond="带条件：击破敌人招架时：" Source="desc" Word="禁轻功" Clause="击破敌人招架时：禁轻功5秒"/>
@@ -2478,6 +2576,7 @@
 	<Property ID="Npc_nlb_yzx06" Level="0" Kind="root" Enabled="1" DurMS="2000" Source="desc" Word="定身" Clause="并使其定身2秒"/>
 	<Property ID="Npc_nlb_yzx07" Level="0" Kind="stun" Enabled="1" DurMS="2000" Unparried="1" Source="desc" Word="眩晕" Clause="并眩晕其2秒"/>
 	<Property ID="Npc_nlb_yzx08" Level="0" Kind="root" Enabled="0" DurMS="3000" Cond="带条件：若敌人受到本套路招式的" Source="desc" Word="定身" Clause="若敌人受到本套路招式的定身效果影响"/>
+	<Property ID="Npc_nlb_yzx08" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="可将20米范围内的单个敌人拉至身边后进行攻击"/>
 	<Property ID="Npc_qy_lyjyj06" Level="0" Kind="banqinggong" Enabled="1" DurMS="3000" Unparried="1" Source="desc" Word="禁轻功" Clause="对范围内的敌人造成伤害包并使未招架的敌人失明和禁轻功3秒"/>
 	<Property ID="Npc_qy_lyjyj07" Level="0" Kind="silence" Enabled="1" DurMS="3000" Source="desc" Word="封招" Clause="使其封招3秒"/>
 	<Property ID="Npc_sl_djgq02" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="昏迷" Clause="可令周围5米内敌人昏迷3秒"/>
@@ -2488,6 +2587,8 @@
 	<Property ID="Npc_sl_dmgf07" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="眩晕" Clause="使地面范围内敌人眩晕3秒"/>
 	<Property ID="Npc_sl_dmgf07_sky" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="眩晕" Clause="使地面范围内的敌人陷入眩晕3秒"/>
 	<Property ID="Npc_sl_wtgf05" Level="0" Kind="stun" Enabled="1" DurMS="1500" Source="desc" Word="眩晕" Clause="并使之短暂眩晕"/>
+	<Property ID="Npc_slzp_lzs07" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="将目标拉至身边"/>
+	<Property ID="Npc_sneakon_ss_01" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="将周围20米内最多5个敌人拉至身边"/>
 	<Property ID="Npc_sneakon_ss_01" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="昏迷" Clause="并昏迷3秒（昏迷效果递减）"/>
 	<Property ID="Npc_ssg_bhjtz01" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Beat="6" Unparried="1" Source="desc" Word="击倒" Clause="第六击击倒敌人"/>
 	<Property ID="Npc_ssg_bhjtz02" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="昏迷" Clause="并昏迷3秒（只能生效5次）"/>
@@ -2497,6 +2598,7 @@
 	<Property ID="Npc_ssg_jxc07a" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="昏迷" Clause="陷入昏迷3秒"/>
 	<Property ID="Npc_ssg_jxc08" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="昏迷" Clause="陷入昏迷"/>
 	<Property ID="Npc_th_bhcs02" Level="0" Kind="root" Enabled="1" DurMS="3000" Source="desc" Word="定身" Clause="并使目标定身3秒"/>
+	<Property ID="Npc_tls_xycd05" Level="0" Kind="pull" Enabled="1" DurMS="850" Beat="last" Unparried="1" Source="desc" Word="拉近" Clause="最后一击僵直的同时将未招架敌人拉近"/>
 	<Property ID="Npc_tls_xycd08" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Unparried="1" Source="desc" Word="击倒" Clause="幻化佛影击倒周围5米范围内未招架敌人并造成伤害包"/>
 	<Property ID="Npc_tm_fgzyc05" Level="0" Kind="banqinggong" Enabled="1" DurMS="4000" Buff="buf_Npc_tm_fgzyc05_range" Source="desc" Word="无法使用轻功" Clause="且意乱心烦无法使用轻功"/>
 	<Property ID="Npc_tm_jsc02" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="周身麻痹" Clause="并使其周身麻痹（失去行动和反抗能力3秒）"/>
@@ -2524,8 +2626,10 @@
 	<Property ID="Npc_wd_tjj08" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="至阴一击,剑气波及到的敌人会被击退"/>
 	<Property ID="Npc_wd_tjj09" Level="0" Kind="banqinggong" Enabled="1" DurMS="5000" Source="desc" Word="无法使用轻功" Clause="并使其5秒内无法使用轻功"/>
 	<Property ID="Npc_wd_tjq02" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="可以击飞目标"/>
+	<Property ID="Npc_wd_tjq04" Level="0" Kind="pull" Enabled="0" DurMS="850" Target="attacker" Cond="带条件：防守架势：若目标身中“黏劲”，则招架成功自己运用走劲" Source="desc" Word="牵引" Clause="则招架成功自己运用走劲：顺势把攻击者劲力牵引至另一边"/>
 	<Property ID="Npc_wd_tjq08" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="震飞" Clause="继而震飞"/>
 	<Property ID="Npc_wdzp_tjq02" Level="0" Kind="launch" Enabled="1" DurMS="1500" Unparried="1" Source="desc" Word="击飞" Clause="可以击飞未招架目标"/>
+	<Property ID="Npc_wdzp_tjq04" Level="0" Kind="pull" Enabled="0" DurMS="850" Target="attacker" Cond="带条件：防守架势：若目标身中“黏劲”，则招架成功自己运用走劲" Source="desc" Word="牵引" Clause="则招架成功自己运用走劲：顺势把攻击者劲力牵引至另一边"/>
 	<Property ID="Npc_wdzp_tjq08" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="震飞" Clause="继而震飞"/>
 	<Property ID="Npc_wh_hxw02" Level="0" Kind="banqinggong" Enabled="1" DurMS="3000" Beat="last" Unparried="1" Source="desc" Word="禁轻功" Clause="使目标禁轻功3秒"/>
 	<Property ID="Npc_wh_hxw07" Level="0" Kind="root" Enabled="1" DurMS="2000" Source="desc" Word="定身" Clause="使其定身2秒"/>
@@ -2551,6 +2655,7 @@
 	<Property ID="Npc_xjz_wmcf03_hide" Level="0" Kind="banqinggong" Enabled="1" DurMS="4000" Source="desc" Word="禁轻功" Clause="同时创出乾坤气场：持续伤害、禁轻功"/>
 	<Property ID="Npc_xjz_wmcf03_hide" Level="0" Kind="root" Enabled="1" DurMS="2000" Source="desc" Word="定身" Clause="将被定身2秒"/>
 	<Property ID="Npc_xjz_wmcf04" Level="0" Kind="banqinggong" Enabled="1" DurMS="5000" Source="desc" Word="禁轻功" Clause="禁轻功"/>
+	<Property ID="Npc_xjz_wmcf06" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉拽" Clause="拉拽前方一个目标至身前"/>
 	<Property ID="Npc_xjz_wmcf06" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="并将其击飞"/>
 	<Property ID="Npc_xjz_xyz01" Level="0" Kind="stun" Enabled="0" DurMS="1500" Cond="带条件：被招式【乌墨盈尺】攻击会造成短暂" Source="desc" Word="昏迷" Clause="并给敌人添加“断墨”状态：被招式【乌墨盈尺】攻击会造成短暂昏迷"/>
 	<Property ID="Npc_xmg_pyj05" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Unparried="1" Source="desc" Word="击倒" Clause="强大的冲劲会击倒未招架目标"/>
@@ -2599,10 +2704,12 @@
 	<Property ID="Npc_xy_shl01_1" Level="10" Kind="stun" Enabled="1" DurMS="2000" Source="desc" Word="击晕" Clause="火焰飞行中碰触的敌人将被击晕2秒"/>
 	<Property ID="Npc_xy_shl06" Level="0" Kind="stun" Enabled="1" DurMS="2000" Source="desc" Word="击晕" Clause="火焰飞行中碰触的敌人将被击晕2秒"/>
 	<Property ID="Npc_xy_shl07" Level="0" Kind="root" Enabled="1" DurMS="2000" Source="desc" Word="定身" Clause="并将其定身2秒"/>
+	<Property ID="Npc_xy_shl08" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉拽" Clause="招式可将周围敌人拉拽至身边"/>
 	<Property ID="Npc_xy_shl08" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="之后将其持续击飞"/>
 	<Property ID="Npc_yh_hsqs06" Level="0" Kind="root" Enabled="1" DurMS="3000" Source="desc" Word="定身" Clause="并给敌人添加“飞花”状态：定身3秒"/>
 	<Property ID="Npc_yh_hsqs_006" Level="0" Kind="root" Enabled="1" DurMS="3000" Source="desc" Word="定身" Clause="并给敌人添加“飞花”状态：定身3秒"/>
 	<Property ID="Npc_ym_mwcq06" Level="0" Kind="launch" Enabled="0" DurMS="1500" Cond="带条件：若成功破除敌人防御可" Source="desc" Word="击飞" Clause="若成功破除敌人防御可击飞敌人"/>
+	<Property ID="Npc_ym_mwcq07" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="将周围8米范围的敌人拉至身边造成伤害包"/>
 	<Property ID="Npc_ym_mwcq08" Level="0" Kind="banqinggong" Enabled="0" DurMS="4000" Cond="带条件：处于" Source="desc" Word="禁轻功" Clause="阵法范围内组队成员处于禁轻功、定身或昏迷状态遭受攻击时"/>
 	<Property ID="Npc_ym_mwcq08" Level="0" Kind="root" Enabled="0" DurMS="3000" Cond="带条件：处于禁轻功、" Source="desc" Word="定身" Clause="阵法范围内组队成员处于禁轻功、定身或昏迷状态遭受攻击时"/>
 	<Property ID="Npc_ym_mwcq08" Level="0" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：定身或时" Source="desc" Word="昏迷" Clause="阵法范围内组队成员处于禁轻功、定身或昏迷状态遭受攻击时"/>
@@ -2628,6 +2735,7 @@
 	<Property ID="Qygp_sl_lhq06" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="可以击飞目标"/>
 	<Property ID="Qygp_sl_lhq07" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="可以击飞目标"/>
 	<Property ID="Qygp_wd_tjq02" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="可以击飞目标"/>
+	<Property ID="Qygp_wd_tjq04" Level="0" Kind="pull" Enabled="0" DurMS="850" Target="attacker" Cond="带条件：防守架势：若目标身中“黏劲”，则招架成功自己运用走劲" Source="desc" Word="牵引" Clause="则招架成功自己运用走劲：顺势把攻击者劲力牵引至另一边"/>
 	<Property ID="Qygp_wd_tjq08" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="震飞" Clause="继而震飞"/>
 	<Property ID="SM_jh_xlsbz15" Level="1" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="昏迷" Clause="震慑周围8米范围内的敌人使其陷入昏迷并造成伤害包"/>
 	<Property ID="SM_jh_xlsbz15" Level="2" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="昏迷" Clause="震慑周围8米范围内的敌人使其陷入昏迷并造成伤害包"/>
@@ -2693,6 +2801,7 @@
 	<Property ID="clone005_mrj_ddsy" Level="0" Kind="root" Enabled="1" DurMS="4000" Source="desc" Word="无法移动" Clause="无法移动4S"/>
 	<Property ID="clone005_mrj_dq" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="对前方目标造成伤害并击退"/>
 	<Property ID="clone005_mrj_fhsl" Level="0" Kind="push" Enabled="0" DurMS="500" Cond="带条件：准备时目标反向" Source="desc" Word="击退" Clause="准备时目标反向击退"/>
+	<Property ID="clone005_mwgs_dlfq" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="将周围目标拉至身边"/>
 	<Property ID="clone005_mwgs_dlfq" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="垂直击飞伴随自身起跳砸下对目标造成伤害并给目标添加防御下降20%效果"/>
 	<Property ID="clone005_mwgs_fdsh" Level="0" Kind="banqinggong" Enabled="1" DurMS="4000" Source="desc" Word="禁轻功" Clause="双手十字合并对目标添加禁轻功效果"/>
 	<Property ID="clone005_mwgs_hlcs" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="双手着火对前方目标造成持续伤害持续击退"/>
@@ -2779,7 +2888,7 @@
 	<Property ID="clone011_xkg_hdxt" Level="0" Kind="banqinggong" Enabled="1" DurMS="8000" Unparried="1" Source="desc" Word="禁轻功" Clause="对周围所有玩家造成伤害,对未招架目标则添加禁轻功效果"/>
 	<Property ID="clone011_xkg_zdjh" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="对前方10米范围内目标造成伤害并击飞"/>
 	<Property ID="clone011_yqx_dstx" Level="0" Kind="launch" Enabled="1" DurMS="1500" Unparried="1" Source="desc" Word="击飞" Clause="对周围5米范围内未招架目标反向击飞并造成伤害"/>
-	<Property ID="clone011_yqx_xzyy" Level="0" Kind="push" Enabled="1" DurMS="500" Unparried="1" Source="desc" Word="击退" Clause="对未招架目标将击退8米"/>
+	<Property ID="clone011_yqx_xzyy" Level="0" Kind="push" Enabled="1" DurMS="500" Unparried="1" Dist="8" Source="desc" Word="击退" Clause="对未招架目标将击退8米"/>
 	<Property ID="clone011_yxs_cxer" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Unparried="1" Source="desc" Word="击倒" Clause="击倒周围所有未格挡的目标"/>
 	<Property ID="clone011_zhzhd_xe" Level="0" Kind="knockdown" Enabled="0" DurMS="2000" Cond="带条件：处于空中的玩家造成较大的伤害并" Source="desc" Word="击倒" Clause="对周围10米范围处于空中的玩家造成较大的伤害并击倒"/>
 	<Property ID="clone011_zhzhd_yfdg" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="对前方8米所有玩家都造成伤害并击退"/>
@@ -2903,8 +3012,10 @@
 	<Property ID="clonetower001_xyl_02" Level="0" Kind="banqinggong" Enabled="1" DurMS="20000" Source="desc" Word="禁轻功" Clause="禁轻功20秒"/>
 	<Property ID="dfsj_cjg_hjboss_01_1" Level="1" Kind="*" Enabled="0" Source="desc"/>
 	<Property ID="dfsj_cjg_hjboss_02" Level="0" Kind="silence" Enabled="1" DurMS="3000" Source="desc" Word="封招" Clause="对目标造成伤害并封招"/>
+	<Property ID="dfsj_cjg_hjboss_03" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="对目标造成伤害并拉至身前"/>
 	<Property ID="dfsj_cjg_hjboss_04" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="对目标造成伤害并击飞周围目标"/>
 	<Property ID="dfsj_cjg_hjboss_05" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="击倒" Clause="对目标造成伤害并击倒周围目标"/>
+	<Property ID="dfsj_cjg_wxboss_06" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="将目标拉至身前造成伤害"/>
 	<Property ID="dfsj_ywt_03" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="眩晕" Clause="虚弱+眩晕"/>
 	<Property ID="dfsj_ywt_04" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="击倒" Clause="击倒"/>
 	<Property ID="dfsj_ywt_08" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="眩晕" Clause="眩晕"/>
@@ -3014,6 +3125,7 @@
 	<Property ID="fb_Npc_wd_tjj08" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="至阴一击,剑气波及到的敌人会被击退"/>
 	<Property ID="fb_Npc_wd_tjj09" Level="0" Kind="banqinggong" Enabled="1" DurMS="5000" Source="desc" Word="无法使用轻功" Clause="并使其5秒内无法使用轻功"/>
 	<Property ID="fb_Npc_wd_tjq02" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="可以击飞目标"/>
+	<Property ID="fb_Npc_wd_tjq04" Level="0" Kind="pull" Enabled="0" DurMS="850" Target="attacker" Cond="带条件：防守架势：若目标身中“黏劲”，则招架成功自己运用走劲" Source="desc" Word="牵引" Clause="则招架成功自己运用走劲：顺势把攻击者劲力牵引至另一边"/>
 	<Property ID="fb_Npc_wd_tjq08" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="震飞" Clause="继而震飞"/>
 	<Property ID="fwz_test_ts1" Level="0" Kind="stun" Enabled="1" DurMS="1000" Source="desc" Word="眩晕" Clause="对音波弹射到的目标造成：攻击伤害、眩晕1秒、限制轻功2秒"/>
 	<Property ID="fwz_test_ts2" Level="0" Kind="stun" Enabled="1" DurMS="1000" Source="desc" Word="眩晕" Clause="对音波弹射到的目标造成：攻击伤害、眩晕1秒、限制轻功2秒"/>
@@ -3029,6 +3141,7 @@
 	<Property ID="gmp_newworld_tjj09" Level="0" Kind="banqinggong" Enabled="0" DurMS="5000" Cond="带条件：被击落的目标5秒内" Source="desc" Word="无法使用轻功" Clause="被击落的目标5秒内无法使用轻功"/>
 	<Property ID="guj_wh_hxw02" Level="0" Kind="banqinggong" Enabled="1" DurMS="3000" Beat="last" Unparried="1" Source="desc" Word="禁轻功" Clause="使目标禁轻功3秒"/>
 	<Property ID="guj_wh_hxw07" Level="0" Kind="root" Enabled="1" DurMS="2000" Source="desc" Word="定身" Clause="使其定身2秒"/>
+	<Property ID="item_skill_zhanma02" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="将周围20米内最多5个敌人拉至身边"/>
 	<Property ID="item_skill_zhanma02" Level="0" Kind="stun" Enabled="1" DurMS="3000" Buff="buf_item_skill_zhanma02" Source="desc" Word="昏迷" Clause="并昏迷3秒（昏迷效果递减）"/>
 	<Property ID="itmski_lzy_jwd_dywk001" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="通过击退倭寇可获得积分"/>
 	<Property ID="itmski_lzy_jwd_dywk002" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="通过击退倭寇可获得积分"/>
@@ -3057,6 +3170,7 @@
 	<Property ID="jn_boss_srz0101" Level="0" Kind="stun" Enabled="0" DurMS="500" Cond="带条件：每次暴击附带0.5秒" Source="desc" Word="眩晕" Clause="每次暴击附带0.5秒眩晕效果"/>
 	<Property ID="jn_boss_srz0102" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="击倒" Clause="可击倒目标"/>
 	<Property ID="jn_boss_srz0102" Level="0" Kind="launch" Enabled="0" DurMS="1500" Cond="带条件：当自身怒气高于60时，破除招架时甚至能够" Source="desc" Word="击飞" Clause="破除招架时甚至能够击飞目标"/>
+	<Property ID="jn_cfbj_dbdh_006" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="将周围5名玩家拉至身边并添加定身效果"/>
 	<Property ID="jn_cfbj_dbdh_006" Level="0" Kind="root" Enabled="1" DurMS="3000" Source="desc" Word="定身" Clause="将周围5名玩家拉至身边并添加定身效果"/>
 	<Property ID="jn_cfbj_dbdh_007" Level="0" Kind="root" Enabled="0" DurMS="3000" Cond="带条件：将带有" Source="desc" Word="定身" Clause="将带有定身BUFF的玩家击倒"/>
 	<Property ID="jn_cfbj_dbdh_007" Level="0" Kind="knockdown" Enabled="0" DurMS="2000" Cond="带条件：将带有定身BUFF的玩家" Source="desc" Word="击倒" Clause="将带有定身BUFF的玩家击倒"/>
@@ -3067,11 +3181,13 @@
 	<Property ID="jn_cfbj_dbdh_015" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="眩晕" Clause="给前方180°10米范围内3名玩家添加眩晕BUFF"/>
 	<Property ID="jn_cfbj_dbdh_017" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="击倒" Clause="击倒周围男性玩家"/>
 	<Property ID="jn_cfbj_dbdh_017" Level="0" Kind="root" Enabled="1" DurMS="3000" Source="desc" Word="定身" Clause="给周围女性玩家定身"/>
+	<Property ID="jn_cfbj_dbdh_018" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="将周围10码内玩家拉至身边"/>
 	<Property ID="jn_cfbj_dbdh_022" Level="0" Kind="silence" Enabled="1" DurMS="3000" Source="desc" Word="封招" Clause="受击者被封招3秒"/>
 	<Property ID="jn_cfbj_dbdh_023" Level="0" Kind="noparry" Enabled="1" DurMS="3000" Source="desc" Word="无法招架" Clause="3秒内无法招架"/>
 	<Property ID="jn_cfbj_dbdh_024" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="击飞周围玩家"/>
 	<Property ID="jn_cfbj_dbdh_025" Level="0" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：至10层玩家" Source="desc" Word="眩晕" Clause="至10层玩家眩晕3秒"/>
 	<Property ID="jn_cfbj_dbdh_028" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="对前方150°8码范围内玩家击退"/>
+	<Property ID="jn_cfbj_dbdh_031" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="将周围15码范围内玩家拉至身边"/>
 	<Property ID="jn_cfbj_dbdh_031" Level="0" Kind="banqinggong" Enabled="1" DurMS="4000" Source="desc" Word="禁轻功" Clause="禁轻功（特殊BUFF"/>
 	<Property ID="jn_cfbj_dbdh_035" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="击晕" Clause="将周围5码范围内玩家击晕"/>
 	<Property ID="jn_cfbj_dbdh_036" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="击倒" Clause="前方120°8码内玩家击倒"/>
@@ -3098,7 +3214,7 @@
 	<Property ID="jn_guild_02_05" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="强制击退所有目标"/>
 	<Property ID="jn_guild_03_02" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="强制反向击飞（拉向幕后首脑）"/>
 	<Property ID="jn_guild_03_03" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Unparried="1" Source="desc" Word="击倒" Clause="若玩家未招架则将其击倒"/>
-	<Property ID="jn_guild_03_04" Level="0" Kind="launch" Enabled="1" DurMS="1500" Unparried="1" Source="desc" Word="击飞" Clause="若玩家未招架则向上击飞8米"/>
+	<Property ID="jn_guild_03_04" Level="0" Kind="launch" Enabled="1" DurMS="1500" Unparried="1" Dist="8" Source="desc" Word="击飞" Clause="若玩家未招架则向上击飞8米"/>
 	<Property ID="jn_gujdrtg_004" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="击晕" Clause="击晕周围半径15米范围内的所有敌人并给其添加“易伤”状态同时清除其霸体效果"/>
 	<Property ID="jn_jgdf_001" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="击倒" Clause="受到一定伤害并被击倒"/>
 	<Property ID="jn_jgdf_002" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="击倒" Clause="造成一定的伤害并击倒"/>
@@ -3194,7 +3310,9 @@
 	<Property ID="newworld_miku_yxfj04" Level="0" Kind="launch" Enabled="0" DurMS="1500" Unparried="1" Cond="带条件：自身处于拔剑状态时：剑气可" Source="desc" Word="击飞" Clause="自身处于拔剑状态时：剑气可击飞未招架目标"/>
 	<Property ID="newworld_miku_yxfj04_hide" Level="0" Kind="launch" Enabled="0" DurMS="1500" Unparried="1" Cond="带条件：自身处于拔剑状态时：剑气可" Source="desc" Word="击飞" Clause="自身处于拔剑状态时：剑气可击飞未招架目标"/>
 	<Property ID="newworld_miku_yxfj06" Level="0" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：击破敌人招架时：将其" Source="desc" Word="击晕" Clause="击破敌人招架时：将其击晕3秒"/>
+	<Property ID="newworld_miku_yxfj06" Level="0" Kind="pull" Enabled="0" DurMS="850" Cond="带条件：击破敌人招架时" Source="desc" Word="拖拽" Clause="并将其拖拽至身边"/>
 	<Property ID="newworld_miku_yxfj06_hide" Level="0" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：击破敌人招架时：将其" Source="desc" Word="击晕" Clause="击破敌人招架时：将其击晕3秒"/>
+	<Property ID="newworld_miku_yxfj06_hide" Level="0" Kind="pull" Enabled="0" DurMS="850" Cond="带条件：击破敌人招架时" Source="desc" Word="拖拽" Clause="并将其拖拽至身边"/>
 	<Property ID="newworld_mikuboss_dmssj_02" Level="0" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：若攻击因“退步返燕”而时" Source="desc" Word="眩晕" Clause="若攻击因“退步返燕”而眩晕的敌人时"/>
 	<Property ID="newworld_mikuboss_dmssj_02" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="击倒" Clause="会将其击倒"/>
 	<Property ID="newworld_mikuboss_dmssj_05" Level="0" Kind="launch" Enabled="0" DurMS="1500" Cond="带条件：空中敌人" Source="desc" Word="击飞" Clause="自身在地面可击飞空中敌人"/>
@@ -3207,6 +3325,7 @@
 	<Property ID="newworld_mikuboss_lyjf_05" Level="0" Kind="banqinggong" Enabled="1" DurMS="4000" Source="desc" Word="无法使用轻功" Clause="使目标较长时间内无法使用轻功"/>
 	<Property ID="newworld_mikuboss_lyjf_07" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="并将其连续向上击飞"/>
 	<Property ID="newworld_mikuboss_slbwj_04" Level="0" Kind="stun" Enabled="0" DurMS="1000" Cond="带条件：击破目标招架时，给其添加“神龙威慑”状态" Source="desc" Word="眩晕" Clause="并造成1秒眩晕"/>
+	<Property ID="newworld_mikuboss_slbwj_06" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="牵引" Clause="将周围目标牵引至身边"/>
 	<Property ID="newworld_mikuboss_tlq_02" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="击倒" Clause="可将其击倒"/>
 	<Property ID="newworld_mikuboss_tlq_04" Level="0" Kind="push" Enabled="0" DurMS="500" Cond="带条件：当自身存在专心状态或已被“激怒”时：可" Source="desc" Word="击退" Clause="当自身存在专心状态或已被“激怒”时：可击退目标、给目标添加“破车”状态（3秒内无法施展轻功和进行防御）"/>
 	<Property ID="newworld_mikuboss_tlq_04sky" Level="0" Kind="noparry" Enabled="1" DurMS="3000" Source="desc" Word="无法招架" Clause="震伤目标使之3秒内无法招架"/>
@@ -3233,6 +3352,7 @@
 	<Property ID="npc_jh_wsgf05" Level="0" Kind="banqinggong" Enabled="1" DurMS="4000" Source="desc" Word="禁轻功" Clause="使其禁轻功4秒"/>
 	<Property ID="npc_jh_wsgf06" Level="0" Kind="root" Enabled="1" DurMS="3000" Source="desc" Word="定身" Clause="使其定身3秒"/>
 	<Property ID="npc_jh_wsgf07" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Unparried="1" Source="desc" Word="击倒" Clause="将其击倒"/>
+	<Property ID="npc_skill_lzy_2019jq001" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="周围20米内敌人拉至身边"/>
 	<Property ID="off_skill_hushu101" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="击飞附近玩家"/>
 	<Property ID="off_skill_hushu102" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="击飞附近玩家"/>
 	<Property ID="off_skill_hushu103" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="击飞附近玩家"/>
@@ -3254,6 +3374,7 @@
 	<Property ID="riding_dan12_2" Level="0" Kind="banqinggong" Enabled="0" DurMS="20000" Cond="带条件：成功撞击敌人可" Source="desc" Word="禁轻功" Clause="成功撞击敌人可使其被“踩踏”：30秒内禁轻功并使其外功防御降低10%"/>
 	<Property ID="riding_dan12_3" Level="0" Kind="banqinggong" Enabled="0" DurMS="20000" Cond="带条件：成功撞击敌人可" Source="desc" Word="禁轻功" Clause="成功撞击敌人可使其被“踩踏”：30秒内禁轻功并使其外功防御降低10%"/>
 	<Property ID="riding_shhh_fly_002" Level="0" Kind="launch" Enabled="1" DurMS="1500" Unparried="1" Source="desc" Word="击飞" Clause="并击飞所有未格挡的目标"/>
+	<Property ID="riding_shhh_run_001" Level="0" Kind="pull" Enabled="1" DurMS="850" Unparried="1" Source="desc" Word="拉近" Clause="若目标未格挡则直接拉近目标"/>
 	<Property ID="riding_shhh_run_002" Level="0" Kind="stun" Enabled="1" DurMS="5000" Source="desc" Word="昏迷" Clause="并使目标原地昏迷5秒"/>
 	<Property ID="riding_sjy_dingshen" Level="0" Kind="root" Enabled="1" DurMS="5000" Source="desc" Word="定身" Clause="对目标造成5秒定身"/>
 	<Property ID="riding_zibaonhzfguj_001" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="击晕" Clause="将自身半径15米范围内玩家全部击晕击飞"/>
@@ -3305,6 +3426,7 @@
 	<Property ID="skill_6nei_myfr_01" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="并击飞格挡目标"/>
 	<Property ID="skill_6nei_myfr_01" Level="0" Kind="stun" Enabled="1" DurMS="20000" Source="desc" Word="冻结" Clause="并冻结30秒"/>
 	<Property ID="skill_6nei_myfr_03" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="击退所有周围5米内的玩家"/>
+	<Property ID="skill_6nei_myfr_05" Level="0" Kind="pull" Enabled="1" DurMS="850" Unparried="1" Dist="5" Source="desc" Word="牵引" Clause="并将周围10米都所有未格挡目标牵引至周围5米区域内"/>
 	<Property ID="skill_6nei_myfr_05" Level="0" Kind="stun" Enabled="1" DurMS="3000" Unparried="1" Source="desc" Word="昏迷" Clause="玩家进入区域后将会昏迷"/>
 	<Property ID="skill_6nei_myfr_05" Level="0" Kind="launch" Enabled="0" DurMS="1500" Unparried="1" Cond="带条件：陷阱在5秒后对区域内所有玩家" Source="desc" Word="击飞" Clause="陷阱在5秒后对区域内所有玩家击飞"/>
 	<Property ID="skill_6nei_pz04" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="眩晕" Clause="使用技能可能眩晕3秒"/>
@@ -3337,6 +3459,7 @@
 	<Property ID="skill_SJclone02_mon_16" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="并击退"/>
 	<Property ID="skill_SJclone02_mon_18" Level="0" Kind="root" Enabled="1" DurMS="5000" Source="desc" Word="定身" Clause="并且使目标定身5秒"/>
 	<Property ID="skill__seaclone_fh_002" Level="0" Kind="stun" Enabled="1" DurMS="2000" Source="desc" Word="昏迷" Clause="受区域影响的目标将昏迷2秒"/>
+	<Property ID="skill__seaclone_fh_004" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="将所有持有丝线缠绕的目标拉至身边"/>
 	<Property ID="skill__seaclone_ly_002" Level="0" Kind="root" Enabled="0" DurMS="3000" Cond="带条件：向前方20*10的矩形路径上投掷巨型手里剑，手里剑会对路径上所有目标造成最大气血50%的阴伤害，若目标在替身影响范围内，则" Source="desc" Word="定身" Clause="则添加“缠绕”：定身"/>
 	<Property ID="skill__seaclone_qcqw_003" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="击倒" Clause="并对地面所有目标造成击倒效果"/>
 	<Property ID="skill__seaclone_scx_001" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="对周围10米范围内持续击飞和每秒造成20%最大气血上限的气血损失和最大气血20%的外功伤害"/>
@@ -3351,6 +3474,7 @@
 	<Property ID="skill__seaclone_ylgm_002" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="对前方扇形180°半径20米所有目标击退"/>
 	<Property ID="skill_adv034_fyc_02" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="对周围10米内所有目标造成伤害并持续击飞"/>
 	<Property ID="skill_adv034_fyc_04" Level="0" Kind="knockdown" Enabled="0" DurMS="2000" Chance="0" Unparried="1" Cond="几率没给数值" Source="desc" Word="摔倒" Clause="且每次出招一定概率摔倒"/>
+	<Property ID="skill_adv034_hbz_05" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉扯" Clause="每2秒会将周围10米范围内的目标拉扯至黑子中央"/>
 	<Property ID="skill_bookclone_hb_002" Level="0" Kind="banqinggong" Enabled="0" DurMS="10000" Cond="带条件：蓄力3秒后对周围10米范围内所有目标造成最大气血10%的气血损失和10%的外功伤害，若目标招架，则额外损失80%气血，并对目标" Source="desc" Word="禁轻功" Clause="并对目标施加10秒“掩映”：禁轻功"/>
 	<Property ID="skill_bookclone_hb_003" Level="0" Kind="banqinggong" Enabled="0" DurMS="10000" Unparried="1" Cond="带条件：蓄力1秒对当前目标撩刀，对目标造成最大气血80%的气血损失和5%的外功伤害，若目标，则击飞目标，并给目标" Source="desc" Word="禁轻功" Clause="并给目标施加10秒的“踉跄”状态：禁轻功"/>
 	<Property ID="skill_bookclone_hds_003" Level="0" Kind="root" Enabled="1" DurMS="10000" Source="desc" Word="定身" Clause="将原地定身10秒"/>
@@ -3388,9 +3512,11 @@
 	<Property ID="skill_clone034_qybgs_04" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="击倒" Clause="击倒玩家清除金鼎佛光效果"/>
 	<Property ID="skill_clone034_ssd_02" Level="0" Kind="disarm" Enabled="1" DurMS="10000" Unparried="1" Source="desc" Word="缴械" Clause="对未格挡玩家造成缴械10秒"/>
 	<Property ID="skill_clone034_ssd_05" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="飞盘在飞行过程中会击飞所有目标且附带大量伤害"/>
+	<Property ID="skill_clone034_sxjz2_01" Level="0" Kind="pull" Enabled="1" DurMS="5000" Source="desc" Word="拉扯" Clause="将玩家拉扯到自己身边且眩晕5秒"/>
 	<Property ID="skill_clone034_sxjz2_01" Level="0" Kind="stun" Enabled="1" DurMS="5000" Buff="buf_clone034_sxjz2_01" Source="desc" Word="眩晕" Clause="将玩家拉扯到自己身边且眩晕5秒"/>
 	<Property ID="skill_clone034_syany_03" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="随机多名玩家击飞到同一点"/>
 	<Property ID="skill_clone034_sygjy_02" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="对自身30米范围内随机3个目标造成伤害并击飞"/>
+	<Property ID="skill_clone034_sygjy_04" Level="0" Kind="pull" Enabled="1" DurMS="850" Unparried="1" Source="desc" Word="拉至" Clause="若目标未格挡则将其拉至身边"/>
 	<Property ID="skill_clone034_sygjy_06" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="同时对背后扇形120度范围10米内所有敌对目标造成伤害并击飞"/>
 	<Property ID="skill_clone034_tyin_01" Level="0" Kind="silence" Enabled="1" DurMS="3000" Source="desc" Word="封招" Clause="使范围内玩家封招"/>
 	<Property ID="skill_clone034_tyin_03" Level="0" Kind="root" Enabled="1" DurMS="3000" Source="desc" Word="不能移动" Clause="玩家不能移动使用轻功和武学"/>
@@ -3406,7 +3532,8 @@
 	<Property ID="skill_clone034_yhc_ywx07_2" Level="0" Kind="noparry" Enabled="1" DurMS="3000" Source="desc" Word="无法招架" Clause="阴阳buff无法招架"/>
 	<Property ID="skill_clone034_yhc_ywx08" Level="0" Kind="root" Enabled="1" DurMS="3000" Source="desc" Word="定身" Clause="对玩家造成定身效果"/>
 	<Property ID="skill_clone034_yhc_ywx09" Level="0" Kind="stun" Enabled="0" DurMS="3000" Unparried="1" Cond="带条件：用月之力将周围未招架玩家后" Source="desc" Word="击晕" Clause="用月之力将周围未招架玩家击晕并拉到幕后首脑身前造成伤害"/>
-	<Property ID="skill_clone034_yhc_ywx09" Level="0" Kind="launch" Enabled="1" DurMS="1500" Unparried="1" Source="desc" Word="击飞" Clause="将周围除了仇恨目标之外的其他玩家击飞30米（踢下玉莲台）并造成伤害"/>
+	<Property ID="skill_clone034_yhc_ywx09" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉扯" Clause="拉扯影响范围20米"/>
+	<Property ID="skill_clone034_yhc_ywx09" Level="0" Kind="launch" Enabled="1" DurMS="1500" Unparried="1" Dist="30" Source="desc" Word="击飞" Clause="将周围除了仇恨目标之外的其他玩家击飞30米（踢下玉莲台）并造成伤害"/>
 	<Property ID="skill_clone034_ys_02" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="原地旋转击飞周围所有目标造成中量伤害"/>
 	<Property ID="skill_clone034_ys_04" Level="0" Kind="push" Enabled="1" DurMS="500" Unparried="1" Source="desc" Word="击退" Clause="对前方区域所有目标造成击退并造成大量伤害"/>
 	<Property ID="skill_clone034_zs_02" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="原地旋转击飞周围所有目标造成中量伤害"/>
@@ -3425,6 +3552,7 @@
 	<Property ID="skill_clone038_lg_05" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="并击退目标"/>
 	<Property ID="skill_clone038_lxk_01" Level="0" Kind="silence" Enabled="0" DurMS="3000" Cond="带条件：向前劈出三斧，如果自身存在凶状态时造成额外的伤害和" Source="desc" Word="封招" Clause="如果自身存在凶状态时造成额外的伤害和封招效果"/>
 	<Property ID="skill_clone038_lxk_06" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="眩晕" Clause="对周围单位造成少量伤害和眩晕"/>
+	<Property ID="skill_clone038_tcdr_01" Level="0" Kind="pull" Enabled="0" DurMS="850" Cond="带条件：蓄力2秒后将周围玩家" Source="desc" Word="拖至" Clause="蓄力2秒后将周围玩家拖至身边并对其造成伤害"/>
 	<Property ID="skill_clone038_tcdr_02" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="击飞并造成伤害"/>
 	<Property ID="skill_clone038_tcdr_03" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="击飞沿途的玩家并造成伤害"/>
 	<Property ID="skill_clone038_tcdr_04" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="垂直向上击飞周围8米的玩家"/>
@@ -3446,6 +3574,7 @@
 	<Property ID="skill_clone039_xq_01" Level="0" Kind="banqinggong" Enabled="1" DurMS="4000" Source="desc" Word="无法使用轻功" Clause="无法使用轻功"/>
 	<Property ID="skill_clone039_xq_02" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="冻结" Clause="冻结期间受到伤害将会翻倍"/>
 	<Property ID="skill_clone039_xq_02" Level="0" Kind="root" Enabled="0" DurMS="3000" Cond="带条件：被冰针碰触的目标将会立即冻结" Source="desc" Word="无法移动" Clause="被冰针碰触的目标将会立即冻结无法移动"/>
+	<Property ID="skill_clone039_xq_03" Level="0" Kind="pull" Enabled="1" DurMS="850" Unparried="1" Source="desc" Word="拉至" Clause="将周围的未格挡玩家拉至身边"/>
 	<Property ID="skill_clone039_xq_04" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="冰球在行进过程中击退所有路径上的目标"/>
 	<Property ID="skill_clone039_xq_04" Level="0" Kind="silence" Enabled="0" DurMS="5000" Chance="0" Cond="几率没给数值" Source="desc" Word="封招" Clause="并且有一定几率在造成5秒封招状态"/>
 	<Property ID="skill_clone039_xq_05" Level="0" Kind="banqinggong" Enabled="1" DurMS="4000" Source="desc" Word="禁轻功" Clause="禁轻功的效果"/>
@@ -3467,12 +3596,14 @@
 	<Property ID="skill_clone041_zlwf_01" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="击退区域内所有目标"/>
 	<Property ID="skill_clone041_zlwf_02" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="击飞周围所有目标"/>
 	<Property ID="skill_clone041_zlwf_05" Level="0" Kind="banqinggong" Enabled="1" DurMS="4000" Source="desc" Word="禁轻功" Clause="且禁轻功"/>
+	<Property ID="skill_clone041_zsjx_03" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉扯" Clause="将周围目标拉扯至身边"/>
 	<Property ID="skill_clone041_zsjx_04" Level="0" Kind="banqinggong" Enabled="1" DurMS="4000" Source="desc" Word="禁轻功" Clause="禁轻功"/>
 	<Property ID="skill_clone041_zsjx_04" Level="0" Kind="stun" Enabled="0" DurMS="3000" Chance="0" Cond="带条件：向前方甩出剑气，剑气飞出后形成巨龙向前飞行，途径目标时，对目标造成大量伤害，并给目标添加10秒“龙威”状态：伤害降低80%，受到50%额外伤害，禁轻功，且每次使用招式时一定概率" Source="desc" Word="昏迷" Clause="且每次使用招式时一定概率昏迷"/>
 	<Property ID="skill_clone041_zsjx_05" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="并且对目标造成持续击飞效果"/>
 	<Property ID="skill_clone043_jll_01" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="昏迷" Clause="定身昏迷被蛛网包裹"/>
 	<Property ID="skill_clone043_jll_01" Level="0" Kind="banqinggong" Enabled="1" DurMS="4000" Source="desc" Word="禁轻功" Clause="禁轻功"/>
 	<Property ID="skill_clone043_jll_01" Level="0" Kind="root" Enabled="1" DurMS="3000" Source="desc" Word="定身" Clause="定身昏迷被蛛网包裹"/>
+	<Property ID="skill_clone043_jzx_01" Level="0" Kind="pull" Enabled="1" DurMS="850" Unparried="1" Source="desc" Word="拉近" Clause="对周围30米内拉近周围所有未格挡目标同时添加“来吟”状态"/>
 	<Property ID="skill_clone043_jzx_02" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Unparried="1" Source="desc" Word="击倒" Clause="击倒周围20米内的未格挡的所有目标"/>
 	<Property ID="skill_clone043_whg_03" Level="0" Kind="stun" Enabled="0" DurMS="1000" Chance="0" Cond="带条件：蓄力3秒，对周围全场造成少量伤害，并给所有格挡目标添加“骨针刺髓”状态，该状态下，命中降低90%，且每次使用轻功时一定概率" Source="desc" Word="昏迷" Clause="且每次使用轻功时一定概率昏迷1秒"/>
 	<Property ID="skill_clone043_whg_04" Level="0" Kind="stun" Enabled="0" DurMS="20000" Cond="带条件：当自身血量低于50%，给目标添加“医血”状态" Source="desc" Word="昏迷" Clause="无敌并昏迷20秒"/>
@@ -3480,21 +3611,25 @@
 	<Property ID="skill_clone043_whg_05" Level="0" Kind="stun" Enabled="1" DurMS="5000" Source="desc" Word="眩晕" Clause="蓄力5秒前眩晕当前目标"/>
 	<Property ID="skill_clone043_whg_05" Level="0" Kind="root" Enabled="0" DurMS="10000" Cond="带条件：被定入骨针玩家" Source="desc" Word="定身" Clause="被定入骨针玩家定身昏迷10秒"/>
 	<Property ID="skill_clone043_whg_06" Level="0" Kind="banqinggong" Enabled="1" DurMS="20000" Source="desc" Word="无法使用轻功" Clause="并在接下的20秒内无法使用轻功"/>
+	<Property ID="skill_clone043_wss_02" Level="0" Kind="pull" Enabled="1" DurMS="850" Unparried="1" Source="desc" Word="拉近" Clause="会将周围20米内的其他未招架或在空中的玩家拉近"/>
 	<Property ID="skill_clone043_wss_05" Level="0" Kind="silence" Enabled="1" DurMS="3000" Source="desc" Word="封招" Clause="封招"/>
 	<Property ID="skill_clone043_wss_05" Level="0" Kind="disarm" Enabled="1" DurMS="8000" Source="desc" Word="缴械" Clause="并缴械8秒"/>
 	<Property ID="skill_clone043_wss_09" Level="0" Kind="silence" Enabled="1" DurMS="3000" Source="desc" Word="封招" Clause="封招"/>
 	<Property ID="skill_clone043_wss_09" Level="0" Kind="disarm" Enabled="1" DurMS="8000" Source="desc" Word="缴械" Clause="并缴械8秒"/>
 	<Property ID="skill_clone043_ygz_01" Level="0" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：技能蓄力3秒，技能准备时将" Source="desc" Word="击晕" Clause="技能准备时将击晕当前目标"/>
 	<Property ID="skill_clone043_ygz_01" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="并击飞"/>
+	<Property ID="skill_clone043_ygz_02" Level="0" Kind="pull" Enabled="1" DurMS="850" DelayMS="3000" Source="desc" Word="拉近" Clause="会在3秒后拉近周围15米内所有玩家"/>
 	<Property ID="skill_clone043_ygz_03" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="击飞地面周围所有目标"/>
 	<Property ID="skill_clone043_ygz_03" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="击倒" Clause="将直接击倒"/>
 	<Property ID="skill_clone043_ygz_03" Level="0" Kind="stun" Enabled="1" DurMS="2000" Source="desc" Word="昏迷" Clause="并倒地昏迷2秒"/>
 	<Property ID="skill_clone043_ygz_04" Level="0" Kind="stun" Enabled="0" DurMS="5000" Chance="0" Cond="几率没给数值" Source="desc" Word="昏迷" Clause="以及一定概率使目标昏迷5秒"/>
+	<Property ID="skill_clone043_ygz_05" Level="0" Kind="pull" Enabled="0" DurMS="850" Cond="带条件：对范围20米内敌人造成一次外功伤害，同时拉周围10米内的敌人，并在技能结束时击飞" Source="desc" Word="拉近" Clause="并在技能结束时击飞拉近的玩家"/>
 	<Property ID="skill_clone044_gmsz_05" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="眩晕" Clause="眩晕全场所有目标"/>
 	<Property ID="skill_clone044_gmsz_05" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="将击飞目标"/>
 	<Property ID="skill_clone044_jcz_03" Level="0" Kind="root" Enabled="1" DurMS="10000" Source="desc" Word="定身" Clause="定身10秒"/>
 	<Property ID="skill_clone044_ltgz_01" Level="0" Kind="launch" Enabled="1" DurMS="1500" Unparried="1" Source="desc" Word="击飞" Clause="并对未格挡的目标造成击飞效果"/>
 	<Property ID="skill_clone044_ltgz_02" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="击飞周围8米范围内的所有目标"/>
+	<Property ID="skill_clone044_ltgz_04" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="将周围10米内的所有玩家拉至身边"/>
 	<Property ID="skill_clone044_ltgz_04" Level="0" Kind="stun" Enabled="1" DurMS="5000" Source="desc" Word="昏迷" Clause="并昏迷5秒"/>
 	<Property ID="skill_clone044_srj_01" Level="0" Kind="silence" Enabled="1" DurMS="10000" Unparried="1" Source="desc" Word="封招" Clause="并且封招10秒"/>
 	<Property ID="skill_clone044_srj_03" Level="0" Kind="root" Enabled="1" DurMS="3000" Source="desc" Word="定身" Clause="用丝带缠绕玩家让其定身"/>
@@ -3506,6 +3641,7 @@
 	<Property ID="skill_clone045_gss_01" Level="0" Kind="banqinggong" Enabled="1" DurMS="6000" Buff="buf_clone045_gss_01" Source="desc" Word="禁轻功" Clause="禁轻功持续降低玩家移动速度直到无法移动"/>
 	<Property ID="skill_clone045_gss_01" Level="0" Kind="root" Enabled="1" DurMS="3000" Source="desc" Word="无法移动" Clause="禁轻功持续降低玩家移动速度直到无法移动"/>
 	<Property ID="skill_clone045_gss_04" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="每段攻击击退目标"/>
+	<Property ID="skill_clone045_gwd_01" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉扯" Clause="拉扯范围内的玩家到自己身边"/>
 	<Property ID="skill_clone045_gwd_03" Level="0" Kind="stun" Enabled="1" DurMS="5000" Source="desc" Word="昏迷" Clause="添加昏迷5秒"/>
 	<Property ID="skill_clone045_gyw_01" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="击飞区域内的所有目标"/>
 	<Property ID="skill_clone045_gyw_03" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="击飞路径上的所有目标"/>
@@ -3553,10 +3689,11 @@
 	<Property ID="skill_clone055_phjs_001" Level="0" Kind="disarm" Enabled="1" DurMS="3000" Source="desc" Word="无法攻击" Clause="无法攻击"/>
 	<Property ID="skill_clone055_phjs_001" Level="0" Kind="push" Enabled="0" DurMS="500" Cond="带条件：蓄力5秒后，对周围10米内所有目标造成80%的气血数值的外功伤害，并给所有目标添加10秒的“恐惧”效果：无法移动，无法攻击，受到攻击时将被" Source="desc" Word="击退" Clause="受到攻击时将被击退"/>
 	<Property ID="skill_clone055_phjs_002" Level="0" Kind="stun" Enabled="0" DurMS="4000" Cond="带条件：蓄力5秒，蓄力时对当前目标造成4秒" Source="desc" Word="昏迷" Clause="蓄力时对当前目标造成4秒昏迷"/>
-	<Property ID="skill_clone055_phjs_002" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="蓄力结束后对目标造成30%最大气血数值的气血损失并击飞5米"/>
+	<Property ID="skill_clone055_phjs_002" Level="0" Kind="launch" Enabled="1" DurMS="1500" Dist="5" Source="desc" Word="击飞" Clause="蓄力结束后对目标造成30%最大气血数值的气血损失并击飞5米"/>
 	<Property ID="skill_clone055_phjs_003" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="昏迷" Clause="同时昏迷并击飞效果"/>
 	<Property ID="skill_clone055_phjs_003" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="同时昏迷并击飞效果"/>
 	<Property ID="skill_clone055_xzx_003" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="击晕" Clause="蓄力前将周围15米范围内的所有目标击晕并拉至身边造成20%最大气血上限的阳伤害"/>
+	<Property ID="skill_clone055_xzx_003" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="蓄力前将周围15米范围内的所有目标击晕并拉至身边造成20%最大气血上限的阳伤害"/>
 	<Property ID="skill_clone055_xzx_005" Level="0" Kind="silence" Enabled="0" DurMS="10000" Cond="带条件：若自身存在“酩酊”状态" Source="desc" Word="封招" Clause="并在10秒内封招并每秒损失5%气血"/>
 	<Property ID="skill_clone062_mon_001" Level="0" Kind="launch" Enabled="1" DurMS="1500" Unparried="1" Source="desc" Word="击飞" Clause="并击飞未格挡目标"/>
 	<Property ID="skill_clone062_yqq_003" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="并击退"/>
@@ -3587,10 +3724,12 @@
 	<Property ID="skill_clone069_gdx_006" Level="0" Kind="launch" Enabled="1" DurMS="1500" DelayMS="5000" Source="desc" Word="击飞" Clause="并在5秒后击飞周围2米内的所有队友"/>
 	<Property ID="skill_clone069_gdx_006" Level="0" Kind="stun" Enabled="1" DurMS="10000" Source="desc" Word="昏迷" Clause="并使其昏迷10秒"/>
 	<Property ID="skill_clone069_jwj_001" Level="0" Kind="stun" Enabled="1" DurMS="5000" Source="desc" Word="昏迷" Clause="并随机对5名目标添加“根须缠绕”效果：昏迷5秒"/>
+	<Property ID="skill_clone069_jwj_002" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="蓄力前将周围30米范围内的所有目标拉至身边"/>
 	<Property ID="skill_clone069_jwj_002" Level="0" Kind="banqinggong" Enabled="1" DurMS="4000" Source="desc" Word="禁轻功" Clause="禁轻功"/>
 	<Property ID="skill_clone069_jwj_004" Level="0" Kind="stun" Enabled="1" DurMS="1000" Source="desc" Word="昏迷" Clause="并造成昏迷1秒效果"/>
 	<Property ID="skill_clone069_lyjp_001" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="昏迷" Clause="对当前目标造成昏迷效果"/>
 	<Property ID="skill_clone069_lyjp_002" Level="0" Kind="stun" Enabled="1" DurMS="6000" Source="desc" Word="昏迷" Clause="蓄力期间对当前目标添加“回风”效果：昏迷6秒"/>
+	<Property ID="skill_clone069_lyjp_003" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉扯" Clause="对半径5米范围内的所有目标向中央拉扯"/>
 	<Property ID="skill_clone069_lyjp_007" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="击飞全场所有目标"/>
 	<Property ID="skill_clone069_lyjp_007" Level="0" Kind="silence" Enabled="1" DurMS="5000" Source="desc" Word="封招" Clause="同时对所有目标施加5秒的“九霄风压”效果：封招"/>
 	<Property ID="skill_clone069_ygl_001" Level="0" Kind="banqinggong" Enabled="1" DurMS="10000" Unparried="1" Source="desc" Word="禁轻功" Clause="并对所有未招架目标添加10秒的“百骸困囚”：禁轻功"/>
@@ -3607,6 +3746,7 @@
 	<Property ID="skill_clonedmgc_lg_001" Level="0" Kind="banqinggong" Enabled="1" DurMS="8000" Source="desc" Word="禁轻功" Clause="并禁轻功8秒"/>
 	<Property ID="skill_clonedmgc_lg_005" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="并击退目标"/>
 	<Property ID="skill_clonedmgc_lxk_003" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="并击飞范围内所有目标"/>
+	<Property ID="skill_clonedmgc_tcdr_001" Level="0" Kind="pull" Enabled="1" DurMS="850" Unparried="1" Source="desc" Word="拖拽" Clause="并将目标拖拽至身边"/>
 	<Property ID="skill_clonedmgc_tcdr_002" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="击飞并造成自身20%最大气血上限的外功伤害"/>
 	<Property ID="skill_clonedmgc_tcdr_003" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="击飞沿途的玩家并造成自身20%最大气血上限的外功伤害"/>
 	<Property ID="skill_clonedmgc_tcdr_004" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="垂直向上击飞周围8米的玩家"/>
@@ -3624,14 +3764,17 @@
 	<Property ID="skill_clonelmkz_jc_002" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="并将目标击退"/>
 	<Property ID="skill_clonelmkz_jc_002" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="击倒" Clause="击退后对周围5米范围内所有目标击倒"/>
 	<Property ID="skill_clonelmkz_jc_004" Level="0" Kind="disarm" Enabled="1" DurMS="10000" Source="desc" Word="缴械" Clause="并缴械10秒"/>
+	<Property ID="skill_clonelmkz_jc_006" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉扯" Clause="旋风每秒会对周围3米范围内所有目标造成拉扯至风场中央"/>
 	<Property ID="skill_clonelmkz_tb_006" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="旋风对途径过的目标都造成击飞"/>
 	<Property ID="skill_clonelmkz_zjz_003" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="击倒" Clause="并击倒范围内所有目标"/>
+	<Property ID="skill_clonelmkz_zjz_004" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="并将目标命中目标拉至身前"/>
 	<Property ID="skill_clonems_qxz_001" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="击倒" Clause="并击倒范围内所有目标"/>
 	<Property ID="skill_clonems_qxz_003" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="都将击飞周围5米内的所有目标"/>
 	<Property ID="skill_clonems_wbj_002" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="并将所有目标击飞"/>
 	<Property ID="skill_clonems_wbj_006" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="击飞周围所有目标"/>
 	<Property ID="skill_clonems_ylk_003" Level="0" Kind="knockdown" Enabled="0" DurMS="2000" Chance="0" Cond="带条件：蓄力3秒后对前方半径10米120度的扇形区域内所有目标造成80%损失（该伤害无视大部分免伤和防御效果），若目标格挡，则破防，并添加10秒“蝶戏”状态" Source="desc" Word="摔倒" Clause="一定概率摔倒"/>
 	<Property ID="skill_clonems_ylk_006" Level="0" Kind="launch" Enabled="1" DurMS="1500" Unparried="1" Source="desc" Word="击飞" Clause="将所有男性目标击飞"/>
+	<Property ID="skill_clonems_ylk_006" Level="0" Kind="pull" Enabled="1" DurMS="850" Unparried="1" Source="desc" Word="拉至" Clause="并将所有女性目标拉至身边"/>
 	<Property ID="skill_clonems_zlf_103" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="对范围内所有目标击飞并无视防御造成90%气血损失（该伤害无视大部分免伤和防御效果）"/>
 	<Property ID="skill_cloneqy_bmj_005" Level="0" Kind="banqinggong" Enabled="1" DurMS="4000" Source="desc" Word="禁轻功" Clause="陷阱会对周围半径5米范围内的所有目标禁轻功"/>
 	<Property ID="skill_cloneqy_bmj_006" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="击倒" Clause="对自身周围所有目标击倒"/>
@@ -3646,11 +3789,12 @@
 	<Property ID="skill_clonetower001_gsy03" Level="0" Kind="silence" Enabled="1" DurMS="3000" Source="desc" Word="封招" Clause="玩家受到少量伤害并封招"/>
 	<Property ID="skill_clonetower001_qdq03" Level="0" Kind="stun" Enabled="1" DurMS="3000" Unparried="1" Source="desc" Word="昏迷" Clause="秦独弃对未格挡的玩家施加昏迷效果"/>
 	<Property ID="skill_clonetower001_qdq04" Level="0" Kind="launch" Enabled="0" DurMS="1500" Cond="带条件：血量低于50%时" Source="desc" Word="击飞" Clause="并击飞"/>
+	<Property ID="skill_clonetower001_shw_002" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="命中且不格挡则将玩家拉至身边"/>
 	<Property ID="skill_clonetower001_shw_004" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="昏迷" Clause="昏迷敌人3秒"/>
 	<Property ID="skill_clonetower001_xp_01" Level="0" Kind="root" Enabled="1" DurMS="5000" Source="desc" Word="定身" Clause="使目标定身5秒"/>
-	<Property ID="skill_clonetower001_xp_03" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="将前方3X3区域内目标击退8米"/>
-	<Property ID="skill_clonetower001_xp_04" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="将周围20米内区域内目标击退20米"/>
-	<Property ID="skill_clonetower001_xp_05" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="击退目标8米"/>
+	<Property ID="skill_clonetower001_xp_03" Level="0" Kind="push" Enabled="1" DurMS="500" Dist="8" Source="desc" Word="击退" Clause="将前方3X3区域内目标击退8米"/>
+	<Property ID="skill_clonetower001_xp_04" Level="0" Kind="push" Enabled="1" DurMS="500" Dist="20" Source="desc" Word="击退" Clause="将周围20米内区域内目标击退20米"/>
+	<Property ID="skill_clonetower001_xp_05" Level="0" Kind="push" Enabled="1" DurMS="500" Dist="8" Source="desc" Word="击退" Clause="击退目标8米"/>
 	<Property ID="skill_clonetower001_xwgsz_003" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="击倒" Clause="击倒玩家"/>
 	<Property ID="skill_clonetower001_ys_010" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="昏迷" Clause="指挥野猪撞击其当前目标造成昏迷"/>
 	<Property ID="skill_clonetower001_ywwh02" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="同时击飞地面玩家"/>
@@ -3662,6 +3806,7 @@
 	<Property ID="skill_cloneymg_hyx_002" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="并击退区域内所有目标"/>
 	<Property ID="skill_cloneymg_hyx_003" Level="0" Kind="root" Enabled="1" DurMS="3000" Source="desc" Word="定身" Clause="定身"/>
 	<Property ID="skill_cloneymg_lhet_003" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="并将目标击飞"/>
+	<Property ID="skill_cloneymg_lhet_004" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉拽" Clause="并将所有目标拉拽至自身身前"/>
 	<Property ID="skill_cloneymg_lhet_005" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="并全部击飞"/>
 	<Property ID="skill_cloneymg_lhrt_001" Level="0" Kind="root" Enabled="1" DurMS="10000" Source="desc" Word="定身" Clause="并定身"/>
 	<Property ID="skill_cloneymg_mje_002" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="昏迷" Clause="直接昏迷当前目标"/>
@@ -3702,6 +3847,7 @@
 	<Property ID="skill_force_qy_03" Level="0" Kind="stun" Enabled="1" DurMS="5000" Source="desc" Word="昏迷" Clause="将被昏迷5秒"/>
 	<Property ID="skill_hfdw_004" Level="0" Kind="launch" Enabled="1" DurMS="5000" Source="desc" Word="击飞" Clause="击飞并眩晕玩家5秒"/>
 	<Property ID="skill_hfdw_004" Level="0" Kind="stun" Enabled="1" DurMS="5000" Source="desc" Word="眩晕" Clause="击飞并眩晕玩家5秒"/>
+	<Property ID="skill_hs_ffh01" Level="0" Kind="pull" Enabled="1" DurMS="850" Unparried="1" Source="desc" Word="拉到" Clause="将周围未招架的玩家拉到周围"/>
 	<Property ID="skill_hs_ffh01" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Unparried="1" Source="desc" Word="击倒" Clause="击倒造成伤害"/>
 	<Property ID="skill_hs_ffh02" Level="0" Kind="noparry" Enabled="1" DurMS="3000" Source="desc" Word="不可招架" Clause="全部添加不可招架BUFF"/>
 	<Property ID="skill_hs_oy02" Level="0" Kind="banqinggong" Enabled="1" DurMS="4000" Source="desc" Word="禁轻功" Clause="禁轻功"/>
@@ -3718,6 +3864,7 @@
 	<Property ID="skill_hsp_gdj_shl_04" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="并击飞"/>
 	<Property ID="skill_hsp_gdj_wcm_02" Level="0" Kind="root" Enabled="1" DurMS="1000" Unparried="1" Source="desc" Word="定身" Clause="每5秒定身1秒"/>
 	<Property ID="skill_hsp_gdj_wcm_03" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="剑阵对周围所有目标击退"/>
+	<Property ID="skill_hsp_gdj_xyc_02" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="会将玩家强行拉至boss身边"/>
 	<Property ID="skill_hsp_gdj_xyc_02" Level="0" Kind="root" Enabled="1" DurMS="5000" Source="desc" Word="定身" Clause="区域范围内的所有目标定身5秒"/>
 	<Property ID="skill_hsp_gdj_xyc_03" Level="0" Kind="silence" Enabled="1" DurMS="5000" Source="desc" Word="封招" Clause="并封招5秒"/>
 	<Property ID="skill_hsp_gdj_xyc_03" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="目标将被击飞"/>
@@ -3748,6 +3895,7 @@
 	<Property ID="skill_jjgc_gcx_003" Level="0" Kind="root" Enabled="1" DurMS="3000" Source="desc" Word="定身" Clause="并将毒液溅射给目标添加“硬化”效果：每次使用轻功会触发定身效果"/>
 	<Property ID="skill_jjgc_gcx_003" Level="0" Kind="root" Enabled="1" DurMS="20000" Source="desc" Word="定身" Clause="定身20秒"/>
 	<Property ID="skill_jjgc_gcx_005" Level="0" Kind="launch" Enabled="1" DurMS="1500" Unparried="1" Source="desc" Word="击飞" Clause="击飞周围10米范围内所有的目标"/>
+	<Property ID="skill_jjgc_ghlz_003" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拖拽" Clause="拖拽目标将出现QTE"/>
 	<Property ID="skill_jjgc_ghlz_004" Level="0" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：被蛛丝缠绕的玩家将会" Source="desc" Word="昏迷" Clause="被蛛丝缠绕的玩家将会昏迷"/>
 	<Property ID="skill_jjgc_ghlz_005" Level="0" Kind="banqinggong" Enabled="1" DurMS="4000" Source="desc" Word="禁轻功" Clause="区域内禁轻功"/>
 	<Property ID="skill_jjgc_ghlz_006" Level="0" Kind="root" Enabled="0" DurMS="3000" Cond="带条件：每次移动都会移除一层，若在状态结束前叠加至10层，则直接转化为“固化”状态" Source="desc" Word="定身" Clause="则直接转化为“固化”状态：定身"/>
@@ -3773,6 +3921,8 @@
 	<Property ID="skill_lzy_scf_lsnkb001" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="击倒" Clause="并且击倒"/>
 	<Property ID="skill_lzy_scf_yz002" Level="0" Kind="root" Enabled="1" DurMS="3000" Unparried="1" Source="desc" Word="定身" Clause="若目标未格挡则将其定身封招"/>
 	<Property ID="skill_lzy_scf_yz002" Level="0" Kind="silence" Enabled="1" DurMS="3000" Unparried="1" Source="desc" Word="封招" Clause="若目标未格挡则将其定身封招"/>
+	<Property ID="skill_lzy_scf_yz003" Level="0" Kind="pull" Enabled="1" DurMS="850" Unparried="1" Source="desc" Word="拉至" Clause="若目标未格挡则将其拉至身边"/>
+	<Property ID="skill_lzy_scf_zfkb003" Level="0" Kind="pull" Enabled="1" DurMS="850" Unparried="1" Source="desc" Word="拉至" Clause="未格挡敌方拉至身旁"/>
 	<Property ID="skill_mmzw_boss_001_A" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="击倒" Clause="并击倒区域内所有目标"/>
 	<Property ID="skill_mmzw_boss_001_B" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="击倒" Clause="并击倒区域内所有目标"/>
 	<Property ID="skill_mmzw_boss_001_C" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="击倒" Clause="并击倒区域内所有目标"/>
@@ -3808,6 +3958,7 @@
 	<Property ID="skill_qyby_xws01" Level="0" Kind="root" Enabled="1" DurMS="2000" Source="desc" Word="定身" Clause="定身2秒"/>
 	<Property ID="skill_qyby_xws04" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Beat="1" Source="desc" Word="击倒" Clause="舞刺将翱将翔：第一击可击倒敌人"/>
 	<Property ID="skill_scf_cf_04" Level="0" Kind="stun" Enabled="1" DurMS="3000" Beat="last" Source="desc" Word="眩晕" Clause="招式首次命中目标将其眩晕3秒"/>
+	<Property ID="skill_scf_cf_04" Level="0" Kind="pull" Enabled="1" DurMS="850" Beat="last" Source="desc" Word="拉近" Clause="招式最后一击可将目标拉近身边"/>
 	<Property ID="skill_school29_jss_003" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="击飞周围10米范围内的所有目标"/>
 	<Property ID="skill_school29_jss_003" Level="0" Kind="root" Enabled="0" DurMS="10000" Cond="带条件：蓄力1秒后，击飞周围10米范围内的所有目标，给自身添加60秒的“根须生长”状态，每次暴击将对周围20米范围内的所有目标施加“缠绕”效果，“缠绕”" Source="desc" Word="定身" Clause="“缠绕”：定身10秒"/>
 	<Property ID="skill_school29_jss_004" Level="0" Kind="stun" Enabled="0" DurMS="20000" Cond="带条件：叠加10层" Source="desc" Word="昏迷" Clause="叠加10层昏迷20秒"/>
@@ -3831,6 +3982,7 @@
 	<Property ID="skill_ssg_mphz_029" Level="0" Kind="stun" Enabled="1" DurMS="2000" Source="desc" Word="击晕" Clause="火焰飞行中碰触的敌人将被击晕2秒"/>
 	<Property ID="skill_wjd_006" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="击飞前方敌人"/>
 	<Property ID="skill_wjd_009" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="昏迷" Clause="可令周围5米内敌人昏迷3秒"/>
+	<Property ID="skill_wjd_014" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="牵引" Clause="将周围目标牵引至身边"/>
 	<Property ID="skill_wjd_016" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="击退范围内地面敌人"/>
 	<Property ID="skill_word_xcc_kgdj_01" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="会击飞周围所有目标"/>
 	<Property ID="skill_word_xcc_pyhw_01" Level="0" Kind="silence" Enabled="1" DurMS="10000" Source="desc" Word="封招" Clause="并封招10秒"/>
@@ -3866,6 +4018,7 @@
 	<Property ID="skill_ythc_boss_014" Level="0" Kind="disarm" Enabled="1" DurMS="3000" Source="desc" Word="缴械" Clause="缴械目标"/>
 	<Property ID="skill_ythc_tj_004" Level="0" Kind="stun" Enabled="1" DurMS="20000" Source="desc" Word="昏迷" Clause="目标周围10米范围内的所有目标昏迷20秒"/>
 	<Property ID="skill_ythc_tj_005" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="会将周围20米范围内的所有目标击退"/>
+	<Property ID="skill_ythc_tj_006" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉扯" Clause="目标周围20米范围内的敌方目标持续向中央拉扯"/>
 	<Property ID="st_zcboss_001" Level="0" Kind="root" Enabled="1" DurMS="3000" Source="desc" Word="定身" Clause="使其定身"/>
 	<Property ID="st_zcboss_004" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="眩晕" Clause="生出太极圈使对方眩晕"/>
 	<Property ID="sw_mj_01" Level="0" Kind="silence" Enabled="1" DurMS="10000" Source="desc" Word="封招" Clause="封招10秒"/>
@@ -3889,6 +4042,7 @@
 	<Property ID="sw_mj_26" Level="0" Kind="launch" Enabled="1" DurMS="1500" Unparried="1" Source="desc" Word="击飞" Clause="命中未招架的敌人使其击飞"/>
 	<Property ID="sw_mj_29" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="击飞周围所有目标并造成少量伤害"/>
 	<Property ID="sw_mj_29" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="但是每次攻击炸弹都将会将其击退"/>
+	<Property ID="sw_mj_31" Level="0" Kind="pull" Enabled="1" DurMS="850" Unparried="1" Dist="5" Source="desc" Word="牵引" Clause="并将周围10米都所有未格挡目标牵引至周围5米区域内"/>
 	<Property ID="sw_mj_31" Level="0" Kind="stun" Enabled="1" DurMS="3000" Unparried="1" Source="desc" Word="昏迷" Clause="玩家进入区域后将会昏迷"/>
 	<Property ID="sw_mj_31" Level="0" Kind="launch" Enabled="0" DurMS="1500" Unparried="1" Cond="带条件：陷阱在5秒后对区域内所有玩家" Source="desc" Word="击飞" Clause="陷阱在5秒后对区域内所有玩家击飞"/>
 	<Property ID="sz_Npc_jh_flxmz07" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="持续向自身方向击飞,每次击飞消耗一层“雷隐”"/>
@@ -3919,7 +4073,7 @@
 	<Property ID="test_gb_tcs01" Level="3" Kind="stun" Enabled="1" DurMS="3000" Chance="3" Source="desc" Word="击晕" Clause="对目标造成216点伤害,有3%的几率击晕目标3秒"/>
 	<Property ID="test_gb_tcs01" Level="4" Kind="stun" Enabled="1" DurMS="3000" Chance="3" Source="desc" Word="击晕" Clause="对目标造成265点伤害,有3%的几率击晕目标3秒"/>
 	<Property ID="test_gb_tcs01" Level="5" Kind="stun" Enabled="1" DurMS="3000" Chance="3" Source="desc" Word="击晕" Clause="对目标造成305点伤害,有3%的几率击晕目标3秒"/>
-	<Property ID="test_gb_tcs06" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="对周围3米范围内的所有目标造成伤害包,并击退3米"/>
+	<Property ID="test_gb_tcs06" Level="0" Kind="push" Enabled="1" DurMS="500" Dist="3" Source="desc" Word="击退" Clause="对周围3米范围内的所有目标造成伤害包,并击退3米"/>
 	<Property ID="test_gb_xl01" Level="0" Kind="push" Enabled="1" DurMS="500" Chance="50" Source="desc" Word="击退" Clause="50%几率击退目标5m"/>
 	<Property ID="test_gb_xl05" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="点穴" Clause="添加点穴buff: 不能使用拼招技能,持续10s（长冷却）"/>
 	<Property ID="test_jh_qsq02" Level="1" Kind="stun" Enabled="1" DurMS="2000" Source="desc" Word="昏迷" Clause="击出掌风震伤目标&#34;百会穴&#34;让目标昏迷2秒"/>
@@ -3941,7 +4095,7 @@
 	<Property ID="test_wd_tjj02" Level="0" Kind="push" Enabled="1" DurMS="15000" Source="desc" Word="击退" Clause="可以击退对手5m"/>
 	<Property ID="test_wd_tjq05" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="击退敌人（动作中做"/>
 	<Property ID="test_wd_tjq06" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="命中时击退周围5m内的敌人"/>
-	<Property ID="test_wd_tymz08" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="对中3层“旋斗”的目标击飞8米并添加内伤“历箕”减速30%"/>
+	<Property ID="test_wd_tymz08" Level="0" Kind="launch" Enabled="1" DurMS="1500" Dist="8" Source="desc" Word="击飞" Clause="对中3层“旋斗”的目标击飞8米并添加内伤“历箕”减速30%"/>
 	<Property ID="tiandifeng02_guj001" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="击倒" Clause="招式可击倒目标"/>
 	<Property ID="tiandifeng03_guj001" Level="0" Kind="stun" Enabled="1" DurMS="20000" Source="desc" Word="眩晕" Clause="区域内所有目标都会原地眩晕20秒"/>
 	<Property ID="tiandifeng03_guj002" Level="0" Kind="launch" Enabled="1" DurMS="1500" Unparried="1" Source="desc" Word="击飞" Clause="若目标未格挡则击飞"/>
@@ -3951,12 +4105,14 @@
 	<Property ID="wgm_arrest_01" Level="0" Kind="stun" Enabled="0" DurMS="3000" Chance="0" Cond="几率没给数值" Source="desc" Word="昏迷" Clause="命中目标有几率将目标昏迷"/>
 	<Property ID="wjd_txxhjp02" Level="0" Kind="launch" Enabled="1" DurMS="1500" Unparried="1" Source="desc" Word="击飞" Clause="招式可击飞未招架目标"/>
 	<Property ID="wjd_txxhjp03" Level="0" Kind="stun" Enabled="1" DurMS="3000" Beat="last" Source="desc" Word="眩晕" Clause="招式首次命中目标将其眩晕3秒"/>
+	<Property ID="wjd_txxhjp03" Level="0" Kind="pull" Enabled="1" DurMS="850" Beat="last" Source="desc" Word="拉近" Clause="招式最后一击可将目标拉近身边"/>
 	<Property ID="wjd_txxhjp04" Level="0" Kind="silence" Enabled="1" DurMS="3000" Source="desc" Word="封招" Clause="使其封招3秒"/>
 	<Property ID="wjd_xld06" Level="0" Kind="stun" Enabled="1" DurMS="3000" Beat="all" Source="desc" Word="眩晕" Clause="每击可给敌人添加“啼鹃泣血”状态：眩晕3秒"/>
 	<Property ID="wjd_xld08" Level="0" Kind="launch" Enabled="0" DurMS="1500" Cond="带条件：存在“雨打梨花”状态的敌人" Source="desc" Word="击飞" Clause="招式可持续击飞存在“雨打梨花”状态的敌人"/>
 	<Property ID="wjd_xzjf07" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="击倒" Clause="击倒范围内敌人"/>
 	<Property ID="wjd_yxfj04" Level="0" Kind="launch" Enabled="0" DurMS="1500" Unparried="1" Cond="带条件：自身处于拔剑状态时：剑气可" Source="desc" Word="击飞" Clause="自身处于拔剑状态时：剑气可击飞未招架目标"/>
 	<Property ID="wjd_yxfj06" Level="0" Kind="stun" Enabled="0" DurMS="3000" Cond="带条件：击破敌人招架时：将其" Source="desc" Word="击晕" Clause="击破敌人招架时：将其击晕3秒"/>
+	<Property ID="wjd_yxfj06" Level="0" Kind="pull" Enabled="0" DurMS="850" Cond="带条件：击破敌人招架时" Source="desc" Word="拖拽" Clause="并将其拖拽至身边"/>
 	<Property ID="wuji_CS_bg_wch02" Level="0" Kind="root" Enabled="1" DurMS="3000" Unparried="1" Source="desc" Word="定身" Clause="若目标未招架则其定身"/>
 	<Property ID="wuji_CS_by_wgl01" Level="0" Kind="launch" Enabled="0" DurMS="1500" Cond="带条件：存在“天师”状态的目标" Source="desc" Word="击飞" Clause="招式可击飞存在“天师”状态的目标"/>
 	<Property ID="wuji_CS_by_wgl01" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Unparried="1" Source="desc" Word="击倒" Clause="可击倒被土地巡游定身的未招架目标"/>
@@ -4091,6 +4247,7 @@
 	<Property ID="wuji_CS_jh_mqc08" Level="0" Kind="silence" Enabled="1" DurMS="2000" Source="desc" Word="封招" Clause="旋身对周围敌人造成伤害包并封招2秒"/>
 	<Property ID="wuji_CS_jh_slbwj03" Level="0" Kind="silence" Enabled="0" DurMS="2000" Chance="0" Buff="buf_wuji_CS_jh_slbwj03_1" Cond="几率没给数值" Source="desc" Word="封招" Clause="每次受到攻击都有几率使目标封招2秒（该效果每10秒才能触发一次）"/>
 	<Property ID="wuji_CS_jh_slbwj04" Level="0" Kind="stun" Enabled="0" DurMS="1000" Buff="buf_CS_jh_slbwj04_01" Cond="带条件：击破目标招架时，给其添加“神龙威慑”状态" Source="desc" Word="眩晕" Clause="并造成1秒眩晕"/>
+	<Property ID="wuji_CS_jh_slbwj06" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="牵引" Clause="将周围目标牵引至身边"/>
 	<Property ID="wuji_CS_jh_slbwj06" Level="0" Kind="silence" Enabled="1" DurMS="2000" Buff="buf_wuji_CS_jh_slbwj06" Source="desc" Word="封招" Clause="命中敌人使其封招2秒"/>
 	<Property ID="wuji_CS_jh_tlq02" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="击倒" Clause="可将其击倒"/>
 	<Property ID="wuji_CS_jh_tlq04" Level="0" Kind="push" Enabled="0" DurMS="500" Cond="带条件：当自身存在专心状态或已被“激怒”时：可" Source="desc" Word="击退" Clause="当自身存在专心状态或已被“激怒”时：可击退目标、给目标添加“破车”状态（3秒内无法施展轻功和进行防御）"/>
@@ -4165,6 +4322,7 @@
 	<Property ID="wuji_CS_sl_djgq04" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="摔倒" Clause="摔倒敌人并造成伤害包"/>
 	<Property ID="wuji_CS_sl_lhq03" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="皆可击飞敌人"/>
 	<Property ID="wuji_CS_sl_lhq06" Level="0" Kind="launch" Enabled="1" DurMS="1500" Unparried="1" Source="desc" Word="击飞" Clause="并击飞未招架的敌人"/>
+	<Property ID="wuji_CS_sl_lzs07" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="将目标拉至身边"/>
 	<Property ID="wuji_CS_slzp_lzs05" Level="0" Kind="stun" Enabled="0" DurMS="3000" Beat="last" Unparried="1" Buff="buf_wuji_CS_slzp_lzs05_yun" Cond="带条件：空中未招架目标" Source="desc" Word="击晕" Clause="招式最后一击将直接击晕空中未招架目标"/>
 	<Property ID="wuji_CS_slzp_lzs05_hide" Level="0" Kind="stun" Enabled="0" DurMS="3000" Beat="last" Unparried="1" Cond="带条件：空中未招架目标" Source="desc" Word="击晕" Clause="招式最后一击将直接击晕空中未招架目标"/>
 	<Property ID="wuji_CS_ssg_jxc07" Level="0" Kind="stun" Enabled="1" DurMS="3000" Buff="buf_CS_ssg_jxc07" Source="desc" Word="昏迷" Clause="陷入昏迷3秒"/>
@@ -4195,9 +4353,11 @@
 	<Property ID="wuji_CS_xjz_wmcf03" Level="0" Kind="root" Enabled="0" DurMS="2000" Cond="带条件：蛰伏待机，暗藏乾坤，使自身进入“反守为攻”状态：处于招架状态被敌人攻击时，可拆解敌招，并创出乾坤气场" Source="desc" Word="定身" Clause="将被定身2秒"/>
 	<Property ID="wuji_CS_xjz_wmcf03_hide" Level="0" Kind="banqinggong" Enabled="1" DurMS="2000" Buff="buf_CS_xjz_wmcf03_hide_1" Source="desc" Word="禁轻功" Clause="同时创出乾坤气场：持续伤害、禁轻功"/>
 	<Property ID="wuji_CS_xjz_wmcf03_hide" Level="0" Kind="root" Enabled="1" DurMS="2000" Source="desc" Word="定身" Clause="将被定身2秒"/>
+	<Property ID="wuji_CS_xjz_wmcf06" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉拽" Clause="拉拽前方一个目标至身前"/>
 	<Property ID="wuji_CS_xjz_wmcf06" Level="0" Kind="launch" Enabled="1" DurMS="1000" Buff="buf_CS_xjz_wmcf06" Source="desc" Word="击飞" Clause="并将其击飞"/>
 	<Property ID="wuji_CS_xmg_xtxjf05" Level="0" Kind="root" Enabled="1" DurMS="3000" Source="desc" Word="定身" Clause="使范围内敌人定身3秒"/>
 	<Property ID="wuji_CS_xt_gqml03" Level="0" Kind="stun" Enabled="1" DurMS="3000" Unparried="1" Buff="buf_CS_xt_gqml03_1" Source="desc" Word="昏迷" Clause="途中未招架的敌人将被添加“武雄怒”效果：昏迷3秒"/>
+	<Property ID="wuji_CS_xt_gqml03" Level="0" Kind="pull" Enabled="0" DurMS="850" Unparried="1" Cond="带条件：存在“武雄怒”效果的敌人" Source="desc" Word="拉至" Clause="将存在“武雄怒”效果的敌人拉至身边"/>
 	<Property ID="wuji_CS_xt_gqml03" Level="0" Kind="knockdown" Enabled="1" DurMS="3000" Unparried="1" Buff="buf_CS_xt_gqml03_1" Source="desc" Word="击倒" Clause="击倒范围内未招架的敌人"/>
 	<Property ID="wuji_CS_xt_gqml03" Level="0" Kind="silence" Enabled="1" DurMS="2000" Unparried="1" Buff="buf_CS_xt_gqml03_sky" Source="desc" Word="封招" Clause="目标将封招2秒"/>
 	<Property ID="wuji_CS_xt_gqml03_hide" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Unparried="1" Source="desc" Word="击倒" Clause="击倒范围内未招架的敌人"/>
@@ -4279,11 +4439,12 @@
 	<Property ID="wx_gb_tcs01" Level="3" Kind="stun" Enabled="1" DurMS="3000" Chance="3" Buff="buf_wx_gb_tcs01" Source="desc" Word="击晕" Clause="对目标造成216点伤害,有3%的几率击晕目标3秒"/>
 	<Property ID="wx_gb_tcs01" Level="4" Kind="stun" Enabled="1" DurMS="3000" Chance="3" Buff="buf_wx_gb_tcs01" Source="desc" Word="击晕" Clause="对目标造成265点伤害,有3%的几率击晕目标3秒"/>
 	<Property ID="wx_gb_tcs01" Level="5" Kind="stun" Enabled="1" DurMS="3000" Chance="3" Buff="buf_wx_gb_tcs01" Source="desc" Word="击晕" Clause="对目标造成305点伤害,有3%的几率击晕目标3秒"/>
-	<Property ID="wx_gb_tcs06" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="对周围3米范围内的所有目标造成263点伤害,并击退3米"/>
+	<Property ID="wx_gb_tcs06" Level="0" Kind="push" Enabled="1" DurMS="500" Dist="3" Source="desc" Word="击退" Clause="对周围3米范围内的所有目标造成263点伤害,并击退3米"/>
 	<Property ID="wx_gb_xl05" Level="0" Kind="stun" Enabled="1" DurMS="5000" Buff="buf_wx_gb_xl05" Source="desc" Word="眩晕" Clause="让周围5米方位内的所有目标眩晕5秒"/>
 	<Property ID="wx_jh_arxh04" Level="0" Kind="root" Enabled="1" DurMS="3000" Buff="buf_wx_jh_arxh04_04" Source="desc" Word="定身" Clause="4)点中&#34;神阙穴&#34;使目标定身,持续3秒"/>
 	<Property ID="wx_jh_bmsg06" Level="0" Kind="root" Enabled="1" DurMS="2000" Buff="buf_wx_jh_bmsg06" Source="desc" Word="定身" Clause="对周围10米范围内最多3个敌人定身效果,每2s恢复10%的移动速度,20s后完全恢复"/>
 	<Property ID="wx_jh_dsq02" Level="0" Kind="knockdown" Enabled="1" DurMS="2000" Source="desc" Word="击倒" Clause="将敌人击倒在地上并且对其造成多段伤害,1142点伤害"/>
+	<Property ID="wx_jh_dsq06" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="利用钩锁,将5米范围内的5个敌人拉至身边"/>
 	<Property ID="wx_jh_hjdf03" Level="0" Kind="stun" Enabled="1" DurMS="2000" Buff="buf_wx_jh_hjdf03" Source="desc" Word="眩晕" Clause="对目标造成124点伤害,并使目标眩晕2秒"/>
 	<Property ID="wx_jh_hjdf04" Level="1" Kind="push" Enabled="0" DurMS="500" Cond="带条件：对目标造成153点伤害,自身下一次受击时将攻击方" Source="desc" Word="击退" Clause="对目标造成153点伤害,自身下一次受击时将攻击方击退"/>
 	<Property ID="wx_jh_hjdf04" Level="2" Kind="push" Enabled="0" DurMS="500" Cond="带条件：对目标造成300点伤害,自身下一次受击时将攻击方" Source="desc" Word="击退" Clause="对目标造成300点伤害,自身下一次受击时将攻击方击退"/>
@@ -4322,10 +4483,10 @@
 	<Property ID="wx_jh_tlq04" Level="3" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="昏迷" Clause="选取9米范围内某点,直接跳跃至指定地点,并且对范围3米内的所有敌方昏迷3秒"/>
 	<Property ID="wx_jh_tlq04" Level="4" Kind="stun" Enabled="1" DurMS="3500" Source="desc" Word="昏迷" Clause="选取12米范围内某点,直接跳跃至指定地点,并且对范围3米内的所有敌方昏迷3.5秒"/>
 	<Property ID="wx_jh_wlbg05" Level="0" Kind="root" Enabled="1" DurMS="5000" Buff="buf_wx_jh_wlbg05" Source="desc" Word="无法移动" Clause="造成365点伤害,令敌方无法移动5秒,自己则减少50%的移动速度,持续5秒"/>
-	<Property ID="wx_jh_wlbg08" Level="0" Kind="push" Enabled="1" DurMS="5000" Source="desc" Word="击退" Clause="对5米范围内的目标造成661点伤害,减速30%持续5秒,并击退3米"/>
+	<Property ID="wx_jh_wlbg08" Level="0" Kind="push" Enabled="1" DurMS="5000" Dist="3" Source="desc" Word="击退" Clause="对5米范围内的目标造成661点伤害,减速30%持续5秒,并击退3米"/>
 	<Property ID="wx_jh_xfsy03" Level="0" Kind="stun" Enabled="1" DurMS="3000" Buff="buf_wx_jh_xfsy03" Source="desc" Word="昏迷" Clause="对自己后方进行120度横扫,使范围内敌人昏迷3秒"/>
 	<Property ID="wx_jh_xfsy07" Level="0" Kind="stun" Enabled="1" DurMS="2000" Buff="buf_wx_jh_xfsy07_01" Source="desc" Word="昏迷" Clause="对目标造成463伤害,被此技能攻击3次会昏迷2秒"/>
-	<Property ID="wx_jh_xl10" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="10米半径1501点范围伤害,击退3米并震伤&#34;百会穴&#34;使目标昏迷2秒"/>
+	<Property ID="wx_jh_xl10" Level="0" Kind="push" Enabled="1" DurMS="500" Dist="3" Source="desc" Word="击退" Clause="10米半径1501点范围伤害,击退3米并震伤&#34;百会穴&#34;使目标昏迷2秒"/>
 	<Property ID="wx_jh_xl10" Level="0" Kind="stun" Enabled="1" DurMS="2000" Buff="buf_wx_jh_xl10" Source="desc" Word="昏迷" Clause="10米半径1501点范围伤害,击退3米并震伤&#34;百会穴&#34;使目标昏迷2秒"/>
 	<Property ID="wx_jh_ynjf01" Level="1" Kind="root" Enabled="1" DurMS="3000" Chance="28" Buff="buf_wx_jh_ynjf01" Source="desc" Word="无法移动" Clause="对目标造成321点伤害,28%几率使目标无法移动3秒"/>
 	<Property ID="wx_jh_ynjf01" Level="2" Kind="root" Enabled="1" DurMS="3000" Chance="30" Buff="buf_wx_jh_ynjf01" Source="desc" Word="无法移动" Clause="对目标造成385点伤害,30%几率使目标无法移动3秒"/>
@@ -4333,13 +4494,16 @@
 	<Property ID="wx_jh_ynjf01" Level="4" Kind="root" Enabled="1" DurMS="3000" Chance="35" Buff="buf_wx_jh_ynjf01" Source="desc" Word="无法移动" Clause="对目标造成510点伤害,35%几率使目标无法移动3秒"/>
 	<Property ID="wx_jh_ynjf01" Level="5" Kind="root" Enabled="1" DurMS="3000" Chance="40" Buff="buf_wx_jh_ynjf01" Source="desc" Word="无法移动" Clause="对目标造成574点伤害,40%几率使目标无法移动3秒"/>
 	<Property ID="wx_jh_yxjf01" Level="0" Kind="stun" Enabled="0" DurMS="2000" Chance="0" Buff="buf_wx_jh_yxjf01_01" Cond="几率没给数值" Source="desc" Word="眩晕" Clause="对目标造成504点伤害,目标每次使用招式都有18%的眩晕2秒,打断招式,持续6秒,随着被此技能攻击的次数增多,眩晕的几率也增大(每次提高3%,最多叠加10次)"/>
-	<Property ID="wx_jh_yxjf07" Level="0" Kind="launch" Enabled="1" DurMS="8000" Target="attacker" Source="desc" Word="击飞" Clause="添加状态&#34;倒映清波&#34;,攻击自己的目标受到397点伤害,并被击飞3米,持续8秒"/>
+	<Property ID="wx_jh_yxjf07" Level="0" Kind="launch" Enabled="1" DurMS="8000" Target="attacker" Dist="3" Source="desc" Word="击飞" Clause="添加状态&#34;倒映清波&#34;,攻击自己的目标受到397点伤害,并被击飞3米,持续8秒"/>
 	<Property ID="wx_jh_yzq04" Level="0" Kind="knockdown" Enabled="1" DurMS="3000" Source="desc" Word="击倒" Clause="快速奔跑至对手身边,对你奔跑路径上的所有敌人都击倒3秒(可控方向),持续5秒"/>
 	<Property ID="wx_jh_yzq05" Level="0" Kind="launch" Enabled="1" DurMS="1500" Chance="15" Source="desc" Word="击飞" Clause="对前方5米范围内的目标造成124点伤害,15%的几率击飞目标"/>
 	<Property ID="wx_jh_yzq06" Level="0" Kind="stun" Enabled="1" DurMS="2000" Buff="buf_wx_jh_yzq06" Source="desc" Word="击晕" Clause="周围3米范围内的目标击晕3秒"/>
 	<Property ID="wx_jl_jlzj05" Level="0" Kind="stun" Enabled="1" DurMS="1000" Buff="buf_wx_jl_jlzj05_01" Source="desc" Word="昏迷" Clause="对周围3米范围内的所有目标造成425点伤害,目标身上每有一层&#34;醉极&#34;状态就附加1秒的昏迷"/>
 	<Property ID="wx_jl_xxj03" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="对扇形6米范围内的所有目标造成1072点伤害并击退"/>
 	<Property ID="wx_jl_zfd04" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="对3米范围内的所有目标造成44点伤害,并击退,使目标受到外伤影响降低攻击力8%,持续8秒"/>
+	<Property ID="wx_jy_dldm01" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="将敌人拉至身前"/>
+	<Property ID="wx_jy_dldm02" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="将敌人拉至身前"/>
+	<Property ID="wx_jy_dldm06" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="将敌人拉至身前"/>
 	<Property ID="wx_jy_hgxl02" Level="1" Kind="stun" Enabled="1" DurMS="8000" Buff="buf_wx_jy_hgxl02_04" Source="desc" Word="昏迷" Clause="如果&#34;修罗腐骨&#34;层数大于7,造成 1秒*层数 的中毒昏迷;"/>
 	<Property ID="wx_jy_hgxl02" Level="2" Kind="stun" Enabled="1" DurMS="8000" Buff="buf_wx_jy_hgxl02_04" Source="desc" Word="眩晕" Clause="如果&#34;修罗腐骨&#34;层数大于7,造成 1秒*层数 的中毒眩晕;"/>
 	<Property ID="wx_jy_jgd05" Level="0" Kind="root" Enabled="1" DurMS="4000" Chance="40" Buff="buf_wx_jy_jgd05" Source="desc" Word="无法移动" Clause="对目标造成119点伤害,并有40%的几率造成目标无法移动,持续4秒"/>
@@ -4353,13 +4517,13 @@
 	<Property ID="wx_jz_wyjf02" Level="4" Kind="launch" Enabled="1" DurMS="1500" Chance="20" Source="desc" Word="击飞" Clause="对8米直线上的所有目标造成151点伤害,20%几率击飞目标"/>
 	<Property ID="wx_jz_wyjf02" Level="5" Kind="launch" Enabled="1" DurMS="1500" Chance="25" Source="desc" Word="击飞" Clause="对8米直线上的所有目标造成170点伤害,25%几率击飞目标"/>
 	<Property ID="wx_jz_wyjf06" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="对目标造成298点伤害,并击退,使其受到内伤影响,内力消耗增加10%,持续6秒"/>
-	<Property ID="wx_jz_xy06" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="对扇形5米范围内的所有目标造成89点伤害,并击退2米"/>
+	<Property ID="wx_jz_xy06" Level="0" Kind="push" Enabled="1" DurMS="500" Dist="2" Source="desc" Word="击退" Clause="对扇形5米范围内的所有目标造成89点伤害,并击退2米"/>
 	<Property ID="wx_new_demo0107" Level="0" Kind="stun" Enabled="1" DurMS="4000" Buff="buf_wx_new_demo0107" Source="desc" Word="眩晕" Clause="对单体目标造成4秒眩晕"/>
-	<Property ID="wx_new_demo0207" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="对3米范围内的单位击飞5米"/>
+	<Property ID="wx_new_demo0207" Level="0" Kind="launch" Enabled="1" DurMS="1500" Dist="5" Source="desc" Word="击飞" Clause="对3米范围内的单位击飞5米"/>
 	<Property ID="wx_new_demo0303" Level="0" Kind="stun" Enabled="1" DurMS="5000" Chance="2" Buff="buf_wx_new_demo0303" Source="desc" Word="眩晕" Clause="2%的几率造成5秒眩晕"/>
 	<Property ID="wx_new_demo0505" Level="0" Kind="stun" Enabled="1" DurMS="2000" Buff="buf_wx_new_demo0505" Source="desc" Word="击晕" Clause="对周围3米单位造成约254点伤害,击晕2秒"/>
 	<Property ID="wx_sl_dmgf07" Level="0" Kind="stun" Enabled="1" DurMS="3000" Buff="buf_wx_sl_dmgf07" Source="desc" Word="昏迷" Clause="使5米范围内的所有目标昏迷3秒"/>
-	<Property ID="wx_sl_lhg02" Level="0" Kind="push" Enabled="1" DurMS="500" Source="desc" Word="击退" Clause="对周围3米范围内的所有目标造成84点伤害,并击退3米"/>
+	<Property ID="wx_sl_lhg02" Level="0" Kind="push" Enabled="1" DurMS="500" Dist="3" Source="desc" Word="击退" Clause="对周围3米范围内的所有目标造成84点伤害,并击退3米"/>
 	<Property ID="wx_sl_lhg05" Level="0" Kind="launch" Enabled="1" DurMS="1500" Source="desc" Word="击飞" Clause="并击飞"/>
 	<Property ID="wx_sl_lhq05" Level="0" Kind="stun" Enabled="1" DurMS="2000" Buff="buf_wx_sl_lhq05" Source="desc" Word="击晕" Clause="对周围3米单位造成616点伤害,击晕2秒"/>
 	<Property ID="wx_sl_lzs04" Level="1" Kind="stun" Enabled="0" DurMS="3000" Buff="buf_wx_sl_lzs04" Cond="带条件：如果对手存在&#34;抱虚&#34;状态可以对其造成3秒" Source="desc" Word="昏迷" Clause="对目标造成227点伤害,如果对手存在&#34;抱虚&#34;状态可以对其造成3秒昏迷"/>
@@ -4380,6 +4544,8 @@
 	<Property ID="wx_wd_tjq03" Level="5" Kind="stun" Enabled="1" DurMS="3000" Chance="6" Buff="buf_wx_wd_tjq03" Source="desc" Word="昏迷" Clause="对目标造成850点伤害,6%的几率造成目标昏迷3秒"/>
 	<Property ID="wx_wd_tjq03" Level="6" Kind="stun" Enabled="1" DurMS="3000" Chance="7" Buff="buf_wx_wd_tjq03" Source="desc" Word="昏迷" Clause="对目标造成921点伤害,7%的几率造成目标昏迷3秒"/>
 	<Property ID="xsh_Npc_jh_yydf03" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="昏迷" Clause="昏迷周围8米内敌人3秒（昏迷效果递减）"/>
+	<Property ID="xsh_Npc_jh_yydf03" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="【“仁者无敌” ：将周围20米内最多5个敌人拉至身边"/>
+	<Property ID="xsh_Npc_jh_yydf03_hide" Level="0" Kind="pull" Enabled="1" DurMS="850" Source="desc" Word="拉至" Clause="将周围20米内最多5个敌人拉至身边"/>
 	<Property ID="xsh_Npc_jh_yydf03_hide" Level="0" Kind="stun" Enabled="1" DurMS="3000" Source="desc" Word="昏迷" Clause="并昏迷3秒（昏迷效果递减）"/>
 	<Property ID="xsh_Npc_jh_yydf07" Level="0" Kind="banqinggong" Enabled="0" DurMS="5000" Cond="带条件：击破敌人招架时：" Source="desc" Word="禁轻功" Clause="击破敌人招架时：禁轻功5秒"/>
 	<Property ID="xsh_Npc_jh_yydf07_hide" Level="0" Kind="banqinggong" Enabled="0" DurMS="5000" Cond="带条件：击破敌人招架时：" Source="desc" Word="禁轻功" Clause="击破敌人招架时：禁轻功5秒"/>

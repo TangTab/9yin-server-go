@@ -175,11 +175,11 @@ func pushPullPlan() hitPlan {
 		stagger: []bool{true, true, true}, action: "CS_wd_tjq08", hurt: 3}
 }
 
-// 任务技能 musejuben_4「推—拉」：受理簇带自身霸体（SP 扣 35 → 属性位 →
+// 任务技能 musejuben_4「开太极」：受理簇带自身霸体（SP 扣 35 → 属性位 →
 // BufferInfo3 → m169 buf_fixed_red → m20，抓包 731.152）；首击挂击晕 / 减速
-// 与命中硬直 buff 并置硬直态（731.440）；第 2 拍 c56 → c78（N=1）把怪推离
-// 到 5.3m、第 3 拍（N=2）拉回身前 0.7m，位移经 AllDest 记录广播；末击收招
-// 摘掉自身霸体（738.115）。
+// 与命中硬直 buff 并置硬直态（731.440）；第 2 拍 c56 → c78（N=1）把怪拉到身前
+// 0.5m（737.115）、第 3 拍（N=2）震开到 5.5m 外（738.115），位移经 AllDest
+// 记录广播；客户端没上报落点的到点发一条停止记录；末击收招摘掉自身霸体（738.115）。
 func TestQuestPushPullSkillControl(t *testing.T) {
 	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "9000"})
 	f.giveSP(44)
@@ -227,20 +227,20 @@ func TestQuestPushPullSkillControl(t *testing.T) {
 		"m169(i:1,s:buf_skill_musejuben_42,npc,me,s:test_monster,s:,i:T64,i:4198405)",
 		"m169(i:0,s:buf_skill_musejuben_42,npc,me,s:test_monster,s:,i:T64,i:4198405)",
 		"m24(npc,i:56)", "m24(npc,i:78,me,s:,s:,i:1,f:100000000.000)",
-		"alldest(npc,101.000,5.000,200.000,o=0.000,spd=2.0,m2=4.0,m3=8.0,f=0x2602)",
+		"alldest(npc,100.500,5.000,200.000,o=-1.571,spd=2.0,m2=4.0,m3=8.0,f=0x2602)",
 		"m205(me,s:skill_musejuben_4,npc)"})
 	if got != want {
-		t.Fatalf("第 2 拍击退帧序不符:\n got: %s\nwant: %s", got, want)
+		t.Fatalf("第 2 拍拉进帧序不符:\n got: %s\nwant: %s", got, want)
 	}
-	// 推离在途：服务端位置还没动；0.85s 后到位，停在离玩家 5.3m 处、朝向转为运动方向。
+	// 拉进在途：服务端位置还没动；0.85s 后到点，停在离玩家 0.5m 处、朝着玩家。
 	if pos := f.npcPos(); pos != [4]float64{101, 5, 200, 0} {
-		t.Fatalf("推离在途时服务端位置不应变: %v", pos)
+		t.Fatalf("拉进在途时服务端位置不应变: %v", pos)
 	}
-	if got = wantText(f.pump(850 * time.Millisecond)); got != "alldest(npc,105.300,5.000,200.000,o=1.571,spd=0.0,m2=4.0,m3=8.0,f=0xa)" {
-		t.Fatalf("推离到位记录不符: %s", got)
+	if got = wantText(f.pump(850 * time.Millisecond)); got != stopRecord(100.5, 5, 200, -1.571, 4, 8) {
+		t.Fatalf("拉进到点记录不符（停止记录一条）: %s", got)
 	}
-	if pos := f.npcPos(); pos[0] < 105.29 || pos[0] > 105.31 || pos[3] < 1.57 || pos[3] > 1.572 {
-		t.Fatalf("推离后服务端位置应为 (105.3,5,200) 朝 1.571: %v", pos)
+	if pos := f.npcPos(); pos[0] < 100.499 || pos[0] > 100.501 || pos[3] < -1.572 || pos[3] > -1.57 {
+		t.Fatalf("拉进后服务端位置应为 (100.5,5,200) 朝着玩家: %v", pos)
 	}
 
 	hp = f.hp()
@@ -251,18 +251,18 @@ func TestQuestPushPullSkillControl(t *testing.T) {
 		"m169(i:1,s:buf_skill_musejuben_42,npc,me,s:test_monster,s:,i:T64,i:4198405)",
 		"m169(i:0,s:buf_skill_musejuben_42,npc,me,s:test_monster,s:,i:T64,i:4198405)",
 		"m24(npc,i:56)", "m24(npc,i:78,me,s:,s:,i:2,f:100000000.000)",
-		"alldest(npc,105.300,5.000,200.000,o=1.571,spd=8.0,m2=7.8,m3=30.4,f=0x2602)",
+		"alldest(npc,105.500,5.000,200.000,o=1.571,spd=8.0,m2=7.8,m3=30.4,f=0x2602)",
 		"m205(me,s:skill_musejuben_4,npc)", "me:CurSkillID=",
 		"m169(i:1,s:buf_fixed_red,me,me,s:,s:,i:T64,i:0)", "me:BufferInfo3=",
 		"me:CantBeSkillLocked=0", "me:CantBeSkillMustLocked=0"})
 	if got != want {
-		t.Fatalf("第 3 拍拉回与收招帧序不符:\n got: %s\nwant: %s", got, want)
+		t.Fatalf("第 3 拍震开与收招帧序不符:\n got: %s\nwant: %s", got, want)
 	}
-	if got = wantText(f.pump(250 * time.Millisecond)); got != "alldest(npc,100.700,5.000,200.000,o=1.571,spd=0.0,m2=7.8,m3=30.4,f=0xa)" {
-		t.Fatalf("拉回到位记录不符: %s", got)
+	if got = wantText(f.pump(700 * time.Millisecond)); got != stopRecord(105.5, 5, 200, 1.571, 7.8, 30.4) {
+		t.Fatalf("震开到点记录不符（停止记录一条）: %s", got)
 	}
-	if pos := f.npcPos(); pos[0] < 100.69 || pos[0] > 100.71 {
-		t.Fatalf("拉回后服务端位置应在玩家身前 0.7m: %v", pos)
+	if pos := f.npcPos(); pos[0] < 105.49 || pos[0] > 105.51 || pos[3] < 1.57 || pos[3] > 1.572 {
+		t.Fatalf("震开后服务端位置应在离玩家 5.5m 处、朝向转为运动方向: %v", pos)
 	}
 	if buffs := f.s.buffsOf(playerHandle(f.pl)); len(buffs) != 0 {
 		t.Fatalf("收招后玩家不应再带自身 buff: %+v", buffs)
@@ -307,46 +307,100 @@ func (f *combatFixture) npcPos() [4]float64 {
 	return f.monster.pos
 }
 
-// AllDest 记录与官服逐字节对拍（女号包 757.405 / 758.248 的 0x21 帧：推离
-// 的移动记录与到位的停止记录）。
+// AllDest 记录与官服逐字节对拍，并核对本实现给开太极拉进发的就是这些记录：
+//   - 女号包 757.405 的 0x21 帧：拉进的移动记录、它前一拍留下的停止记录；
+//   - 737.174 批里 350000fc 的拉进记录与 738.045 帧里它的到点停止记录（客户端没上报落点）；
+//   - 758.248 的 0x21 帧：上报落点之后回的停止记录对；738.481 批里 350001de 的那一对
+//     （上报的朝向是负值，回的两条都是折过的）。
 func TestAllDestRecordMatchesOfficialBytes(t *testing.T) {
 	const moving = "21 03 00 e8 01 00 35 ca 11 00 00 15 fc 88 c2 bc c8 ed 41 85 37 f4 c2 8b 3a 81 40 00 00 00 40 db 0f c9 c0 00 00 80 40 00 00 00 41 02 26 00 00" +
 		" 60 01 00 35 c4 11 00 00 e8 f3 88 c2 bc c8 ed 41 37 8b f2 c2 49 f3 5b 40 00 00 00 00 00 00 00 00 9a 99 f9 40 33 33 f3 41 00 00 00 00" +
 		" 60 01 00 35 c4 11 00 00 eb 51 89 c2 bc c8 ed 41 3c c2 f3 c2 2d d9 5b 40 00 00 00 40 db 0f c9 c0 00 00 80 40 00 00 00 41 02 26 00 00"
 	const stop = "21 02 00 e8 01 00 35 ca 11 00 00 5a 49 8b c2 bc c8 ed 41 3d 0e f6 c2 e6 94 65 3f 00 00 00 00 00 00 00 00 00 00 80 40 00 00 00 41 0a 00 00 00" +
 		" e8 01 00 35 ca 11 00 00 5a 49 8b c2 bc c8 ed 41 3d 0e f6 c2 e6 94 65 3f 00 00 00 00 00 00 00 00 00 00 80 40 00 00 00 41 00 06 00 00"
-	f := newCombatFixture(t, 1, nil)
-	for name, text := range map[string]string{"推离移动记录": moving, "到位停止记录": stop} {
+	const fcPull = "21 01 00 fc 00 00 35 d9 11 00 00 fb 39 8e c2 bc c8 ed 41 73 00 f3 c2 2d 52 26 40 00 00 00 40 db 0f c9 c0 00 00 80 40 00 00 00 41 02 26 00 00"
+	const fcSettle = "21 01 00 fc 00 00 35 d9 11 00 00 fb 39 8e c2 bc c8 ed 41 73 00 f3 c2 2d 52 26 40 00 00 00 00 00 00 00 00 00 00 80 40 00 00 00 41 00 00 00 00"
+	const dePair = "21 02 00 de 01 00 35 4d 12 00 00 26 d0 8d c2 bc c8 ed 41 ed e0 f2 c2 6f 6a 9c 40 00 00 00 00 00 00 00 00 9a 99 f9 40 33 33 f3 41 0a 00 00 00" +
+		" de 01 00 35 4d 12 00 00 26 d0 8d c2 bc c8 ed 41 ed e0 f2 c2 6f 6a 9c 40 00 00 00 00 00 00 00 00 9a 99 f9 40 33 33 f3 41 00 06 00 00"
+	// 按布局拆回条目（3 字节头 + 44 字节一条）。
+	decode := func(t *testing.T, text string) ([]byte, []entergen.AllDestEntry) {
+		t.Helper()
 		raw, err := hex.DecodeString(strings.ReplaceAll(text, " ", ""))
 		if err != nil {
-			t.Fatalf("%s: %v", name, err)
+			t.Fatal(err)
 		}
-		// 按布局拆回条目，再用服务端编码器重编：应逐字节还原官服帧。
+		u32 := func(b []byte) uint32 { return uint32(b[0]) | uint32(b[1])<<8 | uint32(b[2])<<16 | uint32(b[3])<<24 }
+		f32 := func(b []byte) float32 { return math.Float32frombits(u32(b)) }
 		var entries []entergen.AllDestEntry
 		for at := 3; at+44 <= len(raw); at += 44 {
 			e := raw[at:]
-			u32 := func(b []byte) uint32 { return uint32(b[0]) | uint32(b[1])<<8 | uint32(b[2])<<16 | uint32(b[3])<<24 }
-			f32 := func(b []byte) float32 { return math.Float32frombits(u32(b)) }
 			entries = append(entries, entergen.AllDestEntry{ObjectID: u32(e), OwnerID: u32(e[4:]),
 				DestX: f32(e[8:]), DestY: f32(e[12:]), DestZ: f32(e[16:]), DestOrient: f32(e[20:]),
 				Speed: f32(e[24:]), Rotate: f32(e[28:]), Motion2: f32(e[32:]), Motion3: f32(e[36:]), MoveFlags: u32(e[40:])})
 		}
+		return raw, entries
+	}
+	f := newCombatFixture(t, 1, nil)
+	for name, text := range map[string]string{"拉进移动记录": moving, "上报后的停止记录对": stop, "fc 拉进记录": fcPull,
+		"fc 到点停止记录": fcSettle, "de 停止记录对": dePair} {
+		raw, entries := decode(t, text)
+		// 用服务端编码器重编：应逐字节还原官服帧。
 		if got := hex.EncodeToString(entergen.ServerAllDestFrame(entries)); got != hex.EncodeToString(raw) {
 			t.Fatalf("%s: 重编字节与官服不符\n got %s\nwant %s", name, got, hex.EncodeToString(raw))
 		}
 	}
-	// 本实现击退用的运动参数与标志位 = 官服记录里的取值（推—拉的订正行，HitEffect_Override.xml）。
+	// 本实现这一招用的运动参数与标志位 = 官服记录里的取值（订正行，HitEffect_Override.xml：
+	// 一拍一行）。
 	rows := f.s.hitEffects().Controls("skill_musejuben_4", 1)
-	if len(rows) != 1 {
-		t.Fatalf("推—拉的订正行 = %+v", rows)
+	if len(rows) != 3 {
+		t.Fatalf("开太极的订正行 = %+v", rows)
 	}
-	move := rows[0].Move
-	if move.Speed != 2 || move.Motion2 != 4 || move.Motion3 != 8 || move.MoveFlags != 0x2602 || move.StopFlags != 0xa {
-		t.Fatalf("击退运动参数与官服记录不符: %+v", move)
+	pull, blast := rows[1].Move, rows[2].Move
+	if pull.Speed != 2 || pull.Motion2 != 4 || pull.Motion3 != 8 || pull.MoveFlags != 0x2602 || pull.StopFlags != 0xa ||
+		rows[1].Knock != "pull" {
+		t.Fatalf("拉进的运动参数与官服记录不符: %+v", rows[1])
+	}
+	if blast.Speed != 8 || blast.Motion2 != 7.8 || blast.Motion3 != 30.4 || blast.MoveFlags != 0x2602 || blast.StopFlags != 0xa ||
+		rows[2].Knock != "push" {
+		t.Fatalf("震开的运动参数与官服记录不符: %+v", rows[2])
 	}
 	// 种类表的击退缺省（ControlKind.xml）用的是同一组标志位。
 	push, _ := f.s.hitEffects().Kind("push")
 	if push.Move.MoveFlags != 0x2602 || push.Move.StopFlags != 0xa {
 		t.Fatalf("击退种类的标志位 = %+v", push.Move)
+	}
+
+	of := func(e entergen.AllDestEntry) [4]float64 {
+		return [4]float64{float64(e.DestX), float64(e.DestY), float64(e.DestZ), float64(e.DestOrient)}
+	}
+	// 同一个对象（350001e8）、同一个终点与运动方向：本实现的移动记录 = 官服那一条，
+	// 上报落点后回的停止记录对 = 官服那一帧（758.179 上报 → 758.248）。
+	_, movingEntries := decode(t, moving)
+	_, stopEntries := decode(t, stop)
+	f.monster.spawn.ObjectID, f.monster.spawn.OwnerID = movingEntries[0].ObjectID, movingEntries[0].OwnerID
+	if got := allDestRecord(f.monster, of(movingEntries[0]), pull.Speed, float32(-2*math.Pi), pull.Motion2, pull.Motion3, pull.MoveFlags); got != movingEntries[0] {
+		t.Fatalf("拉进的移动记录与官服不符:\n got %+v\nwant %+v", got, movingEntries[0])
+	}
+	raw, _ := decode(t, stop)
+	if got := hex.EncodeToString(stopRecords(f.monster, of(stopEntries[0]), stopParams(pull))); got != hex.EncodeToString(raw) {
+		t.Fatalf("拉进上报后的停止记录对与官服不符:\n got %s\nwant %s", got, hex.EncodeToString(raw))
+	}
+	// 350000fc（737.174 拉进 → 738.045 到点，中间没有落点上报）：到点的停止记录 = 官服那一条。
+	_, fc := decode(t, fcPull)
+	f.monster.spawn.ObjectID, f.monster.spawn.OwnerID = fc[0].ObjectID, fc[0].OwnerID
+	if got := allDestRecord(f.monster, of(fc[0]), pull.Speed, float32(-2*math.Pi), pull.Motion2, pull.Motion3, pull.MoveFlags); got != fc[0] {
+		t.Fatalf("fc 的拉进记录与官服不符:\n got %+v\nwant %+v", got, fc[0])
+	}
+	raw, _ = decode(t, fcSettle)
+	if got := hex.EncodeToString(settleRecord(f.monster, of(fc[0]), stopParams(pull))); got != hex.EncodeToString(raw) {
+		t.Fatalf("fc 到点的停止记录与官服不符:\n got %s\nwant %s", got, hex.EncodeToString(raw))
+	}
+	// 350001de：738.466 上报落点（位置原样、朝向 −1.395），那时它在震开途中（7.8 / 30.4）；
+	// 回的停止记录对两条的朝向都是 4.89（折到 [0, 2π)）。
+	raw, _ = decode(t, dePair)
+	f.monster.spawn.ObjectID, f.monster.spawn.OwnerID = 0x350001de, 0x124d
+	uploaded := [4]float64{-70.90654, 29.723015, -121.43931, -1.3951931}
+	if got := hex.EncodeToString(stopRecords(f.monster, uploaded, stopParams(blast))); got != hex.EncodeToString(raw) {
+		t.Fatalf("de 上报后的停止记录对与官服不符:\n got %s\nwant %s", got, hex.EncodeToString(raw))
 	}
 }

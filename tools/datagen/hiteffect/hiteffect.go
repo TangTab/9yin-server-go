@@ -91,8 +91,9 @@ type report struct {
 }
 
 type verifyRpt struct {
-	Rows     int      `json:"rows"`
-	Failures []string `json:"failures,omitempty"`
+	Rows      int      `json:"rows"`
+	Overrides int      `json:"overrides,omitempty"` // 并订正表之后来自订正表的行数
+	Failures  []string `json:"failures,omitempty"`
 }
 
 // Run 生成命中控制效果表：落盘 + 报告 + 控制台摘要。
@@ -221,7 +222,7 @@ func Run(opt Options) error {
 		if len(rep.Verify.Failures) > 0 {
 			return fmt.Errorf("hiteffect: verify 失败 %d 项", len(rep.Verify.Failures))
 		}
-		fmt.Printf("hiteffect: verify 通过（%d 行经 hiteffect 回读一致）\n", rep.Verify.Rows)
+		fmt.Printf("hiteffect: verify 通过（%d 行经 hiteffect 回读一致；订正表 %d 行）\n", rep.Verify.Rows, rep.Verify.Overrides)
 	}
 	return nil
 }
@@ -233,16 +234,18 @@ func writeReport(path string, data []byte) error {
 	return os.WriteFile(path, data, 0o644)
 }
 
-// verify 用服务端装载器回读产物：生成行的行数与逐行字段都要对得上。
+// verify 用服务端装载器回读产物：生成的行一条不少、逐行字段都要对得上。回读的是不并
+// 订正表的产物——订正会顶掉同键的生成行、把某招整批关掉，并表之后的行数对不上是订正
+// 的结果，不是产物坏了；另按服务端的装法并一遍订正表，只数订正行、把关订正表自己。
 func verify(root string, rows []tables.Effect, want int) *verifyRpt {
 	v := &verifyRpt{}
-	cat, err := tables.Load(root)
+	cat, err := tables.LoadProduct(root)
 	if err != nil {
 		v.Failures = append(v.Failures, err.Error())
 		return v
 	}
 	cat.Each(func(e tables.Effect) bool {
-		if e.Source == "desc" && e.Kind != "*" {
+		if e.Kind != "*" {
 			v.Rows++
 		}
 		return true
@@ -250,9 +253,9 @@ func verify(root string, rows []tables.Effect, want int) *verifyRpt {
 	if v.Rows != want {
 		v.Failures = append(v.Failures, fmt.Sprintf("回读生成行 %d != 期望 %d", v.Rows, want))
 	}
-	// 逐行回读：同键（等级、种类、拍、对象）的行被订正表顶掉的不算生成行；同键有几行
-	// 的（对象不同、载体状态不同）按出现次序一对一对。
-	mismatches, shadowed := 0, 0
+	// 逐行回读：同键（等级、种类、拍、对象）有几行的（对象不同、载体状态不同）按出现
+	// 次序一对一对。
+	mismatches := 0
 	used := map[string]map[int]bool{} // （技能, 等级）→ 回读行里已对上的下标
 	for _, row := range rows {
 		if row.Kind == "*" { // 标记行不进取行面（只挡回落）
@@ -278,21 +281,20 @@ func verify(root string, rows []tables.Effect, want int) *verifyRpt {
 		}
 		used[slot][at] = true
 		got := merged[at]
-		if got.Source != "desc" {
-			shadowed++
-			continue
-		}
-		if got.Enabled != row.Enabled || got.DurMS != row.DurMS || got.Buff != row.Buff || got.Chance != row.Chance {
+		if got.Source != "desc" || got.Enabled != row.Enabled || got.DurMS != row.DurMS || got.Buff != row.Buff || got.Chance != row.Chance {
 			if mismatches++; mismatches <= 8 {
-				v.Failures = append(v.Failures, fmt.Sprintf("行 %s L%d %s 回读 %d/%d/%q/%t != 期望 %d/%d/%q/%t",
-					row.Skill, row.Level, row.Kind, got.DurMS, got.Chance, got.Buff, got.Enabled,
+				v.Failures = append(v.Failures, fmt.Sprintf("行 %s L%d %s 回读 %q %d/%d/%q/%t != 期望 %d/%d/%q/%t",
+					row.Skill, row.Level, row.Kind, got.Source, got.DurMS, got.Chance, got.Buff, got.Enabled,
 					row.DurMS, row.Chance, row.Buff, row.Enabled))
 			}
 		}
 	}
-	if shadowed > 0 {
-		v.Rows += shadowed // Each 只数到来源还是 desc 的行；被订正顶掉的生成行也算回读到了
+	merged, err := tables.Load(root)
+	if err != nil {
+		v.Failures = append(v.Failures, "并订正表: "+err.Error())
+		return v
 	}
+	_, v.Overrides, _ = merged.Count()
 	return v
 }
 
@@ -500,6 +502,10 @@ func (g *gen) rows(skill string, effects []skilldesc.Effect, stats *buildStats, 
 			}
 			row.DurMS = life
 		}
+		// 位移的种类（击退 / 击飞 / 拉近）：描述写了「击退目标3米」的按它覆写距离，没写用种类缺省。
+		if kind.Move.Kind != "" && e.Dist > 0 {
+			row.Move.Dist = e.Dist
+		}
 		out = append(out, row)
 	}
 	return out
@@ -672,6 +678,8 @@ func render(rows []tables.Effect) []byte {
 	sb.WriteString("    DurMS      受控时长（毫秒）；DelayMS 延迟；Chance 几率（百分比，缺省 100）\n")
 	sb.WriteString("    Target     victim 受击者（缺省）/ attacker 出招的人；Beat 空 = 缺省拍 / all 每击 / last 最后一击 / 数字 = 第几击\n")
 	sb.WriteString("    Unparried  只对没招架住的生效；IgnoreParry 招架中也生效\n")
+	sb.WriteString("    Dist       位移距离（米）：描述写了「击退 / 击飞 N 米」「牵引至周围 N 米区域内」的才有，\n")
+	sb.WriteString("               「周围 / 范围内 / 内 N 米」是作用范围、不算；其余位移参数取种类缺省；拉近恒按「停在离攻击者这么远」算\n")
 	sb.WriteString("    Buff       载体 buff（空 = 种类兜底）；Word Clause 依据原文\n-->\n")
 	sb.WriteString("<Object>\n")
 	for _, e := range rows {
@@ -701,6 +709,9 @@ func render(rows []tables.Effect) []byte {
 		}
 		if e.IgnoreParry {
 			sb.WriteString(` IgnoreParry="1"`)
+		}
+		if e.Move.Dist != 0 {
+			fmt.Fprintf(&sb, ` Dist="%g"`, e.Move.Dist)
 		}
 		if e.Buff != "" {
 			sb.WriteString(` Buff="` + escape(e.Buff) + `"`)

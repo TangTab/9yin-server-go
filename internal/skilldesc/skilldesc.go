@@ -641,13 +641,16 @@ func (m *Matcher) sameKindIn(text, kind string) bool {
 	return false
 }
 
-// metersOf 「击退目标3米」；「周围3米范围内」的米不算。
+// metersOf 「击退目标3米」；「周围3米范围内」「垂直向上击飞周围8米的玩家」「拉扯影响范围20米」
+// 的米是作用范围，不算。「牵引至周围5米区域内」的算是落点。
 func metersOf(clauseR string) float64 {
 	m := matchDist.FindStringSubmatch(clauseR)
 	if m == nil {
 		return 0
 	}
-	if rest := clauseR[len(m[0]):]; strings.HasPrefix(rest, "范围") || strings.HasPrefix(rest, "内") {
+	rest := clauseR[len(m[0]):]
+	if strings.Contains(m[0], "范围") || strings.HasPrefix(rest, "范围") || strings.HasPrefix(rest, "内") ||
+		strings.Contains(m[0], "周围") && !strings.HasPrefix(rest, "区域") {
 		return 0
 	}
 	f, _ := strconv.ParseFloat(m[1], 64)

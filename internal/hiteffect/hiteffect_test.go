@@ -65,8 +65,8 @@ func TestLoadRealTables(t *testing.T) {
 			t.Errorf("种类 %s 缺兜底 buff", k.ID)
 		}
 	}
-	// 词表直接取自真实招式描述的普查：九个种类的顺序即文件序。
-	if got := strings.Join(ids, ","); got != "stun,root,silence,banqinggong,noparry,disarm,push,launch,knockdown" {
+	// 词表直接取自真实招式描述的普查：十个种类的顺序即文件序。
+	if got := strings.Join(ids, ","); got != "stun,root,silence,banqinggong,noparry,disarm,push,launch,pull,knockdown" {
 		t.Fatalf("种类 = %s", got)
 	}
 	stun, _ := cat.Kind("stun")
@@ -86,8 +86,17 @@ func TestLoadRealTables(t *testing.T) {
 	}
 	launch, _ := cat.Kind("launch")
 	if launch.Move.Kind != MoveLaunch || launch.Move.MoveFlags != 0x1702 || launch.Move.Action != "hurt_f_1_l" ||
-		launch.State != "hurt_spitout" || launch.Immune != "CantHitOutEffect" {
+		launch.State != "hurt_spitout" || launch.Immune != "CantHitOutEffect" || !launch.IgnoreParry {
 		t.Fatalf("launch = %+v", launch)
+	}
+	if push.IgnoreParry || stun.IgnoreParry {
+		t.Fatalf("只有击飞缺省不怕招架: push=%+v stun=%+v", push.IgnoreParry, stun.IgnoreParry)
+	}
+	pull, _ := cat.Kind("pull")
+	if pull.Move.Kind != MovePull || pull.Move.Dist != 0.5 || pull.Move.MS != 850 || pull.Move.Speed != 2 ||
+		pull.Move.Motion2 != 4 || pull.Move.Motion3 != 8 || pull.Move.MoveFlags != 0x2602 || pull.Move.StopFlags != 0xa ||
+		pull.Block.String() != "move" || pull.Buff != "buf_control_02" || pull.State != "" || pull.Interrupt {
+		t.Fatalf("pull = %+v", pull)
 	}
 	down, _ := cat.Kind("knockdown")
 	if !down.Move.IsZero() || down.State != "" || down.Immune != "CantHitDownEffect" || down.Hurt != "" {
@@ -97,19 +106,24 @@ func TestLoadRealTables(t *testing.T) {
 		t.Fatalf("种类表的词表编不出解析器: %v", err)
 	}
 
-	// 订正表迁入的三条抓包行。
+	// 订正表里的抓包行：开太极一拍一行（击晕、拉进、震开）。
 	rows := cat.Controls("skill_musejuben_4", 1)
-	if len(rows) != 1 {
-		t.Fatalf("skill_musejuben_4 可生效行 = %+v, want 一处击晕", rows)
+	if len(rows) != 3 {
+		t.Fatalf("skill_musejuben_4 可生效行 = %+v, want 三拍各一行", rows)
 	}
 	e := rows[0]
 	if e.Kind != "stun" || e.DurMS != 4000 || e.Buff != "buf_skill_musejuben_41" ||
 		strings.Join(e.Riders, ",") != "buf_skill_musejuben_42" || e.HitBuff != "buf_CS_wd_tjq08" || e.HitBuffMS != 3000 ||
-		e.Knock != "pushpull" || e.FromBeat != 2 || e.Source != "capture" {
-		t.Fatalf("skill_musejuben_4 = %+v", e)
+		e.Knock != "" || e.Beat != "1" || e.Source != "capture" {
+		t.Fatalf("skill_musejuben_4 首击 = %+v", e)
 	}
-	if e.Move.Dist != 5.3 || e.Move.MS != 850 || e.Alt.Dist != 0.7 || e.Alt.MS != 250 || e.Alt.Motion3 != 30.4 {
-		t.Fatalf("推—拉的位移参数 = %+v / %+v", e.Move, e.Alt)
+	if pull := rows[1]; pull.Knock != "pull" || pull.Beat != "2" || pull.Move.Dist != 0.5 || pull.Move.MS != 850 ||
+		pull.Move.Speed != 2 || pull.HitBuff != "" {
+		t.Fatalf("skill_musejuben_4 拉进 = %+v", pull)
+	}
+	if blast := rows[2]; blast.Knock != "push" || blast.Beat != "3" || !blast.Move.DistAbs || blast.Move.Dist != 5.5 ||
+		blast.Move.MS != 700 || blast.Move.Speed != 8 || blast.Move.Motion2 != 7.8 || blast.Move.Motion3 != 30.4 {
+		t.Fatalf("skill_musejuben_4 震开 = %+v", blast)
 	}
 	for _, skill := range []string{"default_break_parry_skill", "CS_wd_tjj05"} {
 		rows := cat.Controls(skill, 1)
@@ -199,6 +213,30 @@ func TestMergeOverrides(t *testing.T) {
 	if total, overrides, _ := cat.Count(); total != 10 || overrides != 6 {
 		t.Fatalf("行数 %d（订正 %d），want 10（订正 6）", total, overrides)
 	}
+	// 只读产物：订正一行都不并——被顶掉的 s1 击晕、被整批关掉的 s3 都还在，来源都是 desc。
+	root := writeTables(t, miniKinds, effect, override)
+	product, err := LoadProduct(root)
+	if err != nil {
+		t.Fatalf("LoadProduct: %v", err)
+	}
+	if got := func() string {
+		var out []string
+		product.Each(func(e Effect) bool {
+			out = append(out, e.Skill+":"+e.Kind+":"+itoa(e.DurMS)+":"+e.Source)
+			return true
+		})
+		return strings.Join(out, " ")
+	}(); got != "s1:stun:2000:desc s1:root:1000:desc s2:stun:1500:desc s2:stun:2500:desc s3:stun:800:desc s3:root:900:desc "+
+		"s4:stun:500:desc s4:root:600:desc s5:stun:100:desc s5:stun:200:desc" {
+		t.Fatalf("产物 = %s", got)
+	}
+	if total, overrides, missing := product.Count(); total != 10 || overrides != 0 || missing {
+		t.Fatalf("产物 Count = %d / %d / %v", total, overrides, missing)
+	}
+	// 产物缺席照样只记不下（订正表在也不改变这一点）。
+	if only, err := LoadProduct(writeTables(t, miniKinds, "", override)); err != nil || !only.missing || len(only.All("s1", 1)) != 0 {
+		t.Fatalf("只有订正表: err=%v missing=%v rows=%+v", err, only.missing, only.All("s1", 1))
+	}
 }
 
 func TestLevelFallback(t *testing.T) {
@@ -270,7 +308,7 @@ func TestTableErrors(t *testing.T) {
 		{"Block 不认识的词", strings.Replace(miniKinds, `Block="move,skill"`, `Block="move,jump"`, 1), "", "", "jump"},
 		{"标志位不合法", strings.Replace(miniKinds, `MoveFlags="0x2602"`, `MoveFlags="0xzz"`, 1), "", "", "标志位"},
 		{"时长不是整数", strings.Replace(miniKinds, `DefaultMS="3000"`, `DefaultMS="3s"`, 1), "", "", "DefaultMS"},
-		{"Move 不认识的形态", strings.Replace(miniKinds, `Move="push"`, `Move="pull"`, 1), "", "", "Move"},
+		{"Move 不认识的形态", strings.Replace(miniKinds, `Move="push"`, `Move="drag"`, 1), "", "", "Move"},
 	}
 	for _, c := range cases {
 		_, err := Load(writeTables(t, c.kind, c.effect, c.override))
@@ -295,19 +333,60 @@ func TestTableErrors(t *testing.T) {
 func TestEffectDefaults(t *testing.T) {
 	effect := `<Object>
   <Property ID="x" Kind="stun" Enabled="1" Target="attacker" Beat="last" Unparried="1" Chance="35" FromBeat="3"
-            Knock="pushpull" Dist="4" AltDist="1"/>
+            Knock="pull" Dist="4" MoveMS="300"/>
   <Property ID="y" Kind="stun"/>
 </Object>`
 	cat := mustLoad(t, miniKinds, effect, "")
 	x := cat.All("x", 1)[0]
 	if x.Target != skilldesc.TargetAttacker || x.Beat != skilldesc.BeatLast || !x.Unparried || x.Chance != 35 ||
-		x.FromBeat != 3 || x.Knock != "pushpull" || x.Move.Dist != 4 || x.Alt.Dist != 1 || x.Source != "desc" {
+		x.FromBeat != 3 || x.Knock != "pull" || x.Move.Dist != 4 || x.Move.MS != 300 || x.Source != "desc" {
 		t.Fatalf("x = %+v", x)
 	}
 	y := cat.All("y", 1)[0]
 	if y.Target != skilldesc.TargetVictim || y.Beat != "" || y.Chance != 100 || y.FromBeat != 1 || y.Level != 0 ||
 		y.Unparried || y.IgnoreParry || y.Enabled != true {
 		t.Fatalf("缺省值 y = %+v", y)
+	}
+}
+
+// Knock 只认 push / pull / launch；改了位移形态的行、位移的种类都要有距离与到位时长
+// （行里没写取种类缺省）。
+func TestKnockColumn(t *testing.T) {
+	// 行里的位移列只是对种类的覆写（距离、时长、形态）；没写的留空，由引擎并入种类缺省。
+	for _, c := range []struct {
+		name, row, knock string
+		flags            uint32
+	}{
+		{"击退行没写位移参数", `<Property ID="x" Kind="push" Enabled="1"/>`, "", 0},
+		{"击退行改写击飞", `<Property ID="x" Kind="push" Enabled="1" Knock="launch" MoveFlags="0x1702"/>`, "launch", 0x1702},
+	} {
+		cat := mustLoad(t, strings.Replace(miniKinds, `Enabled="0"`, `Enabled="1"`, 1), `<Object>`+c.row+`</Object>`, "")
+		rows := cat.Controls("x", 1)
+		if len(rows) != 1 || rows[0].Knock != c.knock || rows[0].Move.MoveFlags != c.flags {
+			t.Errorf("%s: 行 = %+v", c.name, rows)
+		}
+	}
+	// 写错的行装载就报错：形态不认识；击晕行上改了形态却没给距离 / 到位时长（击晕种类
+	// 自己没有位移参数可取）。
+	for _, c := range []struct{ name, row, want string }{
+		{"形态写错", `<Property ID="x" Kind="stun" Enabled="1" Knock="pushpull" Dist="4" MoveMS="300"/>`, "Knock 不认识"},
+		{"击晕行上拉近没给距离", `<Property ID="x" Kind="stun" Enabled="1" Knock="pull"/>`, "位移要给 Dist 与 MoveMS"},
+		{"击晕行上拉近没给时长", `<Property ID="x" Kind="stun" Enabled="1" Knock="pull" Dist="4"/>`, "位移要给 Dist 与 MoveMS"},
+	} {
+		_, err := Load(writeTables(t, miniKinds, `<Object>`+c.row+`</Object>`, ""))
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want %q", c.name, err, c.want)
+		}
+	}
+	// 种类表的位移形态同样只认这三种；拉近的种类读得出来。
+	for _, move := range []string{"", "push", "launch", "pull"} {
+		kinds := strings.Replace(miniKinds, `Move="push"`, `Move="`+move+`"`, 1)
+		if _, err := LoadKinds(writeTables(t, kinds, "", "")); err != nil {
+			t.Errorf("种类 Move=%q: err = %v", move, err)
+		}
+	}
+	if _, err := LoadKinds(writeTables(t, strings.Replace(miniKinds, `Move="push"`, `Move="pushpull"`, 1), "", "")); err == nil {
+		t.Error("种类 Move=pushpull 应报错")
 	}
 }
 
@@ -357,17 +436,16 @@ func TestMoveMerge(t *testing.T) {
 	}
 }
 
-// DistAbs 列读得出来（主位移与拉回两套各写各的）；没写的行与种类行都是「再挪 Dist 米」。
+// DistAbs 列读得出来；没写的行与种类行都是「再挪 Dist 米」。
 func TestMoveDistAbsColumn(t *testing.T) {
 	cat := mustLoad(t, strings.Replace(miniKinds, `Enabled="0"`, `Enabled="1"`, 1), "", `<Object>
-  <Property ID="s1" Kind="push" Dist="4" DistAbs="1" Knock="pushpull" AltDist="1" AltDistAbs="1" AltMoveMS="100"/>
+  <Property ID="s1" Kind="push" Dist="4" DistAbs="1"/>
   <Property ID="s2" Kind="push" Dist="2"/>
 </Object>`)
 	if kind, _ := cat.Kind("push"); kind.Move.DistAbs {
 		t.Fatalf("种类行没写 DistAbs: %+v", kind.Move)
 	}
-	if rows := cat.Controls("s1", 1); len(rows) != 1 || !rows[0].Move.DistAbs || rows[0].Move.Dist != 4 ||
-		!rows[0].Alt.DistAbs || rows[0].Alt.Dist != 1 {
+	if rows := cat.Controls("s1", 1); len(rows) != 1 || !rows[0].Move.DistAbs || rows[0].Move.Dist != 4 {
 		t.Fatalf("效果行的 DistAbs 没读出来: %+v", rows)
 	}
 	if rows := cat.Controls("s2", 1); len(rows) != 1 || rows[0].Move.DistAbs || rows[0].Move.Dist != 2 {

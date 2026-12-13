@@ -445,7 +445,7 @@ func (s *Server) channelWave(pl *Player, state *channelState, index int, victim 
 	// 命中附带的受控（control.go）：波序当拍号；总波数不定，「末击」的行不认。查表要读
 	// 会话态，放在持 combatState.mu 之前。
 	wave := hitBeat{index + 1, 0}
-	control := s.controlAt(pl, state.def.ID, wave)
+	control := s.controlAt(state.def.ID, castSkillLevel(pl, state.def.ID), wave, pl)
 	st := &pl.combat
 	st.mu.Lock()
 	if st.channel != state || state.done {
@@ -553,11 +553,18 @@ func (s *Server) channelCleanup(pl *Player, state *channelState, wave int) {
 	s.trace("skill %s channel closed waves=%d client=%d", state.def.ID, wave, pl.Conn1)
 }
 
-// handleZhaoshiEnd C2S m914 招式位移结束位置回报 [914, x, y, z, 朝向, 类型,
-// 计数]（挑战包寒心恨雪 34 跳逐拍；技能包里每次冲锋 / 轻功收招后各一报）。
-// 位置收编为服务端权威位（absorbPlayerPosition）；类型 12（技能位移到达）另
+// handleZhaoshiEnd C2S m914 招式位移结束位置回报。两种形态：
+//
+//	[914, x, y, z, 朝向, 类型, 计数]                      本人的（挑战包寒心恨雪 34 跳逐拍；
+//	                                                      技能包里每次冲锋 / 轻功收招后各一报）
+//	[914, x, y, z, 朝向, 类型, 计数, 对象句柄, 本人名字]  别的对象的落点（女号包 738.190：受控
+//	                                                      位移里的 NPC，类型 2）——不是本人走了
+//
+// 本人的位置收编为服务端权威位（absorbPlayerPosition）；类型 12（技能位移到达）另
 // 回 0x21 成对停帧——官服 39/39 跳都有回显，首条在 44~321ms 内到，首条朝向
 // 折到 [0, 2π)、次条朝向原值，速度恒 0（闪击没有移动过程帧）。其余类型只收编不回显。
+// 带句柄的转给那个对象（control.go handleObjectPosition）：原先一律当成本人的位置收编，
+// NPC 在身边被击退一下，服务端就把玩家挪到了 NPC 的落点。
 func (s *Server) handleZhaoshiEnd(pl *Player, message entergen.CustomInbound) {
 	values := message.Values
 	if len(values) < 7 || values[0].Type != 2 || values[0].Int32 != clientCustomZhaoshiEnd {
@@ -573,6 +580,10 @@ func (s *Server) handleZhaoshiEnd(pl *Player, message entergen.CustomInbound) {
 		pos[i] = float64(value)
 	}
 	if !validPlayerPosition(pos) {
+		return
+	}
+	if len(values) >= 8 && values[7].Type == 8 && !objectIsPlayer(pl, values[7]) {
+		s.handleObjectPosition(pl, pos, values[7])
 		return
 	}
 	s.absorbPlayerPosition(pl, pos)

@@ -23,6 +23,9 @@ const testKinds = `<Object>
   <Property ID="launch" Name="击飞" Words="击飞" Enabled="1" DefaultMS="1500" MaxMS="20000"
             Block="move" Props="CantMove,CantUseSkill,CantUseItem,CantUseQingGong,CantParry,CantAttack" Buff="buf_cant_flurry_01"
             Move="launch" Dist="3" MoveMS="1100" Speed="8" Motion2="5.5" Motion3="9.8" MoveFlags="0x1702" StopFlags="0xa" MoveAction="hurt_f_1_l"/>
+  <Property ID="pull" Name="拉近" Words="拉近|拉至|牵引" Enabled="1" DefaultMS="850" MaxMS="20000"
+            Block="move" Props="CantMove" Buff="buf_control_02"
+            Move="pull" Dist="0.45" MoveMS="850" Speed="2" Motion2="4" Motion3="8" MoveFlags="0x2602" StopFlags="0xa"/>
 </Object>
 `
 
@@ -237,6 +240,127 @@ func TestRenderRoundTrip(t *testing.T) {
 	v := verify(root, rows, len(rows))
 	if len(v.Failures) > 0 || v.Rows != len(rows) {
 		t.Fatalf("verify = %+v", v)
+	}
+}
+
+// 位移的种类：描述写了「击飞 N 米」「牵引至周围 N 米区域内」的产物行带距离（落成 Dist
+// 列，其余位移参数取种类缺省）；「周围 8 米的玩家」是作用范围，不带；拉进行照别的种类
+// 一样落载体兜底与时长。
+func TestDisplacementRows(t *testing.T) {
+	g, m := newTestGen(t, []string{"skill_a", "skill_b", "skill_c", "skill_d", "skill_e"}, nil, nil, nil)
+	g.feed(map[string]string{
+		"skill_a_1": "击飞目标5米",
+		"skill_b_1": "垂直向上击飞周围8米的玩家",
+		"skill_c_1": "若玩家未招架则向上击飞30米",
+		"skill_d_1": "将目标拉至身边",
+		"skill_e_1": "并将周围10米都所有未格挡目标牵引至周围5米区域内",
+	})
+	rows, _ := g.build(m)
+	bySkill := map[string]tables.Effect{}
+	for _, row := range rows {
+		if len(bySkill[row.Skill].Skill) != 0 {
+			t.Fatalf("%s 应只有一行: %+v", row.Skill, rows)
+		}
+		bySkill[row.Skill] = row
+	}
+	if len(bySkill) != 5 {
+		t.Fatalf("rows = %+v", rows)
+	}
+	for skill, want := range map[string]struct {
+		kind       string
+		dist       float64
+		unparried  bool
+		durMS      int
+		kindColumn string // 产物里只带距离：形态与时长取种类缺省
+	}{
+		"skill_a": {"launch", 5, false, 1500, ""},
+		"skill_b": {"launch", 0, false, 1500, ""},
+		"skill_c": {"launch", 30, true, 1500, ""},
+		"skill_d": {"pull", 0, false, 850, ""},
+		"skill_e": {"pull", 5, true, 850, ""},
+	} {
+		row := bySkill[skill]
+		if !row.Enabled || row.Kind != want.kind || row.Move.Dist != want.dist || row.Unparried != want.unparried ||
+			row.DurMS != want.durMS || row.Move.Kind != "" || row.Move.MS != 0 || row.Move.Speed != 0 || row.Buff != "" {
+			t.Errorf("%s = %+v, want %+v", skill, row, want)
+		}
+	}
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "ini", "Skill"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string][]byte{tables.KindFile: []byte(testKinds), tables.EffectFile: render(rows)} {
+		if err := os.WriteFile(filepath.Join(root, "ini", "Skill", name), body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cat, err := tables.Load(root)
+	if err != nil {
+		t.Fatalf("回读: %v", err)
+	}
+	for skill, dist := range map[string]float64{"skill_a": 5, "skill_b": 0, "skill_c": 30, "skill_d": 0, "skill_e": 5} {
+		got := cat.Controls(skill, 1)
+		if len(got) != 1 || got[0].Move.Dist != dist {
+			t.Errorf("%s 回读 = %+v, want Dist %v", skill, got, dist)
+		}
+	}
+	if v := verify(root, rows, len(rows)); len(v.Failures) > 0 || v.Rows != len(rows) {
+		t.Fatalf("verify = %+v", v)
+	}
+}
+
+// 订正表顶掉同键的生成行、把某招整批关掉，不算产物坏了：回读只认不并订正表的产物，
+// 订正行只计数；产物真丢了行、行数对不上照样报。
+func TestVerifyWithOverrides(t *testing.T) {
+	g, m := newTestGen(t, []string{"skill_a", "skill_b", "skill_c"}, nil, nil, nil)
+	g.feed(map[string]string{"skill_a_1": "将目标拉至身边", "skill_b_1": "击飞目标", "skill_c_1": "击倒目标"})
+	rows, _ := g.build(m)
+	if len(rows) != 3 {
+		t.Fatalf("rows = %+v", rows)
+	}
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "ini", "Skill"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name string, body []byte) {
+		if err := os.WriteFile(filepath.Join(root, "ini", "Skill", name), body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(tables.KindFile, []byte(testKinds))
+	write(tables.EffectFile, render(rows))
+	write(tables.OverrideFile, []byte(`<Object>
+  <Property ID="skill_a" Level="0" Kind="pull" Enabled="0" Cond="测试关掉" Source="manual"/>
+  <Property ID="skill_b" Level="0" Kind="*" Enabled="0"/>
+</Object>
+`))
+	v := verify(root, rows, len(rows))
+	if len(v.Failures) > 0 || v.Rows != len(rows) || v.Overrides != 2 {
+		t.Fatalf("verify = %+v", v)
+	}
+	// 服务端的装法照旧并订正：关掉的行不生效、整批关的招零行。
+	cat, err := tables.Load(root)
+	if err != nil {
+		t.Fatalf("并订正表: %v", err)
+	}
+	if len(cat.Controls("skill_a", 1)) != 0 || len(cat.All("skill_b", 1)) != 0 || len(cat.Controls("skill_c", 1)) != 1 {
+		t.Fatalf("并表 = a %+v / b %+v / c %+v", cat.All("skill_a", 1), cat.All("skill_b", 1), cat.All("skill_c", 1))
+	}
+	// 产物丢了一招：逐行回读报缺席，行数也对不上。
+	write(tables.EffectFile, render(rows[:2]))
+	v = verify(root, rows, len(rows))
+	if len(v.Failures) != 2 || !strings.Contains(v.Failures[0], "回读生成行 2 != 期望 3") ||
+		!strings.Contains(v.Failures[1], "行 skill_c L0 knockdown 回读缺席") {
+		t.Fatalf("产物缺行应报两项: %+v", v)
+	}
+	// 订正表自己坏了（关着的行没写原因）也要在并表那一次报出来。
+	write(tables.EffectFile, render(rows))
+	write(tables.OverrideFile, []byte(`<Object>
+  <Property ID="skill_a" Level="0" Kind="pull" Enabled="0"/>
+</Object>
+`))
+	if v = verify(root, rows, len(rows)); len(v.Failures) != 1 || !strings.Contains(v.Failures[0], "关着的行要写 Cond 说明原因") {
+		t.Fatalf("订正表出错应报: %+v", v)
 	}
 }
 

@@ -15,6 +15,9 @@ package fssoloworld
 // 都要在夹具建好之后调。
 
 import (
+	"encoding/binary"
+	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -23,6 +26,7 @@ import (
 	"time"
 
 	"github.com/lizhanyin/9yin-server-go/internal/attrspace"
+	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/hiteffect"
 	"github.com/lizhanyin/9yin-server-go/internal/modifypack"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
@@ -186,22 +190,112 @@ func hitOne(t *testing.T, f *combatFixture, skill string, beat, beats int) []str
 // controlSixProps 全控的六个属性位（击晕 / 击飞 / 击倒）。
 var controlSixProps = []string{"CantMove", "CantUseSkill", "CantUseItem", "CantUseQingGong", "CantParry", "CantAttack"}
 
+// stopPair 客户端上报受控位移的落点之后回的停止记录对在用例文本里的样子（combat_test.go
+// 把一条记录渲染成一项）：两条的朝向都折到 [0, 2π)，标志 0xa / 0x600。
+func stopPair(x, y, z, o, m2, m3 float64) string {
+	folded := o
+	for folded < 0 {
+		folded += 2 * math.Pi
+	}
+	return fmt.Sprintf("alldest(npc,%.3f,%.3f,%.3f,o=%.3f,spd=0.0,m2=%.1f,m3=%.1f,f=0xa) | "+
+		"alldest(npc,%.3f,%.3f,%.3f,o=%.3f,spd=0.0,m2=%.1f,m3=%.1f,f=0x600)", x, y, z, folded, m2, m3, x, y, z, folded, m2, m3)
+}
+
+// stopRecord 受控位移到点（客户端一直没上报落点）那一条停止记录：标志 0，位置、朝向、运动
+// 参数都与移动记录相同。
+func stopRecord(x, y, z, o, m2, m3 float64) string {
+	return fmt.Sprintf("alldest(npc,%.3f,%.3f,%.3f,o=%.3f,spd=0.0,m2=%.1f,m3=%.1f,f=0x0)", x, y, z, o, m2, m3)
+}
+
+// objectPositionUpload C2S m914 带对象句柄的那一种（女号包 738.190）：
+// [914, x, y, z, 朝向, 类型, 计数, 对象句柄, 本人名字]。
+func objectPositionUpload(x, y, z, orient float32, kind int32, objectID, ownerID uint32) entergen.CustomInbound {
+	var raw [8]byte
+	binary.LittleEndian.PutUint32(raw[:], objectID)
+	binary.LittleEndian.PutUint32(raw[4:], ownerID)
+	return entergen.CustomInbound{Opcode: 0x0A, Values: []entergen.CustomInboundValue{
+		{Type: 2, Int32: clientCustomZhaoshiEnd},
+		{Type: 4, Float32: x}, {Type: 4, Float32: y}, {Type: 4, Float32: z}, {Type: 4, Float32: orient},
+		{Type: 2, Int32: kind}, {Type: 2, Int32: 0},
+		{Type: 8, Raw: raw}, {Type: 6, Text: "tester"},
+	}}
+}
+
 // ---- 数据面：生成的行读得出来 ----
 
 func TestControlCatalogLoadsRealTables(t *testing.T) {
 	cat := fullHitEffects(t)
 	total, overrides, missing := cat.Count()
-	if missing || total < 4000 || overrides != 3 {
+	if missing || total < 4000 || overrides != 7 {
 		t.Fatalf("目录规模不对: 行 %d 订正 %d 产物缺席 %v", total, overrides, missing)
 	}
 	if got := cat.Controls("CS_jh_dldm07", 1); len(got) != 1 || got[0].Kind != "push" || !got[0].Enabled {
 		t.Fatalf("CS_jh_dldm07 应有一行开着的击退: %+v", got)
 	}
-	// 任务技能走订正行：击晕、推—拉、首击命中硬直 buff。
+	// 描述写了「击退 N 米」的产物行带距离；其余位移参数取种类缺省。
+	if got := cat.Controls("CS_jh_llt05", 1); len(got) != 1 || got[0].Move.Dist != 5 || got[0].Move.Kind != "" || got[0].Move.MS != 0 {
+		t.Fatalf("CS_jh_llt05「击退目标5米」的行 = %+v", got)
+	}
+	// 击飞种类缺省不怕招架；击晕 / 击退没有。
+	for id, through := range map[string]bool{"launch": true, "stun": false, "push": false, "pull": false} {
+		if kind, _ := cat.Kind(id); kind.IgnoreParry != through {
+			t.Errorf("种类 %s 的 IgnoreParry = %v，应为 %v", id, kind.IgnoreParry, through)
+		}
+	}
+	// 拉近：按描述生成的行进产物；原句不是「把目标拉过来」的由订正表关掉（同一招别的种类
+	// 的行不动）。
+	if got := cat.Controls("CS_sl_lzs07", 1); len(got) != 1 || got[0].Kind != "pull" || !got[0].Enabled {
+		t.Fatalf("CS_sl_lzs07「将目标拉至身边」应有一行开着的拉近: %+v", got)
+	}
+	if got := cat.All("skill_clone034_yhc_ywx09", 1); len(got) != 3 {
+		t.Fatalf("skill_clone034_yhc_ywx09 应是关着的击晕（带条件）+ 关着的拉近 + 开着的击飞: %+v", got)
+	} else {
+		for _, e := range got {
+			if want := e.Kind == "launch"; e.Enabled != want {
+				t.Fatalf("skill_clone034_yhc_ywx09 的 %s 行开着 = %v（Cond %q）", e.Kind, e.Enabled, e.Cond)
+			}
+		}
+	}
+	if got := cat.All("skill_jjgc_ghlz_003", 1); len(got) != 1 || got[0].Enabled || got[0].Kind != "pull" {
+		t.Fatalf("skill_jjgc_ghlz_003「拖拽目标将出现QTE」的拉进行应关着: %+v", got)
+	}
+	// 「牵引至周围5米区域内」的米是落点：停在离攻击者 5 米处（「周围 N 米范围内」「影响范围
+	// 20 米」这类作用范围的米不算距离）。
+	if got := cat.Controls("skill_6nei_myfr_05", 1); len(got) != 2 || got[0].Kind != "pull" || got[0].Move.Dist != 5 || !got[0].Unparried ||
+		got[0].Move.MS != 0 || got[0].Move.Speed != 0 {
+		t.Fatalf("skill_6nei_myfr_05「牵引至周围5米区域内」= %+v", got)
+	}
+	// 「垂直向上击飞周围8米的玩家」的 8 米是作用范围，不该当成击飞距离；「击飞30米」才是。
+	if got := cat.Controls("skill_clone038_tcdr_04", 1); len(got) != 1 || got[0].Kind != "launch" || got[0].Move.Dist != 0 {
+		t.Fatalf("skill_clone038_tcdr_04「垂直向上击飞周围8米的玩家」的击飞行 = %+v", got)
+	}
+	if got := cat.Controls("skill_clone034_yhc_ywx09", 1); len(got) != 1 || got[0].Move.Dist != 30 {
+		t.Fatalf("skill_clone034_yhc_ywx09「击飞30米」= %+v", got)
+	}
+	// 任务技能走订正行，一拍一行：第 1 拍击晕（带首击命中硬直 buff）、第 2 拍拉进、第 3 拍震开。
 	rows := cat.Controls("skill_musejuben_4", 1)
-	if len(rows) != 1 || rows[0].Buff != "buf_skill_musejuben_41" || rows[0].Knock != "pushpull" || rows[0].FromBeat != 2 ||
-		rows[0].HitBuff != "buf_CS_wd_tjq08" || rows[0].Beat != "all" || rows[0].Move.MoveFlags != 0x2602 {
-		t.Fatalf("推—拉的订正行 = %+v", rows)
+	if len(rows) != 3 {
+		t.Fatalf("开太极应有三行: %+v", rows)
+	}
+	for i, want := range []string{"1", "2", "3"} {
+		if rows[i].Beat != want || rows[i].Kind != "stun" || rows[i].Buff != "buf_skill_musejuben_41" || rows[i].DurMS != 4000 {
+			t.Fatalf("开太极第 %s 拍的行 = %+v", want, rows[i])
+		}
+	}
+	if r := rows[0]; r.Knock != "" || r.HitBuff != "buf_CS_wd_tjq08" || r.HitBuffMS != 3000 || r.FromBeat != 1 || !r.Move.IsZero() {
+		t.Fatalf("开太极首击行 = %+v", r)
+	}
+	if r := rows[1]; r.Knock != "pull" || r.Move.Dist != 0.5 || r.Move.MS != 850 || r.Move.Speed != 2 ||
+		r.Move.Motion2 != 4 || r.Move.Motion3 != 8 || r.Move.MoveFlags != 0x2602 || r.HitBuff != "" {
+		t.Fatalf("开太极第 2 拍（拉进）= %+v", r)
+	}
+	// 按描述生成的拉进行不带距离时取种类缺省（官服：远处目标的落点离玩家 0.500 米）。
+	if pull, _ := cat.Kind("pull"); pull.Move.Dist != 0.5 || pull.Move.MS != 850 {
+		t.Fatalf("拉近种类的位移缺省 = %+v", pull.Move)
+	}
+	if r := rows[2]; r.Knock != "push" || !r.Move.DistAbs || r.Move.Dist != 5.5 || r.Move.MS != 700 || r.Move.Speed != 8 ||
+		r.Move.Motion2 != 7.8 || r.Move.Motion3 != 30.4 || r.Move.MoveFlags != 0x2602 || r.HitBuff != "" {
+		t.Fatalf("开太极第 3 拍（震开）= %+v", r)
 	}
 	// 关着的行（带条件 / 几率没给数值）不进取行面。
 	if got := cat.Controls("CS_jh_cqgf04", 1); len(got) != 0 {
@@ -229,7 +323,9 @@ func TestBeatOn(t *testing.T) {
 }
 
 // 受控位移的终点：缺省从受击者站的地方再挪 Dist 米（站得远也不会被「击退」成拉近）；
-// DistAbs 停在离攻击者 Dist 处。
+// DistAbs 停在离攻击者 Dist 处；拉近朝着攻击者挪、停在离攻击者 Dist 处，已贴进 Dist 的照挪
+// Dist 米（穿过攻击者）。朝向由 knockNPC / knockPlayer 另改成运动方向，这里只算位置（原朝向
+// 原样带出来）。
 func TestKnockDest(t *testing.T) {
 	push := hiteffect.Move{Kind: hiteffect.MovePush, Dist: 3}
 	from := [4]float64{100, 5, 200, 0}
@@ -245,11 +341,73 @@ func TestKnockDest(t *testing.T) {
 		t.Fatalf("DistAbs 应停在离攻击者 3 米处: %v", to)
 	}
 	if to, _, _ := knockDest(from, [4]float64{104, 5, 200, 0}, abs); to != [4]float64{103, 5, 200, 0} {
-		t.Fatalf("DistAbs 对站得比 3 米远的目标是拉近（只给抓包复原的推—拉用）: %v", to)
+		t.Fatalf("DistAbs 对站得比 3 米远的目标是拉近（只给抓包复原的震开用）: %v", to)
 	}
 	// 贴身无法定向：沿攻击者朝向（1.571 ≈ +X）。
 	if to, dx, _ := knockDest([4]float64{100, 5, 200, 1.5707963}, [4]float64{100, 5, 200, 0}, push); to[0] < 102.99 || dx < 0.99 {
 		t.Fatalf("贴身应沿攻击者朝向推开: %v", to)
+	}
+
+	// 拉近：朝着攻击者挪，停在离攻击者 0.5 米处（不是「挪 0.5 米」）；已贴进 0.5 米的照挪
+	// 0.5 米、穿过攻击者停到另一侧（女号包 798.851）。返回的方向是运动方向：朝着攻击者。
+	pull := hiteffect.Move{Kind: hiteffect.MovePull, Dist: 0.5}
+	for start, want := range map[[4]float64][4]float64{
+		{108, 5, 200, 0.7}:   {100.5, 5, 200, 0.7}, // 远处：挪 7.5 米
+		{102, 5, 200, 0.7}:   {100.5, 5, 200, 0.7}, // 2 米：挪 1.5 米
+		{100.8, 5, 200, 0.7}: {100.3, 5, 200, 0.7}, // 0.8 米：只挪得动 0.5 米，停在 0.3 米处
+		{100.3, 5, 200, 0.7}: {99.8, 5, 200, 0.7},  // 0.3 米：照挪 0.5 米，穿过攻击者停到另一侧 0.2 米处
+	} {
+		if to, mx, mz := knockDest(from, start, pull); to != want || mx != -1 || mz != 0 {
+			t.Fatalf("拉近 %v 应挪到 %v 朝向原样带着、运动朝着攻击者: %v %v %v", start, want, to, mx, mz)
+		}
+	}
+	// 斜着站的：沿「攻击者 → 目标」连线挪，运动方向是连线的反向。
+	if to, mx, mz := knockDest(from, [4]float64{103, 5, 204, 0}, pull); math.Abs(math.Hypot(to[0]-100, to[2]-200)-0.5) > 1e-9 ||
+		math.Abs((to[0]-100)/0.5-0.6) > 1e-9 || math.Abs((to[2]-200)/0.5-0.8) > 1e-9 ||
+		math.Abs(mx+0.6) > 1e-9 || math.Abs(mz+0.8) > 1e-9 {
+		t.Fatalf("斜向拉近应沿连线停在 0.5 米处、运动方向朝内: %v %v %v", to, mx, mz)
+	}
+	// 贴身：拉到攻击者身前，运动方向就是攻击者朝向。
+	if to, mx, _ := knockDest([4]float64{100, 5, 200, 1.5707963}, [4]float64{100, 5, 200, 0}, pull); to[0] < 100.499 || to[0] > 100.501 || mx < 0.99 {
+		t.Fatalf("贴身拉近应落在攻击者身前 0.5 米: %v %v", to, mx)
+	}
+	// 行里没改形态、只写了 DistAbs 的击退仍是击退的口径。
+	launch := hiteffect.Move{Kind: hiteffect.MoveLaunch, Dist: 5.5, DistAbs: true}
+	if to, mx, _ := knockDest(from, [4]float64{100.5, 5, 200, 0}, launch); to != [4]float64{105.5, 5, 200, 0} || mx != 1 {
+		t.Fatalf("震开应停在离攻击者 5.5 米处、运动方向朝外: %v %v", to, mx)
+	}
+}
+
+// 拉近的终点规则对女号包的样本：任务技能第 2 拍五次施放里起点有着落的五个目标（起点取
+// 该 NPC 最近一条记录，攻击者位置取当时最近一次位移包，终点与朝向取官服拉进记录）。
+// 朝向官服一律比算出来的大 0.0016（五个样本相同，像是官服角度表的固定偏差），不跟。
+func TestPullDestMatchesOfficialRecords(t *testing.T) {
+	player3 := [2]float64{-71.17848, -121.39389} // 729.909 ～ 738.980 没动
+	player4 := [2]float64{-70.88348, -123.207306}
+	player5 := [2]float64{-70.4083, -122.11698}
+	for _, c := range []struct {
+		name   string
+		player [2]float64
+		start  [2]float64
+		dest   [2]float64
+		orient float64
+	}{
+		{"737.174 boss160", player3, [2]float64{-69.2177887, -122.2910156}, [2]float64{-70.7249146, -121.6043243}, 5.139915},
+		{"782.369 boss160", player4, [2]float64{-70.0456238, -121.4825821}, [2]float64{-70.6629639, -122.7585526}, 3.5922129},
+		{"782.369 a8", player4, [2]float64{-70.8810501, -127.0425339}, [2]float64{-70.8884735, -123.7073135}, 6.2809477},
+		{"798.851 fe", player5, [2]float64{-70.5622253, -122.1843185}, [2]float64{-70.1044617, -121.9831924}, 1.1568202},
+		{"798.851 de", player5, [2]float64{-70.5546112, -122.4260178}, [2]float64{-70.3413773, -121.9737625}, 0.4405808},
+	} {
+		to, mx, mz := knockDest([4]float64{c.player[0], 29.72, c.player[1], 0}, [4]float64{c.start[0], 29.72, c.start[1], 0},
+			hiteffect.Move{Kind: hiteffect.MovePull, Dist: 0.5})
+		if err := math.Hypot(to[0]-c.dest[0], to[2]-c.dest[1]); err > 0.01 {
+			t.Errorf("%s: 终点 (%.4f,%.4f) 与官服 (%.4f,%.4f) 差 %.4f 米", c.name, to[0], to[2], c.dest[0], c.dest[1], err)
+		}
+		want := math.Atan2(mx, mz) - c.orient
+		want = math.Mod(want+3*math.Pi, 2*math.Pi) - math.Pi // 折到 (−π, π]
+		if diff := math.Abs(want); diff > 0.01 {
+			t.Errorf("%s: 运动方向 %.4f 与官服记录朝向 %.4f 差 %.4f", c.name, math.Atan2(mx, mz), c.orient, diff)
+		}
 	}
 }
 
@@ -295,11 +453,11 @@ func TestControlBeatSelection(t *testing.T) {
 // 行关着、种类关着：各自都不落到受击者身上。
 func TestControlRowOrKindDisabled(t *testing.T) {
 	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
-	if f.s.controlAt(f.pl, basicAttack, hitBeat{1, 2}) != nil {
+	if f.s.controlAt(basicAttack, 1, hitBeat{1, 2}, f.pl) != nil {
 		t.Fatal("普攻没有受控行，controlAt 应返回 nil")
 	}
 	withHitEffects(t, `  <Property ID="zs_normal_00" Kind="stun" Enabled="0" DurMS="2000" Cond="测试：关着的行"/>`)
-	if f.s.controlAt(f.pl, basicAttack, hitBeat{1, 2}) != nil {
+	if f.s.controlAt(basicAttack, 1, hitBeat{1, 2}, f.pl) != nil {
 		t.Fatal("关着的行不应进取行面")
 	}
 	hitOne(t, f, basicAttack, 1, 2)
@@ -319,7 +477,7 @@ func TestControlRowOrKindDisabled(t *testing.T) {
 	}
 	kinds = kinds[:at] + strings.Replace(kinds[at:], `Enabled="1"`, `Enabled="0"`, 1)
 	withTables(t, kinds, `  <Property ID="zs_normal_00" Kind="stun" Enabled="1" DurMS="2000"/>`)
-	if f.s.controlAt(f.pl, basicAttack, hitBeat{1, 2}) != nil {
+	if f.s.controlAt(basicAttack, 1, hitBeat{1, 2}, f.pl) != nil {
 		t.Fatal("种类关着，行开着也不进生效面")
 	}
 	hitOne(t, f, basicAttack, 1, 2)
@@ -402,16 +560,16 @@ func TestControlKindsLandOnNpc(t *testing.T) {
 	}
 }
 
-// 击退（产物行 CS_jh_dldm07）：m169 挂 buf_CantMove → c56 → c78（N=1）→ 位移记录；在途
-// 服务端位置不动，500ms 后落在再退 3 米处（104）、朝向转为运动方向；再被打一次 N=2、
-// 从新位置再退 3 米。
+// 击退（产物行 CS_jh_dldm07）：m169 挂 buf_CantMove → c56 → c78（N=1）→ 位移记录（写终点
+// 与运动方向）；在途服务端位置不动，500ms 后落在再退 3 米处（104）、朝向转为运动方向，
+// 发一条停止记录（标志 0）；再被打一次 N=2、从新位置再退 3 米。
 func TestControlPushesNpc(t *testing.T) {
 	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
 	fullHitEffects(t)
 	got := strings.Join(hitOne(t, f, "CS_jh_dldm07", 1, 1), " | ")
 	want := "me:MaxHits=1 | m169(i:0,s:buf_CantMove,npc,me,s:test_monster,s:,i:T64,i:0) | m24(npc,i:56) | " +
 		"m24(npc,i:78,me,s:,s:,i:1,f:100000000.000) | " +
-		"alldest(npc,101.000,5.000,200.000,o=0.000,spd=2.0,m2=4.0,m3=8.0,f=0x2602) | m205(me,s:CS_jh_dldm07,npc)"
+		"alldest(npc,104.000,5.000,200.000,o=1.571,spd=2.0,m2=4.0,m3=8.0,f=0x2602) | m205(me,s:CS_jh_dldm07,npc)"
 	if tail := from(got, "me:MaxHits=1"); !strings.HasPrefix(tail, want) {
 		t.Fatalf("击退帧序不符:\n got: %s\nwant: %s", tail, want)
 	}
@@ -419,9 +577,8 @@ func TestControlPushesNpc(t *testing.T) {
 		t.Fatalf("击退在途时服务端位置不应变: %v", pos)
 	}
 	if settle := strings.Join(f.pump(500*time.Millisecond), " | "); settle !=
-		"m169(i:1,s:buf_CantMove,npc,me,s:test_monster,s:,i:T64,i:0) | "+
-			"alldest(npc,104.000,5.000,200.000,o=1.571,spd=0.0,m2=4.0,m3=8.0,f=0xa)" {
-		t.Fatalf("击退到位记录不符: %s", settle)
+		"m169(i:1,s:buf_CantMove,npc,me,s:test_monster,s:,i:T64,i:0) | "+stopRecord(104, 5, 200, 1.571, 4, 8) {
+		t.Fatalf("击退到位记录不符（一条停止记录：标志 0，位置朝向同移动记录）: %s", settle)
 	}
 	if pos := f.npcPos(); pos[0] < 103.99 || pos[0] > 104.01 || pos[3] < 1.57 || pos[3] > 1.572 {
 		t.Fatalf("击退后服务端位置应停在 (104,5,200) 朝 1.571: %v", pos)
@@ -430,7 +587,7 @@ func TestControlPushesNpc(t *testing.T) {
 	// 再退一次：N 累到 2，从新位置再退 3 米。
 	got = strings.Join(hitOne(t, f, "CS_jh_dldm07", 1, 1), " | ")
 	if !strings.Contains(got, "m24(npc,i:78,me,s:,s:,i:2,f:100000000.000)") ||
-		!strings.Contains(got, "alldest(npc,104.000,5.000,200.000,o=1.571,spd=2.0,m2=4.0,m3=8.0,f=0x2602)") {
+		!strings.Contains(got, "alldest(npc,107.000,5.000,200.000,o=1.571,spd=2.0,m2=4.0,m3=8.0,f=0x2602)") {
 		t.Fatalf("第二次击退的帧不符: %s", from(got, "me:MaxHits=1"))
 	}
 	f.pump(500 * time.Millisecond)
@@ -439,29 +596,68 @@ func TestControlPushesNpc(t *testing.T) {
 	}
 }
 
-// 上一次击退还没到位又被打退：前一次的到位回调作废——到位时刻不发停止记录、不落位置，
-// 只认后一次的终点。
+// 上一次击退还没到点又被打退：前一段在途，这一段从前一段的终点算起（官服如此：女号包
+// 738.115 拉进在途的五个目标，震开的方向都是「玩家 → 拉进终点」）；前一次的到点回调作废
+// ——到点时不发停止记录、不落位置，只认后一次的终点。
 func TestControlPushSupersedesEarlierPush(t *testing.T) {
 	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
 	fullHitEffects(t)
 	hitOne(t, f, "CS_jh_dldm07", 1, 1)
 	f.pump(100 * time.Millisecond)
-	hitOne(t, f, "CS_jh_dldm07", 1, 1)
-	f.take()
-	// 第一次的到位时刻（500ms）：不该有停止记录。
+	got := strings.Join(hitOne(t, f, "CS_jh_dldm07", 1, 1), " | ")
+	if !strings.Contains(got, "m24(npc,i:78,me,s:,s:,i:2,f:100000000.000)") ||
+		!strings.Contains(got, "alldest(npc,107.000,5.000,200.000,o=1.571,spd=2.0,m2=4.0,m3=8.0,f=0x2602)") {
+		t.Fatalf("后一次击退的帧不符（应从前一段的终点 104 再退到 107）: %s", from(got, "me:MaxHits=1"))
+	}
+	// 第一次的到位时刻（500ms）：不该有停止记录，位置也不动。
 	if stale := strings.Join(f.pump(400*time.Millisecond), " | "); strings.Contains(stale, "alldest(") {
 		t.Fatalf("被后一次击退顶掉的到位回调不该发停止记录: %s", stale)
 	}
 	if pos := f.npcPos(); pos[0] != 101 {
 		t.Fatalf("后一次到位之前服务端位置不该动: %v", pos)
 	}
-	// 后一次的到位时刻（100+500ms）：落在它的终点（服务端位置当时还在 101，再退 3 米）。
-	if settle := strings.Join(f.pump(100*time.Millisecond), " | "); !strings.Contains(settle,
-		"alldest(npc,104.000,5.000,200.000,o=1.571,spd=0.0,m2=4.0,m3=8.0,f=0xa)") {
-		t.Fatalf("后一次击退的到位记录不符: %s", settle)
+	// 后一次的到位时刻（100+500ms）：落在它的终点 107；停止记录一条，没有多出来的。
+	settle := strings.Join(f.pump(100*time.Millisecond), " | ")
+	if settle != "m169(i:1,s:buf_CantMove,npc,me,s:test_monster,s:,i:T64,i:0) | "+stopRecord(107, 5, 200, 1.571, 4, 8) {
+		t.Fatalf("后一次击退的到位记录不符（停止记录一条）: %s", settle)
 	}
-	if pos := f.npcPos(); pos[0] < 103.99 || pos[0] > 104.01 {
-		t.Fatalf("应落在后一次击退的终点 104: %v", pos)
+	if pos := f.npcPos(); pos[0] < 106.99 || pos[0] > 107.01 {
+		t.Fatalf("应落在后一次击退的终点 107: %v", pos)
+	}
+}
+
+// 拉进在途（客户端还没上报落点）又挨震开：震开从拉进的终点算起，震开之后才到的拉进落点
+// 上报照样认（官服 738.115 震开之后 738.190 到的拉进落点回的是震开参数的停止记录对）。
+func TestControlBlastStartsFromPendingPullDest(t *testing.T) {
+	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
+	fullHitEffects(t)
+	land := func(beat int) []string {
+		sink := f.s.sinkFor(f.pl)
+		sink.subject(f.monster)
+		f.s.applyHitControl(sink, npcVictim(f.monster), f.s.controlAt("skill_musejuben_4", 1, hitBeat{beat, 3}, f.pl),
+			playerHandle(f.pl), f.pl, f.pl.roleState.Position, playerValue(f.pl), hitBeat{beat, 3}, false)
+		sink.flush()
+		return combatText(f.s, f.pl, f.monster, f.take())
+	}
+	if got := strings.Join(land(2), " | "); !strings.Contains(got,
+		"alldest(npc,100.500,5.000,200.000,o=-1.571,spd=2.0,m2=4.0,m3=8.0,f=0x2602)") {
+		t.Fatalf("前提：拉进的位移记录应写终点 100.5:\n%s", from(got, "m24(npc,i:56)"))
+	}
+	f.pump(300 * time.Millisecond)
+	// 震开的起点是拉进的终点 100.5（不是服务端当时还停着的 101）：终点 105.5。
+	if got := strings.Join(land(3), " | "); !strings.Contains(got,
+		"alldest(npc,105.500,5.000,200.000,o=1.571,spd=8.0,m2=7.8,m3=30.4,f=0x2602)") {
+		t.Fatalf("在途又震开应从拉进的终点算起:\n%s", from(got, "m24(npc,i:56)"))
+	}
+	// 之后到的拉进落点（客户端演到 100.6）：认，回的是震开参数的停止记录对。
+	id, owner := f.monster.spawn.ObjectID, f.monster.spawn.OwnerID
+	f.s.handleZhaoshiEnd(f.pl, objectPositionUpload(100.6, 5, 200, -1.571, 2, id, owner))
+	want := stopPair(100.6, 5, 200, -1.571, 7.8, 30.4)
+	if got := strings.Join(combatText(f.s, f.pl, f.monster, f.take()), " | "); got != want {
+		t.Fatalf("震开之后到的拉进落点应回震开参数的停止记录对:\n got: %s\nwant: %s", got, want)
+	}
+	if pos := f.npcPos(); pos[0] < 100.599 || pos[0] > 100.601 {
+		t.Fatalf("服务端位置应是认下的落点: %v", pos)
 	}
 }
 
@@ -473,16 +669,15 @@ func TestControlLaunchesNpc(t *testing.T) {
 	got := strings.Join(hitOne(t, f, "CS_wd_tjq02", 1, 1), " | ")
 	want := "me:MaxHits=1 | m169(i:0,s:buf_cant_flurry_01,npc,me,s:test_monster,s:,i:T64,i:25604) | npc:State=hurt_spitout | " +
 		"m24(npc,i:56) | m24(npc,i:79,me,s:hurt_f_1_l) | " +
-		"alldest(npc,101.000,5.000,200.000,o=0.000,spd=8.0,m2=5.5,m3=9.8,f=0x1702) | m205(me,s:CS_wd_tjq02,npc)"
+		"alldest(npc,104.000,5.000,200.000,o=1.571,spd=8.0,m2=5.5,m3=9.8,f=0x1702) | m205(me,s:CS_wd_tjq02,npc)"
 	if tail := from(got, "me:MaxHits=1"); !strings.HasPrefix(tail, want) {
 		t.Fatalf("击飞帧序不符:\n got: %s\nwant: %s", tail, want)
 	}
 	if pos := f.npcPos(); pos != [4]float64{101, 5, 200, 0} {
 		t.Fatalf("击飞在途时服务端位置不应变: %v", pos)
 	}
-	if settle := strings.Join(f.pump(1100*time.Millisecond), " | "); settle !=
-		"alldest(npc,104.000,5.000,200.000,o=1.571,spd=0.0,m2=5.5,m3=9.8,f=0xa)" {
-		t.Fatalf("击飞落地记录不符: %s", settle)
+	if settle := strings.Join(f.pump(1100*time.Millisecond), " | "); settle != stopRecord(104, 5, 200, 1.571, 5.5, 9.8) {
+		t.Fatalf("击飞落地记录不符（停止记录一条）: %s", settle)
 	}
 	if end := strings.Join(f.pump(400*time.Millisecond), " | "); end !=
 		"m169(i:1,s:buf_cant_flurry_01,npc,me,s:test_monster,s:,i:T64,i:25604) | npc:State=" {
@@ -645,7 +840,7 @@ func TestControlChance(t *testing.T) {
 		t.Cleanup(func() { combatRoll = prev })
 		sink := f.s.sinkFor(f.pl)
 		sink.subject(f.monster)
-		f.s.applyHitControl(sink, npcVictim(f.monster), f.s.controlAt(f.pl, basicAttack, hitBeat{1, 2}), playerHandle(f.pl), f.pl,
+		f.s.applyHitControl(sink, npcVictim(f.monster), f.s.controlAt(basicAttack, 1, hitBeat{1, 2}, f.pl), playerHandle(f.pl), f.pl,
 			f.pl.roleState.Position, playerValue(f.pl), hitBeat{1, 2}, false)
 		sink.flush()
 		if got := f.s.npcControlled(f.monster, "root"); got != c.on {
@@ -754,9 +949,14 @@ func TestControlStunsPlayerAndGatesActions(t *testing.T) {
 		t.Fatalf("受控中的行走上报不该改服务端位置: %v", pos)
 	}
 	// 67B 位移包（停步 / 转向上报）同一道闸（4 米内才收编，与下面的 m15 上报同一个落点）。
-	f.s.clientActivity(f.b, motionPacket(105, 5, 200, 0))
+	// 位置没收编，朝向镜像也不跟着报文走。
+	face := f.b.move.face
+	f.s.clientActivity(f.b, motionPacket(105, 5, 200, 2.5))
 	if pos := f.b.roleState.Position; pos != [4]float64{101, 5, 200, 0} {
 		t.Fatalf("受控中的 67B 位移包不该改服务端位置: %v", pos)
+	}
+	if f.b.move.face != face {
+		t.Fatalf("受控中的 67B 位移包不该改朝向镜像: %v（原 %v）", f.b.move.face, face)
 	}
 	f.drain()
 	// 到期：摘载体、State 复位、属性位放开；出招重新受理。夹具时钟一步拨 1 秒，载体
@@ -781,9 +981,12 @@ func TestControlStunsPlayerAndGatesActions(t *testing.T) {
 	if pos := f.b.roleState.Position; pos[0] != 105 {
 		t.Fatalf("到期后行走上报应重新收编: %v", pos)
 	}
-	f.s.clientActivity(f.b, motionPacket(104, 5, 200, 0))
+	f.s.clientActivity(f.b, motionPacket(104, 5, 200, 0.5))
 	if pos := f.b.roleState.Position; pos[0] != 104 {
 		t.Fatalf("到期后 67B 位移包应重新收编: %v", pos)
+	}
+	if f.b.move.face != 0.5 {
+		t.Fatalf("到期后 67B 位移包的朝向应重新记进镜像: %v", f.b.move.face)
 	}
 }
 
@@ -919,8 +1122,8 @@ func TestControlGatesQingGong(t *testing.T) {
 	}
 }
 
-// 击退落在玩家身上：c56 → c78 → 位移记录给本人、攻方与对端；位移是客户端自驱的，
-// 期间的上报照收（服务端位置跟上），到位不覆盖它。
+// 击退落在玩家身上：c56 → c78 → 位移记录（写终点与运动方向）给本人、攻方与对端；位移是
+// 客户端自驱的，期间的上报照收（服务端位置跟上），到位不覆盖它。
 func TestControlPushesPlayer(t *testing.T) {
 	f := newPvpFixture(t)
 	withHitEffects(t, `  <Property ID="zs_normal_00" Kind="push" Enabled="1"/>`)
@@ -929,7 +1132,7 @@ func TestControlPushesPlayer(t *testing.T) {
 	f.drain()
 	f.pump(467 * time.Millisecond)
 	push := "m24(b,i:56) | m24(b,i:78,a,s:,s:,i:1,f:100000000.000) | " +
-		"alldest(b,101.000,5.000,200.000,o=0.000,spd=2.0,m2=4.0,m3=8.0,f=0x2602)"
+		"alldest(b,104.000,5.000,200.000,o=1.571,spd=2.0,m2=4.0,m3=8.0,f=0x2602)"
 	for _, line := range [][]string{f.take(f.b), f.take(f.a), f.take(f.c)} {
 		pvpHas(t, "击退", line, push)
 	}
@@ -966,24 +1169,48 @@ func TestControlPushesPlayerWithoutReports(t *testing.T) {
 	}
 }
 
-// 招架住的一击不受控；写了无视招架的（破架技那类）招架中也生效。
+// 被招架住的一击：缺省不受控。例外两处——种类的 IgnoreParry（击飞：招架挡得住伤害、挡不住
+// 击飞）与效果行的 IgnoreParry（破架技那类）；行里写了「未招架」的照挡。伤害照挡：被招架的
+// 那一击都是 m24 8。
 func TestControlParriedHit(t *testing.T) {
 	for _, c := range []struct {
-		name, flags string
-		controlled  bool
-	}{{"缺省：招架住就不受控", "", false}, {"无视招架：招架中也生效", ` IgnoreParry="1"`, true}} {
+		name, kind, flags string
+		controlled        bool
+	}{
+		{"击晕：招架住就不受控", "stun", "", false},
+		{"击退：招架住就不受控", "push", "", false},
+		{"拉近：招架住就不受控", "pull", "", false},
+		{"击晕写了无视招架：招架中也生效", "stun", ` IgnoreParry="1"`, true},
+		{"击飞：招架挡得住伤害、挡不住击飞", "launch", "", true},
+		{"击飞写了未招架：照挡", "launch", ` Unparried="1"`, false},
+	} {
 		f := newPvpFixture(t)
-		withHitEffects(t, `  <Property ID="zs_normal_00" Kind="stun" Enabled="1" DurMS="3000"`+c.flags+`/>`)
+		withHitEffects(t, `  <Property ID="zs_normal_00" Kind="`+c.kind+`" Enabled="1" DurMS="3000"`+c.flags+`/>`)
 		f.jianghu(f.a)
 		f.b.parryMu.Lock()
 		f.b.parrying = true
 		f.b.parryMu.Unlock()
 		_, b, _ := f.strike()
-		if got := f.s.playerControlledBy(f.b, "stun"); got != c.controlled {
-			t.Errorf("%s：受控 = %v", c.name, got)
+		line := strings.Join(b, " | ")
+		if got := f.s.playerControlledBy(f.b, c.kind); got != c.controlled {
+			t.Errorf("%s：受控 = %v\n%s", c.name, got, line)
 		}
-		if has := strings.Contains(strings.Join(b, " | "), "b:State=hurt_stun_2"); has != c.controlled {
-			t.Errorf("%s：State 帧的有无 = %v\n%s", c.name, has, strings.Join(b, " | "))
+		if !strings.Contains(line, "m24(b,i:8,") {
+			t.Errorf("%s：前提——这一击应是招架住的（m24 8）:\n%s", c.name, line)
+		}
+		switch c.kind {
+		case "stun":
+			if has := strings.Contains(line, "b:State=hurt_stun_2"); has != c.controlled {
+				t.Errorf("%s：State 帧的有无 = %v\n%s", c.name, has, line)
+			}
+		case "launch":
+			if has := strings.Contains(line, "m24(b,i:79,a,s:hurt_f_1_l)"); has != c.controlled {
+				t.Errorf("%s：击飞帧的有无 = %v\n%s", c.name, has, line)
+			}
+		default:
+			if has := strings.Contains(line, "m24(b,i:78,a,"); has != c.controlled {
+				t.Errorf("%s：位移帧的有无 = %v\n%s", c.name, has, line)
+			}
 		}
 	}
 }
@@ -1023,6 +1250,12 @@ end
 	f.take(f.c)
 	pvpHas(t, "b", b, "b:State=hurt_stun_2", "b:CurSkillID=", "b:CurSkillTarget=o:0/0", "m777(s:break:"+areaSkill+")")
 	pvpBefore(t, "b", b, "b:State=hurt_stun_2", "b:CurSkillID=")
+	// 被打断的不是锁定技：收招的清法没动 CantMove / CantParry，受控位只由载体推一次，没有补推
+	//（补推只在锁定技的施放被打断时才有，见 TestControlInterruptKeepsBlockedBits）。
+	joined := strings.Join(b, " | ")
+	if n, p := strings.Count(joined, "b:CantMove=1"), strings.Count(joined, "b:CantParry=1"); n != 1 || p != 1 {
+		t.Fatalf("非锁定技被打断：CantMove=1 应只推 1 次、CantParry=1 应只推 1 次，得到 %d / %d:\n%s", n, p, joined)
+	}
 	if hp, _, _ := f.hp(f.a); hp != 1000 {
 		t.Fatalf("b 被打断后判定不该再结算：a 的血 = %d，应为 1000", hp)
 	}
@@ -1059,5 +1292,308 @@ func TestControlNpcSkillStunsPlayer(t *testing.T) {
 	f.s.handleSkillCast(f.pl, castMessage(basicAttack, 100, 5, 200, 1.571, f.target(), 101, 5, 200))
 	if reply := stripRows(strings.Join(combatText(f.s, f.pl, f.monster, f.take()), " | ")); reply != "m1(i:2,s:9023)" {
 		t.Fatalf("受控中出招应只回 9023: %s", reply)
+	}
+}
+
+// NPC 打玩家：受控行按 NPC 这一招的等级查。原先拿受击的玩家去查——玩家没学过这一招，
+// 逐级的行就一律当成 1 级。
+func TestControlNpcSkillUsesNpcLevel(t *testing.T) {
+	for _, c := range []struct {
+		level string
+		stun  bool
+	}{{"1", false}, {"2", true}} {
+		f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
+		withHitEffects(t, `  <Property ID="CS_jh_xfz02" Level="1" Kind="stun" Enabled="0" Cond="测试：1 级不晕"/>`+"\n"+
+			`  <Property ID="CS_jh_xfz02" Level="2" Kind="stun" Enabled="1" DurMS="2000"/>`)
+		stun, ok := f.s.skillDefinition(f.pl, "CS_jh_xfz02")
+		if !ok {
+			t.Fatal("CS_jh_xfz02 定义缺席")
+		}
+		f.monster.spawn.Combat.Attrs["SkillID1"] = strconv.Itoa(stun.StaticData)
+		f.monster.spawn.Combat.Attrs["SkillLevel1"] = c.level
+		t.Setenv("NINEYIN_NPC_AI", "on")
+		f.s.npcWake(f.monster, persistKey(f.pl.Conn1, f.pl.Conn2))
+		f.pump(npcReactDelay)
+		got := strings.Join(f.pump(1300*time.Millisecond), " | ")
+		if !strings.Contains(got, "m24(me,i:17,") {
+			t.Fatalf("前提：NPC 的 %s 级招应打到玩家:\n%s", c.level, got)
+		}
+		if controlled := f.s.playerControlledBy(f.pl, "stun"); controlled != c.stun {
+			t.Errorf("NPC 用 %s 级的招打玩家：击晕 = %v，应为 %v\n%s", c.level, controlled, c.stun, got)
+		}
+	}
+}
+
+// inOrder joined 里各段按先后次序出现。
+func inOrder(joined string, parts ...string) bool {
+	at := 0
+	for _, part := range parts {
+		i := strings.Index(joined[at:], part)
+		if i < 0 {
+			return false
+		}
+		at += i + len(part)
+	}
+	return true
+}
+
+// 拉近落在 NPC 身上（产物行 CS_sl_lzs07「将目标拉至身边」）：帧与击退同形（挂载体 → c56 →
+// c78 → 位移记录），位移记录写终点与运动方向——终点在攻击者身前 0.5 米、朝向转为朝着
+// 攻击者；850ms 到点（客户端没上报）落停并发一条停止记录。站得远的也是拉到这同一个落点
+// （按「离攻击者多远」算，不是「挪 0.5 米」）；已经贴进 0.5 米的穿过攻击者停到另一侧。
+func TestControlPullsNpc(t *testing.T) {
+	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
+	fullHitEffects(t)
+	got := strings.Join(hitOne(t, f, "CS_sl_lzs07", 1, 1), " | ")
+	pull := []string{"me:MaxHits=1", "m169(i:0,s:buf_control_02,npc,me,s:test_monster", "m24(npc,i:56)",
+		"m24(npc,i:78,me,s:,s:,i:1,f:100000000.000)",
+		"alldest(npc,100.500,5.000,200.000,o=-1.571,spd=2.0,m2=4.0,m3=8.0,f=0x2602)", "m205(me,s:CS_sl_lzs07,npc)"}
+	if !inOrder(got, pull...) {
+		t.Fatalf("拉近帧序不符:\n got: %s\nwant: %s", got, strings.Join(pull, " | "))
+	}
+	if !f.s.npcControlled(f.monster, "pull") || npcStateShown(f.monster) != "" {
+		t.Fatalf("拉近应挂载体、不推 State: 受控=%v State=%q", f.s.npcControlled(f.monster, "pull"), npcStateShown(f.monster))
+	}
+	if props := f.monster.combatProps(); props["CantMove"] != 1 || props["CantUseSkill"] != 0 {
+		t.Fatalf("拉近只置 CantMove（载体自身没有属性行，由引擎补）: CantMove=%v CantUseSkill=%v", props["CantMove"], props["CantUseSkill"])
+	}
+	if pos := f.npcPos(); pos != [4]float64{101, 5, 200, 0} {
+		t.Fatalf("拉近在途时服务端位置不应变: %v", pos)
+	}
+	if settle := strings.Join(f.pump(850*time.Millisecond), " | "); settle !=
+		"m169(i:1,s:buf_control_02,npc,me,s:test_monster,s:,i:T64,i:0) | "+stopRecord(100.5, 5, 200, -1.571, 4, 8) {
+		t.Fatalf("拉近到位记录不符（载体的时长就是位移时长，同刻到期）: %s", settle)
+	}
+	if pos := f.npcPos(); pos[0] < 100.499 || pos[0] > 100.501 || pos[2] != 200 || pos[3] < -1.572 || pos[3] > -1.57 {
+		t.Fatalf("拉近后服务端位置应在攻击者身前 0.5 米、朝着攻击者: %v", pos)
+	}
+
+	// 直接调落控入口（命中管线有射程）：站得远（108 米外）、原本朝别处——同一个落点；贴在
+	// 攻击者身上 0.3 米（女号包 798.851 的两个贴身目标）——照挪 0.5 米，穿过攻击者停到另一侧。
+	pullOne := func(start [4]float64) string {
+		f.monster.mu.Lock()
+		f.monster.pos = start
+		f.monster.mu.Unlock()
+		f.take()
+		sink := f.s.sinkFor(f.pl)
+		sink.subject(f.monster)
+		f.s.applyHitControl(sink, npcVictim(f.monster), f.s.controlAt("CS_sl_lzs07", 1, hitBeat{1, 1}, f.pl), playerHandle(f.pl), f.pl,
+			f.pl.roleState.Position, playerValue(f.pl), hitBeat{1, 1}, false)
+		sink.flush()
+		got := strings.Join(combatText(f.s, f.pl, f.monster, f.take()), " | ")
+		f.pump(850 * time.Millisecond)
+		f.take()
+		return got
+	}
+	for start, dest := range map[[4]float64][4]float64{
+		{108, 5, 200, 0.7}: {100.5, 5, 200, -1.571},
+		{100.3, 5, 200, 0}: {99.8, 5, 200, -1.571},
+	} {
+		record := fmt.Sprintf("alldest(npc,%.3f,5.000,200.000,o=-1.571,spd=2.0,m2=4.0,m3=8.0,f=0x2602)", dest[0])
+		if got := pullOne(start); !strings.Contains(got, record) {
+			t.Fatalf("从 %v 拉近的位移记录应写终点 %v: %s", start, dest, got)
+		}
+		if pos := f.npcPos(); math.Abs(pos[0]-dest[0]) > 0.001 || pos[2] != dest[2] || pos[3] < -1.572 || pos[3] > -1.57 {
+			t.Fatalf("从 %v 拉近后服务端位置应在 %v、朝着攻击者: %v", start, dest, pos)
+		}
+	}
+}
+
+// 拉近落在玩家身上：c56 → c78 → 位移记录给本人、攻方与对端，终点在攻方身前 0.5 米、朝向
+// 转为朝着攻方；位移是客户端自驱的，期间的上报照收、到位不覆盖它；没上报过的到位认终点
+// （停止记录标志 0xa，朝向折到 [0, 2π)）。
+func TestControlPullsPlayer(t *testing.T) {
+	for _, report := range []bool{false, true} {
+		f := newPvpFixture(t)
+		withHitEffects(t, `  <Property ID="zs_normal_00" Kind="pull" Enabled="1"/>`)
+		f.jianghu(f.a)
+		f.cast(f.a, basicAttack, f.b)
+		f.drain()
+		f.pump(467 * time.Millisecond)
+		pull := "m24(b,i:56) | m24(b,i:78,a,s:,s:,i:1,f:100000000.000) | " +
+			"alldest(b,100.500,5.000,200.000,o=-1.571,spd=2.0,m2=4.0,m3=8.0,f=0x2602)"
+		for _, line := range [][]string{f.take(f.b), f.take(f.a), f.take(f.c)} {
+			pvpHas(t, "拉近", line, pull)
+		}
+		if f.s.playerControlled(f.b) == 0 || f.s.playerRooted(f.b) {
+			t.Fatal("拉近在身：有受控、但不是定身")
+		}
+		if report {
+			f.s.handleMovementUpload(f.b, makeWalkCustom(100.6, 5, 200))
+			if pos := f.b.roleState.Position; math.Abs(pos[0]-100.6) > 0.001 {
+				t.Fatalf("拉近在途的行走上报应照收: %v", pos)
+			}
+		}
+		f.drain()
+		f.pump(900 * time.Millisecond)
+		for _, line := range [][]string{f.take(f.b), f.take(f.a), f.take(f.c)} {
+			pvpHas(t, "到位", line, "alldest(b,100.500,5.000,200.000,o=4.712,spd=0.0,m2=4.0,m3=8.0,f=0xa)")
+		}
+		want := 100.5
+		if report {
+			want = 100.6
+		}
+		if pos := f.b.roleState.Position; pos[0] < want-0.001 || pos[0] > want+0.001 {
+			t.Fatalf("上报过=%v：到位后服务端位置应在 %v: %v", report, want, pos)
+		}
+	}
+}
+
+// 客户端上报受控位移里 NPC 的落点（C2S m914 带对象句柄，女号包 758.179 → 758.248）：服务端
+// 收下它的位置、回停止记录对（两条朝向都折到 [0, 2π)），本人的位置不动；之后到点不再落
+// 服务端算的终点。一段位移只认头一次上报；落点离起点太远的不认，位移结束（到点后 1.5
+// 秒）再报不认，死了不认；句柄是本人的仍是本人的位置，对不上任何 NPC 的什么都不动。
+func TestControlAdoptsNpcKnockUpload(t *testing.T) {
+	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
+	fullHitEffects(t)
+	hitOne(t, f, "CS_jh_dldm07", 1, 1) // 击退：101 → 104，500ms
+	id, owner := f.monster.spawn.ObjectID, f.monster.spawn.OwnerID
+	me := f.pl.roleState.Position
+	near := func(pos, want [4]float64) bool {
+		for i := range pos {
+			if math.Abs(pos[i]-want[i]) > 0.001 {
+				return false
+			}
+		}
+		return true
+	}
+
+	// 离起点超过这一段的长度再加 3 米：不认。
+	f.s.handleZhaoshiEnd(f.pl, objectPositionUpload(120, 5, 200, 0.3, 2, id, owner))
+	if pos := f.npcPos(); pos != [4]float64{101, 5, 200, 0} || len(f.take()) != 0 {
+		t.Fatalf("离起点太远的落点不该认: %v %v", pos, f.take())
+	}
+	// 对不上任何在打的 NPC 的句柄：什么都不动；对象号对得上、归属号对不上的一样。
+	for _, handle := range [][2]uint32{{0x0E00FFFF, 7}, {id, owner ^ 0x55}} {
+		f.s.handleZhaoshiEnd(f.pl, objectPositionUpload(103, 5, 200, 0, 2, handle[0], handle[1]))
+		if pos := f.pl.roleState.Position; pos != me || len(f.take()) != 0 {
+			t.Fatalf("对不上 NPC 的句柄 %08x/%08x 不该动任何位置: %v %v", handle[0], handle[1], pos, f.take())
+		}
+	}
+	// 位移里的落点：客户端演到 103.2（不是服务端算的 104），朝向上报的是负值（女号包
+	// 738.481：上报 −1.395、回的两条都是 4.89）。
+	adopted := [4]float64{103.2, 5, 200.5, -1.2}
+	f.s.handleZhaoshiEnd(f.pl, objectPositionUpload(103.2, 5, 200.5, -1.2, 2, id, owner))
+	want := "alldest(npc,103.200,5.000,200.500,o=5.083,spd=0.0,m2=4.0,m3=8.0,f=0xa) | " +
+		"alldest(npc,103.200,5.000,200.500,o=5.083,spd=0.0,m2=4.0,m3=8.0,f=0x600)"
+	if got := strings.Join(combatText(f.s, f.pl, f.monster, f.take()), " | "); got != want {
+		t.Fatalf("认下的落点应回停止记录对（两条朝向都折到 [0,2π)，标志 0xa / 0x600）:\n got: %s\nwant: %s", got, want)
+	}
+	if pos := f.npcPos(); !near(pos, adopted) {
+		t.Fatalf("服务端位置应是客户端演到的落点: %v", pos)
+	}
+	if pos := f.pl.roleState.Position; pos != me {
+		t.Fatalf("带 NPC 句柄的上报不是本人走了，本人位置不该动: %v", pos)
+	}
+	// 到点（500ms）：不落服务端算的 104、不发记录。
+	settle := strings.Join(f.pump(500*time.Millisecond), " | ")
+	if strings.Contains(settle, "alldest(") || !near(f.npcPos(), adopted) {
+		t.Fatalf("认过落点之后到点不该再落终点: %v %s", f.npcPos(), settle)
+	}
+	// 同一段位移里的第二次上报：不认、不回（女号包 738.115 震开之后，头一次上报回了停止
+	// 记录对，第二次——真正的震开落点——没有回）。
+	f.s.handleZhaoshiEnd(f.pl, objectPositionUpload(103.9, 5, 201, 0.4, 2, id, owner))
+	if pos := f.npcPos(); !near(pos, adopted) || len(f.take()) != 0 {
+		t.Fatalf("同一段位移认过落点之后的上报不该再认: %v %v", pos, f.take())
+	}
+	// 新的一段位移（认过落点之后下一段从认下的位置算起）一直没上报、过了认领期（到点后
+	// 1.5 秒）：再报不认。
+	wantDest, wmx, wmz := knockDest(me, adopted, hiteffect.Move{Kind: hiteffect.MovePush, Dist: 3})
+	wantRecord := fmt.Sprintf("alldest(npc,%.3f,5.000,%.3f,o=%.3f,spd=2.0,m2=4.0,m3=8.0,f=0x2602)",
+		wantDest[0], wantDest[2], math.Atan2(wmx, wmz))
+	if got := strings.Join(hitOne(t, f, "CS_jh_dldm07", 1, 1), " | "); !strings.Contains(got, wantRecord) {
+		t.Fatalf("下一段击退应从认下的落点 %v 算起（记录 %s）:\n%s", adopted, wantRecord, got)
+	}
+	f.pump(2100 * time.Millisecond)
+	f.take()
+	settled := f.npcPos()
+	f.s.handleZhaoshiEnd(f.pl, objectPositionUpload(104, 5, 200, 0, 2, id, owner))
+	if pos := f.npcPos(); !near(pos, settled) || len(f.take()) != 0 {
+		t.Fatalf("认领期过了的上报不该认: %v %v", pos, f.take())
+	}
+	// 句柄是本人的：仍是本人的位置。
+	self := f.pl.wireIdent().orFixed()
+	f.s.handleZhaoshiEnd(f.pl, objectPositionUpload(float32(me[0]+1), float32(me[1]), float32(me[2]), float32(me[3]), 12, self.objectID, self.ownerID))
+	if pos := f.pl.roleState.Position; pos[0] != me[0]+1 {
+		t.Fatalf("本人句柄的上报应收编本人的位置: %v", pos)
+	}
+}
+
+// 位移在途 NPC 死了：之后到的落点上报不认（位置、帧都不动），到点也不落终点。
+func TestControlDeadNpcIgnoresKnockUpload(t *testing.T) {
+	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
+	fullHitEffects(t)
+	hitOne(t, f, "CS_jh_dldm07", 1, 1)
+	f.take()
+	f.monster.mu.Lock()
+	f.monster.dead = true
+	f.monster.mu.Unlock()
+	if f.s.knockAdopted(f.monster, [4]float64{103.2, 5, 200.5, 0.4}) {
+		t.Fatal("死了的 NPC 不该认落点")
+	}
+	if pos := f.npcPos(); pos != [4]float64{101, 5, 200, 0} || len(f.take()) != 0 {
+		t.Fatalf("死了的 NPC 不该认落点: %v %v", pos, f.take())
+	}
+	if settle := strings.Join(f.pump(600*time.Millisecond), " | "); strings.Contains(settle, "alldest(") {
+		t.Fatalf("死了的 NPC 到点不该发停止记录: %s", settle)
+	}
+}
+
+// 命中硬直 buff 只在首击挂（女号包 6000ms / 7934ms 那两拍没有再挂 buf_CS_wd_tjq08）：行的拍号
+// 写 all、带 HitBuff 的，第 2 击起不再挂——订正表里一拍一行时第 2、3 拍的行本来就没写 HitBuff，
+// 这里用 all 的行直接走到引擎的那一处判断。
+func TestControlHitBuffOnlyFirstBeat(t *testing.T) {
+	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
+	withHitEffects(t, `  <Property ID="CS_wd_tjq02" Kind="stun" Enabled="1" Beat="all" DurMS="4000" HitBuff="buf_CS_wd_tjq08" HitBuffMS="3000"/>`)
+	control := f.s.controlAt("CS_wd_tjq02", 1, hitBeat{1, 2}, f.pl)
+	sink := f.s.sinkFor(f.pl)
+	sink.subject(f.monster)
+	for _, beat := range []int{1, 2} {
+		f.s.applyHitControl(sink, npcVictim(f.monster), control, playerHandle(f.pl), f.pl,
+			f.pl.roleState.Position, playerValue(f.pl), hitBeat{beat, 2}, false)
+		sink.flush()
+		got := strings.Join(combatText(f.s, f.pl, f.monster, f.take()), " | ")
+		if want := 2 - beat; strings.Count(got, "s:buf_CS_wd_tjq08") != want { // 首击 1 次、第 2 击 0 次
+			t.Fatalf("第 %d 击的命中硬直 buff 挂载次数应为 %d:\n%s", beat, want, got)
+		}
+	}
+}
+
+// 受击的玩家正在出锁定技时被击晕：收招的清法把锁定技自己置的 CantMove / CantParry 清回 0，
+// 受控仍封着的位紧跟其后补回 1（原先清掉就不管了——客户端成了「晕着却能走能招架」）；
+// 受控到期时随载体一起放开。
+func TestControlInterruptKeepsBlockedBits(t *testing.T) {
+	f := newPvpFixture(t)
+	withHitEffects(t, `  <Property ID="zs_normal_00" Kind="stun" Enabled="1" DurMS="3000"/>`)
+	def, ok := f.s.skillDefinition(f.b, areaSkill)
+	if !ok {
+		t.Fatal("范围技定义缺席")
+	}
+	vst := &f.b.combat
+	vst.mu.Lock()
+	f.s.ensureLiveLocked(vst, f.b)
+	vst.curSkill, vst.locked, vst.castSeq = def.ID, true, vst.castSeq+1
+	vst.mu.Unlock()
+	sink := f.s.sinkFor(f.a)
+	f.s.applyHitControl(sink, playerVictim(f.b), f.s.controlAt(basicAttack, 1, hitBeat{1, 2}, f.a), playerHandle(f.a), f.a,
+		f.a.roleState.Position, sink.playerObject(), hitBeat{1, 2}, false)
+	sink.flush()
+	line := strings.Join(f.take(f.b), " | ")
+	if !strings.Contains(line, "b:CurSkillID=") || !strings.Contains(line, "b:CantMove=0") || !strings.Contains(line, "b:CantParry=0") {
+		t.Fatalf("前提：锁定技的施放被打断应清 CurSkillID 并把 CantMove / CantParry 清回 0:\n%s", line)
+	}
+	for _, prop := range []string{"b:CantMove=", "b:CantParry="} {
+		if tail := line[strings.LastIndex(line, prop):]; !strings.HasPrefix(tail, prop+"1") {
+			t.Errorf("受控仍封着的位应在收招清法之后补回 1（%s 最后一次是 %q）:\n%s", prop, tail[:len(prop)+1], line)
+		}
+	}
+	// 到期：随载体一起放开。
+	f.drain()
+	f.pump(3100 * time.Millisecond)
+	end := strings.Join(f.take(f.b), " | ")
+	for _, prop := range []string{"b:CantMove=", "b:CantParry="} {
+		if tail := end[strings.LastIndex(end, prop):]; !strings.HasPrefix(tail, prop+"0") {
+			t.Errorf("受控到期应放开（%s 最后一次是 %q）:\n%s", prop, tail[:len(prop)+1], end)
+		}
 	}
 }

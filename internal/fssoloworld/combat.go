@@ -240,6 +240,18 @@ type npcFighter struct {
 	// 归零）；knockSeq 位移代次（到位回调防串，死亡 / 重生作废）。
 	knockbacks int
 	knockSeq   int
+	// 受控位移期间客户端上报的落点（C2S m914 带对象句柄；control.go knockAdopted）：
+	// knockOpen 可认的截止时刻（零 = 没在位移）、knockFrom / knockRange 起点与可认的
+	// 距离、knockMove 回停止记录要的运动参数、knockAdopted 认过（到点不再落终点）；
+	// knockPending / knockTo 这一段还在途（没认过落点、也没到点）与它的终点——在途又挨了
+	// 一段位移时从它算起。
+	knockOpen    time.Time
+	knockFrom    [4]float64
+	knockRange   float64
+	knockMove    knockMoveParams
+	knockAdopted bool
+	knockPending bool
+	knockTo      [4]float64
 	// ctrlState 受控期间推着的 State（空 = 没推；control.go）。
 	ctrlState string
 	// luaData Lua 临时数据（nx_*_data；luahost.go；懒建）

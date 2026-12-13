@@ -19,25 +19,29 @@ package fssoloworld
 //	           载体被摘（到期 / 被摘 / 脱战清）时接回（controlEnded）
 //	State      受控落地时推种类的 State（击晕 hurt_stun_2、击飞 hurt_spitout……），载体
 //	           全部摘掉时复位
-//	位移       击退 c56 → c78、击飞 c56 → c79，位置经 AllDest 记录广播（女号包 757.405
-//	           → 758.248 的击退；群战包 1.967 的击飞）
+//	位移       击退 / 拉近 c56 → c78、击飞 c56 → c79 → 位移记录（终点与运动方向）。NPC 的
+//	           位移由客户端演，演完上报落点（C2S m914 带对象句柄），服务端收下、回停止
+//	           记录对（女号包 757.405 拉进 → 758.179 上报 → 758.248 停止记录对；群战包
+//	           1.967 的击飞）；一直没上报的到点落终点、发一条停止记录
 //
 // 三条命中链各一处接入：玩家打 NPC（combathit.go hitNPC）、NPC 打玩家
 // （combatnpc.go npcResolveHit）、玩家打玩家（pvp.go hitPlayer）。帧形与证据强度见
 // docs/combat/技能命中效果与控制建模.md。
 //
-// 单个受击者在一次命中里的帧序（女号包 731~800s 的任务技能「推—拉」，逐帧复原）：
+// 单个受击者在一次命中里的帧序（女号包 731~800s 的任务技能「开太极」——击晕、拉进、
+// 震开，逐帧复原）：
 //
 //	m169 挂载体 → [m169 摘 / 挂随行 buff……] → [State＝种类的 State] →
 //	[打断在途施放：NPC  State="" → CurSkillID="" → m189 → c56
 //	              玩家  CurSkillID="" → …（收招的清法，cancelCastLocked）] →
 //	[首击：m169 挂命中硬直 buff] →
-//	[位移：c56 → c78（击退）| c79（击飞）→ 位移记录 →（到位）停止记录]
+//	[位移：c56 → c78（击退 / 拉近）| c79（击飞）→ 位移记录 →（客户端上报落点）停止记录对]
 //
 // 同一招对同一受击者的后续各击：载体重挂（只续时长），随行 buff 先摘再挂，位移按效果行
 // 的起始拍与变体。
 
 import (
+	"encoding/binary"
 	"math"
 	"strconv"
 	"strings"
@@ -135,13 +139,13 @@ func castSkillLevel(pl *Player, skill string) int {
 }
 
 // controlAt 一招（按出招人的技能等级）打在指定一击上的受控行；作用对象只认受击者。
-// 没有行返回 nil。
-func (s *Server) controlAt(pl *Player, skill string, pos hitBeat) *castControl {
+// 没有行返回 nil。caster 是出招的玩家（兜底脚本要它的施放对象；NPC 打人给 nil）——等级
+// 必须是出招人的：NPC 打玩家时拿受击的玩家去查，玩家没学过这一招就一律按 1 级。
+func (s *Server) controlAt(skill string, level int, pos hitBeat, caster *Player) *castControl {
 	cat := s.hitEffects()
 	if cat == nil {
 		return nil
 	}
-	level := castSkillLevel(pl, skill)
 	var out castControl
 	for _, e := range cat.Controls(skill, level) {
 		if e.Target == skilldesc.TargetVictim && beatOn(e.Beat, pos) {
@@ -156,12 +160,12 @@ func (s *Server) controlAt(pl *Player, skill string, pos hitBeat) *castControl {
 	if out.effects == nil && out.lua == nil {
 		return nil
 	}
-	if out.lua != nil { // 只有兜底脚本要它
-		pl.combat.mu.Lock()
-		if pl.combat.curSkill == skill {
-			out.skillObj = pl.combat.skillObj
+	if out.lua != nil && caster != nil { // 只有兜底脚本要它
+		caster.combat.mu.Lock()
+		if caster.combat.curSkill == skill {
+			out.skillObj = caster.combat.skillObj
 		}
-		pl.combat.mu.Unlock()
+		caster.combat.mu.Unlock()
 	}
 	return &out
 }
@@ -329,13 +333,14 @@ func (s *Server) victimProp(v *controlVictim, name string) float64 {
 	return currentPanelSnapshot(v.pl).Slot(name)
 }
 
-// controlImmune 受击者对这一种控制免疫：霸体位 CantHitEffect，或种类自己的免疫位（击退
-// CantHitBackEffect、击飞 CantHitOutEffect、击倒 CantHitDownEffect）。
-func (s *Server) controlImmune(v *controlVictim, kind hiteffect.Kind) bool {
-	if s.victimProp(v, "CantHitEffect") > 0 {
-		return true
+// controlImmune 受击者对这一种控制免疫：种类自己的免疫位（击退 CantHitBackEffect、击飞
+// CantHitOutEffect、击倒 CantHitDownEffect）。霸体位 CantHitEffect 由 applyHitControl 一次
+// 读好传进来（玩家读一次要现算整块面板）。
+func (s *Server) controlImmune(v *controlVictim, kind hiteffect.Kind, armored bool) bool {
+	if armored || kind.Immune == "" {
+		return armored
 	}
-	return kind.Immune != "" && s.victimProp(v, kind.Immune) > 0
+	return s.victimProp(v, kind.Immune) > 0
 }
 
 // ---- 落地 ----
@@ -343,25 +348,28 @@ func (s *Server) controlImmune(v *controlVictim, kind hiteffect.Kind) bool {
 // applyHitControl 一次命中落在受击者身上的受控（三条命中链共用；受击者活着才调）。
 //
 //	control        这一招打在这一击上的受控行（controlAt）
-//	caster         攻击者（载体 buff 的施法者；位移从它推开）
+//	caster         攻击者（载体 buff 的施法者；击退 / 击飞从它推开，拉近拉向它）
 //	attacker       攻击者是玩家时给上（延后生效的那一处另起帧汇用）；NPC 打人给 nil
 //	from           攻击者的位置
 //	attackerValue  位移帧里的攻击者对象
-//	pos            这一击在招里的位置（pushpull 的推离 / 拉回按拍号交替）
-//	parried        这一击被受击者招架住了：不受控（破架技、写了无视招架的除外）
+//	pos            这一击在招里的位置
+//	parried        这一击被受击者招架住了：缺省不受控。例外两处——种类的 IgnoreParry
+//	               （击飞：招架挡得住伤害、挡不住击飞）与效果行的 IgnoreParry（无视
+//	               招架 / 破架技）；行里写了 Unparried（描述「未招架」）的照挡
 func (s *Server) applyHitControl(sink *frameSink, v *controlVictim, control *castControl, caster script.Handle,
 	attacker *Player, from [4]float64, attackerValue entergen.CustomValue, pos hitBeat, parried bool) {
 	cat := s.hitEffects()
 	if control == nil || cat == nil {
 		return
 	}
+	armored := s.victimProp(v, "CantHitEffect") > 0 // 霸体：这一击的全部受控都免
 	for _, e := range control.effects {
 		kind, _ := cat.Kind(e.Kind)
-		if parried && !e.IgnoreParry {
+		if parried && !e.IgnoreParry && !(kind.IgnoreParry && !e.Unparried) {
 			s.trace("combat: %s 的 %s 被招架住，不落到受击者身上", e.Skill, e.Kind)
 			continue
 		}
-		if s.controlImmune(v, kind) {
+		if s.controlImmune(v, kind, armored) {
 			s.trace("combat: %v 免疫 %s（%s）", v.handle, e.Kind, e.Skill)
 			continue
 		}
@@ -403,18 +411,11 @@ func (s *Server) applyControlOne(sink *frameSink, v *controlVictim, e hiteffect.
 	if lua.skills == nil {
 		return
 	}
-	// 位移：种类自带（击退 / 击飞），或效果行在别的种类上挂的变体（任务技能的推—拉：
-	// 击晕行上 Knock=pushpull，偶数拍推离、奇数拍拉回）。
+	// 位移：种类自带（击退 / 击飞 / 拉近），或效果行改的形态（任务技能「开太极」：击晕行上
+	// Knock=pull / push，第 2、3 拍各一行）。
 	move := kind.Move.Merge(e.Move)
-	pull := false
 	if e.Knock != "" {
-		if move.Kind == "" {
-			move.Kind = hiteffect.MovePush
-		}
-		pull = e.Knock == "pushpull" && pos.beat%2 == 1
-		if pull {
-			move = move.Merge(e.Alt)
-		}
+		move.Kind = e.Knock
 	}
 	displace := move.Kind != "" && pos.beat >= e.FromBeat
 
@@ -422,9 +423,7 @@ func (s *Server) applyControlOne(sink *frameSink, v *controlVictim, e hiteffect.
 	if carrier == "" {
 		carrier = kind.Buff
 	}
-	tag := &controlTag{kind: kind.ID, block: kind.Block,
-		move:  kind.Move.Kind != "" || (e.Knock != "" && pos.beat >= e.FromBeat),
-		state: s.controlState(e, kind, carrier)}
+	tag := &controlTag{kind: kind.ID, block: kind.Block, move: displace, state: s.controlState(e, kind, carrier)}
 
 	// 载体：挂上（已在身的重挂，只续时长）。种类要的属性位里载体 buff 自己没带的补成
 	// 合成行；受控不跨登录（下线即清——重挂回来的是没有受控标记的空壳）。
@@ -450,14 +449,14 @@ func (s *Server) applyControlOne(sink *frameSink, v *controlVictim, e hiteffect.
 		s.showState(sink, v, tag.state)
 	}
 	if kind.Interrupt && s.victimCasting(v) {
-		s.interruptVictim(sink, v, pushed, displace)
+		s.interruptVictim(sink, v, pushed, displace, kind.Block)
 	}
 	// 命中硬直 buff：首击挂到受击者身上的「被这一招打中」标记（抓包：buf_<命中动作> 3 秒）。
 	if pos.beat == 1 && e.HitBuff != "" {
 		s.grantBuff(sink, v.handle, e.HitBuff, time.Duration(e.HitBuffMS)*time.Millisecond, caster, lua.vm)
 	}
 	if displace {
-		s.knockVictim(sink, v, from, attackerValue, move, !pull)
+		s.knockVictim(sink, v, from, attackerValue, move)
 	}
 }
 
@@ -575,7 +574,8 @@ func (s *Server) controlOn(target script.Handle, id string) bool {
 	return on
 }
 
-// interruptVictim 受控落地时打断在途施放。pushed = 本击刚推过受控的 State。
+// interruptVictim 受控落地时打断在途施放。pushed = 本击刚推过受控的 State；block = 这一处
+// 受控封着的动作位（玩家被打断锁定技的施放后，补推受控仍封着的位）。
 //
 // NPC（抓包 731.440 的 350001e3）：正在出招 → State="" → CurSkillID="" → m189 → m24 56；
 // 本击随后有位移时 c56 归位移那一簇，这里不发。出招对象清空、序号推进（余击与收招回调
@@ -583,13 +583,14 @@ func (s *Server) controlOn(target script.Handle, id string) bool {
 //
 // 玩家：受击者自己线路上的帧没有官服样本，按收招的清法（cancelCastLocked）并补发
 // skill_break 钩子。
-func (s *Server) interruptVictim(sink *frameSink, v *controlVictim, pushed, displace bool) {
+func (s *Server) interruptVictim(sink *frameSink, v *controlVictim, pushed, displace bool, block hiteffect.Block) {
 	if v.npc != nil {
 		s.interruptNpc(sink, v.npc, pushed, displace)
 		return
 	}
 	vst := &v.pl.combat
 	vst.mu.Lock()
+	locked := vst.locked
 	frames, active, skillID := s.cancelCastLocked(v.pl, vst, true)
 	vst.mu.Unlock()
 	for _, frame := range frames {
@@ -599,6 +600,22 @@ func (s *Server) interruptVictim(sink *frameSink, v *controlVictim, pushed, disp
 		if def, ok := s.skillDefinition(v.pl, skillID); ok {
 			s.skillLuaFinish(v.pl, def, true) // skill_break（锁外）
 		}
+	}
+	if !locked {
+		return
+	}
+	// 锁定技的施放自己把 CantMove / CantParry 置了 1，收招的清法把它们清回 0——排在载体
+	// 推的 CantMove=1 之后，客户端就成了「晕着却能走能招架」。受控还封着的位补推回去，等
+	// 载体摘除时随它的属性行清掉。
+	b := newFrameBuilder(v.pl)
+	if block&hiteffect.BlockMove != 0 {
+		b.prop("CantMove", entergen.ByteValue(1))
+	}
+	if block&hiteffect.BlockParry != 0 {
+		b.prop("CantParry", entergen.Int32Value(1))
+	}
+	for _, frame := range b.frames {
+		sink.playerPrivate(v.pl, frame, nil)
 	}
 }
 
@@ -628,28 +645,59 @@ func (s *Server) interruptNpc(sink *frameSink, f *npcFighter, pushed, displace b
 
 // knockDest 受控位移的终点：沿「攻击者 → 受击者」连线。
 //
-//	缺省        从受击者站的地方再挪 move.Dist 米（招式描述「击退 N 米」：站多远都退 N 米）
-//	DistAbs    停在离攻击者 move.Dist 处（女号包 757.405 → 758.248：推离后停在 5.3 米外；
-//	            拉回停在身前 0.7 米）——只给抓包复原的推—拉用：站得比 Dist 远的目标按它算
-//	            会被「击退」成拉近
+//	击退 / 击飞  缺省从受击者站的地方再挪 move.Dist 米（招式描述「击退 N 米」：站多远都退 N 米）；
+//	            DistAbs 停在离攻击者 move.Dist 处（女号包 738.115 的震开：停在 5.5 米外）
+//	拉近        朝着攻击者挪，停在离攻击者 move.Dist 处；已经贴进 move.Dist 的照挪 move.Dist
+//	            米——穿过攻击者停到另一侧（女号包 798.851 离玩家 0.17 米、0.34 米的两个目标
+//	            各挪了 0.50 米）。所以挪的距离是 max(move.Dist, 离攻击者距离 − move.Dist)
 //
-// 朝向不动——推离 / 击飞要转向运动方向的由调用方改（抓包 738.264 停止记录 o=3.888；拉回
-// 不变）。
-func knockDest(from, at [4]float64, move hiteffect.Move) (to [4]float64, dx, dz float64) {
-	dx, dz = at[0]-from[0], at[2]-from[2]
-	if dist := math.Hypot(dx, dz); dist > 0.05 {
-		dx, dz = dx/dist, dz/dist
+// 贴身（离攻击者不到 5 厘米）无法定向：运动方向取攻击者朝向，拉近时就是拉到身前。
+// 返回终点与运动方向（单位向量；原朝向原样带出来）：记录里的朝向是运动方向——击退 / 击飞
+// 背朝攻击者，拉近朝着攻击者（女号包 737.174 拉进的五个目标、738.264 震开的五个目标，
+// 起点连终点的方向与记录朝向逐一吻合），由 knockNPC / knockPlayer 用它算。
+func knockDest(from, at [4]float64, move hiteffect.Move) (to [4]float64, mx, mz float64) {
+	dx, dz := at[0]-from[0], at[2]-from[2]
+	gap := math.Hypot(dx, dz)
+	far := gap > 0.05
+	if far {
+		mx, mz = dx/gap, dz/gap
 	} else {
 		// 贴身无法定向：沿攻击者朝向。
-		dx, dz = math.Sin(from[3]), math.Cos(from[3])
+		mx, mz = math.Sin(from[3]), math.Cos(from[3])
 	}
 	to = at
-	if move.DistAbs {
-		to[0], to[2] = from[0]+dx*move.Dist, from[2]+dz*move.Dist
-	} else {
-		to[0], to[2] = at[0]+dx*move.Dist, at[2]+dz*move.Dist
+	switch {
+	case move.Kind == hiteffect.MovePull:
+		if far {
+			mx, mz = -mx, -mz
+		}
+		travel := math.Max(move.Dist, gap-move.Dist)
+		to[0], to[2] = at[0]+mx*travel, at[2]+mz*travel
+	case move.DistAbs:
+		to[0], to[2] = from[0]+mx*move.Dist, from[2]+mz*move.Dist
+	default:
+		to[0], to[2] = at[0]+mx*move.Dist, at[2]+mz*move.Dist
 	}
-	return to, dx, dz
+	return to, mx, mz
+}
+
+// 停止记录对的两个标志：第一条 0xa、第二条 0x600（女号包 758.248 的 350001e8、738.481 的
+// 四对；闪击落位的回显同一形）。
+const (
+	stopFlagNormalized = uint32(flashEchoFlagNormalized)
+	stopFlagRaw        = uint32(flashEchoFlagRaw)
+)
+
+// stopRecords 客户端上报受控位移的落点后回的停止记录对（0x21 单帧两条）。两条同在上报的
+// 位置、朝向都折到 [0, 2π)（女号包 738.481 的 350001de 上报 −1.395、两条都是 4.89），
+// 跳起速度 / 重力取这个 NPC 此刻位移的参数，标志 0xa / 0x600（第一条取种类表的
+// StopFlags，没写按 0xa）。
+func stopRecords(f *npcFighter, at [4]float64, move knockMoveParams) []byte {
+	folded := at
+	folded[3] = float64(normalizeOrient(float32(at[3])))
+	return entergen.ServerAllDestFrame([]entergen.AllDestEntry{
+		allDestRecord(f, folded, 0, 0, move.motion2, move.motion3, stopFlagOf(move)),
+		allDestRecord(f, folded, 0, 0, move.motion2, move.motion3, stopFlagRaw)})
 }
 
 // knockFrames 受控位移帧的值表（各一帧，消息号 24）：c56 → c79（击飞，带动作名）|
@@ -663,56 +711,141 @@ func knockFrames(victim, attacker entergen.CustomValue, move hiteffect.Move, cou
 		entergen.CustomString(""), entergen.CustomInt(int32(count)), entergen.CustomFloat32(knockSpeedMark)})
 }
 
-// knockVictim 受控位移。NPC：c56 → c78 | c79 → 位移记录，到位后服务端位置落终点并发停止
-// 记录。玩家：帧给本人与对端，位移由受击者客户端自驱后上报（服务端不替它走），到位前
-// 它一直没上报才认终点。
-func (s *Server) knockVictim(sink *frameSink, v *controlVictim, from [4]float64, attacker entergen.CustomValue,
-	move hiteffect.Move, turn bool) {
+// knockVictim 受控位移。NPC：c56 → c78 | c79 → 位移记录，位移由客户端演、演完上报落点
+// （knockAdopted 收下、回停止记录对），一直没上报的到点落终点、发停止记录（knockSettle）。
+// 玩家：帧给本人与对端，位移由受击者客户端自驱后上报（服务端不替它走），到点发停止记录。
+func (s *Server) knockVictim(sink *frameSink, v *controlVictim, from [4]float64, attacker entergen.CustomValue, move hiteffect.Move) {
 	if v.npc != nil {
-		s.knockNPC(sink, v.npc, from, attacker, move, turn)
+		s.knockNPC(sink, v.npc, from, attacker, move)
 		return
 	}
-	s.knockPlayer(sink, v.pl, from, attacker, move, turn)
+	s.knockPlayer(sink, v.pl, from, attacker, move)
 }
 
-func (s *Server) knockNPC(sink *frameSink, f *npcFighter, from [4]float64, attacker entergen.CustomValue,
-	move hiteffect.Move, turn bool) {
+// knockMoveParams 一段受控位移的运动参数（npcFighter.knockMove）：回停止记录 / 停止记录对
+// 时沿用。
+type knockMoveParams struct {
+	motion2, motion3 float32
+	stop             uint32 // 停止记录对第一条的标志（种类表的 StopFlags；0 = 按 0xa）
+}
+
+// stopParams 这一段位移的运动参数：跳起速度 / 重力取位移记录的，标志取种类表的 StopFlags
+// （758.248 的停止记录对与 757.405 的移动记录是同一组 4 / 8；759.132 与 758.474 是 7.8 / 30.4）。
+func stopParams(move hiteffect.Move) knockMoveParams {
+	return knockMoveParams{motion2: move.Motion2, motion3: move.Motion3, stop: move.StopFlags}
+}
+
+// 认客户端上报的范围：落点离起点不超过这一段的长度再加 3 米（至少 6 米）；一段位移开始
+// 后到到点再加 1.5 秒之内到的头一次上报才算它的落点（女号包：拉进记录后 0.77～1.03 秒到、
+// 震开记录后 0.53～0.68 秒到）。
+const (
+	knockAdoptSlack = 3.0
+	knockAdoptMin   = 6.0
+	knockAdoptGrace = 1500 * time.Millisecond
+)
+
+func (s *Server) knockNPC(sink *frameSink, f *npcFighter, from [4]float64, attacker entergen.CustomValue, move hiteffect.Move) {
 	f.mu.Lock()
-	// knockbacks 自出生以来被击退的累计次数（c78 的 N；女号包 35000160 连续 8 次为 1~8，
-	// 重生归零）；knockSeq 位移代次（到位回调防串）。
+	// knockbacks 自出生以来被击退的累计次数（c78 的 N；女号包 35000160 两次施放四拍为 1~4，
+	// 重生归零）；knockSeq 位移代次（到点回调防串）。
 	f.knockbacks++
 	count, seq := f.knockbacks, f.knockSeq+1
 	f.knockSeq = seq
 	start := f.pos
-	f.mu.Unlock()
-	to, dx, dz := knockDest(from, start, move)
-	if turn {
-		to[3] = math.Atan2(dx, dz)
+	if f.knockPending {
+		// 上一段还在途（没认过落点、也没到点）又挨了一段：从它的终点算起——官服按这个
+		// 算（女号包 738.115 / 783.466 的震开：五个目标的方向都是「玩家 → 拉进终点」）。
+		start = f.knockTo
 	}
+	f.mu.Unlock()
+	to, mx, mz := knockDest(from, start, move)
+	to[3] = math.Atan2(mx, mz) // 记录里的朝向是运动方向
+	f.mu.Lock()
+	// 这一段位移由客户端演、演完上报落点（knockAdopted）：到点之前（含到点后一小段）到的
+	// 头一次上报才算；一直没等到上报才由定时到点落服务端算的终点。
+	travel := math.Hypot(to[0]-start[0], to[2]-start[2])
+	f.knockFrom, f.knockRange = start, max(knockAdoptMin, travel+knockAdoptSlack)
+	f.knockMove = stopParams(move)
+	f.knockOpen = combatNow().Add(time.Duration(move.MS)*time.Millisecond + knockAdoptGrace)
+	f.knockAdopted, f.knockPending, f.knockTo = false, true, to
+	f.mu.Unlock()
 	for _, values := range knockFrames(sink.npcValue(f), attacker, move, count) {
 		sink.pubCustom(24, values...)
 	}
+	// 位移记录写终点（女号包 737.174 / 738.264：拉进的终点在施法者身边、震开的在 5 米外）。
+	// 在途服务端位置不动。
 	sink.pub(entergen.ServerAllDestFrame([]entergen.AllDestEntry{
-		allDestRecord(f, start, float32(move.Speed), float32(-2*math.Pi), move.Motion2, move.Motion3, move.MoveFlags)}), nil)
-	s.after(time.Duration(move.MS)*time.Millisecond, func() { s.knockSettle(f, to, seq, move) })
+		allDestRecord(f, to, float32(move.Speed), float32(-2*math.Pi), move.Motion2, move.Motion3, move.MoveFlags)}), nil)
+	s.after(time.Duration(move.MS)*time.Millisecond, func() { s.knockSettle(f, to, seq, stopParams(move)) })
 }
 
-// knockSettle 受控位移到位：服务端位置落到终点，发停止记录（抓包 758.248）。期间死过 /
-// 又被位移过（代次不符）就不落。
-func (s *Server) knockSettle(f *npcFighter, to [4]float64, seq int, move hiteffect.Move) {
+// settleRecord 受控位移到点（客户端一直没上报落点）的那一条停止记录：标志 0，位置、朝向、
+// 跳起速度 / 重力都与移动记录相同（女号包 738.045 的 350000fc 与 737.174 它自己的拉进
+// 记录只差速度、转向、标志三个字段）。
+func settleRecord(f *npcFighter, to [4]float64, move knockMoveParams) []byte {
+	return entergen.ServerAllDestFrame([]entergen.AllDestEntry{
+		allDestRecord(f, to, 0, 0, move.motion2, move.motion3, 0)})
+}
+
+// knockSettle 受控位移到点（MoveMS 之后客户端一直没上报落点）：服务端位置落到终点，发
+// settleRecord 那一条（同一个形也收服务端自己演的位移，751.753 的 350001e3 / 35000160）。
+// 期间死过 / 又被位移过（代次不符）就不落；客户端上报过落点的以它的为准（上报时已经回过
+// 停止记录对）。
+func (s *Server) knockSettle(f *npcFighter, to [4]float64, seq int, move knockMoveParams) {
 	f.mu.Lock()
-	if f.dead || f.knockSeq != seq {
+	if f.dead || f.knockSeq != seq || f.knockAdopted {
 		f.mu.Unlock()
 		return
 	}
-	f.pos = to
+	f.pos, f.knockPending = to, false
 	f.mu.Unlock()
-	s.npcBroadcast(f, entergen.ServerAllDestFrame([]entergen.AllDestEntry{
-		allDestRecord(f, to, 0, 0, move.Motion2, move.Motion3, move.StopFlags)}))
+	s.npcBroadcast(f, settleRecord(f, to, move))
 }
 
-func (s *Server) knockPlayer(sink *frameSink, victim *Player, from [4]float64, attacker entergen.CustomValue,
-	move hiteffect.Move, turn bool) {
+// knockAdopted 客户端上报受控位移里这个 NPC 的落点（C2S m914 带对象句柄，
+// skillflash.go handleZhaoshiEnd）：官服收下并回停止记录对（女号包 758.179 上报 → 758.248
+// 回 350001e8；到 800 秒为止五次施放里每段位移之后的头一次上报各回一对）。只认这个 NPC
+// 正被服务端位移、落点离起点不远的那一段；一段位移只认头一次上报——它之后的上报不回
+// （738.115 震开之后 738.190 / 738.264 到的拉进落点各回了一对，738.790 / 738.878 到的震开
+// 落点没有回）。认过之后到点不再落服务端算的终点。返回是不是认了。
+func (s *Server) knockAdopted(f *npcFighter, pos [4]float64) bool {
+	f.mu.Lock()
+	if f.dead || f.knockAdopted || f.knockOpen.IsZero() || combatNow().After(f.knockOpen) ||
+		math.Hypot(pos[0]-f.knockFrom[0], pos[2]-f.knockFrom[2]) > f.knockRange {
+		f.mu.Unlock()
+		return false
+	}
+	f.pos, f.knockAdopted, f.knockPending = pos, true, false
+	move := f.knockMove
+	f.mu.Unlock()
+	s.npcBroadcast(f, stopRecords(f, pos, move))
+	return true
+}
+
+// objectIsPlayer m914 带的对象句柄（对象号 + 归属各 4 字节）是不是这个玩家自己。
+func objectIsPlayer(pl *Player, handle entergen.CustomInboundValue) bool {
+	return binary.LittleEndian.Uint32(handle.Raw[:4]) == pl.wireIdent().orFixed().objectID
+}
+
+// handleObjectPosition 客户端上报的「别的对象」的落点（C2S m914 带对象句柄）：只认受控
+// 位移里的 NPC（knockAdopted）。句柄对不上它所在场景里任何一个在打的 NPC、或者那个 NPC
+// 没在位移的，不动任何位置。
+func (s *Server) handleObjectPosition(pl *Player, pos [4]float64, handle entergen.CustomInboundValue) {
+	objectID, ownerID := binary.LittleEndian.Uint32(handle.Raw[:4]), binary.LittleEndian.Uint32(handle.Raw[4:])
+	pl.npcMu.Lock()
+	scene := pl.npcScene
+	pl.npcMu.Unlock()
+	if scene == "" || objectID == 0 {
+		return
+	}
+	f := s.existingFighter(scene, objectID)
+	if f == nil || f.spawn.OwnerID != ownerID {
+		return
+	}
+	s.knockAdopted(f, pos)
+}
+
+func (s *Server) knockPlayer(sink *frameSink, victim *Player, from [4]float64, attacker entergen.CustomValue, move hiteffect.Move) {
 	vst := &victim.combat
 	vst.mu.Lock()
 	s.ensureLiveLocked(vst, victim)
@@ -720,21 +853,20 @@ func (s *Server) knockPlayer(sink *frameSink, victim *Player, from [4]float64, a
 	count := vst.live.knocks
 	vst.mu.Unlock()
 	start := victim.roleState.Position
-	to, dx, dz := knockDest(from, start, move)
-	if turn {
-		to[3] = math.Atan2(dx, dz)
-	}
+	to, mx, mz := knockDest(from, start, move)
+	to[3] = math.Atan2(mx, mz)
 	for _, values := range knockFrames(playerValue(victim), attacker, move, count) {
 		sink.playerCustom(victim, 24, values...)
 	}
-	sink.player(victim, knockRecord(victim.wireIdent().orFixed(), start,
+	// 位移记录写终点（本人线路上的帧没有官服样本，按 NPC 的同形）；受击者客户端照它自驱。
+	sink.player(victim, knockRecord(victim.wireIdent().orFixed(), to,
 		float32(move.Speed), float32(-2*math.Pi), move.Motion2, move.Motion3, move.MoveFlags), nil)
-	s.after(time.Duration(move.MS)*time.Millisecond, func() { s.knockPlayerSettle(victim, to, start, count, move) })
+	s.after(time.Duration(move.MS)*time.Millisecond, func() { s.knockPlayerSettle(victim, to, start, count, stopParams(move)) })
 }
 
 // knockPlayerSettle 玩家受控位移到位：发停止记录。机器人没有客户端替它走，位置直接落
 // 终点；真人到这一刻还没上报过才认终点（上报过就以它的为准）。
-func (s *Server) knockPlayerSettle(victim *Player, to, start [4]float64, count int, move hiteffect.Move) {
+func (s *Server) knockPlayerSettle(victim *Player, to, start [4]float64, count int, stop knockMoveParams) {
 	if victim.State != PlOnline {
 		return
 	}
@@ -748,9 +880,21 @@ func (s *Server) knockPlayerSettle(victim *Player, to, start [4]float64, count i
 	if victim.bot != nil || victim.roleState.Position == start {
 		victim.roleState.Position = to
 	}
+	// 标志 0xa 的记录朝向折到 [0, 2π)（官服玩家自己的停止记录对第一条恒如此：764.992 的
+	// 3.73、第二条才是原值 −2.55）。受击者本人线路上的帧没有官服样本。
+	settled := to
+	settled[3] = float64(normalizeOrient(float32(to[3])))
 	sink := s.sinkFor(victim)
-	sink.player(victim, knockRecord(victim.wireIdent().orFixed(), to, 0, 0, move.Motion2, move.Motion3, move.StopFlags), nil)
+	sink.player(victim, knockRecord(victim.wireIdent().orFixed(), settled, 0, 0, stop.motion2, stop.motion3, stopFlagOf(stop)), nil)
 	sink.flush()
+}
+
+// stopFlagOf 停止记录第一条的标志（没写按 0xa）。
+func stopFlagOf(stop knockMoveParams) uint32 {
+	if stop.stop == 0 {
+		return stopFlagNormalized
+	}
+	return stop.stop
 }
 
 // knockRecord 玩家的 AllDest 记录（entergen.ServerAllDestFrame 的单条）。

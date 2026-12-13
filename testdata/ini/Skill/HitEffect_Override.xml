@@ -19,42 +19,59 @@
                     受控的载体 buff 在生效拍上重挂（只续时长）；随行 buff 首击全挂，其后
                     每次先摘再挂
       Unparried     1 = 只对没招架住的受击者生效（描述写了「未招架」）
-      IgnoreParry   1 = 招架中也生效（描述写了「无视招架」，或破架技）；没写的被招架住的
-                    一击不受控
+      IgnoreParry   1 = 招架中也生效（描述写了「无视招架」，或破架技）。被招架住的一击受不受
+                    控先看种类的 IgnoreParry（击飞开着：招架挡得住伤害、挡不住击飞），行里
+                    写了 Unparried 的仍然挡
       BreakParry    1 = 破架：受击者在招架中就松架，玩家对玩家另发破架提示 m24 12
       Buff          载体 buff（空 = 种类兜底 buff）；Riders 随控制一并挂的其它 buff（分号分隔）
-      State         受控期间推的 State（空 = 取种类缺省；种类没有缺省的取载体 buff 的动作行）
+      State         受控期间的 State（空 = 取种类缺省；种类没有缺省的取载体 buff 的动作行）
       HitBuff HitBuffMS
                     命中硬直 buff 与它的时长（毫秒）：首击挂到受击者身上的「被这一招
                     打中」标记（抓包：buf_<命中动作> 3 秒）
       Knock FromBeat
-                    位移变体与起始拍：pushpull = 偶数拍推离、奇数拍拉回（第几击起算）；
-                    空 = 按种类的位移形态（击退 / 击飞），FromBeat 缺省 1（首击起）
+                    位移形态与起始拍：push 击退 / pull 拉近 / launch 击飞，空 = 按种类的位移
+                    形态；FromBeat 缺省 1（首击起）。一个拍一条行：同一招的第 2、3 拍各写
+                    Beat="2" / Beat="3" 的行
       Dist DistAbs MoveMS Speed Motion2 Motion3 MoveFlags StopFlags
-                    覆写种类的位移参数：Dist = 位移距离（米），缺省是「从目标站的地方再挪
-                    这么远」，DistAbs="1" 是「停在离攻击者这么远」（抓包复原的推—拉才用：
-                    站得比 Dist 远的目标按它算会被击退成拉近）；MoveMS 到位时长，其余是
-                    位移记录的运动参数；Alt 开头的同一组是 pushpull 拉回那一拍的
+                    覆写位移参数：Dist = 位移距离（米），缺省是「从目标站的地方再挪
+                    这么远」，DistAbs="1" 是「停在离攻击者这么远」（抓包复原的震开用）；
+                    拉近恒按「停在离攻击者这么远」算，已贴进这么近的照挪这么远；MoveMS
+                    到点时长，其余是位移记录的运动参数（停止记录 / 停止记录对沿用同一组）
       Lua           兜底脚本路径：非空时命中调脚本的 on_hit(self, skill, target, beat)，
                     不走通用引擎
       Cond          不生效的原因（Enabled=0 时写）
       Source        依据：capture 官服抓包 / manual 人工裁决-->
 <Object>
-  <!--任务技能「推—拉」：女号包 731~800s 逐帧复原（原先写死在 combatreact.go hitSpecs /
-      combatcontrol.go）。命中动作 CS_wd_tjq08，判定帧 333 / 6000 / 7934ms。
-      首击：挂 41（击晕 4 秒）→ 挂 42（减速 8 秒）→ State=hurt_stun_2 → 挂 buf_CS_wd_tjq08
-      （命中硬直 3 秒）；其后每拍：重加 41 → 摘 42 → 挂 42 → c56 → c78 → 位移记录，
-      第 2 拍推离（停在 5.3 米外 / 850 毫秒）、第 3 拍拉回身前（0.7 米 / 250 毫秒）。
-      Beat=all：三拍都重挂；位移从第 2 拍起。DistAbs：停下的位置按「离攻击者多远」算
-      （抓包里推离后停在 5.3 米外、拉回停在身前 0.7 米，都是离攻击者的距离）。-->
-  <Property ID="skill_musejuben_4" Kind="stun" Enabled="1" Beat="all" DurMS="4000"
+  <!--任务技能「开太极」：女号包 731~800 秒两次施放（731 / 751 秒）逐帧复原，一拍一行
+      （原先写死在 combatreact.go hitSpecs / combatcontrol.go）。命中动作 CS_wd_tjq08，判定帧
+      333 / 6000 / 7934ms。
+      第 1 拍：挂 41（击晕 4 秒）→ 挂 42（减速 8 秒）→ State=hurt_stun_2 → 挂 buf_CS_wd_tjq08
+      （命中硬直 3 秒）。
+      第 2 拍 拉进：重加 41 → 摘 42 → 挂 42 → c56 → c78 → 位移记录（终点与运动方向），
+      目标朝着施法者挪、停在离施法者 0.5 米处（速度 2，约 850 毫秒；782.369 那一拍远处
+      目标的终点离玩家 0.500 米，已贴身的照挪 0.5 米穿到另一侧），朝向转为朝着施法者；
+      客户端演完上报落点（记录后 0.77～1.03 秒），回停止记录对（758.179 上报 → 758.248：
+      标志 0xa / 0x600）。
+      第 3 拍 震开：同上，沿各自方向甩到离施法者 5.5 米外（速度 8、跳起速度 7.8、重力
+      30.4，约 700 毫秒；738.115 那一拍五个终点在 5.1~5.8 米），朝向转为背朝施法者。
+      DistAbs：终点按「离攻击者多远」算。
+      2026-12-13 订正：原行把两拍写反了（第 2 拍推到 5.3 米外、第 3 拍拉回身前 0.7 米），
+      并用 Knock=pushpull 按拍号奇偶交替；按 m914 上报与 0x2C 记录重解后是先拉进后震开。-->
+  <Property ID="skill_musejuben_4" Kind="stun" Enabled="1" Beat="1" DurMS="4000"
             Buff="buf_skill_musejuben_41" Riders="buf_skill_musejuben_42"
             State="hurt_stun_2"
             HitBuff="buf_CS_wd_tjq08" HitBuffMS="3000"
-            Knock="pushpull" FromBeat="2"
-            Dist="5.3" DistAbs="1" MoveMS="850" Speed="2" Motion2="4" Motion3="8" MoveFlags="0x2602" StopFlags="0xa"
-            AltDist="0.7" AltDistAbs="1" AltMoveMS="250" AltSpeed="8" AltMotion2="7.8" AltMotion3="30.4"
-            Source="capture" Clause="推—拉：命中击晕并减速，第 2 拍起每击击退（推离与拉回交替）"/>
+            Source="capture" Clause="命中击晕并减速"/>
+  <Property ID="skill_musejuben_4" Kind="stun" Enabled="1" Beat="2" DurMS="4000"
+            Buff="buf_skill_musejuben_41" Riders="buf_skill_musejuben_42"
+            State="hurt_stun_2"
+            Knock="pull" Dist="0.5" MoveMS="850" Speed="2" Motion2="4" Motion3="8" MoveFlags="0x2602" StopFlags="0xa"
+            Source="capture" Clause="第 2 拍把目标拉到身前"/>
+  <Property ID="skill_musejuben_4" Kind="stun" Enabled="1" Beat="3" DurMS="4000"
+            Buff="buf_skill_musejuben_41" Riders="buf_skill_musejuben_42"
+            State="hurt_stun_2"
+            Knock="push" Dist="5.5" DistAbs="1" MoveMS="700" Speed="8" Motion2="7.8" Motion3="30.4" MoveFlags="0x2602" StopFlags="0xa"
+            Source="capture" Clause="第 3 拍把周围目标震开"/>
 
   <!--破架普攻（monc050600）：被招架的一击之后挂 buf_CantParry 3 秒并踢出格挡态——
       jn1 146.284 挂、149.295 摘（定义档行 82101 的 LifeTime 是 5000，生命期取抓包值）。
@@ -69,4 +86,12 @@
   <Property ID="CS_wd_tjj05" Kind="noparry" Enabled="1" Beat="all" DurMS="3000"
             Buff="buf_CantParry" IgnoreParry="1" BreakParry="1"
             Source="capture" Clause="破架：命中后挂 buf_CantParry 并踢出格挡态"/>
+
+  <!--按描述生成的拉进行里，原句不是「把目标拉过来」的两处（整招关掉这一种，其余种类照旧）。-->
+  <Property ID="skill_clone034_yhc_ywx09" Kind="pull" Enabled="0"
+            Cond="原句「拉扯影响范围20米」只说了作用范围，没说把目标拉到哪"
+            Source="manual" Word="拉扯" Clause="拉扯影响范围20米"/>
+  <Property ID="skill_jjgc_ghlz_003" Kind="pull" Enabled="0"
+            Cond="原句说的是拖拽目标时出现 QTE，不是命中拉近"
+            Source="manual" Word="拖拽" Clause="拖拽目标将出现QTE"/>
 </Object>

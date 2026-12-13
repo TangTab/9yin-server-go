@@ -24,16 +24,21 @@
                   效果行指定）。受控的时长、摘除都跟着这个 buff 走
       State       受控期间推给目标的 State（空 = 不推；效果行给了 buff 动作行的取动作）
       Interrupt   1 = 落地时打断目标在途的施放
+      IgnoreParry 1 = 被招架住的一击也照样落控。缺省（不写）是招架住就不受控；效果行写了
+                  Unparried（描述「未招架」）的仍然挡。击飞开着的依据是用户裁决（2026-12-13：
+                  「招架会防住大量效果，但防不了击飞——会挡住伤害，但击飞的效果在」）；两份
+                  官服包里没有被招架后接着击飞的样本
       Immune      目标身上带这个属性位时不受这一种控制（空 = 只看霸体位 CantHitEffect）
       Hurt        受控开始时给目标推的受击动作（m18 的动作名；空 = 不推）
-      Move        位移形态：空 = 原地 / push 击退（c56 → c78 → 位移记录）/ launch 击飞
-                  （c56 → c79 + 位移记录）
+      Move        位移形态：空 = 原地 / push 击退（c56 → c78 → 位移记录，离开攻击者）/
+                  launch 击飞（c56 → c79 + 位移记录，离开攻击者）/ pull 拉近（c56 → c78 →
+                  位移记录，拉向攻击者）
       Dist        位移距离（米）：从目标站的地方沿「攻击者 → 目标」再挪这么远；DistAbs="1"
-                  时是停在离攻击者这么远（只给抓包复原的推—拉用，见 HitEffect_Override.xml）；
-                  MoveMS 位移到位时长（毫秒）
+                  时是停在离攻击者这么远；pull 恒按「停在离攻击者这么远」算，已经贴进这么
+                  近的照挪这么远（穿过攻击者停到另一侧）；MoveMS 位移到位时长（毫秒）
       Speed Motion2 Motion3 MoveFlags StopFlags
-                  位移记录（AllDest）的运动参数：速度、跳起速度、重力、移动记录与停止
-                  记录的移动标志位
+                  位移记录（AllDest）的运动参数：速度、跳起速度、重力、移动记录的移动标志位、
+                  停止记录对第一条的标志位（第二条恒 0x600）；位移记录写的是终点与运动方向
       MoveAction  位移帧带的动作名（击飞 c79 的 hurt_f_1_l）-->
 <Object>
   <!--击晕类。State=hurt_stun_2 是官服受击硬直态（女号包 731.440；群战包 hurt_stun_2×12，
@@ -64,11 +69,12 @@
   <Property ID="disarm" Name="缴械" Words="缴械|无法攻击|无法使用武器攻击"
             Enabled="1" DefaultMS="3000" BriefMS="1500" MaxMS="20000"
             Block="attack" Props="CantAttack" Buff="buf_cant_disarm_01"/>
-  <!--击退：位移形态 push。帧序与运动参数取自女号包（c56 → c78 → 移动记录 → 停止记录，
-      757.405 → 758.248）；距离与时长是缺省值：描述写「击退 N 米」的产物行按 N 覆写距离
-      （再挪 N 米），抓包那一招推到 5.3 米外 / 850 毫秒是任务技能推—拉的专属参数，在
-      HitEffect_Override.xml 里。击退不封招（群战包：击退后可立即反击），受控时长只是滑行
-      期间的行走闸。-->
+  <!--击退：位移形态 push。帧与运动参数取自女号包任务技能的受控位移（c56 → c78 → 位移
+      记录 → 客户端上报落点 → 停止记录对，757.405 → 758.179 → 758.248）：速度 2、跳起速度 4、
+      重力 8 是那一拍拉进的值，纯击退（离开攻击者）没有单独的样本，按同形取；距离与时长
+      是缺省值，产物行写了 Dist 的按行覆写；抓包那一招的震开（停在 5.5 米外 / 700 毫秒）是
+      任务技能的专属参数，在 HitEffect_Override.xml 里。
+      击退不封招（群战包：击退后可立即反击），受控时长只是滑行期间的行走闸。-->
   <Property ID="push" Name="击退" Words="击退|震退"
             Enabled="1" DefaultMS="500" MaxMS="20000"
             Block="move" Props="CantMove" Buff="buf_CantMove" Immune="CantHitBackEffect"
@@ -76,14 +82,31 @@
             MoveFlags="0x2602" StopFlags="0xa"/>
   <!--击飞：位移形态 launch。c56 + c79 同毫秒、State=hurt_spitout 取自群战包（1.967 秒）；
       浮空记录 0x1702（跳起速度 5.5 / 重力 9.8，滞空约 1.1 秒）按旁观者位移记录的方言推，
-      没有官服样本——真机不对先改这里。-->
+      没有官服样本——真机不对先改这里。IgnoreParry：招架挡得住伤害、挡不住击飞（用户
+      裁决，见文件头）。-->
   <Property ID="launch" Name="击飞" Words="击飞|震飞|挑飞"
             Enabled="1" DefaultMS="1500" MaxMS="20000"
             Block="move,skill,item,qinggong,parry,attack"
             Props="CantMove,CantUseSkill,CantUseItem,CantUseQingGong,CantParry,CantAttack"
-            Buff="buf_cant_flurry_01" State="hurt_spitout" Interrupt="1" Immune="CantHitOutEffect"
+            Buff="buf_cant_flurry_01" State="hurt_spitout" Interrupt="1" IgnoreParry="1" Immune="CantHitOutEffect"
             Move="launch" Dist="3" MoveMS="1100" Speed="8" Motion2="5.5" Motion3="9.8"
             MoveFlags="0x1702" StopFlags="0xa" MoveAction="hurt_f_1_l"/>
+  <!--拉近：位移形态 pull，帧与击退同形（c56 → c78 → 位移记录 → 客户端上报落点 → 停止记录
+      对）。参数取自女号包任务技能「开太极」第 2 拍（五次施放：737.115 / 757.405 / 782.369 /
+      798.851）：速度 2、跳起速度 4、重力 8、标志 0x2602，落点上报在记录后 0.77～1.03 秒到
+      （按 850 毫秒算）。终点是「朝着攻击者挪，停在离攻击者 0.5 米处」——远处目标的终点离
+      玩家 0.500 米（782.369 的两个）；已经贴进 0.5 米的照挪 0.5 米、穿过攻击者停到另一侧
+      （798.851 离玩家 0.17 米、0.34 米的两个各挪了 0.50 米）。
+      拉近本身不是控制，只封位移期间的行走；描述里同时写了击晕 / 定身的由那几种类的行
+      各自落。终点一律按「离攻击者多远」算：描述里「拉到某物 / 某处中央」的（拉扯至黑子
+      中央这类）终点不准，真机不对在 HitEffect_Override.xml 里关行。兜底载体
+      buf_control_02 自身不带属性行，CantMove 由引擎补；图标表现待真机。免疫位沿用击退的
+      CantHitBackEffect（数据里没有拉近专用的免疫位）。-->
+  <Property ID="pull" Name="拉近" Words="拉近|拉至|拉到|拉扯|拉拽|拖拽|拽至|拖至|牵引"
+            Enabled="1" DefaultMS="850" MaxMS="20000"
+            Block="move" Props="CantMove" Buff="buf_control_02" Immune="CantHitBackEffect"
+            Move="pull" Dist="0.5" MoveMS="850" Speed="2" Motion2="4" Motion3="8"
+            MoveFlags="0x2602" StopFlags="0xa"/>
   <!--击倒：服务端受控（封位 / 冻结 AI / 打断），不位移。两份官服包里都没有击倒的 State
       样本：State 取招式族 buff 的动作行（interactNN），没有就不推；招式表判定帧自带
       trigger_hitdown 的拍由客户端自播倒地动画。Hurt 留口（受控开始时推的 m18 动作名，

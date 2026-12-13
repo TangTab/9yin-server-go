@@ -96,15 +96,16 @@ func parseBlock(s string) (Block, error) {
 
 // 位移形态（Move.Kind）。
 const (
-	MovePush   = "push"   // 击退：c56 → c78 → 位移记录
-	MoveLaunch = "launch" // 击飞：c56 → c79 + 位移记录
+	MovePush   = "push"   // 击退：c56 → c78 → 位移记录，离开攻击者
+	MoveLaunch = "launch" // 击飞：c56 → c79 + 位移记录，离开攻击者
+	MovePull   = "pull"   // 拉近：c56 → c78 → 位移记录，拉向攻击者（停在离攻击者 Dist 处）
 )
 
 // Move 位移参数（受控位移的帧与 AllDest 记录）。零值字段表示「不位移」。
 type Move struct {
-	Kind      string  // 空 = 不位移；push / launch
+	Kind      string  // 空 = 不位移；push / launch / pull
 	Dist      float64 // 位移距离（米）：沿攻击者 → 受击者的方向挪动多少；DistAbs 时是停在离攻击者多远
-	DistAbs   bool    // Dist 是「停在离攻击者的距离」而不是「挪动的距离」（抓包复原的推—拉）
+	DistAbs   bool    // Dist 是「停在离攻击者的距离」而不是「挪动的距离」（抓包复原的震开；拉近恒按它算）
 	MS        int     // 到位时长（毫秒）
 	Speed     float32 // 记录的速度位
 	Motion2   float32 // 跳起速度
@@ -160,14 +161,15 @@ type Kind struct {
 	BriefMS   int // 描述写的是「短暂 / 数秒」时的时长
 	MaxMS     int // 时长上限（0 = 不截）
 
-	Block     Block
-	Props     []string // 受控期间置位的属性位
-	Buff      string   // 兜底载体 buff
-	State     string   // 受控期间推的 State
-	Interrupt bool     // 落地时打断在途施放
-	Immune    string   // 目标带这个属性位时不受控
-	Hurt      string   // 受控开始时推的受击动作（m18）
-	Move      Move
+	Block       Block
+	Props       []string // 受控期间置位的属性位
+	Buff        string   // 兜底载体 buff
+	State       string   // 受控期间推的 State
+	Interrupt   bool     // 落地时打断在途施放
+	IgnoreParry bool     // 被招架住的一击也照样落控（击飞：招架挡得住伤害、挡不住击飞）；效果行写了 Unparried 的仍然挡
+	Immune      string   // 目标带这个属性位时不受控
+	Hurt        string   // 受控开始时推的受击动作（m18）
+	Move        Move
 }
 
 // Duration 时长（毫秒）：描述写明且不超过上限取描述的；写「短暂」取 BriefMS；没写取
@@ -210,10 +212,9 @@ type Effect struct {
 	HitBuffMS int
 	State     string // 受控期间的 State（空 = 取 buff 动作行，再空取种类缺省）
 
-	Knock    string // 位移变体：pushpull = 偶数拍推离、奇数拍拉回
+	Knock    string // 位移形态改写：push 击退 / pull 拉近 / launch 击飞（空 = 种类的位移形态）
 	FromBeat int    // 位移从第几击起（1 基）
-	Move     Move   // 覆写种类的位移参数
-	Alt      Move   // pushpull 拉回那一拍的位移参数
+	Move     Move   // 覆写位移参数
 
 	Lua          string // 兜底脚本（非空时命中调脚本，不走通用引擎）
 	Cond         string // 不生效的原因
@@ -389,7 +390,13 @@ func LoadKinds(root string) (*Catalog, error) {
 
 // Load 装载一个数据根的 ini/Skill：种类表必须有着；效果产物缺席不算错（只有订正
 // 行生效）；订正表缺席也不算错。目录里同 ID 的行首见胜出。
-func Load(root string) (*Catalog, error) {
+func Load(root string) (*Catalog, error) { return load(root, true) }
+
+// LoadProduct 只装载种类表与生成产物、不并订正表（生成器回读产物用：订正会顶掉同键
+// 的生成行、把某招整批关掉，并表之后的行数对不上是订正的结果，不是产物坏了）。
+func LoadProduct(root string) (*Catalog, error) { return load(root, false) }
+
+func load(root string, withOverrides bool) (*Catalog, error) {
 	dir := filepath.Join(root, filepath.FromSlash(Dir))
 	cat, err := LoadKinds(root)
 	if err != nil {
@@ -401,9 +408,11 @@ func Load(root string) (*Catalog, error) {
 	} else if err := cat.loadEffects(raw, false); err != nil {
 		return nil, fmt.Errorf("hiteffect: %s: %w", EffectFile, err)
 	}
-	if raw, err = res.ReadFile(filepath.Join(dir, filepath.FromSlash(OverrideFile))); err == nil {
-		if err := cat.loadEffects(raw, true); err != nil {
-			return nil, fmt.Errorf("hiteffect: %s: %w", OverrideFile, err)
+	if withOverrides {
+		if raw, err = res.ReadFile(filepath.Join(dir, filepath.FromSlash(OverrideFile))); err == nil {
+			if err := cat.loadEffects(raw, true); err != nil {
+				return nil, fmt.Errorf("hiteffect: %s: %w", OverrideFile, err)
+			}
 		}
 	}
 	if err := cat.check(); err != nil {
@@ -553,6 +562,7 @@ func parseKind(r map[string]string) (Kind, error) {
 	k.Block = block
 	k.Props = splitList(r["Props"], ",")
 	k.Interrupt = flag(r["Interrupt"], false)
+	k.IgnoreParry = flag(r["IgnoreParry"], false)
 	if k.DefaultMS, err = nonNegative(r["DefaultMS"], "DefaultMS"); err != nil {
 		return k, err
 	}
@@ -563,7 +573,7 @@ func parseKind(r map[string]string) (Kind, error) {
 		return k, err
 	}
 	move := Move{Kind: strings.ToLower(strings.TrimSpace(r["Move"])), Action: r["MoveAction"]}
-	if move.Kind != "" && move.Kind != MovePush && move.Kind != MoveLaunch {
+	if !knownMove(move.Kind) {
 		return k, fmt.Errorf("Move 不认识 %q", move.Kind)
 	}
 	if move.Kind != "" {
@@ -656,14 +666,21 @@ func (c *Catalog) parseEffect(r map[string]string, override bool) (Effect, error
 	if e.FromBeat == 0 {
 		e.FromBeat = 1
 	}
-	if e.Knock != "" && e.Knock != "pushpull" {
+	if !knownMove(e.Knock) {
 		return e, fmt.Errorf("Knock 不认识 %q", e.Knock)
 	}
-	if e.Move, err = parseMove(r, ""); err != nil {
+	if e.Move, err = parseMove(r); err != nil {
 		return e, err
 	}
-	if e.Alt, err = parseMove(r, "Alt"); err != nil {
-		return e, err
+	// 位移的种类、改了位移形态的行都要有距离与到位时长（行里没写的取种类缺省）。
+	if !wildcard {
+		move := c.kinds[e.Kind].Move.Merge(e.Move)
+		if e.Knock != "" {
+			move.Kind = e.Knock
+		}
+		if move.Kind != "" && (move.Dist <= 0 || move.MS <= 0) {
+			return e, fmt.Errorf("位移要给 Dist 与 MoveMS")
+		}
 	}
 	if !wildcard && !e.Enabled && e.Cond == "" {
 		return e, fmt.Errorf("关着的行要写 Cond 说明原因")
@@ -671,18 +688,23 @@ func (c *Catalog) parseEffect(r map[string]string, override bool) (Effect, error
 	return e, nil
 }
 
-// parseMove 效果行里的位移覆写列；prefix 区分推离与拉回两套。
-func parseMove(r map[string]string, prefix string) (Move, error) {
-	move := Move{Kind: strings.ToLower(strings.TrimSpace(r[prefix+"Move"])), Action: r[prefix+"MoveAction"]}
-	move.Dist = number(r[prefix+"Dist"])
-	move.DistAbs = flag(r[prefix+"DistAbs"], false)
-	move.MS = int(number(r[prefix+"MoveMS"]))
-	move.Speed, move.Motion2, move.Motion3 = float32(number(r[prefix+"Speed"])), float32(number(r[prefix+"Motion2"])), float32(number(r[prefix+"Motion3"]))
+// knownMove 位移形态（空 = 不位移）。
+func knownMove(kind string) bool {
+	return kind == "" || kind == MovePush || kind == MoveLaunch || kind == MovePull
+}
+
+// parseMove 效果行里的位移覆写列。
+func parseMove(r map[string]string) (Move, error) {
+	move := Move{Kind: strings.ToLower(strings.TrimSpace(r["Move"])), Action: r["MoveAction"]}
+	move.Dist = number(r["Dist"])
+	move.DistAbs = flag(r["DistAbs"], false)
+	move.MS = int(number(r["MoveMS"]))
+	move.Speed, move.Motion2, move.Motion3 = float32(number(r["Speed"])), float32(number(r["Motion2"])), float32(number(r["Motion3"]))
 	var err error
-	if move.MoveFlags, err = flags(r[prefix+"MoveFlags"]); err != nil {
+	if move.MoveFlags, err = flags(r["MoveFlags"]); err != nil {
 		return move, err
 	}
-	move.StopFlags, err = flags(r[prefix+"StopFlags"])
+	move.StopFlags, err = flags(r["StopFlags"])
 	return move, err
 }
 

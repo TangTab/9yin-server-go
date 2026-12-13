@@ -355,7 +355,8 @@ func (s *Server) npcResolveHit(f *npcFighter, seq int, ref npcSkillRef, plan hit
 	// 格挡态就不必拆包。
 	if !result.Miss {
 		at := hitBeat{index, len(plan.times)}
-		if control := s.controlAt(pl, ref.def.ID, at); control != nil {
+		// 受控行按 NPC 这一招的等级查（不是受击玩家的——它没学过就一律成了 1 级）。
+		if control := s.controlAt(ref.def.ID, ref.def.Level, at, nil); control != nil {
 			breaks := controlBreaksParry(control)
 			s.applyHitControl(sink, playerVictim(pl), control, npcHandle(f), nil, npcPos, sink.npcValue(f), at, result.Parried)
 			pl.parryMu.Lock()
@@ -589,7 +590,8 @@ func (s *Server) npcRespawn(f *npcFighter, deathSeq int) {
 	f.clearBuffSourcesLocked()
 	f.dead, f.hp, f.buffs = false, f.maxHPLocked(), nil
 	f.logic, f.target, f.cast, f.fightAt, f.moving = logicNormal, 0, nil, time.Time{}, false
-	f.knockbacks, f.knockSeq = 0, f.knockSeq+1 // 击退计数重来；死前的位移到位回调作废
+	f.knockbacks, f.knockSeq = 0, f.knockSeq+1                              // 击退计数重来；死前的位移到位回调作废
+	f.knockOpen, f.knockAdopted, f.knockPending = time.Time{}, false, false // 死前那段位移的落点上报也不再认
 	f.ctrlState = ""
 	f.gather = nil // 采集点回场：次数簿记重来（lifegather.go）
 	f.pos = [4]float64{float64(f.spawn.X), float64(f.spawn.Y), float64(f.spawn.Z), float64(f.spawn.Orient)}
