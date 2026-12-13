@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--命中控制效果·手维护订正（数据根 ini\Skill\HitEffect_Override.xml，仓内先落散文件、并入
+    资源层后经 res 读）。与生成物 Skill_HitEffect.xml 同格式，按技能优先：
+
+      · 同一招、同一等级、同一种类、同一拍的效果行，这里有的以这里为准（改行 / 关行）；
+      · 这里多出来的种类是加行（生成器按描述没解析出来的）；
+      · Kind="*" 且 Enabled="0"：这一招（Level=0 是全部等级）的生成行整批关掉；
+      · 只想关某一拍写 Beat（空 = 缺省拍，all / last / 第几击的数字）。
+
+    行的列（没写的取缺省）：
+      ID Level      技能 ConfigID；等级（0 = 全部等级）
+      Kind          控制种类 ID（ControlKind.xml）
+      Enabled       1 / 0；关着的行要写 Cond 说明为什么
+      DurMS         受控时长（毫秒；0 = 载体 buff 自带的生命期，再没有取种类缺省）
+      Chance        几率（百分比，缺省 100）
+      Target        victim 受击者（缺省）/ attacker 出招的人 / self 自己
+      Beat          生效拍：空 = 缺省拍 / all 每击 / last 最后一击 / 数字 第几击
+      Unparried     1 = 只对没招架住的受击者生效（描述写了「未招架」）
+      IgnoreParry   1 = 招架中也生效（描述写了「无视招架」，或破架技）
+      BreakParry    1 = 破架：受击者在招架中就松架，玩家对玩家另发破架提示 m24 12
+      Buff          载体 buff（空 = 种类兜底 buff）；Riders 随控制一并挂的其它 buff
+                    （分号分隔；首击全挂，其后每次先摘再挂）
+      HitBuff HitBuffMS
+                    命中硬直 buff 与它的时长（毫秒）：首击挂到受击者身上的「被这一招
+                    打中」标记（抓包：buf_<命中动作> 3 秒）
+      State         受控期间推的 State（空 = 取 buff 的动作行，再空取种类缺省）
+      Knock FromBeat
+                    位移变体与起始拍：pushpull = 偶数拍推离、奇数拍拉回（第几击起算）；
+                    空 = 按种类的位移形态，FromBeat 缺省 1（首击起）
+      Dist MoveMS Speed Motion2 Motion3
+                    覆写种类的位移参数；Alt 开头的五列是 pushpull 拉回那一拍的
+      Lua           兜底脚本路径：非空时命中调脚本的 on_hit(self, skill, target, beat)，
+                    不走通用引擎
+      Cond          不生效的原因（Enabled=0 时写）
+      Source        依据：capture 官服抓包 / manual 人工裁决-->
+<Object>
+  <!--任务技能「推—拉」：女号包 731~800s 逐帧复原（原写死在 combatreact.go hitSpecs /
+      combatcontrol.go）。命中动作 CS_wd_tjq08，判定帧 333 / 6000 / 7934ms。
+      首击：挂 41（击晕 4 秒）→ 挂 42（减速 8 秒）→ State=hurt_stun_2 → 挂 buf_CS_wd_tjq08
+      （命中硬直 3 秒）；其后每拍：重加 41 → 摘 42 → 挂 42 → c56 → c78 → 位移记录，
+      第 2 拍推离（5.3 米 / 850 毫秒）、第 3 拍拉回身前（0.7 米 / 250 毫秒）。-->
+  <Property ID="skill_musejuben_4" Kind="stun" Enabled="1" DurMS="4000"
+            Buff="buf_skill_musejuben_41" Riders="buf_skill_musejuben_42"
+            HitBuff="buf_CS_wd_tjq08" HitBuffMS="3000"
+            Knock="pushpull" FromBeat="2"
+            Dist="5.3" MoveMS="850" Speed="2" Motion2="4" Motion3="8"
+            AltDist="0.7" AltMoveMS="250" AltSpeed="8" AltMotion2="7.8" AltMotion3="30.4"
+            Source="capture" Clause="推—拉：命中击晕并减速，第 2 拍起每击击退（推离与拉回交替）"/>
+
+  <!--破架普攻（monc050600）：被招架的一击之后挂 buf_CantParry 3 秒并踢出格挡态——
+      jn1 146.284 挂、149.295 摘（定义档行 82101 的 LifeTime 是 5000，生命期取抓包值）。-->
+  <Property ID="default_break_parry_skill" Kind="noparry" Enabled="1" DurMS="3000"
+            Buff="buf_CantParry" IgnoreParry="1" BreakParry="1"
+            Source="capture" Clause="破架：被招架的一击之后 CantParry=1 → 摘 BuffInParry"/>
+
+  <!--玩家对玩家的破架技（队伍.pcapng 2921.338 / 2921.347）：命中后挂 buf_CantParry 3.0 秒
+      → 摘 BuffInParry 踢出格挡态，另发破架提示 m24 12。每击 body_hit_3_self 受击特效仍在
+      combatreact.go hitSpecs（那不是控制）。-->
+  <Property ID="CS_wd_tjj05" Kind="noparry" Enabled="1" DurMS="3000"
+            Buff="buf_CantParry" IgnoreParry="1" BreakParry="1"
+            Source="capture" Clause="破架：命中后挂 buf_CantParry 并踢出格挡态"/>
+</Object>

@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--命中控制种类（手维护；数据根 ini\Skill\ControlKind.xml，仓内先落散文件、并入资源层后经 res 读）。
+
+    招式命中附带的控制（击晕 / 定身 / 击退……）按种类定义。招式这一维在
+    Skill_HitEffect.xml（tools/datagen hiteffect 按招式描述生成）与
+    HitEffect_Override.xml（手维护订正）里，一行只写种类 ID、时长、几率、拍号。
+    Go 只留通用引擎（internal/fssoloworld/control.go）：种类表说封什么、挂什么、
+    推什么帧。帧形与证据强度见 docs/combat/技能命中效果与控制建模.md。
+
+    一行的列：
+      ID          种类 ID（行键）
+      Name        中文名
+      Words       招式描述里的词（| 分隔）。生成器拿它把描述解析成效果；同一个词不能
+                  属于两个种类
+      Enabled     1 / 0：整个种类的开关（关了生成器不产这一类、引擎不认这一类）
+      DefaultMS   描述没写时长时的受控时长（毫秒）
+      BriefMS     描述写的是「短暂 / 数秒」时的时长（缺省取 DefaultMS）
+      MaxMS       受控时长上限（描述写了更长的按它截）
+      Block       服务端闸封哪些动作（逗号分隔）：move 行走 / skill 出招（含普攻）/
+                  item 用道具 / qinggong 轻功 / parry 招架 / attack 普攻
+      Props       受控期间给目标置位的属性位（逗号分隔）：玩家进属性面板（按 diff 推给
+                  客户端），NPC 进属性容器。载体 buff 自带这些位的不重复加
+      Buff        兜底载体 buff：招式族里没有对得上种类的 buff 时挂它（空 = 必须由
+                  效果行指定）。受控的时长、摘除都跟着这个 buff 走
+      State       受控期间推给目标的 State（空 = 不推；效果行给了 buff 动作行的取动作）
+      Interrupt   1 = 落地时打断目标在途的施放
+      Immune      目标身上带这个属性位时不受这一种控制（空 = 只看霸体位 CantHitEffect）
+      Hurt        受控开始时给目标推的受击动作（m18 的动作名；空 = 不推）
+      Move        位移形态：空 = 原地 / push 击退（c56 → c78 → 位移记录）/ launch 击飞
+                  （c56 → c79 + 位移记录）
+      Dist        位移距离（米）；MoveMS 位移到位时长（毫秒）
+      Speed Motion2 Motion3 MoveFlags StopFlags
+                  位移记录（AllDest）的运动参数：速度、跳起速度、重力、移动记录与停止
+                  记录的移动标志位
+      MoveAction  位移帧带的动作名（击飞 c79 的 hurt_f_1_l）-->
+<Object>
+  <!--击晕类。State=hurt_stun_2 是官服受击硬直态（女号包 731.440；群战包 hurt_stun_2×12，
+      恢复中位 2.62 秒）。属性位六件＝真实树 220 个全控 buff 的行集（buf_xuanyun 同）。-->
+  <Property ID="stun" Name="击晕" Words="击晕|眩晕|晕眩|昏迷|点穴|冰冻|冻结|魅惑|失去行动|全身麻痹|周身麻痹|无法移动和出招"
+            Enabled="1" DefaultMS="3000" BriefMS="1500" MaxMS="20000"
+            Block="move,skill,item,qinggong,parry,attack"
+            Props="CantMove,CantUseSkill,CantUseItem,CantUseQingGong,CantParry,CantAttack"
+            Buff="buf_xuanyun" State="hurt_stun_2" Interrupt="1"/>
+  <!--定身：只封行走。属性位 CantMove＝真实树 522 个定身类 buff 的行集。不打断出招。-->
+  <Property ID="root" Name="定身" Words="定身|定住|束缚|无法移动|不能移动"
+            Enabled="1" DefaultMS="3000" BriefMS="1500" MaxMS="20000"
+            Block="move" Props="CantMove" Buff="buf_cant_cantmove_01"/>
+  <!--封招：只封出招（普攻也是技能）。-->
+  <Property ID="silence" Name="封招" Words="封招|沉默|无法出招|不能出招"
+            Enabled="1" DefaultMS="3000" BriefMS="1500" MaxMS="20000"
+            Block="skill" Props="CantUseSkill" Buff="buf_cant_cantcirculate_01"/>
+  <!--禁轻功。-->
+  <Property ID="banqinggong" Name="禁轻功" Words="禁轻功|无法使用轻功"
+            Enabled="1" DefaultMS="4000" BriefMS="1500" MaxMS="20000"
+            Block="qinggong" Props="CantUseQingGong" Buff="buf_jiankong_jinqinggong"/>
+  <!--不可招架。buf_CantParry 是破架技（default_break_parry_skill / CS_wd_tjj05）官服抓包
+      挂的那一个（jn1 146.284 / 队伍包 2921.338）。-->
+  <Property ID="noparry" Name="不可招架" Words="不可招架|无法招架|不能招架"
+            Enabled="1" DefaultMS="3000" BriefMS="1500" MaxMS="20000"
+            Block="parry" Props="CantParry" Buff="buf_CantParry"/>
+  <!--缴械：封普攻。兜底 buff buf_cant_disarm_01 自身不带属性行，CantAttack 由引擎补。-->
+  <Property ID="disarm" Name="缴械" Words="缴械|无法攻击|无法使用武器攻击"
+            Enabled="1" DefaultMS="3000" BriefMS="1500" MaxMS="20000"
+            Block="attack" Props="CantAttack" Buff="buf_cant_disarm_01"/>
+  <!--击退：位移形态 push。帧序与运动参数取自女号包（c56 → c78 → 移动记录 → 停止记录，
+      757.405 → 758.248）；距离与时长是缺省值（抓包那一招推 5.3 米 / 850 毫秒是任务技能
+      推—拉的专属参数，在 HitEffect_Override.xml 里）。击退不封招（群战包：击退后可立即
+      反击），受控时长只是滑行期间的行走闸。-->
+  <Property ID="push" Name="击退" Words="击退|震退"
+            Enabled="1" DefaultMS="500" MaxMS="20000"
+            Block="move" Props="CantMove" Buff="buf_CantMove" Immune="CantHitBackEffect"
+            Move="push" Dist="3" MoveMS="500" Speed="2" Motion2="4" Motion3="8"
+            MoveFlags="0x2602" StopFlags="0xa"/>
+  <!--击飞：位移形态 launch。c56 + c79 同毫秒、State=hurt_spitout 取自群战包（1.967 秒）；
+      浮空记录 0x1702（跳起速度 5.5 / 重力 9.8，滞空约 1.1 秒）按旁观者位移记录的方言推，
+      没有官服样本——真机不对先改这里。-->
+  <Property ID="launch" Name="击飞" Words="击飞|震飞|挑飞"
+            Enabled="1" DefaultMS="1500" MaxMS="20000"
+            Block="move,skill,item,qinggong,parry,attack"
+            Props="CantMove,CantUseSkill,CantUseItem,CantUseQingGong,CantParry,CantAttack"
+            Buff="buf_cant_flurry_01" State="hurt_spitout" Interrupt="1" Immune="CantHitOutEffect"
+            Move="launch" Dist="3" MoveMS="1100" Speed="8" Motion2="5.5" Motion3="9.8"
+            MoveFlags="0x1702" StopFlags="0xa" MoveAction="hurt_f_1_l"/>
+  <!--击倒：服务端受控（封位 / 冻结 AI / 打断），不位移。两份官服包里都没有击倒的 State
+      样本：State 取招式族 buff 的动作行（interactNN），没有就不推；招式表判定帧自带
+      trigger_hitdown 的拍由客户端自播倒地动画。Hurt 留口（受控开始时推的 m18 动作名，
+      如 hurtdown），缺省不推。-->
+  <Property ID="knockdown" Name="击倒" Words="击倒|摔倒"
+            Enabled="1" DefaultMS="2000" MaxMS="20000"
+            Block="move,skill,item,qinggong,parry,attack"
+            Props="CantMove,CantUseSkill,CantUseItem,CantUseQingGong,CantParry,CantAttack"
+            Buff="buff_tm3nei_down" Interrupt="1" Immune="CantHitDownEffect"/>
+</Object>
