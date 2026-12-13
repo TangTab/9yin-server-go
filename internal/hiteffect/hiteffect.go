@@ -218,11 +218,15 @@ type Effect struct {
 	Cond         string // 不生效的原因
 	Word, Clause string // 依据原文
 	Source       string // desc 生成 / capture 抓包 / manual 人工
+
+	ord int // 同键的第几行（装载时编）
 }
 
-// effectKey 行键（同键的订正行顶替生成行）：技能里的种类与拍。
+// effectKey 行键（同键的订正行顶替生成行）：技能里的种类、拍、作用对象，与同键的
+// 序号——同一种类在一招里可以有几处（对象不同、载体状态不同）。
 type effectKey struct {
-	kind, beat string
+	kind, beat, target string
+	ord                int
 }
 
 // Catalog 三张表并好的一份只读目录。
@@ -293,11 +297,16 @@ func (c *Catalog) LuaEffects(skill string, level int) []Effect {
 func (c *Catalog) All(skill string, level int) []Effect { return c.rows(skill, level) }
 
 // rows 一招某一等级的行：同键（种类 + 拍）只留一条，逐键回落——本等级的行 >
-// 全部等级（Level=0）的行 > 低于它的最高等级的行；留下的按文件序。
+// 全部等级（Level=0）的行 > 低于它的最高等级的行；留下的按文件序。产物在某一
+// 等级放了 Kind="*" 的标记行（这一等级没有效果）时，这一等级只认自己的行。
 func (c *Catalog) rows(skill string, level int) []Effect {
 	all := c.effects[skill]
 	if level < 1 {
 		level = 1
+	}
+	exactOnly := false
+	for _, e := range all {
+		exactOnly = exactOnly || (e.Kind == "*" && e.Level == level)
 	}
 	// score：本等级的行最大；全等级行记作 level（压过任何更低的等级）；其余记自己的等级。
 	score := func(e Effect) int {
@@ -313,7 +322,7 @@ func (c *Catalog) rows(skill string, level int) []Effect {
 	chosen, best := map[effectKey]int{}, map[effectKey]int{}
 	var out []Effect
 	for _, e := range all {
-		if e.Level > level {
+		if e.Kind == "*" || e.Level > level || (exactOnly && e.Level != level) {
 			continue
 		}
 		k, sc := effectKeyOf(e), score(e)
@@ -328,6 +337,18 @@ func (c *Catalog) rows(skill string, level int) []Effect {
 		chosen[k], best[k] = len(out)-1, sc
 	}
 	return out
+}
+
+// Each 遍历全部效果行（技能字典序、文件序；含关着的行与标记行）；visit 返回 false
+// 中止。
+func (c *Catalog) Each(visit func(Effect) bool) {
+	for _, skill := range c.Skills() {
+		for _, e := range c.effects[skill] {
+			if !visit(e) {
+				return
+			}
+		}
+	}
 }
 
 // Count 效果行总数（生成＋订正，并表之后）；Overrides 其中来自订正表的行数；
@@ -351,19 +372,29 @@ func (c *Catalog) Skills() []string {
 
 // ---- 装载 ----
 
-// Load 装载一个数据根的 ini/Skill：种类表必须有着；效果产物缺席不算错（只有订正
-// 行生效）；订正表缺席也不算错。目录里同 ID 的行首见胜出。
-func Load(root string) (*Catalog, error) {
-	dir := filepath.Join(root, filepath.FromSlash(Dir))
+// LoadKinds 只装载种类表 ControlKind.xml（生成器用：它不依赖旧产物是否完好，却要
+// 种类表的词表与兜底 buff）。
+func LoadKinds(root string) (*Catalog, error) {
 	cat := &Catalog{kinds: map[string]Kind{}, effects: map[string][]Effect{}}
-	raw, err := res.ReadFile(filepath.Join(dir, filepath.FromSlash(KindFile)))
+	raw, err := res.ReadFile(filepath.Join(root, filepath.FromSlash(Dir), KindFile))
 	if err != nil {
-		return nil, fmt.Errorf("hiteffect: 读种类表失败 %s: %w", filepath.Join(dir, KindFile), err)
+		return nil, fmt.Errorf("hiteffect: 读种类表失败 %s: %w", filepath.Join(root, filepath.FromSlash(Dir), KindFile), err)
 	}
 	if err := cat.loadKinds(raw); err != nil {
 		return nil, fmt.Errorf("hiteffect: %s: %w", KindFile, err)
 	}
-	raw, err = res.ReadFile(filepath.Join(dir, filepath.FromSlash(EffectFile)))
+	return cat, nil
+}
+
+// Load 装载一个数据根的 ini/Skill：种类表必须有着；效果产物缺席不算错（只有订正
+// 行生效）；订正表缺席也不算错。目录里同 ID 的行首见胜出。
+func Load(root string) (*Catalog, error) {
+	dir := filepath.Join(root, filepath.FromSlash(Dir))
+	cat, err := LoadKinds(root)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := res.ReadFile(filepath.Join(dir, filepath.FromSlash(EffectFile)))
 	if err != nil {
 		cat.missing = true
 	} else if err := cat.loadEffects(raw, false); err != nil {
@@ -590,8 +621,9 @@ func (c *Catalog) parseEffect(r map[string]string, override bool) (Effect, error
 	}
 	wildcard := false
 	if e.Kind == "*" {
-		if !override || e.Enabled {
-			return e, fmt.Errorf("Kind=\"*\" 只用在订正表里整批关行")
+		// 产物里是「这一等级没有效果」的标记，订正表里是整批关；都只能关。
+		if e.Enabled {
+			return e, fmt.Errorf("Kind=\"*\" 只用来关行")
 		}
 		wildcard = true
 	} else if _, ok := c.kinds[e.Kind]; !ok {
@@ -608,11 +640,10 @@ func (c *Catalog) parseEffect(r map[string]string, override bool) (Effect, error
 			return e, err
 		}
 	}
-	if e.Chance, err = nonNegative(r["Chance"], "Chance"); err != nil {
+	if strings.TrimSpace(r["Chance"]) == "" {
+		e.Chance = 100 // 没写 = 必中；显式写 0 是「提了几率没给数值」（关着的行）
+	} else if e.Chance, err = nonNegative(r["Chance"], "Chance"); err != nil {
 		return e, err
-	}
-	if e.Chance == 0 {
-		e.Chance = 100
 	}
 	if e.Target == "" {
 		e.Target = skilldesc.TargetVictim
@@ -652,24 +683,31 @@ func parseMove(r map[string]string, prefix string) (Move, error) {
 	return move, err
 }
 
+// put 并入一行。override（订正表）：整批关行只留别的等级；同键的行以它为准（键含
+// 同键序号）。
 func (c *Catalog) put(e Effect, override bool) {
-	if override {
-		c.overrides++
-		if e.Kind == "*" {
-			// 整批关：该招的行只留别的等级（Level=0 是全部等级）。
-			var kept []Effect
-			for _, old := range c.effects[e.Skill] {
-				if e.Level == 0 || old.Level == e.Level {
-					continue
-				}
-				kept = append(kept, old)
-			}
-			c.effects[e.Skill] = kept
+	rows := c.effects[e.Skill]
+	if e.Kind == "*" {
+		if !override {
+			// 产物里的标记：这一等级没有效果，挡住向低等级回落。
+			c.effects[e.Skill] = append(rows, e)
 			return
 		}
+		c.overrides++
+		var kept []Effect // 整批关：Level=0 是全部等级
+		for _, old := range rows {
+			if e.Level != 0 && old.Level != e.Level {
+				kept = append(kept, old)
+			}
+		}
+		c.effects[e.Skill] = kept
+		return
 	}
-	rows := c.effects[e.Skill]
-	mine := effectKey{e.Kind, e.Beat}
+	if override {
+		c.overrides++
+	}
+	e.ord = sameKeyBefore(rows, e, override)
+	mine := effectKeyOf(e)
 	if override && e.Level == 0 {
 		// 全等级的订正：同键的逐级行逐个顶替（各自保留等级）——否则逐级行会压过它。
 		hit := false
@@ -696,7 +734,20 @@ func (c *Catalog) put(e Effect, override bool) {
 	c.effects[e.Skill] = append(rows, e)
 }
 
-func effectKeyOf(e Effect) effectKey { return effectKey{e.Kind, e.Beat} }
+func effectKeyOf(e Effect) effectKey { return effectKey{e.Kind, e.Beat, e.Target, e.ord} }
+
+// sameKeyBefore 同一来源、同一等级里这一行前面还有几行同键（种类、拍、对象）：订正表
+// 里同键的第 n 行顶替产物里同键的第 n 行。
+func sameKeyBefore(rows []Effect, e Effect, override bool) int {
+	ord := 0
+	for _, old := range rows {
+		if old.Kind == e.Kind && old.Beat == e.Beat && old.Target == e.Target && old.Level == e.Level &&
+			(old.Source != "desc") == override {
+			ord++
+		}
+	}
+	return ord
+}
 
 // ---- 取值助手 ----
 

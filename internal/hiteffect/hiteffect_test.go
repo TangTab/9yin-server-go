@@ -207,6 +207,9 @@ func TestLevelFallback(t *testing.T) {
   <Property ID="b" Level="1" Kind="stun" Enabled="1" DurMS="1100"/>
   <Property ID="b" Level="3" Kind="stun" Enabled="1" DurMS="1300"/>
   <Property ID="c" Level="2" Kind="root" Enabled="1" DurMS="2200"/>
+  <Property ID="d" Level="1" Kind="stun" Enabled="1" DurMS="4100"/>
+  <Property ID="d" Level="2" Kind="*" Enabled="0"/>
+  <Property ID="d" Level="3" Kind="stun" Enabled="1" DurMS="4300"/>
 </Object>
 `
 	cat := mustLoad(t, miniKinds, effect, "")
@@ -225,6 +228,10 @@ func TestLevelFallback(t *testing.T) {
 	}
 	if dur("c", 1) != "" {
 		t.Fatalf("只有 2 级行的技能在 1 级不该回落到它: %s", dur("c", 1))
+	}
+	// 产物里标了「这一等级没有效果」：不向低等级回落，往上照常回落到 3 级。
+	if dur("d", 1) != "4100" || dur("d", 2) != "" || dur("d", 3) != "4300" || dur("d", 4) != "4300" {
+		t.Fatalf("标记行：d = L1 %s / L2 %s / L3 %s / L4 %s", dur("d", 1), dur("d", 2), dur("d", 3), dur("d", 4))
 	}
 	if dur("none", 1) != "" || len(cat.Controls("none", 1)) != 0 {
 		t.Fatal("表里没有的技能应零行")
@@ -257,7 +264,7 @@ func TestTableErrors(t *testing.T) {
 	}{
 		{"效果行指向不存在的种类", miniKinds, row(`<Property ID="x" Kind="fly" Enabled="1"/>`), "", "种类 \"fly\""},
 		{"关着的行要写原因", miniKinds, row(`<Property ID="x" Kind="stun" Enabled="0"/>`), "", "Cond"},
-		{"产物里不许用通配", miniKinds, row(`<Property ID="x" Kind="*" Enabled="0"/>`), "", "Kind=\"*\""},
+		{"通配只能用来关", miniKinds, row(`<Property ID="x" Kind="*" Enabled="1"/>`), "", "Kind=\"*\""},
 		{"通配只能用来关", miniKinds, "", row(`<Property ID="x" Kind="*" Enabled="1"/>`), "Kind=\"*\""},
 		{"位移种类要给距离与时长", strings.Replace(miniKinds, `Dist="3" MoveMS="500" `, "", 1), "", "", "Dist 与 MoveMS"},
 		{"Block 不认识的词", strings.Replace(miniKinds, `Block="move,skill"`, `Block="move,jump"`, 1), "", "", "jump"},
