@@ -97,8 +97,18 @@ func parseBlock(s string) (Block, error) {
 // 位移形态（Move.Kind）。帧按受击者分通道（官服两份抓包，见 Move 的通道两列）。
 const (
 	MovePush   = "push"   // 击退：真人 / 机器人 c56 → c79（带动作名）；NPC c56 → c78 → 位移记录。离开攻击者
-	MoveLaunch = "launch" // 击飞：真人 / 机器人 c56 → c78（带动作名）；NPC 照击退的形（没有官服样本）。离开攻击者
+	MoveLaunch = "launch" // 击飞：c56 → c78（真人 / 机器人带动作名）→ 位移记录（NPC、机器人、真人都有）。离开攻击者
 	MovePull   = "pull"   // 拉近：真人 / 机器人 c56 → c79（动作空）；NPC c56 → c78 → 位移记录。拉向攻击者（停在离攻击者 Dist 处）
+)
+
+// Facing 位移记录的飞行朝向（官服击飞函数 PlayHitOut 的 FaceType 列，效果表 FuncNo 16「选定目标击飞」
+// 的第 11 个参数）。零值 FaceUnset 是中性的：并入时零值不顶掉另一方的。
+type Facing int8
+
+const (
+	FaceUnset  Facing = iota // 列没写（零值）：并入时沿用另一方的；不位移的种类 / 行也是它
+	FaceBack                 // 列写 0：背朝运动方向（面朝攻击者被击飞；官服效果表的缺省）
+	FaceTravel               // 列写非 0：面朝运动方向
 )
 
 // Move 位移参数（受控位移的帧与 AllDest 记录）。零值字段表示「不位移」。
@@ -107,15 +117,21 @@ type Move struct {
 	Dist      float64 // 位移距离（米）：沿攻击者 → 受击者的方向挪动多少；DistAbs 时是停在离攻击者多远
 	DistAbs   bool    // Dist 是「停在离攻击者的距离」而不是「挪动的距离」（抓包复原的震开；拉近恒按它算）
 	MS        int     // 到位时长（毫秒）
-	Speed     float32 // 记录的速度位
+	Speed     float32 // 记录的速度位；0 = 按官服击飞函数的算法推导（距离 ÷ 滞空时间，见 fssoloworld 的 knockSpeed）
 	Motion2   float32 // 跳起速度
 	Motion3   float32 // 重力
 	MoveFlags uint32  // 移动记录的移动标志位
 	StopFlags uint32  // 停止记录的移动标志位
 	Action    string  // 位移帧带的动作名：c78 的起手动作用（击飞，空 = 客户端缺省 hurtout / hurtouting）、c79 的受击动作（击退）
+	// Facing 飞行朝向（官服击飞函数的同名列 FaceType）：FaceBack（列写 0）= 背朝运动方向（面朝攻击者被击飞，
+	// 官服效果表的缺省），FaceTravel（列写非 0）= 面朝运动方向，FaceUnset = 没写（并入时沿用另一方的；击退 /
+	// 拉近的记录朝向是运动方向，女号包 737.174 拉进、738.264 震开的记录逐一吻合）。只管位移记录与落地记录里
+	// 的朝向位，服务端位置的朝向恒为运动方向。
+	Facing Facing
 
-	// 位移帧按受击者分通道。官服对真人受击者只发 c56 → c78 | c79，不发位移记录；对 NPC 发
-	// c56 → c78 → 位移记录（击退、拉近）。击飞对 NPC 没有官服样本，照 NPC 击退的形做。
+	// 位移帧按受击者分通道。击飞通道（PlayerEvent 0 / c78）官服对 NPC、真人、机器人一律「c56 → c78 →
+	// 位移记录」（真人受击者的记录与 c78 同刻，群战包 240 处击飞里 41 处可见）；c79 通道（击退 / 拉近）
+	// 官服对真人只发 c56 → c79、同刻没有位移记录（NoRecord），对 NPC 发 c56 → c78 → 位移记录。
 	//
 	// m24 13 不是位移帧：客户端的「无效」飘字（ini/ui/fightword/fightword.ini 的 self_Flop /
 	// other_Flop 用 fight\wuxiao_*.png），官服在控制落不到 NPC 身上时发（怪吃击倒、木桩吃
@@ -127,6 +143,9 @@ type Move struct {
 
 // IsZero 全零（不位移）。
 func (m Move) IsZero() bool { return m == Move{} }
+
+// FacesBack 飞行朝向是否背朝运动方向（FaceType 列写了 0）。没写的按面朝运动方向。
+func (m Move) FacesBack() bool { return m.Facing == FaceBack }
 
 // Merge 返回 r 覆写 m 之后的位移参数（r 的零值字段取 m）。
 func (m Move) Merge(r Move) Move {
@@ -157,6 +176,9 @@ func (m Move) Merge(r Move) Move {
 	}
 	if r.Action != "" {
 		out.Action = r.Action
+	}
+	if r.Facing != FaceUnset {
+		out.Facing = r.Facing
 	}
 	if r.PlayerEvent != 0 {
 		out.PlayerEvent = r.PlayerEvent
@@ -622,13 +644,24 @@ func parseKind(r map[string]string) (Kind, error) {
 	return k, nil
 }
 
-// parseMoveChannels 位移帧的通道两列（PlayerEvent / NoRecord，见 Move）。
+// parseMoveChannels 位移帧的通道列（PlayerEvent / NoRecord，见 Move）与飞行朝向列（FaceType：写 0 是
+// FaceBack、写非 0 是 FaceTravel，没写留零值 FaceUnset）。
 func parseMoveChannels(r map[string]string, move *Move) error {
 	var err error
 	if move.PlayerEvent, err = nonNegative(r["PlayerEvent"], "PlayerEvent"); err != nil {
 		return err
 	}
 	move.NoRecord = flag(r["NoRecord"], false)
+	if strings.TrimSpace(r["FaceType"]) != "" {
+		n, err := nonNegative(r["FaceType"], "FaceType")
+		if err != nil {
+			return err
+		}
+		move.Facing = FaceTravel
+		if n == 0 {
+			move.Facing = FaceBack
+		}
+	}
 	return nil
 }
 

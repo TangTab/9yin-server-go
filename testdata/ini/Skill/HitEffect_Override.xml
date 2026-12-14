@@ -34,15 +34,17 @@
                     形态；FromBeat 缺省 1（首击起）。一个拍一条行：同一招的第 2、3 拍各写
                     Beat="2" / Beat="3" 的行。行里改了形态的，通道三列不跟着那个形态的种类走
                     （仍是本种类的，或行里自己写的）
-      Dist DistAbs MoveMS Speed Motion2 Motion3 MoveFlags StopFlags
+      Dist DistAbs MoveMS Speed Motion2 Motion3 MoveFlags StopFlags FaceType
                     覆写位移参数：Dist = 位移距离（米），缺省是「从目标站的地方再挪
                     这么远」，DistAbs="1" 是「停在离攻击者这么远」（抓包复原的震开用）；
                     拉近恒按「停在离攻击者这么远」算，已贴进这么近的照挪这么远；MoveMS
-                    到点时长，其余是位移记录的运动参数（停止记录 / 停止记录对沿用同一组）
+                    到点时长，其余是位移记录的运动参数（停止记录 / 停止记录对沿用同一组）。
+                    Speed 不写 = 按官服击飞函数的算法推导（距离 ÷ 滞空时间）；FaceType 0 =
+                    背朝运动方向被击飞（官服缺省），不写 = 面朝运动方向
       MoveAction PlayerEvent NoRecord
                     覆写位移帧的通道（含义见 ControlKind.xml 同名列）：MoveAction 位移帧带的
                     动作名；PlayerEvent 真人 / 机器人受击者的位移帧子码（不写 = 78，79 = 击退 /
-                    拉近）；NoRecord 1 = 真人受击者不发位移记录
+                    拉近）；NoRecord 1 = 真人受击者不发位移记录（只该用在 c79 通道）
       Lua           兜底脚本路径：非空时命中调脚本的 on_hit(self, skill, target, beat)，
                     不走通用引擎
       Cond          不生效的原因（Enabled=0 时写）

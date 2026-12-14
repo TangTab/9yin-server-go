@@ -382,17 +382,18 @@ func TestAllDestRecordMatchesOfficialBytes(t *testing.T) {
 		t.Fatalf("拉进的移动记录与官服不符:\n got %+v\nwant %+v", got, movingEntries[0])
 	}
 	raw, _ := decode(t, stop)
-	if got := hex.EncodeToString(stopRecords(f.monster, of(stopEntries[0]), stopParams(pull))); got != hex.EncodeToString(raw) {
+	if got := hex.EncodeToString(stopRecords(f.monster, of(stopEntries[0]), stopParams(pull, float64(stopEntries[0].DestOrient)))); got != hex.EncodeToString(raw) {
 		t.Fatalf("拉进上报后的停止记录对与官服不符:\n got %s\nwant %s", got, hex.EncodeToString(raw))
 	}
-	// 350000fc（737.174 拉进 → 738.045 到点，中间没有落点上报）：到点的停止记录 = 官服那一条。
+	// 350000fc（737.174 拉进 → 738.045 到点，中间没有落点上报）：到点的停止记录 = 官服那一条
+	// （朝向同它的移动记录——拉进的记录朝向是运动方向，这几行种类都没写 FaceType）。
 	_, fc := decode(t, fcPull)
 	f.monster.spawn.ObjectID, f.monster.spawn.OwnerID = fc[0].ObjectID, fc[0].OwnerID
 	if got := allDestRecord(f.monster, of(fc[0]), pull.Speed, float32(-2*math.Pi), pull.Motion2, pull.Motion3, pull.MoveFlags); got != fc[0] {
 		t.Fatalf("fc 的拉进记录与官服不符:\n got %+v\nwant %+v", got, fc[0])
 	}
 	raw, _ = decode(t, fcSettle)
-	if got := hex.EncodeToString(settleRecord(f.monster, of(fc[0]), stopParams(pull))); got != hex.EncodeToString(raw) {
+	if got := hex.EncodeToString(settleRecord(f.monster, of(fc[0]), stopParams(pull, float64(fc[0].DestOrient)))); got != hex.EncodeToString(raw) {
 		t.Fatalf("fc 到点的停止记录与官服不符:\n got %s\nwant %s", got, hex.EncodeToString(raw))
 	}
 	// 350001de：738.466 上报落点（位置原样、朝向 −1.395），那时它在震开途中（7.8 / 30.4）；
@@ -400,7 +401,7 @@ func TestAllDestRecordMatchesOfficialBytes(t *testing.T) {
 	raw, _ = decode(t, dePair)
 	f.monster.spawn.ObjectID, f.monster.spawn.OwnerID = 0x350001de, 0x124d
 	uploaded := [4]float64{-70.90654, 29.723015, -121.43931, -1.3951931}
-	if got := hex.EncodeToString(stopRecords(f.monster, uploaded, stopParams(blast))); got != hex.EncodeToString(raw) {
+	if got := hex.EncodeToString(stopRecords(f.monster, uploaded, stopParams(blast, float64(uploaded[3])))); got != hex.EncodeToString(raw) {
 		t.Fatalf("de 上报后的停止记录对与官服不符:\n got %s\nwant %s", got, hex.EncodeToString(raw))
 	}
 }
