@@ -5,6 +5,8 @@
 //	击倒发官服那一簇帧（c56 → m24[受击者, 4, 攻击者, 1, 时长毫秒, 朝向] → 受击者位置帧），
 //	不推 State；
 //	击飞落在真人 / 机器人身上：c56 → c78，不推 State；真人没有位移记录、不替它走；
+//	击飞 / 击退 / 拉近落在 NPC 身上：c56 → c78 → 位移记录（2026-12-14 审查：m24 13 是「无效」
+//	飘字，不是位移帧）；拉近落在真人 / 机器人身上：c56 → c79 动作空；
 //	受击者是 AI 玩家时 State 只到得了属性镜像（0x2D）：挂得上也要清得掉，停止记录要到对端；
 //	带位移的受控对行走的豁免只限位移窗口。
 package fssoloworld
@@ -571,8 +573,8 @@ func TestControlKnocksDownCastingNpc(t *testing.T) {
 	}
 }
 
-// 正在出招的 NPC 被击飞（怪通道：只有 c13、自己没有 c56）：打断簇的 c56 照发——
-// m169 → CurSkillID="" → m189 → c56 → c13 → m205。
+// 正在出招的 NPC 被击飞（带位移：打断簇里的 c56 归位移簇）：m169 → CurSkillID="" → m189 → c56 →
+// c78 → 位移记录 → m205。（2026-12-14 审查：击飞对 NPC 不再只发 m24 13。）
 func TestControlLaunchInterruptsCastingNpc(t *testing.T) {
 	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
 	fullHitEffects(t)
@@ -585,7 +587,8 @@ func TestControlLaunchInterruptsCastingNpc(t *testing.T) {
 
 	got := strings.Join(hitOne(t, f, "CS_wd_tjq02", 1, 1), " | ")
 	want := "me:MaxHits=1 | m169(i:0,s:buf_cant_flurry_01,npc,me,s:test_monster,s:,i:T64,i:25604) | " +
-		"npc:CurSkillID= | m189(npc) | m24(npc,i:56) | m24(npc,i:13) | m205(me,s:CS_wd_tjq02,npc) | me:CurSkillID="
+		"npc:CurSkillID= | m189(npc) | m24(npc,i:56) | m24(npc,i:78,me,s:,s:,i:1,f:100000000.000) | " +
+		"alldest(npc,104.000,5.000,200.000,o=1.571,spd=8.0,m2=5.5,m3=9.8,f=0x1702) | m205(me,s:CS_wd_tjq02,npc) | me:CurSkillID="
 	if tail := from(got, "me:MaxHits=1"); !strings.HasPrefix(tail, want) {
 		t.Fatalf("击飞打断出招的受击帧序不符:\n got: %s\nwant: %s", tail, want)
 	}
@@ -593,7 +596,7 @@ func TestControlLaunchInterruptsCastingNpc(t *testing.T) {
 		t.Fatalf("被击飞后应清空出招对象并停手: cast=%v frozen=%v", f.monster.cast, npcFrozen(f.monster))
 	}
 	if pos := f.npcPos(); pos != [4]float64{101, 5, 200, 0} {
-		t.Fatalf("NPC 的击飞服务端不位移: %v", pos)
+		t.Fatalf("击飞在途时服务端位置不应变: %v", pos)
 	}
 }
 
@@ -623,7 +626,7 @@ func TestControlHeldChasingNpcStandsThenRuns(t *testing.T) {
 		{"CS_jh_xfz05", true, "", 5 * time.Second},
 		{"CS_wd_qfjf02", true, "m24(npc,i:56) | m24(npc,i:4,me,i:1,i:2000,f:", 2 * time.Second},
 		{"CS_jh_dldm07", false, "m24(npc,i:56) | m24(npc,i:78,me,s:,s:,i:1,f:100000000.000) | alldest(", 500 * time.Millisecond},
-		{"CS_wd_tjq02", true, "m24(npc,i:13)", 1500 * time.Millisecond}, // 怪通道的击飞只发 c13、不位移
+		{"CS_wd_tjq02", false, "m24(npc,i:56) | m24(npc,i:78,me,s:,s:,i:1,f:100000000.000) | alldest(", 1500 * time.Millisecond}, // 击飞带位移：不推空串
 	}
 	for _, c := range cases {
 		f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
@@ -810,6 +813,28 @@ func TestControlBotVictimPush(t *testing.T) {
 	}
 	if pos := bf.bot.roleState.Position; pos[0] < 105.99 || pos[0] > 106.01 {
 		t.Fatalf("机器人被击退到点应落在 106: %v", pos)
+	}
+}
+
+// 拉近落在 AI 玩家身上（产物行 CS_sl_lzs07「将目标拉至身边」，主人 3 米外；2026-12-14 审查）：机器人照
+// 玩家通道收 c56 → c79（动作空，官服打真人的形），但它没有客户端替它演——位移记录照发（终点在主人
+// 身前 0.5 米、朝着主人）、到点有停止记录（真人受击者两样都没有）。
+func TestControlBotVictimPull(t *testing.T) {
+	bf := newBotVictimFixture(t)
+	land := "m24(bot,i:56) | m24(bot,i:79,me,s:) | " +
+		"alldest(bot,100.500,5.000,200.000,o=-1.571,spd=2.0,m2=4.0,m3=8.0,f=0x2602)"
+	if got := botControl(t, bf, "CS_sl_lzs07"); got != land {
+		t.Fatalf("机器人被拉近：主人收到的帧不符:\n got: %s\nwant: %s", got, land)
+	}
+	settle := "alldest(bot,100.500,5.000,200.000,o=4.712,spd=0.0,m2=4.0,m3=8.0,f=0xa)"
+	if got := botPump(bf, 750*time.Millisecond); got != "" {
+		t.Fatalf("到点之前不该有帧: %s", got)
+	}
+	if got := botPump(bf, 200*time.Millisecond); !strings.Contains(got, settle) {
+		t.Fatalf("拉近到点的停止记录不符:\n got: %s\nwant: %s", got, settle)
+	}
+	if pos := bf.bot.roleState.Position; pos[0] < 100.499 || pos[0] > 100.501 {
+		t.Fatalf("机器人被拉近距离落在主人身前 0.5 米: %v", pos)
 	}
 }
 

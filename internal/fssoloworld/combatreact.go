@@ -39,7 +39,7 @@ import (
 type hitSpec struct {
 	effect    string        // 每击挂到受击者身上的特效（m24 40）
 	firstOnly bool          // 受击动作 m18 hurt_half 只在首次交手发；缺省每击都发
-	deathMark bool          // 击杀时另发 m24 13
+	deathMark bool          // 击杀时另发 m24 13（客户端的「无效」飘字，见 hitSpecs）
 	hurtSent  bool          // 受击动作由技能自己的帧序先行下发：击杀簇不再补发 m18
 	selfBuff  *selfBuffSpec // 施放期间挂在玩家身上的自身 buff
 }
@@ -62,7 +62,12 @@ type selfBuffSpec struct {
 //	                                      （control.go）
 //	skill_musejuben_4 / skill_musejuben_7  击杀带 m24 13（757.405 / 758.416 /
 //	CS_jh_hyjf07                          820.649 / 挑战包 483.077）；两包其余
-//	                                      26 次击杀都不带
+//	                                      26 次击杀都不带。m24 13 是客户端的「无效」飘字
+//	                                      （ini/ui/fightword/fightword.ini 的 self_Flop /
+//	                                      other_Flop 用 fight\wuxiao_*.png），不是死亡标记：
+//	                                      官服在控制落不到 NPC 身上时发（目标已死的击杀簇、
+//	                                      怪吃击倒、木桩吃击飞）。哪几种招的击杀带它只有
+//	                                      这份清单，判据没有，照抓包列（2026-12-14 审查）
 //
 //	CS_jh_hyjf08                          闪击通道技：每波的受击动作是两值的
 //	                                      m18[目标,"hurt_f_1_l_half"]，由波次

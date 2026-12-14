@@ -94,11 +94,11 @@ func parseBlock(s string) (Block, error) {
 	return b, nil
 }
 
-// 位移形态（Move.Kind）。帧按受击者分通道（官服两份抓包，见 Move 的通道三列）。
+// 位移形态（Move.Kind）。帧按受击者分通道（官服两份抓包，见 Move 的通道两列）。
 const (
 	MovePush   = "push"   // 击退：真人 / 机器人 c56 → c79（带动作名）；NPC c56 → c78 → 位移记录。离开攻击者
-	MoveLaunch = "launch" // 击飞：真人 / 机器人 c56 → c78（带动作名）；NPC 只发 c13。离开攻击者
-	MovePull   = "pull"   // 拉近：c56 → c78 → 位移记录，拉向攻击者（停在离攻击者 Dist 处）
+	MoveLaunch = "launch" // 击飞：真人 / 机器人 c56 → c78（带动作名）；NPC 照击退的形（没有官服样本）。离开攻击者
+	MovePull   = "pull"   // 拉近：真人 / 机器人 c56 → c79（动作空）；NPC c56 → c78 → 位移记录。拉向攻击者（停在离攻击者 Dist 处）
 )
 
 // Move 位移参数（受控位移的帧与 AllDest 记录）。零值字段表示「不位移」。
@@ -115,10 +115,14 @@ type Move struct {
 	Action    string  // 位移帧带的动作名：c78 的起手动作用（击飞，空 = 客户端缺省 hurtout / hurtouting）、c79 的受击动作（击退）
 
 	// 位移帧按受击者分通道。官服对真人受击者只发 c56 → c78 | c79，不发位移记录；对 NPC 发
-	// c56 → c78 → 位移记录（击退）；击飞对 NPC 只发 c13。
-	PlayerEvent int  // 真人 / 机器人受击者的位移帧子码：0 = 78（击飞）；79 = 击退（hitback）。都带动作名 Action
+	// c56 → c78 → 位移记录（击退、拉近）。击飞对 NPC 没有官服样本，照 NPC 击退的形做。
+	//
+	// m24 13 不是位移帧：客户端的「无效」飘字（ini/ui/fightword/fightword.ini 的 self_Flop /
+	// other_Flop 用 fight\wuxiao_*.png），官服在控制落不到 NPC 身上时发（怪吃击倒、木桩吃
+	// 击飞、击杀簇），在什么条件下发没有判据。2026-12-14 审查订正：早先把它当成「NPC 击飞
+	// ＝扑倒」是读错了。
+	PlayerEvent int  // 真人 / 机器人受击者的位移帧子码：0 = 78（击飞）；79 = 击退 / 拉近（hitback）。都带动作名 Action
 	NoRecord    bool // 真人受击者不发位移记录、服务端不替它落点：位移由受击者客户端演、落点靠它的行走上报。机器人没有客户端替它演，照发记录
-	NpcEvent    int  // NPC 受击者只发这一帧（m24 子码；击飞 = 13），不发 c56 / c78、不位移。0 = 照发 c56 → c78 → 位移记录
 }
 
 // IsZero 全零（不位移）。
@@ -159,9 +163,6 @@ func (m Move) Merge(r Move) Move {
 	}
 	if r.NoRecord {
 		out.NoRecord = true
-	}
-	if r.NpcEvent != 0 {
-		out.NpcEvent = r.NpcEvent
 	}
 	return out
 }
@@ -621,13 +622,10 @@ func parseKind(r map[string]string) (Kind, error) {
 	return k, nil
 }
 
-// parseMoveChannels 位移帧的通道三列（PlayerEvent / NoRecord / NpcEvent，见 Move）。
+// parseMoveChannels 位移帧的通道两列（PlayerEvent / NoRecord，见 Move）。
 func parseMoveChannels(r map[string]string, move *Move) error {
 	var err error
 	if move.PlayerEvent, err = nonNegative(r["PlayerEvent"], "PlayerEvent"); err != nil {
-		return err
-	}
-	if move.NpcEvent, err = nonNegative(r["NpcEvent"], "NpcEvent"); err != nil {
 		return err
 	}
 	move.NoRecord = flag(r["NoRecord"], false)
@@ -732,7 +730,7 @@ func knownMove(kind string) bool {
 	return kind == "" || kind == MovePush || kind == MoveLaunch || kind == MovePull
 }
 
-// parseMove 效果行里的位移覆写列（含通道三列）。
+// parseMove 效果行里的位移覆写列（含通道两列）。
 func parseMove(r map[string]string) (Move, error) {
 	move := Move{Kind: strings.ToLower(strings.TrimSpace(r["Move"])), Action: r["MoveAction"]}
 	move.Dist = number(r["Dist"])

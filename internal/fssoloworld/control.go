@@ -25,16 +25,19 @@ package fssoloworld
 //	           它的下行出口，照真人发 0x10 推得出去、清不回来（2026-12-13 真机）
 //	击倒       不推 State：c56 → m24[受击者, 4, 攻击者, 1, 时长毫秒, 受击者朝向] → 受击者
 //	           位置帧（官服群战包 156 条），倒地与起身由客户端按这一帧自己演
-//	位移       帧按受击者分通道（官服两份包；种类表 Move 的 PlayerEvent / NoRecord / NpcEvent）：
+//	位移       帧按受击者分通道（官服两份包；种类表 Move 的 PlayerEvent / NoRecord）：
 //	           真人 / 机器人  击退 c56 → c79[受击者, 79, 攻击者, "hurt_f_1_l"]
+//	                          拉近 c56 → c79[受击者, 79, 攻击者, ""]
 //	                          击飞 c56 → c78[受击者, 78, 攻击者, 动作, "", N, 1e8]
-//	           NPC            击退 / 拉近 c56 → c78 → 位移记录（终点与运动方向），位移由客户端演、
-//	                          演完上报落点（C2S m914 带对象句柄），服务端收下、回停止记录对（女号包
-//	                          757.405 拉进 → 758.179 上报 → 758.248 停止记录对）；一直没上报的到点
-//	                          落终点、发一条停止记录
-//	                          击飞只发 c13[怪]，不位移
+//	           NPC            击退 / 拉近 / 击飞 c56 → c78 → 位移记录（终点与运动方向），位移由
+//	                          客户端演、演完上报落点（C2S m914 带对象句柄），服务端收下、回停止记录对
+//	                          （女号包 757.405 拉进 → 758.179 上报 → 758.248 停止记录对）；一直没上报
+//	                          的到点落终点、发一条停止记录。击退、拉近有官服样本；击飞没有，照同形做
 //	           真人受击者不发位移记录（NoRecord）：位移由受击者客户端演、落点靠它的行走上报，
 //	           服务端不替它走。机器人没有客户端替它演，照发记录、到点落终点
+//
+//	m24 13 不是位移帧，是客户端的「无效」飘字（hiteffect.Move 的注释）。击杀簇里那几处
+//	（combatreact.go hitSpecs 的 deathMark）按抓包复原、不走这里；免控时发不发没有判据，没做。
 //
 // 三条命中链各一处接入：玩家打 NPC（combathit.go hitNPC）、NPC 打玩家
 // （combatnpc.go npcResolveHit）、玩家打玩家（pvp.go hitPlayer）。帧形与证据强度见
@@ -47,8 +50,7 @@ package fssoloworld
 //	[打断在途施放：NPC  State="" → CurSkillID="" → m189 → c56
 //	              玩家  CurSkillID="" → …（收招的清法，cancelCastLocked）] →
 //	[首击：m169 挂命中硬直 buff] →
-//	[位移：c56 → c78 | c79（真人 / 机器人）| c13（NPC 击飞）| c56 → c78 → 位移记录（NPC 击退 / 拉近）
-//	  →（客户端上报落点）停止记录对]
+//	[位移：c56 → c78 | c79（真人 / 机器人）| c56 → c78 → 位移记录（NPC）→（客户端上报落点）停止记录对]
 //
 // 同一招对同一受击者的后续各击：载体重挂（只续时长），随行 buff 先摘再挂，位移按效果行
 // 的起始拍与变体。
@@ -552,9 +554,6 @@ func (s *Server) applyControlOne(sink *frameSink, v *controlVictim, e hiteffect.
 		move.Kind = e.Knock
 	}
 	displace := move.Kind != "" && pos.beat >= e.FromBeat
-	// 真有位移的：NPC 的击飞只发 c13、不位移（NpcEvent），停住追击中的 NPC 时照推空串，打断簇
-	// 里的 c56 也不让给它。
-	moving := displace && !(v.npc != nil && move.NpcEvent != 0)
 
 	carrier := e.Buff
 	if carrier == "" {
@@ -592,8 +591,8 @@ func (s *Server) applyControlOne(sink *frameSink, v *controlVictim, e hiteffect.
 	pushed := tag.state != "" && tag.state != s.shownState(v)
 	if pushed {
 		s.showState(sink, v, tag.state)
-	} else if !held && v.npc != nil && tag.state == "" && !moving && kind.Block&npcHeldBlock != 0 {
-		// 不推 State、又把它停住的受控（定身 / 击倒 / 击飞的 c13 / 封招）落在追击中的 NPC 身上：它的 State 还是
+	} else if !held && v.npc != nil && tag.state == "" && !displace && kind.Block&npcHeldBlock != 0 {
+		// 不推 State、又把它停住的受控（定身 / 击倒 / 封招）落在追击中的 NPC 身上：它的 State 还是
 		// 追击时推的 run，决策循环一停位置就不再推进——不推空串，客户端让它原地跑步到受控结束。
 		// 带位移的不推：位移期间它确实在动。
 		s.standChasingNpc(sink, v)
@@ -604,7 +603,7 @@ func (s *Server) applyControlOne(sink *frameSink, v *controlVictim, e hiteffect.
 		s.after(time.Duration(kind.StateMS)*time.Millisecond, func() { s.controlStateLapse(v, tag) })
 	}
 	// 本击随后有没有带 c56 的受控帧簇（位移 / 击倒）：有，c56 归那一簇，打断簇里不再发。
-	cluster := moving || kind.Down != 0
+	cluster := displace || kind.Down != 0
 	if kind.Interrupt && s.victimCasting(v) {
 		s.interruptVictim(sink, v, pushed, cluster, kind.Block)
 	}
@@ -951,7 +950,7 @@ func stopRecords(f *npcFighter, at [4]float64, move knockMoveParams) []byte {
 }
 
 // knockFrames NPC 受控位移帧的值表（各一帧，消息号 24）：c56 → [怪, 78, 攻击者, "", "", N, 1e8]
-// （带叠加计数 N；官服女号包的震开）。
+// （带叠加计数 N；官服女号包的震开。击飞对 NPC 没有官服样本，照这一形发）。
 func knockFrames(victim, attacker entergen.CustomValue, count int) [][]entergen.CustomValue {
 	return [][]entergen.CustomValue{{victim, entergen.CustomInt(56)},
 		{victim, entergen.CustomInt(78), attacker, entergen.CustomString(""),
@@ -960,9 +959,10 @@ func knockFrames(victim, attacker entergen.CustomValue, count int) [][]entergen.
 
 // knockPlayerFrames 真人 / 机器人受击者的位移帧（各一帧），按种类表的 PlayerEvent 分：
 //
-//	79（击退）  c56 → [受击者, 79, 攻击者, 动作]（官服群战包 289 条：hurt_f_1_l | 空）
-//	其余（击飞）c56 → [受击者, 78, 攻击者, 动作, "", N, 1e8]（官服群战包 378 条：空 = 客户端缺省
-//	            hurtout → hurtouting，另有 hurtout1 / hurtout2）
+//	79（击退 / 拉近）c56 → [受击者, 79, 攻击者, 动作]（官服群战包 289 条：hurt_f_1_l | 空；拉近
+//	                    CS_by_xhmdl04 打真人是动作空，1021.081）
+//	其余（击飞）      c56 → [受击者, 78, 攻击者, 动作, "", N, 1e8]（官服群战包 378 条：空 = 客户端
+//	                    缺省 hurtout → hurtouting，另有 hurtout1 / hurtout2）
 func knockPlayerFrames(victim, attacker entergen.CustomValue, move hiteffect.Move, count int) [][]entergen.CustomValue {
 	if move.PlayerEvent != 0 {
 		return [][]entergen.CustomValue{{victim, entergen.CustomInt(56)},
@@ -973,19 +973,14 @@ func knockPlayerFrames(victim, attacker entergen.CustomValue, move hiteffect.Mov
 			entergen.CustomString(""), entergen.CustomInt(int32(count)), entergen.CustomFloat32(knockSpeedMark)}}
 }
 
-// knockVictim 受控位移，帧按受击者分通道（种类表 Move 的通道三列）。
+// knockVictim 受控位移，帧按受击者分通道（种类表 Move 的通道两列）。
 //
-//	NPC   击飞（NpcEvent=13）只发 c13[怪]：不位移，扑倒与落地由客户端按怪模板自己演
-//	      其余 c56 → c78 → 位移记录，位移由客户端演、演完上报落点（knockAdopted 收下、回停止
-//	      记录对），一直没上报的到点落终点、发停止记录（knockSettle）
+//	NPC   c56 → c78 → 位移记录，位移由客户端演、演完上报落点（knockAdopted 收下、回停止记录对），
+//	      一直没上报的到点落终点、发停止记录（knockSettle）
 //	玩家  c56 → c78 | c79 给本人与对端；真人（NoRecord）位移由受击者客户端自驱后上报，服务端不替
 //	      它走；机器人照发位移记录、到点落终点并发停止记录
 func (s *Server) knockVictim(sink *frameSink, v *controlVictim, from [4]float64, attacker entergen.CustomValue, move hiteffect.Move) {
 	if v.npc != nil {
-		if move.NpcEvent != 0 {
-			sink.pubCustom(24, sink.npcValue(v.npc), entergen.CustomInt(int32(move.NpcEvent)))
-			return
-		}
 		s.knockNPC(sink, v.npc, from, attacker, move)
 		return
 	}
@@ -1129,7 +1124,8 @@ func (s *Server) knockPlayer(sink *frameSink, victim *Player, from [4]float64, a
 		sink.victimCustom(victim, 24, values...)
 	}
 	if victim.bot == nil && move.NoRecord {
-		// 真人受击者（官服：玩家线路只有 c56 → c78 | c79，没有位移记录，位置只经 0x2C 批同步）：
+		// 真人受击者（官服：玩家线路只有 c56 → c78 | c79，没有位移记录，位置只经 0x2C 批同步；击飞、
+		// 拉近各有样本，击退按 c79 的通用形取）：
 		// 位移由受击者客户端演，落点靠它的行走上报——服务端不替它走，不发位移记录，到点也没有
 		// 停止记录。
 		return

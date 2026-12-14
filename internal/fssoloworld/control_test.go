@@ -243,14 +243,19 @@ func TestControlCatalogLoadsRealTables(t *testing.T) {
 		}
 	}
 	// 位移受击不推 State（官服 155 条 c78、156 条击倒帧同刻没有 State），帧按受击者分通道：击飞对
-	// 真人 / 机器人是 c56 → c78、不发位移记录，对 NPC 只发 c13；击退对真人 / 机器人是 c56 → c79。
+	// 真人 / 机器人是 c56 → c78、不发位移记录；击退、拉近对真人 / 机器人是 c56 → c79、不发位移
+	// 记录（2026-12-14 审查：拉近补上，官服 CS_by_xhmdl04 打真人是 c79 动作空）。NPC 一律
+	// c56 → c78 → 位移记录（击飞没有官服样本，照同形做；m24 13 是「无效」飘字，不在种类表里）。
 	// 击倒发击倒帧簇（官服 156 条：c56 → m24 4 → 位置帧）。
 	if launch, _ := cat.Kind("launch"); launch.State != "" || launch.StateMS != 0 || launch.Down != 0 ||
-		launch.Move.NpcEvent != 13 || !launch.Move.NoRecord || launch.Move.PlayerEvent != 0 {
-		t.Fatalf("击飞种类：不推 State、不发击倒帧；真人 c78 不发记录、NPC c13: %+v", launch)
+		!launch.Move.NoRecord || launch.Move.PlayerEvent != 0 {
+		t.Fatalf("击飞种类：不推 State、不发击倒帧；真人 / 机器人 c78 不发记录: %+v", launch)
 	}
-	if push, _ := cat.Kind("push"); push.State != "" || push.Move.PlayerEvent != 79 || !push.Move.NoRecord || push.Move.NpcEvent != 0 {
-		t.Fatalf("击退种类：不推 State；真人 / 机器人 c79 不发记录、NPC 照发记录: %+v", push)
+	if push, _ := cat.Kind("push"); push.State != "" || push.Move.PlayerEvent != 79 || !push.Move.NoRecord {
+		t.Fatalf("击退种类：不推 State；真人 / 机器人 c79 不发记录: %+v", push)
+	}
+	if pull, _ := cat.Kind("pull"); pull.Move.PlayerEvent != 79 || !pull.Move.NoRecord || pull.Move.Action != "" {
+		t.Fatalf("拉近种类：真人 / 机器人 c79 动作空、不发记录: %+v", pull)
 	}
 	if down, _ := cat.Kind("knockdown"); down.State != "" || down.StateMS != 0 || down.Down != 4 ||
 		down.Immune != "CantHitDownEffect" || !down.Interrupt {
@@ -713,36 +718,47 @@ func TestControlBlastStartsFromPendingPullDest(t *testing.T) {
 	}
 }
 
-// 击飞落在 NPC 身上（产物行 CS_wd_tjq02）：走怪通道——m169 挂载体 → m24[怪, 13]，没有 State、
-// c56、c78 与位移记录（官服女号包 4 条：m18 hurt_half → c13 → m24 40）；扑倒与落地由客户端按怪
-// 模板自己演，服务端位置不动；受控期间 NPC 停手，没有到点的停止记录，载体到期只摘载体。
+// 击飞落在 NPC 身上（产物行 CS_wd_tjq02）：同 NPC 击退的形——m169 挂载体 → c56 → c78（N=1）→
+// 位移记录（跳起速度 5.5 / 重力 9.8、标志 0x1702），没有 State；在途服务端位置不动，1100ms 到点
+// 落终点（104）、发一条停止记录；载体 1500ms 到期只摘载体。
+//
+// 2026-12-14 审查订正：早先这里断言「只发 m24[怪, 13]、不位移」。m24 13 是客户端的「无效」飘字
+// （fightword.ini 的 self_Flop / other_Flop ＝ fight\wuxiao_*.png），官服那一条是 CS_jh_cqgf04
+// 「可击飞站立不稳的敌人」打木桩——控制落不到身上才回的；击飞落在 NPC 身上官服没有样本，
+// 照击退 / 拉近的同形做。
 func TestControlLaunchesNpc(t *testing.T) {
 	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
 	fullHitEffects(t)
 	got := strings.Join(hitOne(t, f, "CS_wd_tjq02", 1, 1), " | ")
-	want := "me:MaxHits=1 | m169(i:0,s:buf_cant_flurry_01,npc,me,s:test_monster,s:,i:T64,i:25604) | m24(npc,i:13) | m205(me,s:CS_wd_tjq02,npc)"
+	want := "me:MaxHits=1 | m169(i:0,s:buf_cant_flurry_01,npc,me,s:test_monster,s:,i:T64,i:25604) | m24(npc,i:56) | " +
+		"m24(npc,i:78,me,s:,s:,i:1,f:100000000.000) | " +
+		"alldest(npc,104.000,5.000,200.000,o=1.571,spd=8.0,m2=5.5,m3=9.8,f=0x1702) | m205(me,s:CS_wd_tjq02,npc)"
 	if tail := from(got, "me:MaxHits=1"); !strings.HasPrefix(tail, want) {
 		t.Fatalf("击飞帧序不符:\n got: %s\nwant: %s", tail, want)
 	}
-	if !npcFrozen(f.monster) || !f.s.npcControlled(f.monster, "launch") {
-		t.Fatal("击飞在身：NPC 应停手")
+	if strings.Contains(got, "m24(npc,i:13)") {
+		t.Fatalf("m24 13 是「无效」飘字，击飞落在 NPC 身上不该发: %s", got)
+	}
+	if !npcFrozen(f.monster) || !f.s.npcControlled(f.monster, "launch") || npcStateShown(f.monster) != "" {
+		t.Fatalf("击飞在身：NPC 应停手、不推 State: 受控=%v State=%q", f.s.npcControlled(f.monster, "launch"), npcStateShown(f.monster))
 	}
 	if pos := f.npcPos(); pos != [4]float64{101, 5, 200, 0} {
-		t.Fatalf("NPC 的击飞服务端不位移，位置应不动: %v", pos)
+		t.Fatalf("击飞在途时服务端位置不应变: %v", pos)
 	}
-	// 受控期间（载体 1500ms 到期）一帧没有：没有位移记录，也没有到点的停止记录。
-	if quiet := strings.Join(f.pump(1400*time.Millisecond), " | "); quiet != "" {
-		t.Fatalf("载体到期之前不该有帧: %s", quiet)
+	// 到点（1100ms，客户端没上报）：落终点、发一条停止记录（标志 0，运动参数同移动记录）。
+	if settle := strings.Join(f.pump(1100*time.Millisecond), " | "); settle != stopRecord(104, 5, 200, 1.571, 5.5, 9.8) {
+		t.Fatalf("击飞到位记录不符（一条停止记录）: %s", settle)
 	}
-	if end := strings.Join(f.pump(100*time.Millisecond), " | "); end !=
+	if pos := f.npcPos(); pos[0] < 103.99 || pos[0] > 104.01 || pos[3] < 1.57 || pos[3] > 1.572 {
+		t.Fatalf("击飞后服务端位置应停在 (104,5,200) 朝 1.571: %v", pos)
+	}
+	// 载体 1500ms 到期（到点后 400ms）：只摘载体，没有多出来的帧。
+	if end := strings.Join(f.pump(500*time.Millisecond), " | "); end !=
 		"m169(i:1,s:buf_cant_flurry_01,npc,me,s:test_monster,s:,i:T64,i:25604)" {
 		t.Fatalf("击飞载体到期不符: %s", end)
 	}
 	if f.s.npcControlled(f.monster, "launch") || npcFrozen(f.monster) {
 		t.Fatal("载体到期后不该再受控")
-	}
-	if pos := f.npcPos(); pos != [4]float64{101, 5, 200, 0} {
-		t.Fatalf("到期后服务端位置仍应在原地: %v", pos)
 	}
 }
 
@@ -1281,6 +1297,10 @@ func TestControlParriedHit(t *testing.T) {
 			if has := strings.Contains(line, "m24(b,i:79,a,s:hurt_f_1_l)"); has != c.controlled {
 				t.Errorf("%s：击退帧的有无 = %v\n%s", c.name, has, line)
 			}
+		case "pull":
+			if has := strings.Contains(line, "m24(b,i:79,a,s:)"); has != c.controlled {
+				t.Errorf("%s：拉近帧的有无 = %v\n%s", c.name, has, line)
+			}
 		default:
 			if has := strings.Contains(line, "m24(b,i:78,a,"); has != c.controlled {
 				t.Errorf("%s：位移帧的有无 = %v\n%s", c.name, has, line)
@@ -1473,43 +1493,60 @@ func TestControlPullsNpc(t *testing.T) {
 	}
 }
 
-// 拉近落在玩家身上：c56 → c78 → 位移记录给本人、攻方与对端，终点在攻方身前 0.5 米、朝向
-// 转为朝着攻方；位移是客户端自驱的，期间的上报照收、到位不覆盖它；没上报过的到位认终点
-// （停止记录标志 0xa，朝向折到 [0, 2π)）。
+// 拉近落在真人身上（2026-12-14 审查订正）：c56 → c79[受击者, 79, 攻击者, ""] 给本人、攻方与对端，
+// 没有位移记录（官服群战包 1021.081：CS_by_xhmdl04「可将其拉近自身」打真人受击者，m18 hurt_half →
+// c56 → c79 动作空 → m24 40）；服务端不替真人走，位移期间的上报照收，到点没有停止记录、位置留在
+// 上报过的地方。早先对真人是 c78 ＋ 位移记录、由服务端替它走到攻方身前。
 func TestControlPullsPlayer(t *testing.T) {
-	for _, report := range []bool{false, true} {
-		f := newPvpFixture(t)
-		withHitEffects(t, `  <Property ID="zs_normal_00" Kind="pull" Enabled="1"/>`)
-		f.jianghu(f.a)
-		f.cast(f.a, basicAttack, f.b)
-		f.drain()
-		f.pump(467 * time.Millisecond)
-		pull := "m24(b,i:56) | m24(b,i:78,a,s:,s:,i:1,f:100000000.000) | " +
-			"alldest(b,100.500,5.000,200.000,o=-1.571,spd=2.0,m2=4.0,m3=8.0,f=0x2602)"
-		for _, line := range [][]string{f.take(f.b), f.take(f.a), f.take(f.c)} {
-			pvpHas(t, "拉近", line, pull)
+	f := newPvpFixture(t)
+	// 时长写明 850（＝位移时长；不写取载体 buf_control_02 自带的生命期）。
+	withHitEffects(t, `  <Property ID="zs_normal_00" Kind="pull" Enabled="1" DurMS="850"/>`)
+	f.jianghu(f.a)
+	f.cast(f.a, basicAttack, f.b)
+	f.drain()
+	f.pump(467 * time.Millisecond)
+	pull := "m24(b,i:56) | m24(b,i:79,a,s:)"
+	for name, line := range map[string][]string{"b": f.take(f.b), "a": f.take(f.a), "c": f.take(f.c)} {
+		pvpHas(t, "拉近 "+name, line, pull)
+		if strings.Contains(strings.Join(line, " | "), "alldest(b,") {
+			t.Fatalf("真人受击者的拉近不该有位移记录（%s 线）:\n%s", name, strings.Join(line, " | "))
 		}
-		if f.s.playerControlled(f.b) == 0 || f.s.playerRooted(f.b) {
-			t.Fatal("拉近在身：有受控、但不是定身")
-		}
-		if report {
-			f.s.handleMovementUpload(f.b, makeWalkCustom(100.6, 5, 200))
-			if pos := f.b.roleState.Position; math.Abs(pos[0]-100.6) > 0.001 {
-				t.Fatalf("拉近在途的行走上报应照收: %v", pos)
-			}
-		}
-		f.drain()
-		f.pump(900 * time.Millisecond)
-		for _, line := range [][]string{f.take(f.b), f.take(f.a), f.take(f.c)} {
-			pvpHas(t, "到位", line, "alldest(b,100.500,5.000,200.000,o=4.712,spd=0.0,m2=4.0,m3=8.0,f=0xa)")
-		}
-		want := 100.5
-		if report {
-			want = 100.6
-		}
-		if pos := f.b.roleState.Position; pos[0] < want-0.001 || pos[0] > want+0.001 {
-			t.Fatalf("上报过=%v：到位后服务端位置应在 %v: %v", report, want, pos)
-		}
+	}
+	if f.s.playerControlled(f.b) == 0 || f.s.playerRooted(f.b) {
+		t.Fatal("拉近在身：有受控、但不是定身")
+	}
+	// 客户端自驱的位移上报：照收。
+	f.s.handleMovementUpload(f.b, makeWalkCustom(100.6, 5, 200))
+	if pos := f.b.roleState.Position; math.Abs(pos[0]-100.6) > 0.001 {
+		t.Fatalf("拉近在途的行走上报应照收: %v", pos)
+	}
+	f.drain()
+	// 到点（载体同时到期）：只摘载体，没有停止记录，位置留在上报过的地方。
+	f.pump(900 * time.Millisecond)
+	arrived := f.take(f.b)
+	pvpHas(t, "到位 b", arrived, "m169(i:1,s:buf_control_02,")
+	f.take(f.a)
+	f.take(f.c)
+	if strings.Contains(strings.Join(arrived, " | "), "f=0xa)") {
+		t.Fatalf("真人受击者的拉近到点不该发停止记录: %s", strings.Join(arrived, " | "))
+	}
+	if pos := f.b.roleState.Position; math.Abs(pos[0]-100.6) > 0.001 {
+		t.Fatalf("上报过的位置以客户端为准: %v", pos)
+	}
+}
+
+// 没上报过的真人受击者被拉近：服务端同样不替它走（官服对玩家受击者没有位移记录），位置留在原地。
+func TestControlPullsPlayerWithoutReports(t *testing.T) {
+	f := newPvpFixture(t)
+	withHitEffects(t, `  <Property ID="zs_normal_00" Kind="pull" Enabled="1" DurMS="850"/>`)
+	f.jianghu(f.a)
+	f.strike()
+	f.drain()
+	// 夹具时钟一步拨 1 秒：拉近是在 strike 收尾那一刻落的，载体 850ms 后到期。
+	f.pump(950 * time.Millisecond)
+	f.drain()
+	if pos := f.b.roleState.Position; pos[0] != 101 {
+		t.Fatalf("没上报过的真人受击者服务端不替它走，应留在 101: %v", pos)
 	}
 }
 
