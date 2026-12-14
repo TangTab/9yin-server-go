@@ -178,8 +178,14 @@ func pushPullPlan() hitPlan {
 // 任务技能 musejuben_4「开太极」：受理簇带自身霸体（SP 扣 35 → 属性位 →
 // BufferInfo3 → m169 buf_fixed_red → m20，抓包 731.152）；首击挂击晕 / 减速
 // 与命中硬直 buff 并置硬直态（731.440）；第 2 拍 c56 → c78（N=1）把怪拉到身前
-// 0.5m（737.115）、第 3 拍（N=2）震开到 5.5m 外（738.115），位移经 AllDest
+// 0.5m（737.115）、第 3 拍（N=2）击飞到 5.5m 外（738.115），位移经 AllDest
 // 记录广播；客户端没上报落点的到点发一条停止记录；末击收招摘掉自身霸体（738.115）。
+//
+// 三段控制（2026-12-14 用户定）：首击击晕一直晕到第 2 拍拉进（官服是 4000 期满、怪在 736.200 就
+// 开始出手；本服首拍写 6000，见 HitEffect_Override.xml）；载体已在身的重挂是官服 738.115 的形
+// （摘 41 → 挂 41，受控态不中断）；第 3 拍是击飞形态——落定后的朝向是飞行朝向 + π（背朝施法者，
+// 女号包五个怪的落地上报逐一如此），转向 +2π（758.474，逐字节对拍见
+// TestAllDestRecordMatchesOfficialBytes）。
 func TestQuestPushPullSkillControl(t *testing.T) {
 	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "9000"})
 	f.giveSP(44)
@@ -218,11 +224,11 @@ func TestQuestPushPullSkillControl(t *testing.T) {
 	if got != want {
 		t.Fatalf("首击受控帧序不符:\n got: %s\nwant: %s", got, want)
 	}
-
 	hp = f.hp()
 	got = hit(2)
 	want = wantText([]string{"me:FP=4", "me:SP=13", "me:rec114[0.1]=T", f.hit17(def.ID, "SkillNormal", hp-f.hp()),
 		"m18(npc,s:hurt_half,i:0,me)", "m24(me,i:10,i:2)", "me:MaxHits=2",
+		"m169(i:1,s:buf_skill_musejuben_41,npc,me,s:test_monster,s:,i:T64,i:134225921)",
 		"m169(i:0,s:buf_skill_musejuben_41,npc,me,s:test_monster,s:,i:T64,i:134225921)",
 		"m169(i:1,s:buf_skill_musejuben_42,npc,me,s:test_monster,s:,i:T64,i:4198405)",
 		"m169(i:0,s:buf_skill_musejuben_42,npc,me,s:test_monster,s:,i:T64,i:4198405)",
@@ -247,6 +253,7 @@ func TestQuestPushPullSkillControl(t *testing.T) {
 	got = hit(3)
 	want = wantText([]string{"me:FP=6", "me:SP=15", "me:rec114[0.1]=T", f.hit17(def.ID, "SkillNormal", hp-f.hp()),
 		"m18(npc,s:hurt_half,i:0,me)", "m24(me,i:10,i:3)", "me:MaxHits=3",
+		"m169(i:1,s:buf_skill_musejuben_41,npc,me,s:test_monster,s:,i:T64,i:134225921)",
 		"m169(i:0,s:buf_skill_musejuben_41,npc,me,s:test_monster,s:,i:T64,i:134225921)",
 		"m169(i:1,s:buf_skill_musejuben_42,npc,me,s:test_monster,s:,i:T64,i:4198405)",
 		"m169(i:0,s:buf_skill_musejuben_42,npc,me,s:test_monster,s:,i:T64,i:4198405)",
@@ -256,16 +263,89 @@ func TestQuestPushPullSkillControl(t *testing.T) {
 		"m169(i:1,s:buf_fixed_red,me,me,s:,s:,i:T64,i:0)", "me:BufferInfo3=",
 		"me:CantBeSkillLocked=0", "me:CantBeSkillMustLocked=0"})
 	if got != want {
-		t.Fatalf("第 3 拍震开与收招帧序不符:\n got: %s\nwant: %s", got, want)
+		t.Fatalf("第 3 拍击飞与收招帧序不符:\n got: %s\nwant: %s", got, want)
 	}
-	if got = wantText(f.pump(700 * time.Millisecond)); got != stopRecord(105.5, 5, 200, 1.571, 7.8, 30.4) {
-		t.Fatalf("震开到点记录不符（停止记录一条）: %s", got)
+	// 击飞到点不早于滞空 + 200ms：7.8 / 30.4 滞空 514ms → 714ms，比 MoveMS 的 700 晚 14ms。
+	if got = wantText(f.pump(700 * time.Millisecond)); len(got) > 0 {
+		t.Fatalf("滞空 + 200ms 没到不该落定: %v", got)
 	}
-	if pos := f.npcPos(); pos[0] < 105.49 || pos[0] > 105.51 || pos[3] < 1.57 || pos[3] > 1.572 {
-		t.Fatalf("震开后服务端位置应在离玩家 5.5m 处、朝向转为运动方向: %v", pos)
+	// 客户端没上报落点：到点落终点、发一条停止记录，朝向是落定后的（飞行朝向 1.571 + π）。
+	if got = wantText(f.pump(20 * time.Millisecond)); got != stopRecord(105.5, 5, 200, 4.712, 7.8, 30.4) {
+		t.Fatalf("击飞到点记录不符（停止记录一条）: %s", got)
+	}
+	if pos := f.npcPos(); pos[0] < 105.49 || pos[0] > 105.51 || pos[3] < 4.711 || pos[3] > 4.713 {
+		t.Fatalf("击飞后服务端位置应在离玩家 5.5m 处、朝向是落定后的（飞行朝向 + π）: %v", pos)
 	}
 	if buffs := f.s.buffsOf(playerHandle(f.pl)); len(buffs) != 0 {
 		t.Fatalf("收招后玩家不应再带自身 buff: %+v", buffs)
+	}
+}
+
+// 三段控制的第一段（2026-12-14 用户定）：首击击晕一直晕到第 2 拍拉进。首拍 333ms、第 2 拍 6000ms，
+// 首拍的击晕写 6000ms——4.4 秒（官服的 4000 在这里早到期：735.450 期满、736.200 怪已开始出手）和 5.9 秒
+// 怪都还晕着、还停着手、State 还是 hurt_stun_2；第 2 拍落在晕着的时候，载体重挂是官服 738.115 的形
+// （摘 41 → 挂 41），受控不中断、State 不重推；之后到第 3 拍（+1934ms）过完还晕着，满 4000ms 才到期。
+func TestQuestStunLastsUntilPull(t *testing.T) {
+	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "9000"})
+	f.giveSP(44)
+	f.fighting()
+	f.s.handleItemSkillCast(f.pl, itemCastMessage("skill_musejuben_4"))
+	f.take()
+	def, _ := f.s.skillDefinition(f.pl, "skill_musejuben_4")
+	st := &f.pl.combat
+	st.mu.Lock()
+	st.castSeq++ // 受理时登记的命中 / 收招定时器作废：各拍由本用例直接驱动
+	seq := st.castSeq
+	st.mu.Unlock()
+	cast := skillCast{skill: def.ID, item: true, x: 100, y: 5, z: 200, orient: 1.571}
+	stunned := func(at string) {
+		t.Helper()
+		if !f.s.npcControlled(f.monster, "stun") || !npcFrozen(f.monster) || npcStateShown(f.monster) != "hurt_stun_2" {
+			t.Fatalf("%s 怪应还晕着: 受控=%v 停手=%v State=%q", at, f.s.npcControlled(f.monster, "stun"),
+				npcFrozen(f.monster), npcStateShown(f.monster))
+		}
+	}
+	f.s.resolveSkillHit(f.pl, def, cast, pushPullPlan(), 1, seq)
+	f.take()
+	f.pump(4400 * time.Millisecond)
+	f.take()
+	stunned("4.4 秒")
+	f.pump(1500 * time.Millisecond)
+	f.take()
+	stunned("5.9 秒")
+
+	// 第 2 拍（6000ms）：载体已在身 → 摘 41 → 挂 41；State 没变不重推；拉进照发。
+	f.s.resolveSkillHit(f.pl, def, cast, pushPullPlan(), 2, seq)
+	got := wantText(combatText(f.s, f.pl, f.monster, f.take()))
+	for _, want := range []string{
+		"m169(i:1,s:buf_skill_musejuben_41,npc,me,s:test_monster,s:,i:T64,i:134225921) | " +
+			"m169(i:0,s:buf_skill_musejuben_41,npc,me,s:test_monster,s:,i:T64,i:134225921)",
+		"m24(npc,i:56) | m24(npc,i:78,me,s:,s:,i:1,f:100000000.000)",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("第 2 拍落在晕着的时候，载体重挂应先摘后挂:\n got: %s\nwant 含: %s", got, want)
+		}
+	}
+	if strings.Contains(got, "npc:State=") {
+		t.Fatalf("载体重挂不该动 State（官服 738.115 没有 State 帧）: %s", got)
+	}
+	// 第 3 拍在 7934ms（+1934ms）：那时还晕着；第 2 拍重挂的 4000ms 到 10000ms 才期满。
+	f.pump(1900 * time.Millisecond)
+	f.take()
+	stunned("7.9 秒")
+	// 8.8 秒：第 2 拍重挂的 4000ms 要到 9.9 秒才满；首拍那 6000ms 的旧到期时刻（6.0 秒）已被重挂作废。
+	if frames := strings.Join(f.pump(1000 * time.Millisecond), " | "); frames != "" {
+		t.Fatalf("9.9 秒之前击晕不该到期: %s", frames)
+	}
+	stunned("8.8 秒")
+	// 过了 9.9 秒：摘载体、复位 State、接回决策循环。
+	frames := strings.Join(f.pump(1200 * time.Millisecond), " | ")
+	if !strings.Contains(frames, "m169(i:1,s:buf_skill_musejuben_41,npc,me,s:test_monster,s:,i:T64,i:134225921)") ||
+		!strings.Contains(frames, "npc:State=") {
+		t.Fatalf("击晕期满应摘载体、复位 State: %s", frames)
+	}
+	if f.s.npcControlled(f.monster, "stun") || npcFrozen(f.monster) {
+		t.Fatalf("期满后不该再晕着")
 	}
 }
 
@@ -322,6 +402,10 @@ func TestAllDestRecordMatchesOfficialBytes(t *testing.T) {
 	const fcSettle = "21 01 00 fc 00 00 35 d9 11 00 00 fb 39 8e c2 bc c8 ed 41 73 00 f3 c2 2d 52 26 40 00 00 00 00 00 00 00 00 00 00 80 40 00 00 00 41 00 00 00 00"
 	const dePair = "21 02 00 de 01 00 35 4d 12 00 00 26 d0 8d c2 bc c8 ed 41 ed e0 f2 c2 6f 6a 9c 40 00 00 00 00 00 00 00 00 9a 99 f9 40 33 33 f3 41 0a 00 00 00" +
 		" de 01 00 35 4d 12 00 00 26 d0 8d c2 bc c8 ed 41 ed e0 f2 c2 6f 6a 9c 40 00 00 00 00 00 00 00 00 9a 99 f9 40 33 33 f3 41 00 06 00 00"
+	// 35000160 第 3 拍（击飞形态）：758.474 的记录（转向 +2π：db 0f c9 40）→ 759.047 上报落点 → 759.132 的停止记录对。
+	const blastMove = "21 01 00 60 01 00 35 c4 11 00 00 e0 f9 8c c2 bc c8 ed 41 80 ee ff c2 c1 b4 5b 40 00 00 00 41 db 0f c9 40 9a 99 f9 40 33 33 f3 41 02 26 00 00"
+	const blastPair = "21 02 00 60 01 00 35 c4 11 00 00 6a 80 8c c2 bc c8 ed 41 6a 59 fe c2 2f 27 95 3e 00 00 00 00 00 00 00 00 9a 99 f9 40 33 33 f3 41 0a 00 00 00" +
+		" 60 01 00 35 c4 11 00 00 6a 80 8c c2 bc c8 ed 41 6a 59 fe c2 2f 27 95 3e 00 00 00 00 00 00 00 00 9a 99 f9 40 33 33 f3 41 00 06 00 00"
 	// 按布局拆回条目（3 字节头 + 44 字节一条）。
 	decode := func(t *testing.T, text string) ([]byte, []entergen.AllDestEntry) {
 		t.Helper()
@@ -342,7 +426,7 @@ func TestAllDestRecordMatchesOfficialBytes(t *testing.T) {
 	}
 	f := newCombatFixture(t, 1, nil)
 	for name, text := range map[string]string{"拉进移动记录": moving, "上报后的停止记录对": stop, "fc 拉进记录": fcPull,
-		"fc 到点停止记录": fcSettle, "de 停止记录对": dePair} {
+		"fc 到点停止记录": fcSettle, "de 停止记录对": dePair, "60 击飞记录": blastMove, "60 击飞落点后的停止记录对": blastPair} {
 		raw, entries := decode(t, text)
 		// 用服务端编码器重编：应逐字节还原官服帧。
 		if got := hex.EncodeToString(entergen.ServerAllDestFrame(entries)); got != hex.EncodeToString(raw) {
@@ -360,9 +444,10 @@ func TestAllDestRecordMatchesOfficialBytes(t *testing.T) {
 		rows[1].Knock != "pull" {
 		t.Fatalf("拉进的运动参数与官服记录不符: %+v", rows[1])
 	}
+	// 第 3 拍是击飞形态，转向 +2π 取行里的 Rotate（官服 758.474 的记录：db 0f c9 40）。
 	if blast.Speed != 8 || blast.Motion2 != 7.8 || blast.Motion3 != 30.4 || blast.MoveFlags != 0x2602 || blast.StopFlags != 0xa ||
-		rows[2].Knock != "push" {
-		t.Fatalf("震开的运动参数与官服记录不符: %+v", rows[2])
+		rows[2].Knock != "launch" || math.Abs(float64(blast.Rotate)-2*math.Pi) > 0.001 {
+		t.Fatalf("击飞的运动参数与官服记录不符: %+v", rows[2])
 	}
 	// 种类表的击退缺省（ControlKind.xml）用的是同一组标志位。
 	push, _ := f.s.hitEffects().Kind("push")
@@ -403,5 +488,17 @@ func TestAllDestRecordMatchesOfficialBytes(t *testing.T) {
 	uploaded := [4]float64{-70.90654, 29.723015, -121.43931, -1.3951931}
 	if got := hex.EncodeToString(stopRecords(f.monster, uploaded, stopParams(blast, float64(uploaded[3])))); got != hex.EncodeToString(raw) {
 		t.Fatalf("de 上报后的停止记录对与官服不符:\n got %s\nwant %s", got, hex.EncodeToString(raw))
+	}
+	// 35000160：第 3 拍击飞形态的记录 = 官服那一条（速度 8、转向 +2π、7.8 / 30.4、标志 0x2602）；
+	// 客户端上报落点（朝向 0.29）之后回的是停止记录对——NPC 吃击飞不发落地三条（那是真人受击者的形，
+	// 2026-12-14 订正 v1.7）。
+	_, blastEntries := decode(t, blastMove)
+	f.monster.spawn.ObjectID, f.monster.spawn.OwnerID = blastEntries[0].ObjectID, blastEntries[0].OwnerID
+	if got := allDestRecord(f.monster, of(blastEntries[0]), blast.Speed, knockRotate(blast), blast.Motion2, blast.Motion3, blast.MoveFlags); got != blastEntries[0] {
+		t.Fatalf("60 击飞的移动记录与官服不符:\n got %+v\nwant %+v", got, blastEntries[0])
+	}
+	raw, blastStop := decode(t, blastPair)
+	if got := hex.EncodeToString(stopRecords(f.monster, of(blastStop[0]), stopParams(blast, float64(blastStop[0].DestOrient)))); got != hex.EncodeToString(raw) {
+		t.Fatalf("60 击飞落点后的停止记录对与官服不符:\n got %s\nwant %s", got, hex.EncodeToString(raw))
 	}
 }

@@ -1,6 +1,8 @@
 package hiteffect
 
 import (
+	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -122,24 +124,27 @@ func TestLoadRealTables(t *testing.T) {
 		t.Fatalf("种类表的词表编不出解析器: %v", err)
 	}
 
-	// 订正表里的抓包行：开太极一拍一行（击晕、拉进、震开）。
+	// 订正表里的抓包行：开太极一拍一行（击晕、拉进、击飞）。
 	rows := cat.Controls("skill_musejuben_4", 1)
 	if len(rows) != 3 {
 		t.Fatalf("skill_musejuben_4 可生效行 = %+v, want 三拍各一行", rows)
 	}
 	e := rows[0]
-	if e.Kind != "stun" || e.DurMS != 4000 || e.Buff != "buf_skill_musejuben_41" ||
+	// 首拍的击晕要盖到第 2 拍（6000ms）：官服是 4000，2026-12-14 用户定「击晕直到拉进」。
+	if e.Kind != "stun" || e.DurMS != 6000 || e.Buff != "buf_skill_musejuben_41" ||
 		strings.Join(e.Riders, ",") != "buf_skill_musejuben_42" || e.HitBuff != "buf_CS_wd_tjq08" || e.HitBuffMS != 3000 ||
 		e.Knock != "" || e.Beat != "1" || e.Source != "capture" {
 		t.Fatalf("skill_musejuben_4 首击 = %+v", e)
 	}
 	if pull := rows[1]; pull.Knock != "pull" || pull.Beat != "2" || pull.Move.Dist != 0.5 || pull.Move.MS != 850 ||
-		pull.Move.Speed != 2 || pull.HitBuff != "" {
+		pull.Move.Speed != 2 || pull.Move.Rotate != 0 || pull.HitBuff != "" {
 		t.Fatalf("skill_musejuben_4 拉进 = %+v", pull)
 	}
-	if blast := rows[2]; blast.Knock != "push" || blast.Beat != "3" || !blast.Move.DistAbs || blast.Move.Dist != 5.5 ||
-		blast.Move.MS != 700 || blast.Move.Speed != 8 || blast.Move.Motion2 != 7.8 || blast.Move.Motion3 != 30.4 {
-		t.Fatalf("skill_musejuben_4 震开 = %+v", blast)
+	// 第 3 拍是击飞形态（launch），转向按官服写 +2π（女号包 758.474）。
+	if blast := rows[2]; blast.Knock != "launch" || blast.Beat != "3" || !blast.Move.DistAbs || blast.Move.Dist != 5.5 ||
+		blast.Move.MS != 700 || blast.Move.Speed != 8 || blast.Move.Motion2 != 7.8 || blast.Move.Motion3 != 30.4 ||
+		math.Abs(float64(blast.Move.Rotate)-2*math.Pi) > 0.001 {
+		t.Fatalf("skill_musejuben_4 击飞 = %+v", blast)
 	}
 	for _, skill := range []string{"default_break_parry_skill", "CS_wd_tjj05"} {
 		rows := cat.Controls(skill, 1)
@@ -531,6 +536,40 @@ func TestMoveIgnoresFaceTypeColumn(t *testing.T) {
 	}
 	if want.Kind != MovePush || want.Dist != 4 {
 		t.Fatalf("前提：并入后应是挪 4 米的击退: %+v", want)
+	}
+}
+
+// Rotate 列（位移记录的转向）：效果行写了取行的（弧度，原值，正负都认）；并入同其它位移列——行里
+// 没写取种类的，都没写是 0（引擎按 −2π 发，fssoloworld 的 knockRotate）。
+func TestMoveRotateColumn(t *testing.T) {
+	kinds := strings.Replace(miniKinds, `Enabled="0"`, `Enabled="1"`, 1)
+	row := func(attr string) string {
+		return "<Object>\n  <Property ID=\"s1\" Kind=\"push\" Dist=\"4\"" + attr + "/>\n</Object>"
+	}
+	merged := func(cat *Catalog) Move {
+		t.Helper()
+		kind, _ := cat.Kind("push")
+		rows := cat.Controls("s1", 1)
+		if len(rows) != 1 {
+			t.Fatalf("s1 应有一行: %+v", rows)
+		}
+		return kind.Move.Merge(rows[0].Move)
+	}
+	if got := merged(mustLoad(t, kinds, "", row(""))); got.Rotate != 0 {
+		t.Fatalf("都没写 Rotate 应是 0: %+v", got)
+	}
+	for _, want := range []float64{6.283, -6.283} {
+		cat := mustLoad(t, kinds, "", row(` Rotate="`+fmt.Sprint(want)+`"`))
+		if got := merged(cat); math.Abs(float64(got.Rotate)-want) > 0.0005 {
+			t.Fatalf("效果行 Rotate=%v 应原值进位移参数: %+v", want, got)
+		}
+	}
+	withKind := strings.Replace(kinds, `ID="push"`, `ID="push" Rotate="6.283"`, 1)
+	if got := merged(mustLoad(t, withKind, "", row(""))); math.Abs(float64(got.Rotate)-2*math.Pi) > 0.001 {
+		t.Fatalf("行里没写应取种类的 Rotate: %+v", got)
+	}
+	if got := merged(mustLoad(t, withKind, "", row(` Rotate="-6.283"`))); got.Rotate >= 0 {
+		t.Fatalf("行里写了应盖过种类的 Rotate: %+v", got)
 	}
 }
 

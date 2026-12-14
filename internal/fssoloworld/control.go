@@ -31,10 +31,14 @@ package fssoloworld
 //	                          击飞 c56 → c78[受击者, 78, 攻击者, 动作, "", N, 1e8]
 //	           NPC            击退 / 拉近 / 击飞 c56 → c78 → 位移记录（终点与运动方向），位移由
 //	                          客户端演、演完上报落点（C2S m914 带对象句柄），服务端收下、回停止记录对
-//	                          （女号包 757.405 拉进 → 758.179 上报 → 758.248 停止记录对）；一直没上报
-//	                          的到点落终点、发一条停止记录。击退、拉近有官服样本；击飞没有，照同形做
-//	           真人受击者不发位移记录（NoRecord）：位移由受击者客户端演、落点靠它的行走上报，
-//	           服务端不替它走。机器人没有客户端替它演，照发记录、到点落终点
+//	                          （女号包 757.405 拉进 → 758.179 上报 → 758.248 停止记录对；758.474 击飞
+//	                          形态的震开 → 759.047 上报 → 759.132 停止记录对）；一直没上报的到点落
+//	                          终点、发一条停止记录。NPC 吃击飞落定也是这一对——落地三条只有真人受击者
+//	                          的样本（群战包），2026-12-14 订正 v1.7 把 NPC 也改成三条
+//	           真人 / 机器人  击飞通道照发位移记录：落定发落地三条（knockLandingEntries，群战包六处）。
+//	                          真人的落点靠它自己的上报，到点还没上报过才按服务端算的终点补一份；
+//	                          c79 通道的真人（NoRecord）位移由受击者客户端演后上报，服务端不替它走。
+//	                          机器人没有客户端替它演，照发记录、到点落终点
 //
 //	m24 13 不是位移帧，是客户端的「无效」飘字（hiteffect.Move 的注释）。击杀簇里那几处
 //	（combatreact.go hitSpecs 的 deathMark）按抓包复原、不走这里；免控时发不发没有判据，没做。
@@ -52,8 +56,9 @@ package fssoloworld
 //	[首击：m169 挂命中硬直 buff] →
 //	[位移：c56 → c78 | c79（真人 / 机器人）| c56 → c78 → 位移记录（NPC）→（客户端上报落点）停止记录对]
 //
-// 同一招对同一受击者的后续各击：载体重挂（只续时长），随行 buff 先摘再挂，位移按效果行
-// 的起始拍与变体。
+// 同一招对同一受击者的后续各击：载体已在身的先摘后挂（女号包 738.115：摘 41 → 挂 41，受控态
+// 不复位、只续时长；737.115 那次载体已到期，只挂），随行 buff 先摘再挂，位移按效果行的起始拍
+// 与变体。
 
 import (
 	"encoding/binary"
@@ -569,9 +574,10 @@ func (s *Server) applyControlOne(sink *frameSink, v *controlVictim, e hiteffect.
 		v.npc.mu.Unlock()
 	}
 
-	// 载体：挂上（已在身的重挂，只续时长）。种类要的属性位里载体 buff 自己没带的补成
-	// 合成行；受控不跨登录（下线即清——重挂回来的是没有受控标记的空壳）。
+	// 载体：挂上（已在身的重挂，只续时长——重挂前先补一条摘帧，carrierRegrant）。种类要的属性位里
+	// 载体 buff 自己没带的补成合成行；受控不跨登录（下线即清——重挂回来的是没有受控标记的空壳）。
 	rows := s.controlRows(carrier, kind)
+	s.carrierRegrant(sink, v.handle, carrier)
 	s.grantBuffWith(sink, v.handle, carrier, life, caster, lua.vm, func(buff *combatBuff) {
 		buff.ctrl = tag
 		buff.scriptRows = append(buff.scriptRows, rows...)
@@ -822,6 +828,31 @@ func (s *Server) controlOn(target script.Handle, id string) bool {
 	return on
 }
 
+// carrierRegrant 受控载体已在受击者身上、这一击又落一次：挂之前补一条它的摘帧（m169 摘）。官服
+// 的形是先摘后挂——女号包 738.115（第三拍，载体 737.115 挂的还有 3 秒）：摘 41 → 挂 41 → 摘 42 →
+// 挂 42；载体已到期的那次（737.115）只挂。只补这一帧，身上的载体不动：重挂沿用原槽、只续时长
+// （addBuff），受控态与决策停摆都不因此中断（不走 takeBuff——那会把受控收尾、State 复位再推一遍）。
+func (s *Server) carrierRegrant(sink *frameSink, target script.Handle, id string) {
+	var prev *combatBuff
+	s.withBuffs(target, func(list *[]combatBuff) {
+		for i := range *list {
+			if (*list)[i].id == id {
+				taken := (*list)[i]
+				prev = &taken
+			}
+		}
+	})
+	if prev == nil {
+		return
+	}
+	frame := s.buffFrame(false, target, *prev)
+	if pl := s.playerByKey(target.ID); target.Kind == script.KindPlayer && pl != nil && pl != sink.audience {
+		sink.playerPrivate(pl, frame, nil)
+		return
+	}
+	sink.pub(frame, nil)
+}
+
 // interruptVictim 受控落地时打断在途施放。pushed = 本击刚推过受控的 State；cluster = 本击随后
 // 有受控帧簇（位移 / 击倒）；block = 这一处受控封着的动作位（玩家被打断锁定技的施放后，补推
 // 受控仍封着的位）。
@@ -940,14 +971,13 @@ const (
 	stopFlagLaunch = uint32(0x700)
 )
 
-// stopRecords 受控位移落定的停止记录（0x21 单帧）：击飞是落地三条（knockLandingEntries）；其余是停止记录对
-// ——两条同在落定的位置、朝向都折到 [0, 2π)（女号包 738.481 的 350001de 上报 −1.395、两条都是 4.89），
-// 跳起速度 / 重力取这个 NPC 此刻位移的参数，标志 0xa / 0x600（第一条取种类表的 StopFlags，没写按 0xa）。
+// stopRecords NPC 受控位移落定的停止记录（0x21 单帧）：停止记录对——两条同在落定的位置、朝向都折到
+// [0, 2π)（女号包 738.481 的 350001de 上报 −1.395、两条都是 4.89），跳起速度 / 重力取这个 NPC 此刻位移
+// 的参数，标志 0xa / 0x600（第一条取种类表的 StopFlags，没写按 0xa）。位移形态不看：击飞形态的记录之后
+// 也是这一对（女号包 758.474 震开 → 759.047 上报 → 759.132，7.8 / 30.4）。落地三条（knockLandingEntries）
+// 只有真人受击者的样本（群战包），发给真人 / 机器人（knockStopRecord）——2026-12-14 订正 v1.7「NPC 吃
+// 击飞落定也发三条」：官服对 NPC 没有这样发过。
 func stopRecords(f *npcFighter, at [4]float64, move knockMoveParams) []byte {
-	if move.land {
-		return entergen.ServerAllDestFrame(knockLandingEntries(
-			wireIdent{objectID: f.spawn.ObjectID, ownerID: f.spawn.OwnerID}, at, move))
-	}
 	folded := at
 	folded[3] = float64(normalizeOrient(float32(at[3])))
 	return entergen.ServerAllDestFrame([]entergen.AllDestEntry{
@@ -981,13 +1011,12 @@ func knockPlayerFrames(victim, attacker entergen.CustomValue, move hiteffect.Mov
 
 // knockVictim 受控位移，帧按受击者分通道（种类表 Move 的通道两列）。
 //
-//	NPC   c56 → c78 → 位移记录，位移由客户端演、演完上报落点（knockAdopted 收下、回停止记录），一直
-//	      没上报的到点落终点、发停止记录（knockSettle）。击飞的停止记录是落地三条，其余是停止记录对 /
-//	      单条
+//	NPC   c56 → c78 → 位移记录，位移由客户端演、演完上报落点（knockAdopted 收下、回停止记录对），一直
+//	      没上报的到点落终点、发一条停止记录（knockSettle）。位移形态不改变这两样
 //	玩家  c56 → c78 | c79 给本人与对端；击飞通道（c78）照发位移记录（官服：真人的记录与 c78 同刻）。
-//	      机器人没有客户端替它演，到点直接落终点、发停止记录（击飞是落地三条）；真人的落点靠它自己的
-//	      上报，到点还没上报过才按服务端算的终点补一份停止记录（knockPlayerSettle）；c79 通道的真人
-//	      （NoRecord）位移由受击者客户端自驱后上报，服务端不替它走
+//	      机器人没有客户端替它演，到点直接落终点、发停止记录（击飞是落地三条，其余一条）；真人的落点
+//	      靠它自己的上报，到点还没上报过才按服务端算的终点补一份停止记录（knockPlayerSettle）；
+//	      c79 通道的真人（NoRecord）位移由受击者客户端自驱后上报，服务端不替它走
 func (s *Server) knockVictim(sink *frameSink, v *controlVictim, from [4]float64, attacker entergen.CustomValue, move hiteffect.Move) {
 	if v.npc != nil {
 		s.knockNPC(sink, v.npc, from, attacker, move)
@@ -1001,13 +1030,13 @@ type knockMoveParams struct {
 	motion2, motion3 float32
 	stop             uint32  // 停止记录第一条的标志（种类表的 StopFlags；0 = 按 0xa）
 	dir              float64 // 飞行朝向：位移记录里写的那个（带抛起的击飞折到 [0, 2π)，knockFlightOrient）
-	land             bool    // 击飞（位移形态 launch）：落定发落地三条（knockLandingEntries）
+	land             bool    // 击飞（位移形态 launch）：真人 / 机器人受击者到点发落地三条（knockStopRecord）；NPC 不看它
 }
 
 // stopParams 这一段位移的运动参数：跳起速度 / 重力取位移记录的，标志取种类表的 StopFlags
 // （758.248 的停止记录对与 757.405 的移动记录是同一组 4 / 8；759.132 与 758.474 是 7.8 / 30.4）。
-// 落地三条跟着位移形态走：击飞（launch）才是它——不看通道（任务技能的拉进 / 震开走 c78 通道，落定是
-// 停止记录对）。
+// 落地三条跟着位移形态走、只发给真人 / 机器人：击飞（launch）才是它——不看通道（任务技能的拉进 /
+// 震开走 c78 通道，NPC 落定是停止记录对）。
 func stopParams(move hiteffect.Move, dir float64) knockMoveParams {
 	return knockMoveParams{motion2: move.Motion2, motion3: move.Motion3, stop: move.StopFlags, dir: dir,
 		land: move.Kind == hiteffect.MoveLaunch}
@@ -1033,7 +1062,8 @@ func knockFlightOrient(dir, facing float64, popUp bool) float64 {
 
 // knockLandedOrient 击飞落定后的朝向：飞行朝向 + π 折到 [0, 2π)。落地三条里 0xa（停下）的朝向就是它——
 // 受击者面朝攻击者、背朝飞行方向被击飞，落地后面朝攻击者（群战包 1644.109 → 1644.720：飞行 0.00、落地 0xa
-// 是 3.14，1.2 秒后起身的 0x700 也是 −3.14）。
+// 是 3.14，1.2 秒后起身的 0x700 也是 −3.14）。NPC 受击者也是它：女号包 738.115 震开的五个怪，客户端上报
+// 的落地朝向逐一等于各自记录朝向减 π（3.89 → 0.75、2.01 → −1.14、4.89 → 1.75）。
 func knockLandedOrient(dir float64) float64 {
 	return float64(normalizeOrient(float32(dir) + math.Pi))
 }
@@ -1096,6 +1126,17 @@ func knockSpeed(move hiteffect.Move, travel float64) float32 {
 	return float32(travel / (2 * float64(move.Motion2) / float64(move.Motion3)))
 }
 
+// knockRotate 位移记录的转向位：种类 / 效果行写了 Rotate 取它（弧度）；没写转一周 −2π。官服两种都有，
+// 按招走：任务技能「开太极」的拉进记录是 −2π（女号包 737.174、757.405、782.369），第 3 拍击飞形态的
+// 震开记录是 +2π（758.474）；群战包 32 条击飞记录 +2π 22 条、−2π 10 条。受击者顺着记录朝向头朝前飞、
+// 转一周背着地（拉进头朝玩家、震开头朝外，落地后朝向是飞行朝向加 π），转向的正负决定转的方向。
+func knockRotate(move hiteffect.Move) float32 {
+	if move.Rotate != 0 {
+		return move.Rotate
+	}
+	return float32(-2 * math.Pi)
+}
+
 // 认客户端上报的范围：落点离起点不超过这一段的长度再加 3 米（至少 6 米）；一段位移开始
 // 后到到点再加 1.5 秒之内到的头一次上报才算它的落点（女号包：拉进记录后 0.77～1.03 秒到、
 // 震开记录后 0.53～0.68 秒到）。
@@ -1143,26 +1184,25 @@ func (s *Server) knockNPC(sink *frameSink, f *npcFighter, from [4]float64, attac
 		sink.pubCustom(24, values...)
 	}
 	// 位移记录写终点与飞行朝向（女号包 737.174 / 738.264：拉进的终点在施法者身边、震开的在 5 米外）。在途
-	// 服务端位置不动。转向 ±2π 官服两种都有（群战包 32 条击飞记录：+6.28 22 条、−6.28 10 条）。
+	// 服务端位置不动。转向取种类 / 效果行的 Rotate，没写 −2π（knockRotate）。
 	at := to
 	at[3] = dir
 	sink.pub(entergen.ServerAllDestFrame([]entergen.AllDestEntry{
-		allDestRecord(f, at, knockSpeed(move, travel), float32(-2*math.Pi), move.Motion2, move.Motion3, move.MoveFlags)}), nil)
+		allDestRecord(f, at, knockSpeed(move, travel), knockRotate(move), move.Motion2, move.Motion3, move.MoveFlags)}), nil)
 	s.after(ms, func() { s.knockSettle(f, to, seq, params) })
 }
 
 // settleRecord 受控位移到点（客户端一直没上报落点）的那一条停止记录：标志 0，位置、朝向、跳起速度 / 重力
 // 都与移动记录相同（女号包 738.045 的 350000fc 与 737.174 它自己的拉进记录只差速度、转向、标志三个字段；
-// 这时 to 的朝向就是记录朝向）。击飞不走它，走 stopRecords 的落地三条。
+// 这时 to 的朝向就是记录朝向）。击飞形态的 to 是落定后的朝向（飞行朝向加 π）。
 func settleRecord(f *npcFighter, to [4]float64, move knockMoveParams) []byte {
 	return entergen.ServerAllDestFrame([]entergen.AllDestEntry{
 		allDestRecord(f, to, 0, 0, move.motion2, move.motion3, 0)})
 }
 
 // knockSettle 受控位移到点（knockMS 之后客户端一直没上报落点）：服务端位置落到终点，发停止记录
-// （settleRecord 那一条；击飞是落地三条。同一个形也收服务端自己演的位移，751.753 的 350001e3 /
-// 35000160）。期间死过 / 又被位移过（代次不符）就不落；客户端上报过落点的以它的为准（上报时已经
-// 回过停止记录）。
+// （settleRecord 那一条。同一个形也收服务端自己演的位移，751.753 的 350001e3 / 35000160）。期间死过 /
+// 又被位移过（代次不符）就不落；客户端上报过落点的以它的为准（上报时已经回过停止记录对）。
 func (s *Server) knockSettle(f *npcFighter, to [4]float64, seq int, move knockMoveParams) {
 	f.mu.Lock()
 	if f.dead || f.knockSeq != seq || f.knockAdopted {
@@ -1171,16 +1211,13 @@ func (s *Server) knockSettle(f *npcFighter, to [4]float64, seq int, move knockMo
 	}
 	f.pos, f.knockPending = to, false
 	f.mu.Unlock()
-	if move.land {
-		s.npcBroadcast(f, stopRecords(f, to, move))
-		return
-	}
 	s.npcBroadcast(f, settleRecord(f, to, move))
 }
 
 // knockAdopted 客户端上报受控位移里这个 NPC 的落点（C2S m914 带对象句柄，
 // skillflash.go handleZhaoshiEnd）：官服收下并回停止记录对（女号包 758.179 上报 → 758.248
-// 回 350001e8；到 800 秒为止五次施放里每段位移之后的头一次上报各回一对）。只认这个 NPC
+// 回 350001e8；击飞形态的记录之后也是一对：758.474 震开 → 759.047 上报 → 759.132 回
+// 35000160；到 800 秒为止五次施放里每段位移之后的头一次上报各回一对）。只认这个 NPC
 // 正被服务端位移、落点离起点不远的那一段；一段位移只认头一次上报——它之后的上报不回
 // （738.115 震开之后 738.190 / 738.264 到的拉进落点各回了一对，738.790 / 738.878 到的震开
 // 落点没有回）。认过之后到点不再落服务端算的终点。返回是不是认了。
@@ -1269,7 +1306,7 @@ func (s *Server) knockPlayer(sink *frameSink, victim *Player, from [4]float64, a
 	at := to
 	at[3] = dir
 	sink.victimFrame(victim, knockRecord(victim.wireIdent().orFixed(), at,
-		knockSpeed(move, math.Hypot(to[0]-start[0], to[2]-start[2])), float32(-2*math.Pi), move.Motion2, move.Motion3, move.MoveFlags), nil)
+		knockSpeed(move, math.Hypot(to[0]-start[0], to[2]-start[2])), knockRotate(move), move.Motion2, move.Motion3, move.MoveFlags), nil)
 	s.after(ms, func() { s.knockPlayerSettle(victim, to, origin, count, params) })
 }
 

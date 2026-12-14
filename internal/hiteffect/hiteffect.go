@@ -112,6 +112,7 @@ type Move struct {
 	Motion3   float32 // 重力
 	MoveFlags uint32  // 移动记录的移动标志位
 	StopFlags uint32  // 停止记录的移动标志位
+	Rotate    float32 // 位移记录的转向位（弧度）；0 = 缺省转一周 −2π（见 fssoloworld 的 knockRotate）
 	Action    string  // 位移帧带的动作名：c78 的起手动作用（击飞，空 = 客户端缺省 hurtout / hurtouting）、c79 的受击动作（击退）
 
 	// 位移帧按受击者分通道。击飞通道（PlayerEvent 0 / c78）官服对 NPC、真人、机器人一律「c56 → c78 →
@@ -155,6 +156,9 @@ func (m Move) Merge(r Move) Move {
 	}
 	if r.StopFlags != 0 {
 		out.StopFlags = r.StopFlags
+	}
+	if r.Rotate != 0 {
+		out.Rotate = r.Rotate
 	}
 	if r.Action != "" {
 		out.Action = r.Action
@@ -605,11 +609,7 @@ func parseKind(r map[string]string) (Kind, error) {
 		move.Dist = number(r["Dist"])
 		move.DistAbs = flag(r["DistAbs"], false)
 		move.MS = int(number(r["MoveMS"]))
-		move.Speed, move.Motion2, move.Motion3 = float32(number(r["Speed"])), float32(number(r["Motion2"])), float32(number(r["Motion3"]))
-		if move.MoveFlags, err = flags(r["MoveFlags"]); err != nil {
-			return k, err
-		}
-		if move.StopFlags, err = flags(r["StopFlags"]); err != nil {
+		if err := parseMoveMotion(r, &move); err != nil {
 			return k, err
 		}
 		if move.Dist <= 0 || move.MS <= 0 {
@@ -621,6 +621,19 @@ func parseKind(r map[string]string) (Kind, error) {
 	}
 	k.Move = move
 	return k, nil
+}
+
+// parseMoveMotion 位移记录的运动列（种类表与效果行共用）：Speed / Motion2 / Motion3 / Rotate 与两个
+// 标志位。Rotate 没写是 0——引擎按 −2π 发（fssoloworld 的 knockRotate），所以 0 不能当成「转向 0」写进表。
+func parseMoveMotion(r map[string]string, move *Move) error {
+	move.Speed, move.Motion2, move.Motion3 = float32(number(r["Speed"])), float32(number(r["Motion2"])), float32(number(r["Motion3"]))
+	move.Rotate = float32(number(r["Rotate"]))
+	var err error
+	if move.MoveFlags, err = flags(r["MoveFlags"]); err != nil {
+		return err
+	}
+	move.StopFlags, err = flags(r["StopFlags"])
+	return err
 }
 
 // parseMoveChannels 位移帧的通道列（PlayerEvent / NoRecord，见 Move）。没有朝向列：位移记录的朝向恒是
@@ -739,16 +752,11 @@ func parseMove(r map[string]string) (Move, error) {
 	move.Dist = number(r["Dist"])
 	move.DistAbs = flag(r["DistAbs"], false)
 	move.MS = int(number(r["MoveMS"]))
-	move.Speed, move.Motion2, move.Motion3 = float32(number(r["Speed"])), float32(number(r["Motion2"])), float32(number(r["Motion3"]))
-	var err error
-	if move.MoveFlags, err = flags(r["MoveFlags"]); err != nil {
+	err := parseMoveMotion(r, &move)
+	if err != nil {
 		return move, err
 	}
-	if move.StopFlags, err = flags(r["StopFlags"]); err != nil {
-		return move, err
-	}
-	err = parseMoveChannels(r, &move)
-	return move, err
+	return move, parseMoveChannels(r, &move)
 }
 
 // put 并入一行。override（订正表）：整批关行只留别的等级；同键的行以它为准（键含

@@ -316,13 +316,18 @@ func TestControlCatalogLoadsRealTables(t *testing.T) {
 	if got := cat.Controls("skill_clone034_yhc_ywx09", 1); len(got) != 1 || got[0].Move.Dist != 30 {
 		t.Fatalf("skill_clone034_yhc_ywx09「击飞30米」= %+v", got)
 	}
-	// 任务技能走订正行，一拍一行：第 1 拍击晕（带首击命中硬直 buff）、第 2 拍拉进、第 3 拍震开。
+	// 任务技能走订正行，一拍一行：第 1 拍击晕（带首击命中硬直 buff）、第 2 拍拉进、第 3 拍击飞。
 	rows := cat.Controls("skill_musejuben_4", 1)
 	if len(rows) != 3 {
 		t.Fatalf("开太极应有三行: %+v", rows)
 	}
 	for i, want := range []string{"1", "2", "3"} {
-		if rows[i].Beat != want || rows[i].Kind != "stun" || rows[i].Buff != "buf_skill_musejuben_41" || rows[i].DurMS != 4000 {
+		// 首拍的击晕盖到第 2 拍（6000ms，2026-12-14 用户定「击晕直到拉进」；官服是 4000）。
+		dur := 4000
+		if i == 0 {
+			dur = 6000
+		}
+		if rows[i].Beat != want || rows[i].Kind != "stun" || rows[i].Buff != "buf_skill_musejuben_41" || rows[i].DurMS != dur {
 			t.Fatalf("开太极第 %s 拍的行 = %+v", want, rows[i])
 		}
 	}
@@ -330,16 +335,18 @@ func TestControlCatalogLoadsRealTables(t *testing.T) {
 		t.Fatalf("开太极首击行 = %+v", r)
 	}
 	if r := rows[1]; r.Knock != "pull" || r.Move.Dist != 0.5 || r.Move.MS != 850 || r.Move.Speed != 2 ||
-		r.Move.Motion2 != 4 || r.Move.Motion3 != 8 || r.Move.MoveFlags != 0x2602 || r.HitBuff != "" {
+		r.Move.Motion2 != 4 || r.Move.Motion3 != 8 || r.Move.MoveFlags != 0x2602 || r.Move.Rotate != 0 || r.HitBuff != "" {
 		t.Fatalf("开太极第 2 拍（拉进）= %+v", r)
 	}
 	// 按描述生成的拉进行不带距离时取种类缺省（官服：远处目标的落点离玩家 0.500 米）。
 	if pull, _ := cat.Kind("pull"); pull.Move.Dist != 0.5 || pull.Move.MS != 850 {
 		t.Fatalf("拉近种类的位移缺省 = %+v", pull.Move)
 	}
-	if r := rows[2]; r.Knock != "push" || !r.Move.DistAbs || r.Move.Dist != 5.5 || r.Move.MS != 700 || r.Move.Speed != 8 ||
-		r.Move.Motion2 != 7.8 || r.Move.Motion3 != 30.4 || r.Move.MoveFlags != 0x2602 || r.HitBuff != "" {
-		t.Fatalf("开太极第 3 拍（震开）= %+v", r)
+	// 第 3 拍是击飞形态，转向 +2π（女号包 758.474 的记录）；拉进与其余位移不写，引擎按 −2π 发。
+	if r := rows[2]; r.Knock != "launch" || !r.Move.DistAbs || r.Move.Dist != 5.5 || r.Move.MS != 700 || r.Move.Speed != 8 ||
+		r.Move.Motion2 != 7.8 || r.Move.Motion3 != 30.4 || r.Move.MoveFlags != 0x2602 || r.HitBuff != "" ||
+		math.Abs(float64(r.Move.Rotate)-2*math.Pi) > 0.001 {
+		t.Fatalf("开太极第 3 拍（击飞）= %+v", r)
 	}
 	// 关着的行（带条件 / 几率没给数值）不进取行面。
 	if got := cat.Controls("CS_jh_cqgf04", 1); len(got) != 0 {
@@ -740,14 +747,61 @@ func TestControlBlastStartsFromPendingPullDest(t *testing.T) {
 	}
 }
 
+// 开太极第 3 拍（击飞形态）的位移记录转向是 +2π（女号包 758.474：db 0f c9 40），拉进是 −2π（737.174）——
+// 转向取行里的 Rotate，没写的 −2π（knockRotate）。帧文本不印转向，这里读原始字节（3 字节头 + 44 字节一条，
+// 转向在第 28 字节）。
+func TestControlQuestLaunchRecordRotatesForward(t *testing.T) {
+	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
+	rotateOf := func(beat int) float64 {
+		t.Helper()
+		sink := f.s.sinkFor(f.pl)
+		sink.subject(f.monster)
+		f.s.applyHitControl(sink, npcVictim(f.monster), f.s.controlAt("skill_musejuben_4", 1, hitBeat{beat, 3}, f.pl),
+			playerHandle(f.pl), f.pl, f.pl.roleState.Position, playerValue(f.pl), hitBeat{beat, 3}, false)
+		sink.flush()
+		for _, frame := range f.take() {
+			if len(frame) == 47 && frame[0] == 0x21 {
+				return float64(math.Float32frombits(binary.LittleEndian.Uint32(frame[31:35])))
+			}
+		}
+		t.Fatalf("第 %d 拍没有位移记录", beat)
+		return 0
+	}
+	if got := rotateOf(2); math.Abs(got+2*math.Pi) > 1e-5 {
+		t.Fatalf("拉进记录的转向应是 −2π: %v", got)
+	}
+	if got := rotateOf(3); math.Abs(got-2*math.Pi) > 1e-5 {
+		t.Fatalf("击飞记录的转向应是行里写的 +2π: %v", got)
+	}
+}
+
+// knockRotate 位移记录的转向：写了 Rotate 取它（弧度原值，正负都认）；没写转一周 −2π（开太极拉进 737.174、
+// 群战包击飞记录 10 条）。
+func TestKnockRotate(t *testing.T) {
+	for _, want := range []float32{float32(2 * math.Pi), float32(-2 * math.Pi), 3.14} {
+		if got := knockRotate(hiteffect.Move{Kind: hiteffect.MoveLaunch, Rotate: want}); got != want {
+			t.Fatalf("写了 Rotate=%v 应取它: %v", want, got)
+		}
+	}
+	for _, move := range []hiteffect.Move{{}, {Kind: hiteffect.MovePull}, {Kind: hiteffect.MovePush, Speed: 2}, {Kind: hiteffect.MoveLaunch, Motion2: 15}} {
+		if got := knockRotate(move); got != float32(-2*math.Pi) {
+			t.Fatalf("没写 Rotate 应是 −2π: %+v → %v", move, got)
+		}
+	}
+}
+
 // 击飞落在 NPC 身上（产物行 CS_wd_tjq02）：同 NPC 击退的形——m169 挂载体 → c56 → c78（N=1）→
 // 位移记录，没有 State；在途服务端位置不动，1200ms 到点（客户端没上报）落终点（103）、朝向转为背朝运动方向
-// （落定后的朝向 = 飞行朝向 + π = 4.712），发落地三条；载体 1500ms 到期只摘载体。
+// （落定后的朝向 = 飞行朝向 + π = 4.712），发一条停止记录；载体 1500ms 到期只摘载体。
 //
 // 位移记录按官服击飞（群战包，2026-12-14 复审订正）：终点离受击者 2 米（种类缺省）、朝向是运动方向（1.571
 // ——带抛起的击飞记录朝向全是运动方向，32 条里 14 条有起跳前位置的逐一吻合；v1.6 写成运动方向 + π 是照
 // 效果表的 FaceType 翻的，与抓包相反）、跳起速度 15 / 重力 30、速度推导 = 距离 ÷ 滞空时间 = 2 ÷ (2 × 15 ÷ 30)
 // = 2、标志 0x2602。早先 v1.5 的 0x1702 + 5.5 / 9.8 是玩家跳跃那一族的记录形（真机击飞播成了跳跃）。
+//
+// NPC 吃击飞的落定记录（2026-12-14 订正 v1.7 的「落地三条」）：与击退 / 拉近同形——客户端上报落点回停止
+// 记录对、没上报的到点发一条。官服对 NPC 吃击飞形态的记录回的就是对（女号包开太极第 3 拍：758.474 记录 →
+// 759.047 上报 → 759.132 停止记录对，7.8 / 30.4）；落地三条只有真人受击者的样本（群战包六处）。
 //
 // 2026-12-14 审查订正：早先这里断言「只发 m24[怪, 13]、不位移」。m24 13 是客户端的「无效」飘字
 // （fightword.ini 的 self_Flop / other_Flop ＝ fight\wuxiao_*.png），官服那一条是 CS_jh_cqgf04
@@ -772,9 +826,9 @@ func TestControlLaunchesNpc(t *testing.T) {
 	if pos := f.npcPos(); pos != [4]float64{101, 5, 200, 0} {
 		t.Fatalf("击飞在途时服务端位置不应变: %v", pos)
 	}
-	// 到点（1200ms，客户端没上报）：落终点、发落地三条（0xa / 0x600 / 0x700，官服真人击飞落地的形）。
-	if settle := strings.Join(f.pump(1200*time.Millisecond), " | "); settle != landingTrio("npc", 103, 5, 200, math.Pi/2, 15, 30) {
-		t.Fatalf("击飞到位记录不符（落地三条）: %s", settle)
+	// 到点（1200ms，客户端没上报）：落终点、发一条停止记录（不是落地三条）。
+	if settle := strings.Join(f.pump(1200*time.Millisecond), " | "); settle != stopRecord(103, 5, 200, 4.712, 15, 30) {
+		t.Fatalf("击飞到位记录不符（停止记录一条）: %s", settle)
 	}
 	if pos := f.npcPos(); pos[0] < 102.99 || pos[0] > 103.01 || pos[3] < 4.711 || pos[3] > 4.713 {
 		t.Fatalf("击飞后服务端位置应停在 (103,5,200) 背朝运动方向 4.712: %v", pos)
@@ -789,9 +843,9 @@ func TestControlLaunchesNpc(t *testing.T) {
 	}
 }
 
-// 击飞在途客户端上报了 NPC 的落点（C2S m914 带对象句柄）：认它的位置、回落地三条——飞行朝向仍是击飞记录里
-// 写的那个（官服：受击者没飞到记录的终点时，落地 0x700 的朝向还是击飞记录的朝向，群战包 1113.618 的 2.12）；
-// 到点不再落服务端算的终点、没有多出来的记录。（原先回的是停止记录对，那是拉进 / 震开落地的形。）
+// 击飞在途客户端上报了 NPC 的落点（C2S m914 带对象句柄）：认它的位置、回停止记录对（官服 759.047 上报
+// → 759.132，跳起速度 / 重力是击飞记录的那组）；到点不再落服务端算的终点、没有多出来的记录。（v1.7 改成
+// 过回落地三条，没有 NPC 的样本依据，2026-12-14 撤回；落地三条是真人受击者的形。）
 func TestControlLaunchesNpcWithReportedLanding(t *testing.T) {
 	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
 	fullHitEffects(t)
@@ -799,9 +853,9 @@ func TestControlLaunchesNpcWithReportedLanding(t *testing.T) {
 	f.pump(600 * time.Millisecond)
 	id, owner := f.monster.spawn.ObjectID, f.monster.spawn.OwnerID
 	f.s.handleZhaoshiEnd(f.pl, objectPositionUpload(102.4, 5, 200, 4.6, 2, id, owner))
-	want := landingTrio("npc", 102.4, 5, 200, math.Pi/2, 15, 30)
+	want := stopPair(102.4, 5, 200, 4.6, 15, 30)
 	if got := strings.Join(combatText(f.s, f.pl, f.monster, f.take()), " | "); got != want {
-		t.Fatalf("上报的击飞落点应回落地三条:\n got: %s\nwant: %s", got, want)
+		t.Fatalf("上报的击飞落点应回停止记录对:\n got: %s\nwant: %s", got, want)
 	}
 	if pos := f.npcPos(); pos[0] < 102.399 || pos[0] > 102.401 {
 		t.Fatalf("服务端位置应是认下的落点: %v", pos)
@@ -825,7 +879,7 @@ func TestControlLaunchesNpcSettleWaitsForLanding(t *testing.T) {
 	if early := f.pump(1000 * time.Millisecond); len(early) != 0 {
 		t.Fatalf("滞空没完（1000ms）不该落定: %v", early)
 	}
-	if got := strings.Join(f.pump(200*time.Millisecond), " | "); got != landingTrio("npc", 103, 5, 200, math.Pi/2, 15, 30) {
+	if got := strings.Join(f.pump(200*time.Millisecond), " | "); got != stopRecord(103, 5, 200, 4.712, 15, 30) {
 		t.Fatalf("落定应在滞空 + 200ms（1200ms）:\n got: %s", got)
 	}
 	if pos := f.npcPos(); pos[0] < 102.99 || pos[0] > 103.01 {
@@ -834,7 +888,7 @@ func TestControlLaunchesNpcSettleWaitsForLanding(t *testing.T) {
 }
 
 // 击飞行 MoveMS 只有 300 毫秒、服务端已在 1200ms 兜底落定，客户端 2600ms 才上报落点：认落点的窗口跟着到点算
-// （1200 + 1500 = 2700 之内），仍认——回落地三条、位置改成它报的（按 MoveMS 算的窗口 1800 早就过了）。
+// （1200 + 1500 = 2700 之内），仍认——回停止记录对、位置改成它报的（按 MoveMS 算的窗口 1800 早就过了）。
 func TestControlLaunchesNpcLateLandingStillAdopted(t *testing.T) {
 	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
 	fullHitEffects(t)
@@ -844,7 +898,7 @@ func TestControlLaunchesNpcLateLandingStillAdopted(t *testing.T) {
 	f.take()
 	id, owner := f.monster.spawn.ObjectID, f.monster.spawn.OwnerID
 	f.s.handleZhaoshiEnd(f.pl, objectPositionUpload(102.9, 5, 200, 4.7, 2, id, owner))
-	want := landingTrio("npc", 102.9, 5, 200, math.Pi/2, 15, 30)
+	want := stopPair(102.9, 5, 200, 4.7, 15, 30)
 	if got := strings.Join(combatText(f.s, f.pl, f.monster, f.take()), " | "); got != want {
 		t.Fatalf("到点 + 1.4 秒内的落点上报应认:\n got: %s\nwant: %s", got, want)
 	}

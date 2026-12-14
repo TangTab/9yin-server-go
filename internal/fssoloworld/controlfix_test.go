@@ -1009,6 +1009,85 @@ func TestControlQuestPullOnBotSettlesSingle(t *testing.T) {
 	}
 }
 
+// 任务技能「开太极」三段控制落在 AI 玩家身上（2026-12-14 用户定）：第 1 拍击晕（State 镜像、受控）；第 2 拍
+// 拉进到离玩家 0.5 米处、朝着玩家（停止记录一条），载体已在身的重挂不中断受控（挂 / 摘帧只发给受击者本人，
+// 机器人这条线看不到，真人那条线见 TestControlCarrierRegrantOnPlayer）；第 3 拍是击飞形态：记录朝外（运动方向
+// 1.571），到点是落地三条（落定后背朝运动方向）。转向在原始字节里，见 TestControlQuestLaunchRecordRotatesForward。
+func TestControlQuestThreeStagesOnBot(t *testing.T) {
+	bf := newBotVictimFixture(t)
+	stage := func(beat int) string {
+		sink := bf.s.sinkFor(bf.pl)
+		bf.s.applyHitControl(sink, playerVictim(bf.bot), bf.s.controlAt("skill_musejuben_4", 1, hitBeat{beat, 3}, bf.pl),
+			playerHandle(bf.pl), bf.pl, bf.pl.roleState.Position, playerValue(bf.pl), hitBeat{beat, 3}, false)
+		sink.flush()
+		return strings.Join(botText(bf, bf.take()), " | ")
+	}
+	if got := stage(1); got != "allprop(bot:State=hurt_stun_2)" || !bf.s.playerControlledBy(bf.bot, "stun") {
+		t.Fatalf("第 1 拍应击晕:\n got: %s", got)
+	}
+	pull := "alldest(bot,100.500,5.000,200.000,o=-1.571,spd=2.0,m2=4.0,m3=8.0,f=0x2602)"
+	if got := stage(2); !strings.Contains(got, pull) || !bf.s.playerControlledBy(bf.bot, "stun") {
+		t.Fatalf("第 2 拍拉进（载体已在身，重挂不中断受控）:\n got: %s\nwant 含: %s", got, pull)
+	}
+	if got := botPump(bf, 850*time.Millisecond); got != "alldest(bot,100.500,5.000,200.000,o=4.712,spd=0.0,m2=4.0,m3=8.0,f=0xa)" {
+		t.Fatalf("拉进到点应是一条停止记录、朝着玩家:\n got: %s", got)
+	}
+	// 第 3 拍：从拉进的终点 100.5 朝外飞到离玩家 5.5 米处。
+	launch := "alldest(bot,105.500,5.000,200.000,o=1.571,spd=8.0,m2=7.8,m3=30.4,f=0x2602)"
+	if got := stage(3); !strings.Contains(got, launch) || !bf.s.playerControlledBy(bf.bot, "stun") {
+		t.Fatalf("第 3 拍击飞:\n got: %s", got)
+	}
+	// 到点不早于滞空 + 200ms（514 + 200 = 714ms）：落地三条，落定后背朝运动方向（4.712）。机器人夹具 200ms 一泵。
+	if got := botPump(bf, 600*time.Millisecond); strings.Contains(got, "alldest(bot,") {
+		t.Fatalf("滞空 + 200ms 没到不该落定（600ms）: %s", got)
+	}
+	want := landingTrio("bot", 105.5, 5, 200, math.Pi/2, 7.8, 30.4)
+	if got := botPump(bf, 200*time.Millisecond); got != want {
+		t.Fatalf("击飞到点应是落地三条:\n got: %s\nwant: %s", got, want)
+	}
+}
+
+// 受控载体已在真人身上、同一招的后续一击又落一次：先摘后挂（官服 738.115：摘 41 → 挂 41）——受击者自己那条
+// 线先收到摘帧再收到挂帧；不是只发一条挂帧（v1.7 之前）。受控全程在。
+func TestControlCarrierRegrantOnPlayer(t *testing.T) {
+	f := newPvpFixture(t)
+	withHitEffects(t, `  <Property ID="zs_normal_00" Kind="stun" Enabled="1" Beat="all" DurMS="4000"/>`)
+	f.jianghu(f.a)
+	_, line, _ := f.strike()
+	joined := strings.Join(line, " | ")
+	add, del := "m169(i:0,s:buf_xuanyun,b,a,", "m169(i:1,s:buf_xuanyun,b,a,"
+	if n := strings.Count(joined, add); n != 2 {
+		t.Fatalf("普攻两击都该挂载体（第二击是重挂）: 挂帧 %d 条\n%s", n, joined)
+	}
+	if strings.Count(joined, del) != 1 {
+		t.Fatalf("载体已在身的那一击应先补一条摘帧:\n%s", joined)
+	}
+	firstAdd := strings.Index(joined, add)
+	atAdd, atDel := strings.Index(joined[firstAdd+1:], add)+firstAdd+1, strings.Index(joined, del)
+	if atDel < firstAdd || atDel > atAdd {
+		t.Fatalf("摘帧应跟在首击的挂帧之后、重挂的挂帧之前:\n%s", joined)
+	}
+	if f.s.playerControlled(f.b) == 0 {
+		t.Fatal("重挂之后受控应还在")
+	}
+}
+
+// 受控载体不在身上时落控：只发挂帧（官服 737.115：载体 735.450 已期满，只挂 41）。
+func TestControlCarrierGrantWhenAbsentSendsAddOnly(t *testing.T) {
+	f := newPvpFixture(t)
+	withHitEffects(t, `  <Property ID="zs_normal_00" Kind="stun" Enabled="1" DurMS="500"/>`)
+	f.jianghu(f.a)
+	f.strike()
+	f.pump(time.Second) // 载体 500ms 到期
+	f.drain()
+	f.cast(f.a, basicAttack, f.b)
+	f.pump(time.Second)
+	joined := strings.Join(f.take(f.b), " | ")
+	if strings.Contains(joined, "m169(i:1,s:buf_xuanyun,b,a,") || strings.Count(joined, "m169(i:0,s:buf_xuanyun,b,a,") != 1 {
+		t.Fatalf("载体已到期的那次命中只该发挂帧（首击一条）:\n%s", joined)
+	}
+}
+
 // 短暂的受击反应态（种类表 StateMS）落在 AI 玩家身上：State 镜像挂得上、到点（700ms）经同一条
 // 路立即清得掉，不等下一拍；受控照旧。
 func TestControlBotVictimStateMSLapses(t *testing.T) {
