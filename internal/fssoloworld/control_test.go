@@ -20,6 +20,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -807,8 +808,8 @@ func TestControlQuestLaunchRecordRotatesForward(t *testing.T) {
 }
 
 // 武学「开太极(古谱)」CS_wd_tjq08 与无为形态（2026-12-15 真机反馈「换了文件还是没有眩晕与拉人」：用户放的是
-// 这一招，不是任务技能；生成的行只有首击击飞）。订正表关掉生成的首击击飞行、三拍各一行。按流程表的判定帧
-// 333 / 6000 / 7934ms（与任务技能同一个命中动作）经命中链逐拍打在怪身上：
+// 这一招，不是任务技能；生成的行只有首击击飞）。订正表关掉生成的首击击飞行、三拍各一行。按官服的判定帧
+// 333 / 6000 / 7000ms（命中节拍订正表 HitBeats_Override.xml；与任务技能同一个命中动作）经命中链逐拍打在怪身上：
 //
 //	第 1 拍  只有击晕（官服 25 次施放首击没有位移帧），载体是招式自带的 buf_CS_wd_tjq08，一直晕到第 2 拍；
 //	第 2 拍  载体重挂（先摘后挂）+ 拉进记录（停在离玩家 0.5 米处、朝着玩家）；
@@ -889,7 +890,7 @@ func TestControlTaijiSkillThreeBeatsOnNpc(t *testing.T) {
 				t.Fatalf("拉进到点记录不符: %s", got)
 			}
 			stunned("拉进落定后")
-			f.pump(1050 * time.Millisecond) // 第 3 拍在 1934ms 后；第 2 拍重挂的 2000ms 还没满
+			f.pump(150 * time.Millisecond) // 第 3 拍在 1000ms 后（官服 7.0 秒）；第 2 拍重挂的 2000ms 还没满
 			stunned("第 3 拍之前")
 
 			// 第 3 拍：先摘后挂；从拉进的终点朝外甩到 5.5 米处，转向 −2π（种类缺省）。
@@ -928,6 +929,39 @@ func TestControlTaijiSkillThreeBeatsOnNpc(t *testing.T) {
 				t.Fatal("期满后不该再晕着")
 			}
 		})
+	}
+}
+
+// 命中节拍订正表叠在招式节拍产物上（2026-12-15「第 3 拍时间按官服走」）：开太极两招的三拍经真实装载链
+// （actiondata.Load：产物 → 同数据根 ini/Skill/HitBeats_Override.xml）都是 333 / 6000 / 7000ms。产物现状是
+// 本体 333 / 6000 / 7934（生成器读判定触发帧没减段起始帧）、无为形态缺第 2 拍只有 333 / 7900；任务技能
+// skill_musejuben_4 与本体同一个命中动作，同一张时刻表。
+func TestTaijiHitScheduleFollowsOfficial(t *testing.T) {
+	f := newPvpFixture(t)
+	want := []time.Duration{333 * time.Millisecond, 6 * time.Second, 7 * time.Second}
+	st := &f.a.combat
+	for _, c := range []struct{ skill, action string }{
+		{"CS_wd_tjq08", "CS_wd_tjq08"},
+		{"wuji_CS_wd_tjq08", "wuji_CS_wd_tjq08"},
+		{"skill_musejuben_4", "CS_wd_tjq08"},
+	} {
+		def, ok := f.s.skillDefinition(f.a, c.skill)
+		if !ok {
+			t.Fatalf("%s 定义缺席", c.skill)
+		}
+		st.mu.Lock()
+		action := skillAction(st, def)
+		plan := f.s.skillHitPlan(action, def)
+		st.mu.Unlock()
+		if action != c.action || !reflect.DeepEqual(plan.times, want) || !reflect.DeepEqual(plan.stagger, []bool{true, true, true}) ||
+			plan.hurt != 3 || plan.action != c.action {
+			t.Errorf("%s 命中计划 = 动作 %q %+v，应动作 %q 三拍 %v、各拍都下发受击反应、分母 3 击",
+				c.skill, action, plan, c.action, want)
+		}
+	}
+	// 真实链上叠的是仓内那两行订正；表写坏了这里会先红。
+	if n, err := f.s.combatLua().actions.BeatsOverride(); err != nil || n != 2 {
+		t.Fatalf("命中节拍订正表应叠上 2 行: %d %v", n, err)
 	}
 }
 
@@ -2055,7 +2089,7 @@ func TestControlDeadNpcIgnoresKnockUpload(t *testing.T) {
 	}
 }
 
-// 命中硬直 buff 只在首击挂（女号包 6000ms / 7934ms 那两拍没有再挂 buf_CS_wd_tjq08）：行的拍号
+// 命中硬直 buff 只在首击挂（女号包 737.115 / 738.115、群战包 6.0 / 7.0 秒那两拍没有再挂 buf_CS_wd_tjq08）：行的拍号
 // 写 all、带 HitBuff 的，第 2 击起不再挂——订正表里一拍一行时第 2、3 拍的行本来就没写 HitBuff，
 // 这里用 all 的行直接走到引擎的那一处判断。
 func TestControlHitBuffOnlyFirstBeat(t *testing.T) {

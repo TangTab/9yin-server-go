@@ -168,10 +168,10 @@ func TestItemSkillCastRejections(t *testing.T) {
 	}
 }
 
-// pushPullPlan skill_musejuben_4 的命中计划（命中动作 CS_wd_tjq08 的判定帧
-// 333 / 6000 / 7934ms，三拍都是 Stagger 拍）。
+// pushPullPlan skill_musejuben_4 的命中计划：命中动作 CS_wd_tjq08 的三拍按官服 333 / 6000 / 7000ms
+// （订正表 HitBeats_Override.xml；产物现状是 7934），三拍都是 Stagger 拍。
 func pushPullPlan() hitPlan {
-	return hitPlan{times: []time.Duration{333 * time.Millisecond, 6000 * time.Millisecond, 7934 * time.Millisecond},
+	return hitPlan{times: []time.Duration{333 * time.Millisecond, 6000 * time.Millisecond, 7000 * time.Millisecond},
 		stagger: []bool{true, true, true}, action: "CS_wd_tjq08", hurt: 3}
 }
 
@@ -284,7 +284,7 @@ func TestQuestPushPullSkillControl(t *testing.T) {
 // 三段控制的第一段（2026-12-14 用户定）：首击击晕一直晕到第 2 拍拉进。首拍 333ms、第 2 拍 6000ms，
 // 首拍的击晕写 6000ms——4.4 秒（官服的 4000 在这里早到期：735.450 期满、736.200 怪已开始出手）和 5.9 秒
 // 怪都还晕着、还停着手、State 还是 hurt_stun_2；第 2 拍落在晕着的时候，载体重挂是官服 738.115 的形
-// （摘 41 → 挂 41），受控不中断、State 不重推；之后到第 3 拍（+1934ms）过完还晕着，满 4000ms 才到期。
+// （摘 41 → 挂 41），受控不中断、State 不重推；之后（第 3 拍在官服是 7000ms、第 2 拍后 1.0 秒）还晕着，满 4000ms 才到期。
 func TestQuestStunLastsUntilPull(t *testing.T) {
 	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "9000"})
 	f.giveSP(44)
@@ -329,10 +329,12 @@ func TestQuestStunLastsUntilPull(t *testing.T) {
 	if strings.Contains(got, "npc:State=") {
 		t.Fatalf("载体重挂不该动 State（官服 738.115 没有 State 帧）: %s", got)
 	}
-	// 第 3 拍在 7934ms（+1934ms）：那时还晕着；第 2 拍重挂的 4000ms 到 10000ms 才期满。
+	// 第 2 拍重挂的击晕与第 3 拍无关（第 3 拍在官服是 7000ms、第 2 拍后 1.0 秒，由别的用例驱动）：到 7.8 秒还晕着，
+	// 满 4000ms（9.9 秒）才期满。⚠️ 这一拨别跨过 7.9 秒：5.9 秒那拍之前排下的脱战归位检查（名义 7.0 秒）
+	// 按处理时刻算，晚到 2 秒会把怪当成「久未交手」脱战归位、连载体一起清掉（夹具时钟的假象，真机按点到）。
 	f.pump(1900 * time.Millisecond)
 	f.take()
-	stunned("7.9 秒")
+	stunned("7.8 秒")
 	// 8.8 秒：第 2 拍重挂的 4000ms 要到 9.9 秒才满；首拍那 6000ms 的旧到期时刻（6.0 秒）已被重挂作废。
 	if frames := strings.Join(f.pump(1000 * time.Millisecond), " | "); frames != "" {
 		t.Fatalf("9.9 秒之前击晕不该到期: %s", frames)

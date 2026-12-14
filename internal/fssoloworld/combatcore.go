@@ -5,6 +5,7 @@ package fssoloworld
 
 import (
 	"encoding/binary"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -79,12 +80,19 @@ func (s *Server) combatLua() *combatLua {
 		// 属性公式行的求值引擎与结算引擎用同一份 specs（内容不漂移），各在各的
 		// Lua 状态里（attrformula.go 只在它上面调 EvalFormula）。
 		lua.attrEngine = script.NewEvalEngine(specs, s.trace)
+		beats := "无产物"
 		if catalog, err := actiondata.Load(); err == nil {
 			lua.actions = catalog
+			// 命中节拍订正表叠了几行；写坏了是产物照用、订正弃用——在这里留痕。
+			if n, overrideErr := catalog.BeatsOverride(); overrideErr != nil {
+				beats = fmt.Sprintf("订正表弃用: %v", overrideErr)
+			} else {
+				beats = fmt.Sprintf("%d 行订正", n)
+			}
 		}
 		s.lua = lua
-		s.trace("combat lua: 公式 %d 条（装载期跳过 %d，不可转译 %d 条 %v）脚本根=%q 招式节拍=%t",
-			installed, skipped, len(untranslatable), untranslatable, root, lua.actions != nil)
+		s.trace("combat lua: 公式 %d 条（装载期跳过 %d，不可转译 %d 条 %v）脚本根=%q 招式节拍=%t %s",
+			installed, skipped, len(untranslatable), untranslatable, root, lua.actions != nil, beats)
 	})
 	return s.lua
 }
