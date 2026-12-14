@@ -240,7 +240,7 @@ func objectPositionUpload(x, y, z, orient float32, kind int32, objectID, ownerID
 func TestControlCatalogLoadsRealTables(t *testing.T) {
 	cat := fullHitEffects(t)
 	total, overrides, missing := cat.Count()
-	if missing || total < 4000 || overrides != 11 {
+	if missing || total < 4000 || overrides != 19 {
 		t.Fatalf("目录规模不对: 行 %d 订正 %d 产物缺席 %v", total, overrides, missing)
 	}
 	if got := cat.Controls("CS_jh_dldm07", 1); len(got) != 1 || got[0].Kind != "push" || !got[0].Enabled {
@@ -347,6 +347,37 @@ func TestControlCatalogLoadsRealTables(t *testing.T) {
 		r.Move.Motion2 != 7.8 || r.Move.Motion3 != 30.4 || r.Move.MoveFlags != 0x2602 || r.HitBuff != "" ||
 		math.Abs(float64(r.Move.Rotate)-2*math.Pi) > 0.001 {
 		t.Fatalf("开太极第 3 拍（击飞）= %+v", r)
+	}
+	// 武学「开太极(古谱)」与无为形态（2026-12-15）：产物里「继而震飞」落在首击的击飞行被订正表顶成关着的；
+	// 三拍各一行击晕，载体是招式自带的 buf_CS_wd_tjq08（首拍 7000 = 它的生命期，盖过第 2 拍）；第 2 拍拉进、
+	// 第 3 拍击飞，转向不写（官服群战包 1686.141 是 −2π）。两招的行相同。
+	for _, skill := range []string{"CS_wd_tjq08", "wuji_CS_wd_tjq08"} {
+		all := cat.All(skill, 1)
+		if len(all) != 4 || all[0].Kind != "launch" || all[0].Enabled || all[0].Beat != "" ||
+			all[0].Word != "震飞" || all[0].Clause != "继而震飞" || all[0].Cond == "" {
+			t.Fatalf("%s 应是关着的首击击飞 + 三拍击晕: %+v", skill, all)
+		}
+		rows := cat.Controls(skill, 1)
+		for i, want := range []struct {
+			beat, durMS int
+			knock       string
+		}{{1, 7000, ""}, {2, 2000, "pull"}, {3, 1500, "launch"}} {
+			if i >= len(rows) {
+				t.Fatalf("%s 应有三行可生效: %+v", skill, rows)
+			}
+			r := rows[i]
+			if r.Beat != strconv.Itoa(want.beat) || r.Kind != "stun" || r.DurMS != want.durMS ||
+				r.Buff != "buf_CS_wd_tjq08" || r.HitBuff != "" || len(r.Riders) != 0 || r.Knock != want.knock ||
+				r.Source != "capture" || r.Move.Rotate != 0 {
+				t.Fatalf("%s 第 %d 拍的行 = %+v", skill, want.beat, r)
+			}
+		}
+		if pull, blast := rows[1].Move, rows[2].Move; pull.Dist != 0.5 || pull.MS != 850 || pull.Speed != 2 ||
+			pull.Motion2 != 4 || pull.Motion3 != 8 || blast.Dist != 5.5 || !blast.DistAbs || blast.MS != 700 ||
+			blast.Speed != 8 || blast.Motion2 != 7.8 || blast.Motion3 != 30.4 ||
+			pull.MoveFlags != 0x2602 || blast.MoveFlags != 0x2602 || pull.StopFlags != 0xa || blast.StopFlags != 0xa {
+			t.Fatalf("%s 拉进 / 震开的位移参数 = %+v / %+v", skill, pull, blast)
+		}
 	}
 	// 关着的行（带条件 / 几率没给数值）不进取行面。
 	if got := cat.Controls("CS_jh_cqgf04", 1); len(got) != 0 {
@@ -772,6 +803,131 @@ func TestControlQuestLaunchRecordRotatesForward(t *testing.T) {
 	}
 	if got := rotateOf(3); math.Abs(got-2*math.Pi) > 1e-5 {
 		t.Fatalf("击飞记录的转向应是行里写的 +2π: %v", got)
+	}
+}
+
+// 武学「开太极(古谱)」CS_wd_tjq08 与无为形态（2026-12-15 真机反馈「换了文件还是没有眩晕与拉人」：用户放的是
+// 这一招，不是任务技能；生成的行只有首击击飞）。订正表关掉生成的首击击飞行、三拍各一行。按流程表的判定帧
+// 333 / 6000 / 7934ms（与任务技能同一个命中动作）经命中链逐拍打在怪身上：
+//
+//	第 1 拍  只有击晕（官服 25 次施放首击没有位移帧），载体是招式自带的 buf_CS_wd_tjq08，一直晕到第 2 拍；
+//	第 2 拍  载体重挂（先摘后挂）+ 拉进记录（停在离玩家 0.5 米处、朝着玩家）；
+//	第 3 拍  载体重挂 + 击飞记录（甩到 5.5 米外），转向是种类缺省 −2π（官服 1686.141；任务技能是 +2π）。
+func TestControlTaijiSkillThreeBeatsOnNpc(t *testing.T) {
+	for _, skill := range []string{"CS_wd_tjq08", "wuji_CS_wd_tjq08"} {
+		t.Run(skill, func(t *testing.T) {
+			// 完整目录要夹具建好之后再装：夹具自己会装一份不带产物的。
+			f := newCombatFixture(t, 1, map[string]string{"MaxLife": "9000"})
+			fullHitEffects(t)
+			f.fighting()
+			def, ok := f.s.skillDefinition(f.pl, skill)
+			if !ok {
+				t.Fatalf("%s 定义缺席", skill)
+			}
+			st := &f.pl.combat
+			st.mu.Lock()
+			f.s.ensureLiveLocked(st, f.pl)
+			st.castSeq++ // 受理时登记的命中 / 收招定时器作废：各拍由本用例直接驱动
+			st.curSkill = def.ID
+			seq := st.castSeq
+			st.mu.Unlock()
+			cast := skillCast{skill: def.ID, x: 100, y: 5, z: 200, orient: 1.571,
+				targetID: f.monster.spawn.ObjectID, targetOwner: f.monster.spawn.OwnerID, hasTarget: true, targetX: 101, targetY: 5, targetZ: 200}
+			// hit 打一拍：返回这一拍的帧文本与位移记录里的转向（没有位移记录是 0）。
+			hit := func(beat int) (string, float64) {
+				t.Helper()
+				f.s.resolveSkillHit(f.pl, def, cast, pushPullPlan(), beat, seq)
+				frames := f.take()
+				rotate := 0.0
+				for _, frame := range frames {
+					if len(frame) == 47 && frame[0] == 0x21 {
+						rotate = float64(math.Float32frombits(binary.LittleEndian.Uint32(frame[31:35])))
+					}
+				}
+				return strings.Join(combatText(f.s, f.pl, f.monster, frames), " | "), rotate
+			}
+			stunned := func(at string) {
+				t.Helper()
+				if !f.s.npcControlled(f.monster, "stun") || !npcFrozen(f.monster) || npcStateShown(f.monster) != "hurt_stun_2" {
+					t.Fatalf("%s 怪应还晕着: 受控=%v 停手=%v State=%q", at, f.s.npcControlled(f.monster, "stun"),
+						npcFrozen(f.monster), npcStateShown(f.monster))
+				}
+			}
+			add := "m169(i:0,s:buf_CS_wd_tjq08,npc,me,s:test_monster,s:,i:T64,i:8201)"
+			del := "m169(i:1,s:buf_CS_wd_tjq08,npc,me,s:test_monster,s:,i:T64,i:8201)"
+
+			// 第 1 拍：挂载体 → 置硬直态，没有位移帧。
+			got, rotate := hit(1)
+			if tail := from(got, "me:MaxHits=1"); tail != "me:MaxHits=1 | "+add+" | npc:State=hurt_stun_2 | m205(me,s:"+skill+",npc)" {
+				t.Fatalf("第 1 拍应只有击晕:\n got: %s", got)
+			}
+			if rotate != 0 || strings.Contains(got, "m24(npc,i:56)") {
+				t.Fatalf("第 1 拍不该有位移帧（官服首击只有伤害与硬直态）: %s", got)
+			}
+			stunned("首击后")
+			f.pump(5900 * time.Millisecond)
+			stunned("5.9 秒")
+
+			// 第 2 拍：载体已在身 → 先摘后挂；拉进记录，转向 −2π。
+			got, rotate = hit(2)
+			for _, want := range []string{
+				del + " | " + add,
+				"m24(npc,i:56) | m24(npc,i:78,me,s:,s:,i:1,f:100000000.000) | " +
+					"alldest(npc,100.500,5.000,200.000,o=-1.571,spd=2.0,m2=4.0,m3=8.0,f=0x2602) | m205(me,s:" + skill + ",npc)",
+			} {
+				if !strings.Contains(got, want) {
+					t.Fatalf("第 2 拍拉进:\n got: %s\nwant 含: %s", got, want)
+				}
+			}
+			if strings.Contains(got, "npc:State=") {
+				t.Fatalf("载体重挂不该动 State: %s", got)
+			}
+			if math.Abs(rotate+2*math.Pi) > 1e-5 {
+				t.Fatalf("拉进记录的转向应是 −2π: %v", rotate)
+			}
+			if got := strings.Join(f.pump(850*time.Millisecond), " | "); got != stopRecord(100.5, 5, 200, -1.571, 4, 8) {
+				t.Fatalf("拉进到点记录不符: %s", got)
+			}
+			stunned("拉进落定后")
+			f.pump(1050 * time.Millisecond) // 第 3 拍在 1934ms 后；第 2 拍重挂的 2000ms 还没满
+			stunned("第 3 拍之前")
+
+			// 第 3 拍：先摘后挂；从拉进的终点朝外甩到 5.5 米处，转向 −2π（种类缺省）。
+			got, rotate = hit(3)
+			for _, want := range []string{
+				del + " | " + add,
+				"m24(npc,i:56) | m24(npc,i:78,me,s:,s:,i:2,f:100000000.000) | " +
+					"alldest(npc,105.500,5.000,200.000,o=1.571,spd=8.0,m2=7.8,m3=30.4,f=0x2602) | m205(me,s:" + skill + ",npc)",
+			} {
+				if !strings.Contains(got, want) {
+					t.Fatalf("第 3 拍击飞:\n got: %s\nwant 含: %s", got, want)
+				}
+			}
+			if math.Abs(rotate+2*math.Pi) > 1e-5 {
+				t.Fatalf("击飞记录的转向应是种类缺省 −2π（官服 1686.141）: %v", rotate)
+			}
+			if got := strings.Join(f.pump(700*time.Millisecond), " | "); got != "" {
+				t.Fatalf("滞空 + 200ms 没到不该落定: %s", got)
+			}
+			// 落定是一条停止记录，朝向是落定后的（飞行朝向 1.571 + π）——击飞形态才是它（击退是运动方向）。
+			if got := strings.Join(f.pump(20*time.Millisecond), " | "); got != stopRecord(105.5, 5, 200, 4.712, 7.8, 30.4) {
+				t.Fatalf("击飞到点记录不符: %s", got)
+			}
+			stunned("落定后")
+			if pos := f.npcPos(); pos[0] < 105.49 || pos[0] > 105.51 {
+				t.Fatalf("击飞后服务端位置应在离玩家 5.5m 处: %v", pos)
+			}
+			// 第 3 拍重挂 1500ms（击飞种类缺省）：1400ms 时还封着，过后摘载体、复位 State。
+			f.pump(680 * time.Millisecond)
+			stunned("击飞后 1.4 秒")
+			frames := strings.Join(f.pump(200*time.Millisecond), " | ")
+			if !strings.Contains(frames, del) || !strings.Contains(frames, "npc:State=") {
+				t.Fatalf("击飞后 1500ms 应摘载体、复位 State: %s", frames)
+			}
+			if f.s.npcControlled(f.monster, "stun") || npcFrozen(f.monster) {
+				t.Fatal("期满后不该再晕着")
+			}
+		})
 	}
 }
 

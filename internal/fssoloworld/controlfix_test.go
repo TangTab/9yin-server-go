@@ -1047,6 +1047,140 @@ func TestControlQuestThreeStagesOnBot(t *testing.T) {
 	}
 }
 
+// 武学「开太极(古谱)」（2026-12-15 真机反馈：用户放的是这一招）：三拍落在 AI 玩家身上与任务技能同一形——
+// 第 1 拍击晕（State 镜像、受控），载体 7000ms 盖到第 2 拍；第 2 拍拉进到离玩家 0.5 米处（停止记录一条）；
+// 第 3 拍击飞（落地三条）。主人挪到离机器人 6 米处（跟随停距 3 米之外）：不受控的话机器人下一拍就朝主人走
+//（用户 23:47 的抓包里载体一到期机器人就走了）——受控期间一条位移记录都不该有，期满才接着跟上。
+func TestControlTaijiSkillThreeStagesOnBot(t *testing.T) {
+	bf := newBotVictimFixture(t)
+	skill := "CS_wd_tjq08"
+	bf.pl.roleState.Position = [4]float64{97, 5, 200, math.Pi / 2}
+	stage := func(beat int) string {
+		sink := bf.s.sinkFor(bf.pl)
+		bf.s.applyHitControl(sink, playerVictim(bf.bot), bf.s.controlAt(skill, 1, hitBeat{beat, 3}, bf.pl),
+			playerHandle(bf.pl), bf.pl, bf.pl.roleState.Position, playerValue(bf.pl), hitBeat{beat, 3}, false)
+		sink.flush()
+		return strings.Join(botText(bf, bf.take()), " | ")
+	}
+	if got := stage(1); got != "allprop(bot:State=hurt_stun_2)" || !bf.s.playerControlledBy(bf.bot, "stun") {
+		t.Fatalf("第 1 拍应击晕:\n got: %s", got)
+	}
+	// 第 2 拍在 5667ms 之后：5.9 秒时还晕着，窗口里没有朝主人走的行走记录。
+	if walk := botPump(bf, 5900*time.Millisecond); strings.Contains(walk, "alldest(bot,") || !bf.s.playerControlledBy(bf.bot, "stun") {
+		t.Fatalf("击晕应盖到第 2 拍、其间不走动:\n got: %s", walk)
+	}
+	pull := "alldest(bot,97.500,5.000,200.000,o=-1.571,spd=2.0,m2=4.0,m3=8.0,f=0x2602)"
+	if got := stage(2); !strings.Contains(got, pull) || !bf.s.playerControlledBy(bf.bot, "stun") {
+		t.Fatalf("第 2 拍拉进（载体已在身，重挂不中断受控）:\n got: %s\nwant 含: %s", got, pull)
+	}
+	if got := botPump(bf, 1000*time.Millisecond); got != "alldest(bot,97.500,5.000,200.000,o=4.712,spd=0.0,m2=4.0,m3=8.0,f=0xa)" {
+		t.Fatalf("拉进到点应是一条停止记录、朝着玩家:\n got: %s", got)
+	}
+	launch := "alldest(bot,102.500,5.000,200.000,o=1.571,spd=8.0,m2=7.8,m3=30.4,f=0x2602)"
+	if got := stage(3); !strings.Contains(got, launch) || !bf.s.playerControlledBy(bf.bot, "stun") {
+		t.Fatalf("第 3 拍击飞:\n got: %s", got)
+	}
+	// 位移窗口里导航照常 tick（封行走的是受控、窗口里不封）：机器人离主人只剩 0.5 米，导航发的是站定记录
+	// （f=0x0）——不是走动。落定前不该有落地三条。
+	if got := botPump(bf, 600*time.Millisecond); strings.Contains(got, "f=0xf01") || strings.Contains(got, "f=0xa)") {
+		t.Fatalf("滞空 + 200ms 没到不该落定、受控期间不该走动（600ms）: %s", got)
+	}
+	if got := botPump(bf, 200*time.Millisecond); got != landingTrio("bot", 102.5, 5, 200, math.Pi/2, 7.8, 30.4) {
+		t.Fatalf("击飞到点应是落地三条:\n got: %s", got)
+	}
+	// 落地后还封着（第 3 拍重挂的 1500ms 没满）：不走；期满镜像复位、机器人接着朝主人走。
+	if got := botPump(bf, 600*time.Millisecond); strings.Contains(got, "f=0xf01") {
+		t.Fatalf("落地后 1500ms 之前不该走动: %s", got)
+	}
+	resume := botPump(bf, 400*time.Millisecond)
+	if !strings.Contains(resume, "allprop(bot:State=)") || !strings.Contains(resume, ",spd=6.0,") ||
+		bf.s.playerControlledBy(bf.bot, "stun") {
+		t.Fatalf("期满应复位 State 并接着跟上主人:\n got: %s", resume)
+	}
+}
+
+// 武学「开太极(古谱)」走真实出招链落在真人身上（官服群战包 25 次施放就是这个形：真人打真人）：a 出招、
+// b 在 1 米内，按流程表的三拍推进——第 1 拍（333ms）b 自己的线上挂载体、推封位、置硬直态，a 线镜像 State；
+// 第 2 拍（6000ms）先摘后挂 → c56 → c78 → 拉进记录；第 3 拍（7934ms）同上 → 击飞记录 → 落地三条。
+// 位移走 c78 通道并带位移记录（官服这一招打真人就是 c78，不是拉近种类缺省的 c79 无记录）。
+// 这一招耗战意：a 带 100；b 的血要够挨三下。
+func TestControlTaijiSkillOnPlayer(t *testing.T) {
+	f := newPvpFixture(t)
+	fullHitEffects(t)
+	f.jianghu(f.a)
+	f.jianghu(f.b)
+	st := &f.a.combat
+	st.mu.Lock()
+	f.s.ensureLiveLocked(st, f.a)
+	st.live.sp = 100
+	st.mu.Unlock()
+	f.setHP(f.b, 100000, 100000)
+	pos := f.a.roleState.Position
+	f.s.handleSkillCast(f.a, castMessage("CS_wd_tjq08", float32(pos[0]), 5, float32(pos[2]), float32(math.Pi/2), nil, 0, 0, 0))
+	f.drain()
+	f.pump(400 * time.Millisecond)
+	first := f.take(f.b)
+	pvpHas(t, "b 首击", first, "b:CantMove=1", "m169(i:0,s:buf_CS_wd_tjq08,b,a,", "b:State=hurt_stun_2")
+	if strings.Contains(strings.Join(first, " | "), "m24(b,i:56)") {
+		t.Fatalf("首击不该有位移帧（官服首击只有伤害与硬直态）:\n%s", strings.Join(first, " | "))
+	}
+	pvpHas(t, "a 首击", f.take(f.a), "b:State=hurt_stun_2")
+	f.take(f.c)
+	if !f.s.playerControlledBy(f.b, "stun") {
+		t.Fatal("首击后 b 应在击晕里")
+	}
+
+	f.pump(5700 * time.Millisecond) // 第 2 拍 6000ms
+	pvpHas(t, "b 拉进", f.take(f.b), "m169(i:1,s:buf_CS_wd_tjq08,b,a,", "m169(i:0,s:buf_CS_wd_tjq08,b,a,",
+		"m24(b,i:56) | m24(b,i:78,a,s:,s:,i:1,f:100000000.000)",
+		"alldest(b,100.500,5.000,200.000,o=-1.571,spd=2.0,m2=4.0,m3=8.0,f=0x2602)")
+	pvpHas(t, "a 拉进", f.take(f.a), "m24(b,i:56) | m24(b,i:78,a,s:,s:,i:1,f:100000000.000)",
+		"alldest(b,100.500,5.000,200.000,o=-1.571,spd=2.0,m2=4.0,m3=8.0,f=0x2602)")
+	f.take(f.c)
+
+	// 拉进 850ms 到点（客户端没上报落点）：一条停止记录，落定后朝着攻击者。时钟这时在 6100ms。
+	f.pump(1800 * time.Millisecond) // 7900ms，第 3 拍之前
+	pvpHas(t, "b 拉进落定", f.take(f.b), "alldest(b,100.500,5.000,200.000,o=4.712,spd=0.0,m2=4.0,m3=8.0,f=0xa)")
+	f.take(f.a)
+	f.take(f.c)
+	if !f.s.playerControlledBy(f.b, "stun") {
+		t.Fatal("拉进后、第 3 拍之前 b 应还在击晕里（第 2 拍重挂的 2000ms 到 8000ms 才满）")
+	}
+
+	f.pump(50 * time.Millisecond) // 7950ms：第 3 拍 7934ms
+	pvpHas(t, "b 击飞", f.take(f.b), "m169(i:1,s:buf_CS_wd_tjq08,b,a,", "m169(i:0,s:buf_CS_wd_tjq08,b,a,",
+		"m24(b,i:56) | m24(b,i:78,a,s:,s:,i:2,f:100000000.000)",
+		"alldest(b,105.500,5.000,200.000,o=1.571,spd=8.0,m2=7.8,m3=30.4,f=0x2602)")
+	pvpHas(t, "a 击飞", f.take(f.a), "m24(b,i:56) | m24(b,i:78,a,s:,s:,i:2,f:100000000.000)",
+		"alldest(b,105.500,5.000,200.000,o=1.571,spd=8.0,m2=7.8,m3=30.4,f=0x2602)")
+	f.take(f.c)
+	// 击飞不早于滞空 + 200ms 落定：落地三条，落定后背朝运动方向。定时从这一拍被处理的那一刻起算
+	//（夹具把时钟拨到 7950ms 才处理第 3 拍：7950 + 714 = 8664ms）。
+	f.pump(690 * time.Millisecond) // 8640ms
+	for _, pl := range []*Player{f.b, f.a, f.c} {
+		if got := strings.Join(f.take(pl), " | "); got != "" {
+			t.Fatalf("滞空 + 200ms 没到不该落定: %s", got)
+		}
+	}
+	f.pump(30 * time.Millisecond) // 8670ms
+	for _, pl := range []*Player{f.b, f.a} {
+		if got := strings.Join(f.take(pl), " | "); got != landingTrio("b", 105.5, 5, 200, math.Pi/2, 7.8, 30.4) {
+			t.Fatalf("击飞到点应是落地三条:\n got: %s", got)
+		}
+	}
+	f.take(f.c)
+	// 第 3 拍重挂 1500ms（到 9450ms）：之前还晕着，过后摘载体、复位 State。
+	f.pump(770 * time.Millisecond) // 9440ms
+	if !f.s.playerControlledBy(f.b, "stun") {
+		t.Fatal("击飞后 1500ms 之前 b 应还在击晕里")
+	}
+	f.pump(30 * time.Millisecond) // 9470ms
+	pvpHas(t, "b 期满", f.take(f.b), "m169(i:1,s:buf_CS_wd_tjq08,b,a,", "b:State=")
+	if f.s.playerControlledBy(f.b, "stun") {
+		t.Fatal("期满后 b 不该再晕着")
+	}
+}
+
 // 受控载体已在真人身上、同一招的后续一击又落一次：先摘后挂（官服 738.115：摘 41 → 挂 41）——受击者自己那条
 // 线先收到摘帧再收到挂帧；不是只发一条挂帧（v1.7 之前）。受控全程在。
 func TestControlCarrierRegrantOnPlayer(t *testing.T) {

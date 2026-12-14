@@ -146,6 +146,33 @@ func TestLoadRealTables(t *testing.T) {
 		math.Abs(float64(blast.Move.Rotate)-2*math.Pi) > 0.001 {
 		t.Fatalf("skill_musejuben_4 击飞 = %+v", blast)
 	}
+	// 武学「开太极(古谱)」与无为形态（2026-12-15）：产物里「继而震飞」落在首击的击飞行被订正表顶成关着的
+	// （同键：种类、缺省拍），订正表另加的三拍击晕是加行；两招相同。
+	for _, skill := range []string{"CS_wd_tjq08", "wuji_CS_wd_tjq08"} {
+		all := cat.All(skill, 1)
+		if len(all) != 4 || all[0].Kind != "launch" || all[0].Enabled || all[0].Beat != "" || all[0].Word != "震飞" ||
+			all[0].Clause != "继而震飞" || all[0].Cond == "" || all[0].Source != "manual" {
+			t.Fatalf("%s 应是关着的首击击飞 + 三拍击晕: %+v", skill, all)
+		}
+		rows := cat.Controls(skill, 1)
+		for i, want := range []struct {
+			beat string
+			dur  int
+		}{{"1", 7000}, {"2", 2000}, {"3", 1500}} {
+			if i >= len(rows) || rows[i].Beat != want.beat || rows[i].Kind != "stun" || rows[i].DurMS != want.dur ||
+				rows[i].Buff != "buf_CS_wd_tjq08" || rows[i].HitBuff != "" || len(rows[i].Riders) != 0 || rows[i].Source != "capture" {
+				t.Fatalf("%s 第 %s 拍的行 = %+v", skill, want.beat, rows)
+			}
+		}
+		if pull := rows[1]; pull.Knock != "pull" || pull.Move.Dist != 0.5 || pull.Move.MS != 850 || pull.Move.Rotate != 0 {
+			t.Fatalf("%s 拉进 = %+v", skill, pull)
+		}
+		// 第 3 拍击飞形态的转向不写：官服群战包 1686.141 的记录是 −2π（任务技能的样本是 +2π，各按各的）。
+		if blast := rows[2]; blast.Knock != "launch" || !blast.Move.DistAbs || blast.Move.Dist != 5.5 || blast.Move.MS != 700 ||
+			blast.Move.Speed != 8 || blast.Move.Motion2 != 7.8 || blast.Move.Motion3 != 30.4 || blast.Move.Rotate != 0 {
+			t.Fatalf("%s 击飞 = %+v", skill, blast)
+		}
+	}
 	for _, skill := range []string{"default_break_parry_skill", "CS_wd_tjj05"} {
 		rows := cat.Controls(skill, 1)
 		if len(rows) != 1 || rows[0].Kind != "noparry" || rows[0].DurMS != 3000 || rows[0].Buff != "buf_CantParry" ||
