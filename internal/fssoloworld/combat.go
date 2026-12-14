@@ -204,6 +204,12 @@ type playerLive struct {
 	// moveUntil 受控位移窗口的截止（control.go knockPlayer）：窗口里带位移的受控不封行走——
 	// 位移由受击者客户端演、落点靠它的行走上报；过了窗口照封（零 = 没在位移）。
 	moveUntil time.Time
+	// 受控位移在途（control.go knockPlayer；与 npcFighter 的同名三项同义）：knockPending 这一段还没到点，
+	// knockFrom 这一段的起点、knockTo 它的终点——在途又挨了一段位移时，从这一段开始没上报过的从 knockTo
+	// 算起，到点时按 knockFrom 判上报过没有。
+	knockPending bool
+	knockFrom    [4]float64
+	knockTo      [4]float64
 }
 
 // npcCast NPC 一次起手。

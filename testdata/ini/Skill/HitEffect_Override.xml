@@ -33,14 +33,16 @@
                     位移形态与起始拍：push 击退 / pull 拉近 / launch 击飞，空 = 按种类的位移
                     形态；FromBeat 缺省 1（首击起）。一个拍一条行：同一招的第 2、3 拍各写
                     Beat="2" / Beat="3" 的行。行里改了形态的，通道三列不跟着那个形态的种类走
-                    （仍是本种类的，或行里自己写的）
-      Dist DistAbs MoveMS Speed Motion2 Motion3 MoveFlags StopFlags FaceType
+                    （仍是本种类的，或行里自己写的）；落定记录跟着形态走——只有 Knock="launch"
+                    （击飞）是落地三条，其余是停止记录对 / 单条
+      Dist DistAbs MoveMS Speed Motion2 Motion3 MoveFlags StopFlags
                     覆写位移参数：Dist = 位移距离（米），缺省是「从目标站的地方再挪
                     这么远」，DistAbs="1" 是「停在离攻击者这么远」（抓包复原的震开用）；
                     拉近恒按「停在离攻击者这么远」算，已贴进这么近的照挪这么远；MoveMS
-                    到点时长，其余是位移记录的运动参数（停止记录 / 停止记录对沿用同一组）。
-                    Speed 不写 = 按官服击飞函数的算法推导（距离 ÷ 滞空时间）；FaceType 0 =
-                    背朝运动方向被击飞（官服缺省），不写 = 面朝运动方向
+                    到点时长（击飞不早于滞空 + 200 毫秒），其余是位移记录的运动参数（停止
+                    记录 / 落地三条沿用同一组）。Speed 不写 = 距离 ÷ 滞空时间（2 × 跳起速度
+                    ÷ 重力）。没有朝向列：位移记录的朝向恒是运动方向（早先的 FaceType 列
+                    2026-12-14 复审撤掉，写了不读）
       MoveAction PlayerEvent NoRecord
                     覆写位移帧的通道（含义见 ControlKind.xml 同名列）：MoveAction 位移帧带的
                     动作名；PlayerEvent 真人 / 机器人受击者的位移帧子码（不写 = 78，79 = 击退 /

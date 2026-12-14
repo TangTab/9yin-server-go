@@ -386,7 +386,7 @@ func TestAllDestRecordMatchesOfficialBytes(t *testing.T) {
 		t.Fatalf("拉进上报后的停止记录对与官服不符:\n got %s\nwant %s", got, hex.EncodeToString(raw))
 	}
 	// 350000fc（737.174 拉进 → 738.045 到点，中间没有落点上报）：到点的停止记录 = 官服那一条
-	// （朝向同它的移动记录——拉进的记录朝向是运动方向，这几行种类都没写 FaceType）。
+	// （朝向同它的移动记录——拉进的记录朝向是运动方向；没有朝向列，2026-12-14 复审撤掉了照 FaceType 翻转的列）。
 	_, fc := decode(t, fcPull)
 	f.monster.spawn.ObjectID, f.monster.spawn.OwnerID = fc[0].ObjectID, fc[0].OwnerID
 	if got := allDestRecord(f.monster, of(fc[0]), pull.Speed, float32(-2*math.Pi), pull.Motion2, pull.Motion3, pull.MoveFlags); got != fc[0] {

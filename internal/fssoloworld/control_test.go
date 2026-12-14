@@ -207,6 +207,20 @@ func stopRecord(x, y, z, o, m2, m3 float64) string {
 	return fmt.Sprintf("alldest(npc,%.3f,%.3f,%.3f,o=%.3f,spd=0.0,m2=%.1f,m3=%.1f,f=0x0)", x, y, z, o, m2, m3)
 }
 
+// landingTrio 击飞落地的三条记录（knockLandingEntries；官服群战包六处记录齐全的落地）：0xa 的朝向是飞行
+// 朝向加 π 折回 [0, 2π)、0x600 是飞行朝向减 π 的原值（可以是负的）、0x700 是飞行朝向，速度 0，跳起速度 /
+// 重力同飞行记录，都在落点。label 是受击者的名字（npc / b / bot）。
+func landingTrio(label string, x, y, z, flight, m2, m3 float64) string {
+	back := flight + math.Pi
+	for back >= 2*math.Pi {
+		back -= 2 * math.Pi
+	}
+	entry := func(o float64, flags string) string {
+		return fmt.Sprintf("alldest(%s,%.3f,%.3f,%.3f,o=%.3f,spd=0.0,m2=%.1f,m3=%.1f,f=%s)", label, x, y, z, o, m2, m3, flags)
+	}
+	return entry(back, "0xa") + " | " + entry(flight-math.Pi, "0x600") + " | " + entry(flight, "0x700")
+}
+
 // objectPositionUpload C2S m914 带对象句柄的那一种（女号包 738.190）：
 // [914, x, y, z, 朝向, 类型, 计数, 对象句柄, 本人名字]。
 func objectPositionUpload(x, y, z, orient float32, kind int32, objectID, ownerID uint32) entergen.CustomInbound {
@@ -253,10 +267,10 @@ func TestControlCatalogLoadsRealTables(t *testing.T) {
 		t.Fatalf("击飞种类：不推 State、不发击倒帧；真人 / 机器人 c78 照发位移记录: %+v", launch)
 	}
 	// 击飞的缺省物理取官服效果表 FuncNo 16 最常见的一组（挑斩 / 阴风刺骨 / 火焰冲击…）：跳起速度 15、
-	// 重力 30、距离 2 米、1200ms 到点；速度不写（按距离 ÷ 滞空时间推导）；FaceType 0 = 背朝运动方向；
-	// 标志 0x2602。
+	// 重力 30、距离 2 米、1200ms 到点；速度不写（按距离 ÷ 滞空时间推导）；标志 0x2602。没有朝向列——位移
+	// 记录的朝向恒是运动方向（2026-12-14 复审撤掉了照 FaceType 翻转的列）。
 	if m := launch.Move; m.Dist != 2 || m.MS != 1200 || m.Motion2 != 15 || m.Motion3 != 30 || m.Speed != 0 ||
-		m.MoveFlags != 0x2602 || m.StopFlags != 0xa || !m.FacesBack() {
+		m.MoveFlags != 0x2602 || m.StopFlags != 0xa {
 		t.Fatalf("击飞种类的位移缺省 = %+v", m)
 	}
 	if push, _ := cat.Kind("push"); push.State != "" || push.Move.PlayerEvent != 79 || !push.Move.NoRecord {
@@ -727,13 +741,13 @@ func TestControlBlastStartsFromPendingPullDest(t *testing.T) {
 }
 
 // 击飞落在 NPC 身上（产物行 CS_wd_tjq02）：同 NPC 击退的形——m169 挂载体 → c56 → c78（N=1）→
-// 位移记录，没有 State；在途服务端位置不动，1200ms 到点落终点（103）、发一条停止记录；载体 1500ms
-// 到期只摘载体。
+// 位移记录，没有 State；在途服务端位置不动，1200ms 到点（客户端没上报）落终点（103）、朝向转为背朝运动方向
+// （落定后的朝向 = 飞行朝向 + π = 4.712），发落地三条；载体 1500ms 到期只摘载体。
 //
-// 位移记录按官服击飞函数（FsGame.dll PlayHitOut，2026-12-14）：终点离受击者 2 米（种类缺省）、朝向背朝
-// 运动方向（FaceType 0：运动方向 1.571 + π = 4.712，面朝攻击者被击飞）、跳起速度 15 / 重力 30、速度
-// 推导 = 距离 ÷ 滞空时间 = 2 ÷ (2 × 15 ÷ 30) = 2、标志 0x2602。早先的 0x1702 + 5.5 / 9.8 是玩家跳跃
-// 那一族的记录形（真机击飞播成了跳跃），换掉。
+// 位移记录按官服击飞（群战包，2026-12-14 复审订正）：终点离受击者 2 米（种类缺省）、朝向是运动方向（1.571
+// ——带抛起的击飞记录朝向全是运动方向，32 条里 14 条有起跳前位置的逐一吻合；v1.6 写成运动方向 + π 是照
+// 效果表的 FaceType 翻的，与抓包相反）、跳起速度 15 / 重力 30、速度推导 = 距离 ÷ 滞空时间 = 2 ÷ (2 × 15 ÷ 30)
+// = 2、标志 0x2602。早先 v1.5 的 0x1702 + 5.5 / 9.8 是玩家跳跃那一族的记录形（真机击飞播成了跳跃）。
 //
 // 2026-12-14 审查订正：早先这里断言「只发 m24[怪, 13]、不位移」。m24 13 是客户端的「无效」飘字
 // （fightword.ini 的 self_Flop / other_Flop ＝ fight\wuxiao_*.png），官服那一条是 CS_jh_cqgf04
@@ -745,7 +759,7 @@ func TestControlLaunchesNpc(t *testing.T) {
 	got := strings.Join(hitOne(t, f, "CS_wd_tjq02", 1, 1), " | ")
 	want := "me:MaxHits=1 | m169(i:0,s:buf_cant_flurry_01,npc,me,s:test_monster,s:,i:T64,i:25604) | m24(npc,i:56) | " +
 		"m24(npc,i:78,me,s:,s:,i:1,f:100000000.000) | " +
-		"alldest(npc,103.000,5.000,200.000,o=4.712,spd=2.0,m2=15.0,m3=30.0,f=0x2602) | m205(me,s:CS_wd_tjq02,npc)"
+		"alldest(npc,103.000,5.000,200.000,o=1.571,spd=2.0,m2=15.0,m3=30.0,f=0x2602) | m205(me,s:CS_wd_tjq02,npc)"
 	if tail := from(got, "me:MaxHits=1"); !strings.HasPrefix(tail, want) {
 		t.Fatalf("击飞帧序不符:\n got: %s\nwant: %s", tail, want)
 	}
@@ -758,12 +772,12 @@ func TestControlLaunchesNpc(t *testing.T) {
 	if pos := f.npcPos(); pos != [4]float64{101, 5, 200, 0} {
 		t.Fatalf("击飞在途时服务端位置不应变: %v", pos)
 	}
-	// 到点（1200ms，客户端没上报）：落终点、发一条停止记录（标志 0，朝向与运动参数同移动记录）。
-	if settle := strings.Join(f.pump(1200*time.Millisecond), " | "); settle != stopRecord(103, 5, 200, 4.712, 15, 30) {
-		t.Fatalf("击飞到位记录不符（一条停止记录）: %s", settle)
+	// 到点（1200ms，客户端没上报）：落终点、发落地三条（0xa / 0x600 / 0x700，官服真人击飞落地的形）。
+	if settle := strings.Join(f.pump(1200*time.Millisecond), " | "); settle != landingTrio("npc", 103, 5, 200, math.Pi/2, 15, 30) {
+		t.Fatalf("击飞到位记录不符（落地三条）: %s", settle)
 	}
-	if pos := f.npcPos(); pos[0] < 102.99 || pos[0] > 103.01 || pos[3] < 1.57 || pos[3] > 1.572 {
-		t.Fatalf("击飞后服务端位置应停在 (103,5,200) 朝运动方向 1.571: %v", pos)
+	if pos := f.npcPos(); pos[0] < 102.99 || pos[0] > 103.01 || pos[3] < 4.711 || pos[3] > 4.713 {
+		t.Fatalf("击飞后服务端位置应停在 (103,5,200) 背朝运动方向 4.712: %v", pos)
 	}
 	// 载体 1500ms 到期（到点后 300ms）：只摘载体，没有多出来的帧。
 	if end := strings.Join(f.pump(500*time.Millisecond), " | "); end !=
@@ -775,20 +789,107 @@ func TestControlLaunchesNpc(t *testing.T) {
 	}
 }
 
-// knockSpeed 位移记录的速度位：效果行写了 Speed 取它；没写按官服击飞函数推导（距离 ÷ 滞空时间，
-// 滞空 = 2 × 跳起速度 ÷ 重力）；没有跳起速度或重力的、距离为 0 的，速度是 0。
-func TestKnockSpeedFollowsOfficialFormula(t *testing.T) {
+// 击飞在途客户端上报了 NPC 的落点（C2S m914 带对象句柄）：认它的位置、回落地三条——飞行朝向仍是击飞记录里
+// 写的那个（官服：受击者没飞到记录的终点时，落地 0x700 的朝向还是击飞记录的朝向，群战包 1113.618 的 2.12）；
+// 到点不再落服务端算的终点、没有多出来的记录。（原先回的是停止记录对，那是拉进 / 震开落地的形。）
+func TestControlLaunchesNpcWithReportedLanding(t *testing.T) {
+	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
+	fullHitEffects(t)
+	hitOne(t, f, "CS_wd_tjq02", 1, 1)
+	f.pump(600 * time.Millisecond)
+	id, owner := f.monster.spawn.ObjectID, f.monster.spawn.OwnerID
+	f.s.handleZhaoshiEnd(f.pl, objectPositionUpload(102.4, 5, 200, 4.6, 2, id, owner))
+	want := landingTrio("npc", 102.4, 5, 200, math.Pi/2, 15, 30)
+	if got := strings.Join(combatText(f.s, f.pl, f.monster, f.take()), " | "); got != want {
+		t.Fatalf("上报的击飞落点应回落地三条:\n got: %s\nwant: %s", got, want)
+	}
+	if pos := f.npcPos(); pos[0] < 102.399 || pos[0] > 102.401 {
+		t.Fatalf("服务端位置应是认下的落点: %v", pos)
+	}
+	// 到点时刻（1200ms）：不再落服务端算的终点 103，没有多出来的记录。
+	if extra := f.pump(700 * time.Millisecond); len(extra) != 0 {
+		t.Fatalf("认过落点之后到点不该再发记录: %v", extra)
+	}
+	if pos := f.npcPos(); pos[0] < 102.399 || pos[0] > 102.401 {
+		t.Fatalf("到点不该把认下的落点改成估算的终点: %v", pos)
+	}
+}
+
+// 击飞行的 MoveMS 写得比滞空短（300 毫秒，滞空 1000 毫秒）、客户端一直没上报落点：服务端落定不早于滞空 + 200
+// ——到点在 1200ms 不是 300ms（受击者落地才有落点可认），认落点上报的窗口也跟着到点算。
+func TestControlLaunchesNpcSettleWaitsForLanding(t *testing.T) {
+	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
+	fullHitEffects(t)
+	withHitEffects(t, `  <Property ID="CS_wd_tjq02" Kind="launch" Enabled="1" DurMS="1500" MoveMS="300"/>`)
+	hitOne(t, f, "CS_wd_tjq02", 1, 1)
+	if early := f.pump(1000 * time.Millisecond); len(early) != 0 {
+		t.Fatalf("滞空没完（1000ms）不该落定: %v", early)
+	}
+	if got := strings.Join(f.pump(200*time.Millisecond), " | "); got != landingTrio("npc", 103, 5, 200, math.Pi/2, 15, 30) {
+		t.Fatalf("落定应在滞空 + 200ms（1200ms）:\n got: %s", got)
+	}
+	if pos := f.npcPos(); pos[0] < 102.99 || pos[0] > 103.01 {
+		t.Fatalf("落定后服务端位置应在 103: %v", pos)
+	}
+}
+
+// 击飞行 MoveMS 只有 300 毫秒、服务端已在 1200ms 兜底落定，客户端 2600ms 才上报落点：认落点的窗口跟着到点算
+// （1200 + 1500 = 2700 之内），仍认——回落地三条、位置改成它报的（按 MoveMS 算的窗口 1800 早就过了）。
+func TestControlLaunchesNpcLateLandingStillAdopted(t *testing.T) {
+	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
+	fullHitEffects(t)
+	withHitEffects(t, `  <Property ID="CS_wd_tjq02" Kind="launch" Enabled="1" DurMS="3000" MoveMS="300"/>`)
+	hitOne(t, f, "CS_wd_tjq02", 1, 1)
+	f.pump(2600 * time.Millisecond)
+	f.take()
+	id, owner := f.monster.spawn.ObjectID, f.monster.spawn.OwnerID
+	f.s.handleZhaoshiEnd(f.pl, objectPositionUpload(102.9, 5, 200, 4.7, 2, id, owner))
+	want := landingTrio("npc", 102.9, 5, 200, math.Pi/2, 15, 30)
+	if got := strings.Join(combatText(f.s, f.pl, f.monster, f.take()), " | "); got != want {
+		t.Fatalf("到点 + 1.4 秒内的落点上报应认:\n got: %s\nwant: %s", got, want)
+	}
+}
+
+// knockMS 一段位移的服务端落定时刻：照 MoveMS；击飞带抛起的要不早于滞空时间（2 × 跳起速度 ÷ 重力）
+// 加 200 毫秒——受击者落地才有落点可认，MoveMS 写得比滞空短的推到滞空之后。缺省 15 / 30、1200 不受影响。
+func TestKnockMSNotBeforeLanding(t *testing.T) {
+	launch := func(ms int, m2, m3 float32) hiteffect.Move {
+		return hiteffect.Move{Kind: hiteffect.MoveLaunch, MS: ms, Motion2: m2, Motion3: m3}
+	}
+	for _, c := range []struct {
+		name string
+		move hiteffect.Move
+		want time.Duration
+	}{
+		{"缺省 15 / 30：滞空 1000 + 200 = MoveMS", launch(1200, 15, 30), 1200 * time.Millisecond},
+		{"MoveMS 比滞空短（官服 20 / 35 滞空 1143 毫秒）：推到滞空 + 200", launch(800, 20, 35), 1343 * time.Millisecond},
+		{"MoveMS 比滞空长：照 MoveMS", launch(3000, 15, 30), 3000 * time.Millisecond},
+		{"不抛起的（跳起速度 0）：照 MoveMS", launch(900, 0, 15), 900 * time.Millisecond},
+		{"没有重力：照 MoveMS", launch(900, 15, 0), 900 * time.Millisecond},
+		{"拉进不是击飞：照 MoveMS（女号包拉进 4 / 8、850 毫秒）",
+			hiteffect.Move{Kind: hiteffect.MovePull, MS: 850, Speed: 2, Motion2: 4, Motion3: 8}, 850 * time.Millisecond},
+	} {
+		if got := knockMS(c.move); got != c.want {
+			t.Errorf("%s: 落定时刻 = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// knockSpeed 位移记录的速度位：效果行写了 Speed 取它；没写按距离 ÷ 滞空时间推导（滞空 = 2 × 跳起速度 ÷ 重力，
+// 官服 2014 版击飞函数的算法；现在的官服不是这样填的，见 knockSpeed 的说明）；没有跳起速度或重力的、距离
+// 为 0 的，速度是 0。
+func TestKnockSpeedDerivesFromDistanceOverAirTime(t *testing.T) {
 	cases := []struct {
 		name         string
 		speed, m2    float32
 		m3           float32
 		travel, want float64
 	}{
-		{"群战包 10 / 40 速度 10 = 挪 5 米", 0, 10, 40, 5, 10},
-		{"群战包 5 / 10 速度 6 = 挪 6 米", 0, 5, 10, 6, 6},
-		{"开太极震开 7.8 / 30.4 挪 4.1 米 ≈ 8", 0, 7.8, 30.4, 4.1, 7.99},
-		{"原地抛起（距离 0）", 0, 15, 25, 0, 0},
-		{"种类缺省 15 / 30 挪 2 米", 0, 15, 30, 2, 2},
+		{"缺省 15 / 30 挪 2 米", 0, 15, 30, 2, 2},
+		{"10 / 40 滞空半秒：挪 5 米是 10", 0, 10, 40, 5, 10},
+		{"5 / 10 滞空一秒：挪 6 米是 6", 0, 5, 10, 6, 6},
+		{"7.8 / 30.4 挪 4.1 米 ≈ 8", 0, 7.8, 30.4, 4.1, 7.99},
+		{"距离 0（原地抛起）", 0, 15, 25, 0, 0},
 		{"行里写了 Speed 取它", 8, 0, 0, 5.5, 8},
 		{"没有跳起速度", 0, 0, 8, 3, 0},
 		{"没有重力", 0, 4, 0, 3, 0},
@@ -801,21 +902,57 @@ func TestKnockSpeedFollowsOfficialFormula(t *testing.T) {
 	}
 }
 
-// flightOrient 位移记录的朝向：种类 / 效果行 FaceType 写了 0 的是运动方向 + π（折到 [0, 2π)），其余是
-// 运动方向（官服击飞函数 PlayHitOut 只在 FaceType 为 0 时把角度加 π）。
-func TestFlightOrientFollowsFaceType(t *testing.T) {
-	back := hiteffect.Move{Facing: hiteffect.FaceBack}
+// knockFlightOrient / knockLandedOrient 击飞位移记录的朝向与落定后的朝向（官服群战包，2026-12-14 复审）。
+func TestKnockFlightOrientFollowsCapture(t *testing.T) {
+	// 带抛起的：运动方向折到 [0, 2π)（32 条击飞记录的朝向全在这一段：6.02、5.93、5.82、5.33、5.14）。
 	for _, c := range []struct{ dir, want float64 }{
-		{1.571, 4.712}, {4.712, 1.571}, {0, 3.142}, {-1.571, 1.571}, {5.9, 2.758},
+		{1.571, 1.571}, {4.712, 4.712}, {-0.26, 6.023}, {math.Pi, math.Pi}, {-math.Pi, math.Pi},
 	} {
-		if got := flightOrient(back, c.dir); math.Abs(got-c.want) > 0.001 {
-			t.Errorf("FaceType 0 运动方向 %v: 朝向 = %v, want %v", c.dir, got, c.want)
+		if got := knockFlightOrient(c.dir, 2.5, true); math.Abs(got-c.want) > 0.001 {
+			t.Errorf("带抛起的击飞，运动方向 %v: 记录朝向 = %v, want %v", c.dir, got, c.want)
 		}
 	}
-	// 没写（零值）与写了非 0 的都面朝运动方向。
-	for _, facing := range []hiteffect.Facing{hiteffect.FaceUnset, hiteffect.FaceTravel} {
-		if got := flightOrient(hiteffect.Move{Facing: facing}, 1.571); got != 1.571 {
-			t.Errorf("Facing %d 的朝向应是运动方向: %v", facing, got)
+	// 不抛起的（跳起速度 0）：受击者原来的朝向（761.196 受击者朝向 1.36、记录 1.36，运动方向是 1.77）。
+	if got := knockFlightOrient(1.77, 1.36, false); got != 1.36 {
+		t.Errorf("不抛起的击飞记录朝向应是受击者原来的朝向: %v", got)
+	}
+	// 落定后的朝向 = 飞行朝向 + π 折回 [0, 2π)。
+	for _, c := range []struct{ dir, want float64 }{
+		{1.571, 4.712}, {4.68, 1.538}, {0, 3.142}, {6.04, 2.898}, {2.61, 5.752},
+	} {
+		if got := knockLandedOrient(c.dir); math.Abs(got-c.want) > 0.001 {
+			t.Errorf("飞行朝向 %v: 落定后的朝向 = %v, want %v", c.dir, got, c.want)
+		}
+	}
+}
+
+// 落地三条逐条对官服群战包六处记录齐全的落地（飞行记录的朝向 → 0xa / 0x600 / 0x700 的朝向）。v1.6 把 0xa /
+// 0x600 都写成飞行朝向 + π 折回 [0, 2π)、0x700 写成飞行朝向 + π：三处里两处与样本相反。
+func TestLandingTrioMatchesCapture(t *testing.T) {
+	for _, c := range []struct {
+		line                 int
+		flight, a, raw, mark float64
+	}{
+		{3853, 4.68, 1.54, 1.54, 4.68},
+		{22433, 2.61, 5.75, -0.53, 2.61},
+		{9014, 5.93, 2.77, 2.77, 5.91},
+		{81302, 0.00, 3.14, -3.14, 0.00},
+		{128749, 6.04, 2.89, 2.89, 6.04},
+		{138130, 0.47, 3.62, -2.67, 0.47},
+	} {
+		entries := knockLandingEntries(wireIdent{1, 1}, [4]float64{10, 5, 20, 0}, knockMoveParams{motion2: 6, motion3: 20, dir: c.flight})
+		var orient [3]float64
+		for i, flags := range []uint32{stopFlagNormalized, stopFlagRaw, stopFlagLaunch} {
+			e := entries[i]
+			if e.MoveFlags != flags || e.Speed != 0 || e.Motion2 != 6 || e.Motion3 != 20 || e.DestX != 10 || e.DestZ != 20 {
+				t.Errorf("行 %d 第 %d 条：标志 / 速度 / 运动参数 / 位置不符: %+v", c.line, i+1, e)
+			}
+			orient[i] = float64(e.DestOrient)
+		}
+		for i, want := range []float64{c.a, c.raw, c.mark} {
+			if math.Abs(orient[i]-want) > 0.02 {
+				t.Errorf("行 %d 第 %d 条朝向 = %.3f, want %.2f", c.line, i+1, orient[i], want)
+			}
 		}
 	}
 }

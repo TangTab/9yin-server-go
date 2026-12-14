@@ -92,19 +92,16 @@ func TestLoadRealTables(t *testing.T) {
 	// 击飞不推 State（hurt_spitout 是 LogicState=121 重伤的受击态，不归这里）：三种受击者同一条路
 	// c56 → c78 → 位移记录（官服击飞函数 PlayHitOut 不分受击者类型，真人的记录与 c78 同刻，2026-12-14）。
 	// 缺省物理取官服效果表 FuncNo 16 最常见的一组：跳起速度 15 / 重力 30、距离 2 米、1200ms 到点；速度
-	// 不写（引擎按距离 ÷ 滞空时间推导）；FaceType 0 = 背朝运动方向；标志 0x2602（0x1702 是玩家跳跃那一族，
-	// 真机击飞播成了跳跃）。
+	// 不写（引擎按距离 ÷ 滞空时间推导）；标志 0x2602（0x1702 是玩家跳跃那一族，真机击飞播成了跳跃）。
+	// 没有朝向列：位移记录的朝向恒是运动方向（2026-12-14 复审撤掉了照 FaceType 翻转的列——官服的
+	// FaceType 只进给受击者客户端的自定义，群战包带抛起的击飞记录朝向全是运动方向）。
 	launch, _ := cat.Kind("launch")
 	if launch.Move.Kind != MoveLaunch || launch.Move.MoveFlags != 0x2602 || launch.Move.StopFlags != 0xa || launch.Move.Action != "" ||
 		launch.Move.Dist != 2 || launch.Move.MS != 1200 || launch.Move.Motion2 != 15 || launch.Move.Motion3 != 30 ||
-		launch.Move.Speed != 0 || !launch.Move.FacesBack() ||
+		launch.Move.Speed != 0 ||
 		launch.State != "" || launch.StateMS != 0 || launch.Immune != "CantHitOutEffect" || !launch.IgnoreParry ||
 		launch.Move.PlayerEvent != 0 || launch.Move.NoRecord {
 		t.Fatalf("launch = %+v", launch)
-	}
-	// 击退 / 拉近的记录朝向是运动方向（女号包 737.174 拉进、738.264 震开的五条记录逐一吻合）：没写 FaceType。
-	if push.Move.Facing != FaceUnset || push.Move.FacesBack() {
-		t.Fatalf("击退的记录朝向应是运动方向（FaceType 没写）: %+v", push.Move)
 	}
 	if push.IgnoreParry || stun.IgnoreParry {
 		t.Fatalf("只有击飞缺省不怕招架: push=%+v stun=%+v", push.IgnoreParry, stun.IgnoreParry)
@@ -113,7 +110,7 @@ func TestLoadRealTables(t *testing.T) {
 	pull, _ := cat.Kind("pull")
 	if pull.Move.Kind != MovePull || pull.Move.Dist != 0.5 || pull.Move.MS != 850 || pull.Move.Speed != 2 ||
 		pull.Move.Motion2 != 4 || pull.Move.Motion3 != 8 || pull.Move.MoveFlags != 0x2602 || pull.Move.StopFlags != 0xa ||
-		pull.Move.PlayerEvent != 79 || !pull.Move.NoRecord || pull.Move.Action != "" || pull.Move.Facing != FaceUnset ||
+		pull.Move.PlayerEvent != 79 || !pull.Move.NoRecord || pull.Move.Action != "" ||
 		pull.Block.String() != "move" || pull.Buff != "buf_control_02" || pull.State != "" || pull.Interrupt {
 		t.Fatalf("pull = %+v", pull)
 	}
@@ -507,68 +504,33 @@ func TestMoveChannelColumns(t *testing.T) {
 	}
 }
 
-// FaceType 列（官服击飞函数的同名列）：写 0 是 FaceBack（背朝运动方向）、写非 0 是 FaceTravel（面朝运动方向）；
-// 没写留零值 FaceUnset（并入时沿用另一方的）。
-func TestMoveFaceTypeColumn(t *testing.T) {
+// 没有朝向列（2026-12-14 复审撤掉了 FaceType）：种类行 / 效果行写了 FaceType 也不读，位移参数与没写的
+// 完全相同。早先写 0 会把位移记录的朝向翻成运动方向 + π——与官服抓包相反（群战包带抛起的击飞记录朝向
+// 全是运动方向），并入时还会把挂在击晕种类上的开太极拉进 / 震开一起翻掉。
+func TestMoveIgnoresFaceTypeColumn(t *testing.T) {
 	kinds := strings.Replace(miniKinds, `Enabled="0"`, `Enabled="1"`, 1)
-	kinds = strings.Replace(kinds, `Dist="3"`, `Dist="3" FaceType="0"`, 1)
-	cat := mustLoad(t, kinds, "", `<Object>
-  <Property ID="s1" Kind="push" Dist="4"/>
-  <Property ID="s2" Kind="push" Dist="2" FaceType="1"/>
-  <Property ID="s3" Kind="push" Dist="2" FaceType="2"/>
-</Object>`)
-	kind, _ := cat.Kind("push")
-	if kind.Move.Facing != FaceBack || !kind.Move.FacesBack() {
-		t.Fatalf("种类行的 FaceType 0 没读出来: %+v", kind.Move)
+	row := func(attr string) string {
+		return "<Object>\n  <Property ID=\"s1\" Kind=\"push\" Dist=\"4\"" + attr + "/>\n</Object>"
 	}
-	merged := func(skill string) Move {
-		rows := cat.Controls(skill, 1)
+	base := mustLoad(t, kinds, "", row(""))
+	merged := func(cat *Catalog) Move {
+		t.Helper()
+		kind, _ := cat.Kind("push")
+		rows := cat.Controls("s1", 1)
 		if len(rows) != 1 {
-			t.Fatalf("%s 应有一行: %+v", skill, rows)
+			t.Fatalf("s1 应有一行: %+v", rows)
 		}
 		return kind.Move.Merge(rows[0].Move)
 	}
-	if got := merged("s1"); got.Facing != FaceBack || !got.FacesBack() {
-		t.Fatalf("效果行没写 FaceType 应沿用种类的 0: %+v", got)
-	}
-	for _, skill := range []string{"s2", "s3"} {
-		if got := merged(skill); got.Facing != FaceTravel || got.FacesBack() {
-			t.Fatalf("效果行 %s 写了非 0 的 FaceType 应覆写（面朝运动方向）: %+v", skill, got)
+	want := merged(base)
+	for _, attr := range []string{` FaceType="0"`, ` FaceType="1"`, ` FaceType="-1"`} {
+		cat := mustLoad(t, strings.Replace(kinds, `Dist="3"`, `Dist="3"`+attr, 1), "", row(attr))
+		if got := merged(cat); got != want {
+			t.Errorf("写了%s 的位移参数 = %+v, want %+v", attr, got, want)
 		}
 	}
-	if plain, _ := mustLoad(t, strings.Replace(miniKinds, `Enabled="0"`, `Enabled="1"`, 1), "", "").Kind("push"); plain.Move.Facing != FaceUnset || plain.Move.FacesBack() {
-		t.Fatalf("没写 FaceType 的应是零值、面朝运动方向: %+v", plain.Move)
-	}
-	for _, c := range []struct{ name, attr string }{
-		{"FaceType 是负数", ` FaceType="-1"`},
-		{"FaceType 不是整数", ` FaceType="0.5"`},
-	} {
-		bad := strings.Replace(miniKinds, `Dist="3"`, `Dist="3"`+c.attr, 1)
-		if _, err := Load(writeTables(t, bad, "", "")); err == nil || !strings.Contains(err.Error(), "FaceType") {
-			t.Errorf("种类行%s: err = %v, want 含 FaceType", c.name, err)
-		}
-		rows := strings.Replace(miniKinds, `Enabled="0"`, `Enabled="1"`, 1)
-		_, err := Load(writeTables(t, rows, "", `<Object>
-  <Property ID="s1" Kind="push" Dist="4"`+c.attr+`/>
-</Object>`))
-		if err == nil || !strings.Contains(err.Error(), "FaceType") {
-			t.Errorf("效果行%s: err = %v, want 含 FaceType", c.name, err)
-		}
-	}
-	// 并入：没写（零值）的沿用另一方的。种类自己不位移（零值 Move）、行里用 Knock 换了形态的，朝向是运动
-	// 方向——开太极的拉进 / 震开挂在击晕种类上（2026-12-14：早先零值里的 0 被当成「背朝」，拉进的记录
-	// 朝向反了）。
-	if got := (Move{Facing: FaceBack}).Merge(Move{Dist: 5}); got.Facing != FaceBack {
-		t.Fatalf("效果行没写 FaceType 应沿用种类的: %+v", got)
-	}
-	if got := (Move{Facing: FaceBack}).Merge(Move{Facing: FaceTravel}); got.Facing != FaceTravel {
-		t.Fatalf("效果行写了非 0 的 FaceType 应覆写种类的 0: %+v", got)
-	}
-	if got := (Move{}).Merge(Move{Kind: MovePull, Dist: 0.5, Facing: FaceUnset}); got.Facing != FaceUnset || got.FacesBack() {
-		t.Fatalf("不位移的种类并入没写 FaceType 的行，朝向应是运动方向: %+v", got)
-	}
-	if got := (Move{}).Merge(Move{Kind: MoveLaunch, Dist: 2, Facing: FaceBack}); got.Facing != FaceBack {
-		t.Fatalf("行里写了 FaceType 0 应带得进去: %+v", got)
+	if want.Kind != MovePush || want.Dist != 4 {
+		t.Fatalf("前提：并入后应是挪 4 米的击退: %+v", want)
 	}
 }
 

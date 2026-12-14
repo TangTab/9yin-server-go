@@ -327,10 +327,11 @@ func botStep(bf *botFixture) string {
 // ---- 击飞：c56 → c78 → 位移记录（与 c78 同刻），不推 State ----
 
 // 击飞落在玩家 b 身上：三条线都收 c56 → c78（动作空 = 客户端缺省 hurtout → hurtouting）→ 位移记录
-// （官服：真人的击飞记录与 c78 同刻，2026-12-14 订正 v1.5「真人没有位移记录」），不推 State；记录按官服
-// 击飞函数的形：终点离 b 2 米、朝向背朝运动方向（4.712）、速度推导 2、跳起速度 15 / 重力 30。受控照常
-// （出招回 9023）；位移窗口里行走上报照收、窗口过了照封；到点（1200ms）三条线都收落地三条（落点是
-// 服务端算的终点；b 上报过位置，服务端位置以它为准）；载体到期只摘载体，全程没有 State 帧。
+// （官服：真人的击飞记录与 c78 同刻，2026-12-14 订正 v1.5「真人没有位移记录」），不推 State；记录按官服击飞
+// 的形：终点离 b 2 米、朝向是运动方向（1.571）、速度推导 2、跳起速度 15 / 重力 30。受控照常（出招回 9023）；
+// 位移窗口里行走上报照收、窗口过了照封；b 上报过位置——落地记录由它自己的上报回显 / 转发，到点服务端不补
+// （官服实测受击者的落点离记录终点 0.04～4.47 米不等，按估算的终点补会对不上）、位置以它为准；载体到期只摘
+// 载体，全程没有 State 帧。
 func TestControlLaunchOnPlayer(t *testing.T) {
 	f := newPvpFixture(t)
 	withHitEffects(t, `  <Property ID="zs_normal_00" Kind="launch" Enabled="1" DurMS="3000"/>`)
@@ -338,7 +339,7 @@ func TestControlLaunchOnPlayer(t *testing.T) {
 	a, b, c := f.strike()
 	f.drain()
 	record := "m24(b,i:56) | m24(b,i:78,a,s:,s:,i:1,f:100000000.000) | " +
-		"alldest(b,103.000,5.000,200.000,o=4.712,spd=2.0,m2=15.0,m3=30.0,f=0x2602)"
+		"alldest(b,103.000,5.000,200.000,o=1.571,spd=2.0,m2=15.0,m3=30.0,f=0x2602)"
 	for name, line := range map[string][]string{"a": a, "b": b, "c": c} {
 		pvpHas(t, name, line, record)
 		if joined := strings.Join(line, " | "); pvpStateFrames(line) != 0 || strings.Count(joined, "alldest(b,") != 1 {
@@ -356,15 +357,12 @@ func TestControlLaunchOnPlayer(t *testing.T) {
 		t.Fatalf("击飞在身出招应回 9023: %s", got)
 	}
 	f.drain()
-	// 位移到点（1200ms）：落地三条——0xa / 0x600 的朝向背朝飞行朝向（4.712 + π 折回 1.571）、0x700 是
-	// 飞行朝向，都在服务端算的终点 103；b 上报过位置，服务端位置不替它落（仍是 102）。
+	// 位移到点（1200ms）：b 上报过——不补落地记录（v1.6 在这里按估算的终点 103 补了落地三条，服务端认的位置
+	// 却还是 102，两处对不上）。
 	f.pump(1200 * time.Millisecond)
-	land := "alldest(b,103.000,5.000,200.000,o=1.571,spd=0.0,m2=15.0,m3=30.0,f=0xa) | " +
-		"alldest(b,103.000,5.000,200.000,o=1.571,spd=0.0,m2=15.0,m3=30.0,f=0x600) | " +
-		"alldest(b,103.000,5.000,200.000,o=4.712,spd=0.0,m2=15.0,m3=30.0,f=0x700)"
 	for name, line := range pvpLines(f) {
-		if joined := strings.Join(line, " | "); pvpStateFrames(line) != 0 || !strings.Contains(joined, land) {
-			t.Errorf("%s 线：到点应收落地三条、不该有 State 帧:\n%s", name, joined)
+		if joined := strings.Join(line, " | "); pvpStateFrames(line) != 0 || strings.Contains(joined, "alldest(b,") {
+			t.Errorf("%s 线：上报过的受击者到点不该补落地记录、不该有 State 帧:\n%s", name, joined)
 		}
 	}
 	if pos := f.b.roleState.Position; pos[0] != 102 {
@@ -406,8 +404,9 @@ func TestControlLaunchOnPlayer(t *testing.T) {
 	}
 }
 
-// 击飞落在真人身上、到点前一直没上报：到点认服务端算的终点（离 b 2 米，朝运动方向 1.571），落地三条
-// 照发。（c79 通道的击退不替真人走，见 TestControlPushesPlayerWithoutReports。）
+// 击飞落在真人身上、到点前一直没上报：兜底——到点认服务端算的终点（离 b 2 米，朝向背朝运动方向 4.712），
+// 三条线都收落地三条（0xa / 0x600 / 0x700，官服真人击飞落地的形）。（c79 通道的击退不替真人走，见
+// TestControlPushesPlayerWithoutReports。）
 func TestControlLaunchOnPlayerWithoutReports(t *testing.T) {
 	f := newPvpFixture(t)
 	withHitEffects(t, `  <Property ID="zs_normal_00" Kind="launch" Enabled="1" DurMS="3000"/>`)
@@ -418,31 +417,118 @@ func TestControlLaunchOnPlayerWithoutReports(t *testing.T) {
 		t.Fatalf("击飞在途服务端位置不应变: %v", pos)
 	}
 	f.pump(1200 * time.Millisecond)
-	pvpHas(t, "b", f.take(f.b), "alldest(b,103.000,5.000,200.000,o=4.712,spd=0.0,m2=15.0,m3=30.0,f=0x700)")
-	if pos := f.b.roleState.Position; pos[0] < 102.99 || pos[0] > 103.01 || pos[3] < 1.57 || pos[3] > 1.572 {
-		t.Fatalf("没上报过的击飞到点应认终点 (103,5,200) 朝运动方向: %v", pos)
+	land := landingTrio("b", 103, 5, 200, math.Pi/2, 15, 30)
+	for name, line := range pvpLines(f) {
+		if joined := strings.Join(line, " | "); pvpStateFrames(line) != 0 || !strings.Contains(joined, land) {
+			t.Errorf("%s 线：没上报过的击飞到点应收落地三条、不该有 State 帧:\n got: %s\nwant 含: %s", name, joined, land)
+		}
+	}
+	if pos := f.b.roleState.Position; pos[0] < 102.99 || pos[0] > 103.01 || pos[3] < 4.711 || pos[3] > 4.713 {
+		t.Fatalf("没上报过的击飞到点应认终点 (103,5,200) 背朝运动方向: %v", pos)
 	}
 }
 
-// 效果行写了 FaceType="1"（面朝运动方向）：位移记录的朝向是运动方向，落地三条里 0x700 是它、0xa / 0x600
-// 背朝它——与官服缺省（FaceType 0）正好对调。
-func TestControlLaunchFaceTypeOverride(t *testing.T) {
+// relaunch 再给 b 落一处击飞（直接走引擎：a 的普攻还没收招）。
+func relaunch(t *testing.T, f *pvpFixture) {
+	t.Helper()
+	sink := f.s.sinkFor(f.a)
+	f.s.applyHitControl(sink, playerVictim(f.b), f.s.controlAt(basicAttack, 1, hitBeat{1, 1}, f.a),
+		playerHandle(f.a), f.a, f.a.roleState.Position, playerValue(f.a), hitBeat{1, 1}, false)
+	sink.flush()
+}
+
+// 真人击飞在途（没到点、也没上报过）又挨了一记：后一段从前一段的终点算起（103 → 105，与 NPC 同），c78 的
+// N 累到 2；前一段的到点回调作废（不发记录、不落位置），后一段到点才落 105、发一次落地三条。
+func TestControlLaunchOnPlayerChainsFromPendingDest(t *testing.T) {
 	f := newPvpFixture(t)
-	withHitEffects(t, `  <Property ID="zs_normal_00" Kind="launch" Enabled="1" DurMS="3000" FaceType="1"/>`)
+	withHitEffects(t, `  <Property ID="zs_normal_00" Kind="launch" Enabled="1" DurMS="3000"/>`)
 	f.jianghu(f.a)
-	a, b, c := f.strike()
+	f.strike()
 	f.drain()
-	for name, line := range map[string][]string{"a": a, "b": b, "c": c} {
-		pvpHas(t, name, line, "m24(b,i:78,a,s:,s:,i:1,f:100000000.000) | "+
-			"alldest(b,103.000,5.000,200.000,o=1.571,spd=2.0,m2=15.0,m3=30.0,f=0x2602)")
+	f.pump(300 * time.Millisecond)
+	f.drain()
+	relaunch(t, f)
+	record := "m24(b,i:56) | m24(b,i:78,a,s:,s:,i:2,f:100000000.000) | " +
+		"alldest(b,105.000,5.000,200.000,o=1.571,spd=2.0,m2=15.0,m3=30.0,f=0x2602)"
+	for name, line := range pvpLines(f) {
+		pvpHas(t, name, line, record)
 	}
+	// 前一段的到点时刻（strike 收尾后 1200ms）：作废，没有记录、位置不动。
+	f.pump(900 * time.Millisecond)
+	for name, line := range pvpLines(f) {
+		if joined := strings.Join(line, " | "); strings.Contains(joined, "alldest(b,") {
+			t.Errorf("%s 线：被后一段顶掉的到位回调不该发记录:\n%s", name, joined)
+		}
+	}
+	if pos := f.b.roleState.Position; pos[0] != 101 {
+		t.Fatalf("后一段到位之前服务端位置不该动: %v", pos)
+	}
+	// 后一段的到点（再 300ms）：落 105，落地三条一次。
+	f.pump(300 * time.Millisecond)
+	land := landingTrio("b", 105, 5, 200, math.Pi/2, 15, 30)
+	for name, line := range pvpLines(f) {
+		if joined := strings.Join(line, " | "); strings.Count(joined, "f=0x700") != 1 || !strings.Contains(joined, land) {
+			t.Errorf("%s 线：后一段到点应收一次落地三条:\n got: %s\nwant 含: %s", name, joined, land)
+		}
+	}
+	if pos := f.b.roleState.Position; pos[0] < 104.99 || pos[0] > 105.01 {
+		t.Fatalf("后一段到点应落在 105: %v", pos)
+	}
+}
+
+// 击飞在途受击者上报过位置（它的客户端在照记录演）：再挨的一记从它报的位置算起，不是前一段估算的终点。
+func TestControlLaunchOnPlayerChainsFromReportedPosition(t *testing.T) {
+	f := newPvpFixture(t)
+	withHitEffects(t, `  <Property ID="zs_normal_00" Kind="launch" Enabled="1" DurMS="3000"/>`)
+	f.jianghu(f.a)
+	f.strike()
+	f.drain()
+	f.s.handleMovementUpload(f.b, makeWalkCustom(101.6, 5, 200))
+	f.drain()
+	f.pump(300 * time.Millisecond)
+	f.drain()
+	relaunch(t, f)
+	record := "m24(b,i:78,a,s:,s:,i:2,f:100000000.000) | " +
+		"alldest(b,103.600,5.000,200.000,o=1.571,spd=2.0,m2=15.0,m3=30.0,f=0x2602)"
+	for name, line := range pvpLines(f) {
+		pvpHas(t, name, line, record)
+	}
+}
+
+// 真人击飞在途又挨了一记 c79 通道的位移（击退 / 拉近，真人没有记录）：前一段的到点回调作废，在途标记也要清。
+// 之后人一直没动、再挨一记击飞——从它此刻站的地方（101）算起，不是那段没人收尾的旧终点（103）。
+func TestControlLaunchAfterNoRecordKnockStartsFromPosition(t *testing.T) {
+	f := newPvpFixture(t)
+	// 拉近单独给一个只在引擎里直接落的行（不走 cast）：普攻不止一击，挂在它第 2 拍上的行会被这次出招自己带上。
+	withHitEffects(t, "  <Property ID=\"zs_normal_00\" Kind=\"launch\" Enabled=\"1\" DurMS=\"3000\"/>\n"+
+		"  <Property ID=\"pull_probe\" Kind=\"pull\" Enabled=\"1\" DurMS=\"3000\"/>")
+	f.jianghu(f.a)
+	f.strike()
+	f.drain()
+	f.pump(300 * time.Millisecond)
+	f.drain()
+	sink := f.s.sinkFor(f.a)
+	f.s.applyHitControl(sink, playerVictim(f.b), f.s.controlAt("pull_probe", 1, hitBeat{1, 1}, f.a),
+		playerHandle(f.a), f.a, f.a.roleState.Position, playerValue(f.a), hitBeat{1, 1}, false)
+	sink.flush()
+	for name, line := range pvpLines(f) {
+		if joined := strings.Join(line, " | "); !strings.Contains(joined, "m24(b,i:79,a,s:)") || strings.Contains(joined, "alldest(b,") {
+			t.Errorf("%s 线：c79 通道的拉近不该有位移记录:\n%s", name, joined)
+		}
+	}
+	f.drain()
+	relaunch(t, f)
+	record := "m24(b,i:78,a,s:,s:,i:3,f:100000000.000) | " +
+		"alldest(b,103.000,5.000,200.000,o=1.571,spd=2.0,m2=15.0,m3=30.0,f=0x2602)"
+	for name, line := range pvpLines(f) {
+		pvpHas(t, name, line, record)
+	}
+	// 到点（1300 + 1200ms）：落在 103。
 	f.pump(1200 * time.Millisecond)
-	land := "alldest(b,103.000,5.000,200.000,o=4.712,spd=0.0,m2=15.0,m3=30.0,f=0xa) | " +
-		"alldest(b,103.000,5.000,200.000,o=4.712,spd=0.0,m2=15.0,m3=30.0,f=0x600) | " +
-		"alldest(b,103.000,5.000,200.000,o=1.571,spd=0.0,m2=15.0,m3=30.0,f=0x700)"
+	land := landingTrio("b", 103, 5, 200, math.Pi/2, 15, 30)
 	for name, line := range pvpLines(f) {
 		if joined := strings.Join(line, " | "); !strings.Contains(joined, land) {
-			t.Errorf("%s 线：FaceType 1 的落地三条不符:\n%s", name, joined)
+			t.Errorf("%s 线：到点应落在 103:\n got: %s\nwant 含: %s", name, joined, land)
 		}
 	}
 }
@@ -634,7 +720,7 @@ func TestControlLaunchInterruptsCastingNpc(t *testing.T) {
 	got := strings.Join(hitOne(t, f, "CS_wd_tjq02", 1, 1), " | ")
 	want := "me:MaxHits=1 | m169(i:0,s:buf_cant_flurry_01,npc,me,s:test_monster,s:,i:T64,i:25604) | " +
 		"npc:CurSkillID= | m189(npc) | m24(npc,i:56) | m24(npc,i:78,me,s:,s:,i:1,f:100000000.000) | " +
-		"alldest(npc,103.000,5.000,200.000,o=4.712,spd=2.0,m2=15.0,m3=30.0,f=0x2602) | m205(me,s:CS_wd_tjq02,npc) | me:CurSkillID="
+		"alldest(npc,103.000,5.000,200.000,o=1.571,spd=2.0,m2=15.0,m3=30.0,f=0x2602) | m205(me,s:CS_wd_tjq02,npc) | me:CurSkillID="
 	if tail := from(got, "me:MaxHits=1"); !strings.HasPrefix(tail, want) {
 		t.Fatalf("击飞打断出招的受击帧序不符:\n got: %s\nwant: %s", tail, want)
 	}
@@ -774,14 +860,14 @@ func TestControlBotVictimStateMirrorsAndClears(t *testing.T) {
 }
 
 // 击飞落在 AI 玩家身上（主人在 (100,5,200)、机器人 3 米外）：c56 / c78 / 位移记录主人只收一份
-// （原先机器人出口再转一遍，双份），不推 State；位移记录同官服击飞的形（朝向背朝运动方向 4.712、
-// 速度推导 2、跳起速度 15 / 重力 30）；到点（1200ms）的落地停止记录三条到得了主人（原先发出去就
-// 没了；三条 0xa / 0x600 / 0x700 是官服真人击飞落地的形，2026-12-14）；受控期间导航不推进；载体
-// 到期之后机器人照常跟上来。
+// （原先机器人出口再转一遍，双份），不推 State；位移记录同官服击飞的形（朝向是运动方向 1.571、速度推导 2、
+// 跳起速度 15 / 重力 30；2026-12-14 复审订正 v1.6 的 4.712）；到点（1200ms）的落地三条到得了主人（原先发
+// 出去就没了；三条 0xa / 0x600 / 0x700 是官服真人击飞落地的形：0xa 是飞行朝向 + π、0x600 是飞行朝向 − π 的
+// 原值、0x700 是飞行朝向）；受控期间导航不推进；载体到期之后机器人照常跟上来。
 func TestControlBotVictimLaunchReachesOwnerOnce(t *testing.T) {
 	bf := newBotVictimFixture(t)
 	land := "m24(bot,i:56) | m24(bot,i:78,me,s:,s:,i:1,f:100000000.000) | " +
-		"alldest(bot,105.000,5.000,200.000,o=4.712,spd=2.0,m2=15.0,m3=30.0,f=0x2602)"
+		"alldest(bot,105.000,5.000,200.000,o=1.571,spd=2.0,m2=15.0,m3=30.0,f=0x2602)"
 	if got := botControl(t, bf, "CS_wd_tjq02"); got != land {
 		t.Fatalf("机器人被击飞：主人收到的帧不符:\n got: %s\nwant: %s", got, land)
 	}
@@ -792,16 +878,14 @@ func TestControlBotVictimLaunchReachesOwnerOnce(t *testing.T) {
 	if got := botPump(bf, 1000*time.Millisecond); got != "" {
 		t.Fatalf("位移到点之前不该有帧: %s", got)
 	}
-	// 位移到点（1200ms）：落地三条到主人——0xa 与 0x600 的朝向是飞行朝向 + π（4.712 + π 折回 1.571，
-	// 即运动方向）、0x700 是飞行朝向，跳起速度 / 重力同飞行记录；机器人没有客户端替它演，位置直接落终点。
-	settle := "alldest(bot,105.000,5.000,200.000,o=1.571,spd=0.0,m2=15.0,m3=30.0,f=0xa) | " +
-		"alldest(bot,105.000,5.000,200.000,o=1.571,spd=0.0,m2=15.0,m3=30.0,f=0x600) | " +
-		"alldest(bot,105.000,5.000,200.000,o=4.712,spd=0.0,m2=15.0,m3=30.0,f=0x700)"
+	// 位移到点（1200ms）：落地三条到主人，跳起速度 / 重力同飞行记录；机器人没有客户端替它演，位置直接落终点
+	// （朝向背朝运动方向 4.712）。
+	settle := landingTrio("bot", 105, 5, 200, math.Pi/2, 15, 30)
 	if got := botPump(bf, 200*time.Millisecond); got != settle {
-		t.Fatalf("击飞到点的停止记录不符:\n got: %s\nwant: %s", got, settle)
+		t.Fatalf("击飞到点的落地三条不符:\n got: %s\nwant: %s", got, settle)
 	}
-	if pos := bf.bot.roleState.Position; pos[0] < 104.99 || pos[0] > 105.01 {
-		t.Fatalf("机器人被击飞到点应落在 105: %v", pos)
+	if pos := bf.bot.roleState.Position; pos[0] < 104.99 || pos[0] > 105.01 || pos[3] < 4.711 || pos[3] > 4.713 {
+		t.Fatalf("机器人被击飞到点应落在 105、背朝运动方向: %v", pos)
 	}
 	// 载体到期（1500ms）之前：离主人 5 米，跟随本该起步——受控中导航不推进，一帧不走。
 	if got := botPump(bf, 200*time.Millisecond); got != "" {
@@ -822,6 +906,106 @@ func TestControlBotVictimLaunchReachesOwnerOnce(t *testing.T) {
 	}
 	if bf.s.playerControlled(bf.bot) != 0 {
 		t.Fatal("到期后不该再受控")
+	}
+}
+
+// AI 玩家击飞在途（没到点）又挨了一记：后一段从前一段的终点算起（105 → 107，与 NPC、真人同），c78 的 N 累到
+// 2；前一段的到点回调作废，后一段到点才落 107、发一次落地三条。（原先玩家 / 机器人没有在途续接，第二记从
+// 服务端还停着的 103 算起、终点落在 105——头一记的终点。）
+func TestControlBotLaunchChainsFromPendingDest(t *testing.T) {
+	bf := newBotVictimFixture(t)
+	first := "m24(bot,i:56) | m24(bot,i:78,me,s:,s:,i:1,f:100000000.000) | " +
+		"alldest(bot,105.000,5.000,200.000,o=1.571,spd=2.0,m2=15.0,m3=30.0,f=0x2602)"
+	if got := botControl(t, bf, "CS_wd_tjq02"); got != first {
+		t.Fatalf("第一记击飞：主人收到的帧不符:\n got: %s\nwant: %s", got, first)
+	}
+	if got := botPump(bf, 400*time.Millisecond); got != "" {
+		t.Fatalf("在途不该有帧: %s", got)
+	}
+	second := "m24(bot,i:56) | m24(bot,i:78,me,s:,s:,i:2,f:100000000.000) | " +
+		"alldest(bot,107.000,5.000,200.000,o=1.571,spd=2.0,m2=15.0,m3=30.0,f=0x2602)"
+	if got := botControl(t, bf, "CS_wd_tjq02"); got != second {
+		t.Fatalf("在途又挨一记应从 105 再飞到 107:\n got: %s\nwant: %s", got, second)
+	}
+	// 前一段的到点（1200ms）：作废。后一段的到点（400 + 1200ms）：落 107，落地三条一次。
+	if got := botPump(bf, 800*time.Millisecond); got != "" {
+		t.Fatalf("被后一记顶掉的到位回调不该发记录: %s", got)
+	}
+	if pos := bf.bot.roleState.Position; pos[0] < 102.99 || pos[0] > 103.01 {
+		t.Fatalf("后一记到位之前服务端位置不该动: %v", pos)
+	}
+	if got := botPump(bf, 400*time.Millisecond); got != landingTrio("bot", 107, 5, 200, math.Pi/2, 15, 30) {
+		t.Fatalf("后一记到点的落地三条不符:\n got: %s", got)
+	}
+	if pos := bf.bot.roleState.Position; pos[0] < 106.99 || pos[0] > 107.01 {
+		t.Fatalf("后一记到点应落在 107: %v", pos)
+	}
+}
+
+// 击飞行的 MoveMS 写得比滞空短（300 毫秒，滞空 1000 毫秒）：服务端落定不早于滞空 + 200——到点在 1200ms，
+// 不是 300ms（受击者落地才有落点可认）。位移窗口跟着到点算。
+func TestControlBotLaunchSettleWaitsForLanding(t *testing.T) {
+	bf := newBotVictimFixture(t)
+	withHitEffects(t, `  <Property ID="CS_wd_tjq02" Kind="launch" Enabled="1" DurMS="1500" MoveMS="300"/>`)
+	if got := botControl(t, bf, "CS_wd_tjq02"); !strings.Contains(got,
+		"alldest(bot,105.000,5.000,200.000,o=1.571,spd=2.0,m2=15.0,m3=30.0,f=0x2602)") {
+		t.Fatalf("前提：击飞的位移记录不符: %s", got)
+	}
+	if got := botPump(bf, 1000*time.Millisecond); got != "" {
+		t.Fatalf("滞空没完（1000ms）不该落定: %s", got)
+	}
+	if got := botPump(bf, 200*time.Millisecond); got != landingTrio("bot", 105, 5, 200, math.Pi/2, 15, 30) {
+		t.Fatalf("落定应在滞空 + 200ms（1200ms）:\n got: %s", got)
+	}
+}
+
+// 击飞行的 MoveMS 写得比滞空短（300 毫秒，滞空 1000 毫秒）、真人在途一直没上报：服务端落定不早于滞空 + 200
+// ——到点在 1200ms 不是 300ms；位移窗口也跟着到点算（到点后 1500ms 才封行走）。
+func TestControlLaunchOnPlayerSettleWaitsForLanding(t *testing.T) {
+	f := newPvpFixture(t)
+	withHitEffects(t, `  <Property ID="zs_normal_00" Kind="launch" Enabled="1" DurMS="3000" MoveMS="300"/>`)
+	f.jianghu(f.a)
+	f.strike()
+	f.drain()
+	// strike 收尾那一刻（夹具时钟 1000ms）落的：按 MoveMS 是 1300ms 到点、2800ms 窗口；按滞空是 2200ms 到点、
+	// 3700ms 窗口。
+	f.pump(time.Second)
+	for name, line := range pvpLines(f) {
+		if joined := strings.Join(line, " | "); strings.Contains(joined, "alldest(b,") {
+			t.Errorf("%s 线：滞空没完（2000ms）不该落定:\n%s", name, joined)
+		}
+	}
+	f.pump(300 * time.Millisecond)
+	land := landingTrio("b", 103, 5, 200, math.Pi/2, 15, 30)
+	for name, line := range pvpLines(f) {
+		if joined := strings.Join(line, " | "); !strings.Contains(joined, land) {
+			t.Errorf("%s 线：落定应在滞空 + 200ms（2200ms）:\n got: %s\nwant 含: %s", name, joined, land)
+		}
+	}
+	// 窗口：到点（2200ms）后 1500ms——拨到 3000ms（按 MoveMS 算的窗口 2800ms 已经过去）时载体还在（4000ms 到期），
+	// 行走照收；拨到 4000ms 之前窗口都开着。
+	f.pump(700 * time.Millisecond)
+	if f.s.playerRooted(f.b) {
+		t.Fatal("位移窗口按滞空算到 3700ms：3000ms 时不该封行走")
+	}
+}
+
+// 任务技能「开太极」的拉进（订正行 Knock="pull"，走 c78 通道）落在 AI 玩家身上：到点是停止记录一条，不是落地
+// 三条——落地三条只跟击飞走（v1.6 按通道判：c78 通道一律三条，挂在击晕种类上的拉进 / 震开也被当成击飞）。
+func TestControlQuestPullOnBotSettlesSingle(t *testing.T) {
+	bf := newBotVictimFixture(t)
+	sink := bf.s.sinkFor(bf.pl)
+	bf.s.applyHitControl(sink, playerVictim(bf.bot), bf.s.controlAt("skill_musejuben_4", 1, hitBeat{2, 3}, bf.pl),
+		playerHandle(bf.pl), bf.pl, bf.pl.roleState.Position, playerValue(bf.pl), hitBeat{2, 3}, false)
+	sink.flush()
+	record := "m24(bot,i:56) | m24(bot,i:78,me,s:,s:,i:1,f:100000000.000) | " +
+		"alldest(bot,100.500,5.000,200.000,o=-1.571,spd=2.0,m2=4.0,m3=8.0,f=0x2602)"
+	if got := strings.Join(botText(bf, bf.take()), " | "); !strings.HasSuffix(got, record) {
+		t.Fatalf("开太极拉进 AI 玩家的帧不符:\n got: %s\nwant 结尾: %s", got, record)
+	}
+	settle := "alldest(bot,100.500,5.000,200.000,o=4.712,spd=0.0,m2=4.0,m3=8.0,f=0xa)"
+	if got := botPump(bf, 1000*time.Millisecond); got != settle {
+		t.Fatalf("拉进到点应是一条停止记录:\n got: %s\nwant: %s", got, settle)
 	}
 }
 
