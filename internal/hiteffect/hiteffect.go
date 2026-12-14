@@ -94,10 +94,10 @@ func parseBlock(s string) (Block, error) {
 	return b, nil
 }
 
-// 位移形态（Move.Kind）。
+// 位移形态（Move.Kind）。帧按受击者分通道（官服两份抓包，见 Move 的通道三列）。
 const (
-	MovePush   = "push"   // 击退：c56 → c78 → 位移记录，离开攻击者
-	MoveLaunch = "launch" // 击飞：c56 → c79 + 位移记录，离开攻击者
+	MovePush   = "push"   // 击退：真人 / 机器人 c56 → c79（带动作名）；NPC c56 → c78 → 位移记录。离开攻击者
+	MoveLaunch = "launch" // 击飞：真人 / 机器人 c56 → c78（带动作名）；NPC 只发 c13。离开攻击者
 	MovePull   = "pull"   // 拉近：c56 → c78 → 位移记录，拉向攻击者（停在离攻击者 Dist 处）
 )
 
@@ -112,7 +112,13 @@ type Move struct {
 	Motion3   float32 // 重力
 	MoveFlags uint32  // 移动记录的移动标志位
 	StopFlags uint32  // 停止记录的移动标志位
-	Action    string  // 位移帧带的动作名（击飞 c79 的 hurt_f_1_l）
+	Action    string  // 位移帧带的动作名：c78 的起手动作用（击飞，空 = 客户端缺省 hurtout / hurtouting）、c79 的受击动作（击退）
+
+	// 位移帧按受击者分通道。官服对真人受击者只发 c56 → c78 | c79，不发位移记录；对 NPC 发
+	// c56 → c78 → 位移记录（击退）；击飞对 NPC 只发 c13。
+	PlayerEvent int  // 真人 / 机器人受击者的位移帧子码：0 = 78（击飞）；79 = 击退（hitback）。都带动作名 Action
+	NoRecord    bool // 真人受击者不发位移记录、服务端不替它落点：位移由受击者客户端演、落点靠它的行走上报。机器人没有客户端替它演，照发记录
+	NpcEvent    int  // NPC 受击者只发这一帧（m24 子码；击飞 = 13），不发 c56 / c78、不位移。0 = 照发 c56 → c78 → 位移记录
 }
 
 // IsZero 全零（不位移）。
@@ -148,6 +154,15 @@ func (m Move) Merge(r Move) Move {
 	if r.Action != "" {
 		out.Action = r.Action
 	}
+	if r.PlayerEvent != 0 {
+		out.PlayerEvent = r.PlayerEvent
+	}
+	if r.NoRecord {
+		out.NoRecord = true
+	}
+	if r.NpcEvent != 0 {
+		out.NpcEvent = r.NpcEvent
+	}
 	return out
 }
 
@@ -165,7 +180,7 @@ type Kind struct {
 	Props       []string // 受控期间置位的属性位
 	Buff        string   // 兜底载体 buff
 	State       string   // 受控期间推的 State
-	StateMS     int      // State 保持多久（毫秒）；0 = 到受控结束（击飞的 hurt_spitout 官服只保持 0.33～1.02 秒）
+	StateMS     int      // State 保持多久（毫秒）；0 = 到受控结束（写了就是短暂的受击反应态，到点先清、受控照旧）
 	Interrupt   bool     // 落地时打断在途施放
 	IgnoreParry bool     // 被招架住的一击也照样落控（击飞：招架挡得住伤害、挡不住击飞）；效果行写了 Unparried 的仍然挡
 	Immune      string   // 目标带这个属性位时不受控
@@ -598,9 +613,25 @@ func parseKind(r map[string]string) (Kind, error) {
 		if move.Dist <= 0 || move.MS <= 0 {
 			return k, fmt.Errorf("位移种类要给 Dist 与 MoveMS")
 		}
+		if err := parseMoveChannels(r, &move); err != nil {
+			return k, err
+		}
 	}
 	k.Move = move
 	return k, nil
+}
+
+// parseMoveChannels 位移帧的通道三列（PlayerEvent / NoRecord / NpcEvent，见 Move）。
+func parseMoveChannels(r map[string]string, move *Move) error {
+	var err error
+	if move.PlayerEvent, err = nonNegative(r["PlayerEvent"], "PlayerEvent"); err != nil {
+		return err
+	}
+	if move.NpcEvent, err = nonNegative(r["NpcEvent"], "NpcEvent"); err != nil {
+		return err
+	}
+	move.NoRecord = flag(r["NoRecord"], false)
+	return nil
 }
 
 // loadEffects 并入一批效果行。override：订正表——同键顶替生成行、多出来的种类加行、
@@ -701,7 +732,7 @@ func knownMove(kind string) bool {
 	return kind == "" || kind == MovePush || kind == MoveLaunch || kind == MovePull
 }
 
-// parseMove 效果行里的位移覆写列。
+// parseMove 效果行里的位移覆写列（含通道三列）。
 func parseMove(r map[string]string) (Move, error) {
 	move := Move{Kind: strings.ToLower(strings.TrimSpace(r["Move"])), Action: r["MoveAction"]}
 	move.Dist = number(r["Dist"])
@@ -712,7 +743,10 @@ func parseMove(r map[string]string) (Move, error) {
 	if move.MoveFlags, err = flags(r["MoveFlags"]); err != nil {
 		return move, err
 	}
-	move.StopFlags, err = flags(r["StopFlags"])
+	if move.StopFlags, err = flags(r["StopFlags"]); err != nil {
+		return move, err
+	}
+	err = parseMoveChannels(r, &move)
 	return move, err
 }
 

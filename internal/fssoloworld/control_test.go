@@ -242,10 +242,15 @@ func TestControlCatalogLoadsRealTables(t *testing.T) {
 			t.Errorf("种类 %s 的 IgnoreParry = %v，应为 %v", id, kind.IgnoreParry, through)
 		}
 	}
-	// 击飞的 State 是短暂的受击反应态（官服群战包 9 个样本 0.33～1.02 秒），其余带 State 的
-	// 种类保持到受控结束；击倒不推 State，发击倒帧簇（官服 156 条：c56 → m24 4 → 位置帧）。
-	if launch, _ := cat.Kind("launch"); launch.State != "hurt_spitout" || launch.StateMS != 700 || launch.Down != 0 {
-		t.Fatalf("击飞种类：State=hurt_spitout 只保持 700ms、不发击倒帧: %+v", launch)
+	// 位移受击不推 State（官服 155 条 c78、156 条击倒帧同刻没有 State），帧按受击者分通道：击飞对
+	// 真人 / 机器人是 c56 → c78、不发位移记录，对 NPC 只发 c13；击退对真人 / 机器人是 c56 → c79。
+	// 击倒发击倒帧簇（官服 156 条：c56 → m24 4 → 位置帧）。
+	if launch, _ := cat.Kind("launch"); launch.State != "" || launch.StateMS != 0 || launch.Down != 0 ||
+		launch.Move.NpcEvent != 13 || !launch.Move.NoRecord || launch.Move.PlayerEvent != 0 {
+		t.Fatalf("击飞种类：不推 State、不发击倒帧；真人 c78 不发记录、NPC c13: %+v", launch)
+	}
+	if push, _ := cat.Kind("push"); push.State != "" || push.Move.PlayerEvent != 79 || !push.Move.NoRecord || push.Move.NpcEvent != 0 {
+		t.Fatalf("击退种类：不推 State；真人 / 机器人 c79 不发记录、NPC 照发记录: %+v", push)
 	}
 	if down, _ := cat.Kind("knockdown"); down.State != "" || down.StateMS != 0 || down.Down != 4 ||
 		down.Immune != "CantHitDownEffect" || !down.Interrupt {
@@ -708,48 +713,36 @@ func TestControlBlastStartsFromPendingPullDest(t *testing.T) {
 	}
 }
 
-// 击飞（产物行 CS_wd_tjq02）：m169 挂载体 → State=hurt_spitout → c56 → c79（带动作名）
-// → 浮空位移记录；1100ms 后落停在 3 米外（104），1500ms 载体到期、State 复位。
+// 击飞落在 NPC 身上（产物行 CS_wd_tjq02）：走怪通道——m169 挂载体 → m24[怪, 13]，没有 State、
+// c56、c78 与位移记录（官服女号包 4 条：m18 hurt_half → c13 → m24 40）；扑倒与落地由客户端按怪
+// 模板自己演，服务端位置不动；受控期间 NPC 停手，没有到点的停止记录，载体到期只摘载体。
 func TestControlLaunchesNpc(t *testing.T) {
 	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
 	fullHitEffects(t)
 	got := strings.Join(hitOne(t, f, "CS_wd_tjq02", 1, 1), " | ")
-	want := "me:MaxHits=1 | m169(i:0,s:buf_cant_flurry_01,npc,me,s:test_monster,s:,i:T64,i:25604) | npc:State=hurt_spitout | " +
-		"m24(npc,i:56) | m24(npc,i:79,me,s:hurt_f_1_l) | " +
-		"alldest(npc,104.000,5.000,200.000,o=1.571,spd=8.0,m2=5.5,m3=9.8,f=0x1702) | m205(me,s:CS_wd_tjq02,npc)"
+	want := "me:MaxHits=1 | m169(i:0,s:buf_cant_flurry_01,npc,me,s:test_monster,s:,i:T64,i:25604) | m24(npc,i:13) | m205(me,s:CS_wd_tjq02,npc)"
 	if tail := from(got, "me:MaxHits=1"); !strings.HasPrefix(tail, want) {
 		t.Fatalf("击飞帧序不符:\n got: %s\nwant: %s", tail, want)
 	}
-	if pos := f.npcPos(); pos != [4]float64{101, 5, 200, 0} {
-		t.Fatalf("击飞在途时服务端位置不应变: %v", pos)
-	}
-	// hurt_spitout 是短暂的受击反应态（种类表 StateMS=700；官服 9 个击飞样本 0.33～1.02 秒
-	// 推回空串）：到点先清，受控照旧。
-	if early := strings.Join(f.pump(650*time.Millisecond), " | "); early != "" {
-		t.Fatalf("StateMS 之前不该有帧: %s", early)
-	}
-	if lapsed := strings.Join(f.pump(50*time.Millisecond), " | "); lapsed != "npc:State=" {
-		t.Fatalf("击飞的 State 应在 700ms 复位: %s", lapsed)
-	}
 	if !npcFrozen(f.monster) || !f.s.npcControlled(f.monster, "launch") {
-		t.Fatal("State 清了受控还在：NPC 仍应停手")
+		t.Fatal("击飞在身：NPC 应停手")
 	}
-	if settle := strings.Join(f.pump(400*time.Millisecond), " | "); settle != stopRecord(104, 5, 200, 1.571, 5.5, 9.8) {
-		t.Fatalf("击飞落地记录不符（停止记录一条）: %s", settle)
+	if pos := f.npcPos(); pos != [4]float64{101, 5, 200, 0} {
+		t.Fatalf("NPC 的击飞服务端不位移，位置应不动: %v", pos)
 	}
-	if pos := f.npcPos(); pos[0] < 103.99 || pos[0] > 104.01 {
-		t.Fatalf("击飞到点后服务端位置应落在 104: %v", pos)
+	// 受控期间（载体 1500ms 到期）一帧没有：没有位移记录，也没有到点的停止记录。
+	if quiet := strings.Join(f.pump(1400*time.Millisecond), " | "); quiet != "" {
+		t.Fatalf("载体到期之前不该有帧: %s", quiet)
 	}
-	// 载体 1500ms 到期：只摘载体（State 已经清过，不重发）。
-	if quiet := strings.Join(f.pump(350*time.Millisecond), " | "); quiet != "" {
-		t.Fatalf("到点之后、载体到期之前不该有帧: %s", quiet)
-	}
-	if end := strings.Join(f.pump(50*time.Millisecond), " | "); end !=
+	if end := strings.Join(f.pump(100*time.Millisecond), " | "); end !=
 		"m169(i:1,s:buf_cant_flurry_01,npc,me,s:test_monster,s:,i:T64,i:25604)" {
 		t.Fatalf("击飞载体到期不符: %s", end)
 	}
 	if f.s.npcControlled(f.monster, "launch") || npcFrozen(f.monster) {
 		t.Fatal("载体到期后不该再受控")
+	}
+	if pos := f.npcPos(); pos != [4]float64{101, 5, 200, 0} {
+		t.Fatalf("到期后服务端位置仍应在原地: %v", pos)
 	}
 }
 
@@ -1190,19 +1183,23 @@ func TestControlGatesQingGong(t *testing.T) {
 	}
 }
 
-// 击退落在玩家身上：c56 → c78 → 位移记录（写终点与运动方向）给本人、攻方与对端；位移是
-// 客户端自驱的，期间的上报照收（服务端位置跟上），到位不覆盖它。
+// 击退落在真人身上：走玩家通道——c56 → c79[受击者, 79, 攻击者, "hurt_f_1_l"] 给本人、攻方与对端，
+// 没有位移记录（官服群战包 289 条 c79 同刻没有位移记录，位置只经 0x2C 批同步）；位移是客户端
+// 自驱的，期间的上报照收（服务端位置跟上），到点没有停止记录、服务端不替它走。
 func TestControlPushesPlayer(t *testing.T) {
 	f := newPvpFixture(t)
-	withHitEffects(t, `  <Property ID="zs_normal_00" Kind="push" Enabled="1"/>`)
+	// 时长写明 500（产物行 CS_jh_dldm07 同）：不写取载体 buff 自带的生命期。
+	withHitEffects(t, `  <Property ID="zs_normal_00" Kind="push" Enabled="1" DurMS="500"/>`)
 	f.jianghu(f.a)
 	f.cast(f.a, basicAttack, f.b)
 	f.drain()
 	f.pump(467 * time.Millisecond)
-	push := "m24(b,i:56) | m24(b,i:78,a,s:,s:,i:1,f:100000000.000) | " +
-		"alldest(b,104.000,5.000,200.000,o=1.571,spd=2.0,m2=4.0,m3=8.0,f=0x2602)"
-	for _, line := range [][]string{f.take(f.b), f.take(f.a), f.take(f.c)} {
-		pvpHas(t, "击退", line, push)
+	push := "m24(b,i:56) | m24(b,i:79,a,s:hurt_f_1_l)"
+	for name, line := range map[string][]string{"b": f.take(f.b), "a": f.take(f.a), "c": f.take(f.c)} {
+		pvpHas(t, "击退 "+name, line, push)
+		if strings.Contains(strings.Join(line, " | "), "alldest(b,104.000") {
+			t.Fatalf("真人受击者的击退不该有位移记录（%s 线）:\n%s", name, strings.Join(line, " | "))
+		}
 	}
 	if f.s.playerControlled(f.b) == 0 || f.s.playerRooted(f.b) {
 		t.Fatal("击退在身：有受控、但不是定身")
@@ -1213,27 +1210,32 @@ func TestControlPushesPlayer(t *testing.T) {
 		t.Fatalf("击退在途的行走上报应照收: %v", pos)
 	}
 	f.drain()
+	// 到点（载体同时到期）：只摘载体，没有停止记录。
 	f.pump(533 * time.Millisecond)
-	for _, line := range [][]string{f.take(f.b), f.take(f.a), f.take(f.c)} {
-		pvpHas(t, "到位", line, "alldest(b,104.000,5.000,200.000,o=1.571,spd=0.0,m2=4.0,m3=8.0,f=0xa)")
+	arrived := f.take(f.b)
+	pvpHas(t, "到位 b", arrived, "m169(i:1,s:buf_CantMove,")
+	f.take(f.a)
+	f.take(f.c)
+	if strings.Contains(strings.Join(arrived, " | "), "f=0xa)") {
+		t.Fatalf("真人受击者的击退到点不该发停止记录: %s", strings.Join(arrived, " | "))
 	}
 	if pos := f.b.roleState.Position; pos[0] != 102 {
-		t.Fatalf("上报过的位置以客户端为准，到位不该覆盖: %v", pos)
+		t.Fatalf("上报过的位置以客户端为准: %v", pos)
 	}
 }
 
-// 没上报过的受击者：到位时服务端认终点（旁观者看到它落在哪，服务端就在哪）。
+// 没上报过的真人受击者：服务端不替它走（官服对玩家受击者没有位移记录），位置留在原地。
 func TestControlPushesPlayerWithoutReports(t *testing.T) {
 	f := newPvpFixture(t)
-	withHitEffects(t, `  <Property ID="zs_normal_00" Kind="push" Enabled="1"/>`)
+	withHitEffects(t, `  <Property ID="zs_normal_00" Kind="push" Enabled="1" DurMS="500"/>`)
 	f.jianghu(f.a)
 	f.strike()
 	f.drain()
-	// 夹具时钟一步拨 1 秒：击退是在 strike 收尾那一刻落的，到位在其后 500ms。
+	// 夹具时钟一步拨 1 秒：击退是在 strike 收尾那一刻落的，载体 500ms 后到期。
 	f.pump(600 * time.Millisecond)
 	f.drain()
-	if pos := f.b.roleState.Position; pos[0] < 103.99 || pos[0] > 104.01 {
-		t.Fatalf("没上报过的受击者到位应在终点 104: %v", pos)
+	if pos := f.b.roleState.Position; pos[0] != 101 {
+		t.Fatalf("没上报过的真人受击者服务端不替它走，应留在 101: %v", pos)
 	}
 }
 
@@ -1272,8 +1274,12 @@ func TestControlParriedHit(t *testing.T) {
 				t.Errorf("%s：State 帧的有无 = %v\n%s", c.name, has, line)
 			}
 		case "launch":
-			if has := strings.Contains(line, "m24(b,i:79,a,s:hurt_f_1_l)"); has != c.controlled {
+			if has := strings.Contains(line, "m24(b,i:78,a,s:,s:,i:1,f:100000000.000)"); has != c.controlled {
 				t.Errorf("%s：击飞帧的有无 = %v\n%s", c.name, has, line)
+			}
+		case "push":
+			if has := strings.Contains(line, "m24(b,i:79,a,s:hurt_f_1_l)"); has != c.controlled {
+				t.Errorf("%s：击退帧的有无 = %v\n%s", c.name, has, line)
 			}
 		default:
 			if has := strings.Contains(line, "m24(b,i:78,a,"); has != c.controlled {

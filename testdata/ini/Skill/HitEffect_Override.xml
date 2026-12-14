@@ -24,19 +24,25 @@
                     写了 Unparried 的仍然挡
       BreakParry    1 = 破架：受击者在招架中就松架，玩家对玩家另发破架提示 m24 12
       Buff          载体 buff（空 = 种类兜底 buff）；Riders 随控制一并挂的其它 buff（分号分隔）
-      State         受控期间的 State（空 = 取种类缺省；种类没有缺省的取载体 buff 的动作行）
+      State         受控期间的 State（空 = 取种类缺省；都不写的不推。客户端收到非空 State 就直接
+                    播那个动作，与位移帧 c78 / c79 是两套——位移受击不要在这里写动作名）
       HitBuff HitBuffMS
                     命中硬直 buff 与它的时长（毫秒）：首击挂到受击者身上的「被这一招
                     打中」标记（抓包：buf_<命中动作> 3 秒）
       Knock FromBeat
                     位移形态与起始拍：push 击退 / pull 拉近 / launch 击飞，空 = 按种类的位移
                     形态；FromBeat 缺省 1（首击起）。一个拍一条行：同一招的第 2、3 拍各写
-                    Beat="2" / Beat="3" 的行
+                    Beat="2" / Beat="3" 的行。行里改了形态的，通道三列不跟着那个形态的种类走
+                    （仍是本种类的，或行里自己写的）
       Dist DistAbs MoveMS Speed Motion2 Motion3 MoveFlags StopFlags
                     覆写位移参数：Dist = 位移距离（米），缺省是「从目标站的地方再挪
                     这么远」，DistAbs="1" 是「停在离攻击者这么远」（抓包复原的震开用）；
                     拉近恒按「停在离攻击者这么远」算，已贴进这么近的照挪这么远；MoveMS
                     到点时长，其余是位移记录的运动参数（停止记录 / 停止记录对沿用同一组）
+      MoveAction PlayerEvent NoRecord NpcEvent
+                    覆写位移帧的通道（含义见 ControlKind.xml 同名列）：MoveAction 位移帧带的
+                    动作名；PlayerEvent 真人 / 机器人受击者的位移帧子码（不写 = 78，79 = 击退）；
+                    NoRecord 1 = 真人受击者不发位移记录；NpcEvent NPC 受击者只发这一帧
       Lua           兜底脚本路径：非空时命中调脚本的 on_hit(self, skill, target, beat)，
                     不走通用引擎
       Cond          不生效的原因（Enabled=0 时写）

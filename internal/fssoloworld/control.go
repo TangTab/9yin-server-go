@@ -17,17 +17,24 @@ package fssoloworld
 //	           （planSkillCast、useItemOnce、轻功受理、handleMovementUpload）
 //	NPC        封位含出招 / 普攻 / 行走的受控在身时决策循环停摆（npcThink），最后一个
 //	           载体被摘（到期 / 被摘 / 脱战清）时接回（controlEnded）
-//	State      受控落地时推种类的 State（击晕 hurt_stun_2、击飞 hurt_spitout……），载体
-//	           全部摘掉时复位；种类表写了 StateMS 的到点先清（击飞的 hurt_spitout 是短暂的
-//	           受击反应态，官服 0.33～1.02 秒就推回空串）
+//	State      受控落地时推种类的 State（击晕 hurt_stun_2……），载体全部摘掉时复位；种类表写了
+//	           StateMS 的到点先清。客户端收到非空 State 就直接播那个动作，它与受击帧是两套通道：
+//	           位移受击（击退 / 击飞 / 击倒）不推 State——官服 155 条 c78 同刻没有 State，
+//	           hurt_spitout 只跟 LogicState=121（重伤）一起出现
 //	           机器人（AI 玩家）受击者的 State 走属性镜像（botmirror.go）：它的属性帧不出
 //	           它的下行出口，照真人发 0x10 推得出去、清不回来（2026-12-13 真机）
 //	击倒       不推 State：c56 → m24[受击者, 4, 攻击者, 1, 时长毫秒, 受击者朝向] → 受击者
 //	           位置帧（官服群战包 156 条），倒地与起身由客户端按这一帧自己演
-//	位移       击退 / 拉近 c56 → c78、击飞 c56 → c79 → 位移记录（终点与运动方向）。NPC 的
-//	           位移由客户端演，演完上报落点（C2S m914 带对象句柄），服务端收下、回停止
-//	           记录对（女号包 757.405 拉进 → 758.179 上报 → 758.248 停止记录对；群战包
-//	           1.967 的击飞）；一直没上报的到点落终点、发一条停止记录
+//	位移       帧按受击者分通道（官服两份包；种类表 Move 的 PlayerEvent / NoRecord / NpcEvent）：
+//	           真人 / 机器人  击退 c56 → c79[受击者, 79, 攻击者, "hurt_f_1_l"]
+//	                          击飞 c56 → c78[受击者, 78, 攻击者, 动作, "", N, 1e8]
+//	           NPC            击退 / 拉近 c56 → c78 → 位移记录（终点与运动方向），位移由客户端演、
+//	                          演完上报落点（C2S m914 带对象句柄），服务端收下、回停止记录对（女号包
+//	                          757.405 拉进 → 758.179 上报 → 758.248 停止记录对）；一直没上报的到点
+//	                          落终点、发一条停止记录
+//	                          击飞只发 c13[怪]，不位移
+//	           真人受击者不发位移记录（NoRecord）：位移由受击者客户端演、落点靠它的行走上报，
+//	           服务端不替它走。机器人没有客户端替它演，照发记录、到点落终点
 //
 // 三条命中链各一处接入：玩家打 NPC（combathit.go hitNPC）、NPC 打玩家
 // （combatnpc.go npcResolveHit）、玩家打玩家（pvp.go hitPlayer）。帧形与证据强度见
@@ -40,7 +47,8 @@ package fssoloworld
 //	[打断在途施放：NPC  State="" → CurSkillID="" → m189 → c56
 //	              玩家  CurSkillID="" → …（收招的清法，cancelCastLocked）] →
 //	[首击：m169 挂命中硬直 buff] →
-//	[位移：c56 → c78（击退 / 拉近）| c79（击飞）→ 位移记录 →（客户端上报落点）停止记录对]
+//	[位移：c56 → c78 | c79（真人 / 机器人）| c13（NPC 击飞）| c56 → c78 → 位移记录（NPC 击退 / 拉近）
+//	  →（客户端上报落点）停止记录对]
 //
 // 同一招对同一受击者的后续各击：载体重挂（只续时长），随行 buff 先摘再挂，位移按效果行
 // 的起始拍与变体。
@@ -61,16 +69,17 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/skilldesc"
 )
 
-// knockSpeedMark c78 尾值：官服恒为 1e+08，含义未定。
+// knockSpeedMark c78 尾值：官服恒为 1e+08，客户端的 c78 处理函数不读它，含义未定。
 const knockSpeedMark = 1e+08
 
 // controlTag 受控标记：打在载体 buff 上（combatBuff.ctrl）。受控在不在、封什么，都从
 // 目标身上的标记读——载体被摘（到期 / 被摘 / 脱战清 / 死亡清）受控就结束，不另排定时器。
 type controlTag struct {
-	kind  string          // 种类 ID
-	block hiteffect.Block // 封哪些动作
-	move  bool            // 受控位移（击退 / 击飞）：位移期间照收行走上报
-	state string          // 受控期间推的 State（空 = 不推）
+	kind   string          // 种类 ID
+	block  hiteffect.Block // 封哪些动作
+	move   bool            // 受控位移（击退 / 击飞）：位移期间照收行走上报
+	state  string          // 受控期间推的 State（空 = 不推）
+	lapsed bool            // 推过的 State 已经到点清过（StateMS）：之后对账不再把它算进「该显示什么」
 }
 
 // ---- 目录 ----
@@ -543,6 +552,9 @@ func (s *Server) applyControlOne(sink *frameSink, v *controlVictim, e hiteffect.
 		move.Kind = e.Knock
 	}
 	displace := move.Kind != "" && pos.beat >= e.FromBeat
+	// 真有位移的：NPC 的击飞只发 c13、不位移（NpcEvent），停住追击中的 NPC 时照推空串，打断簇
+	// 里的 c56 也不让给它。
+	moving := displace && !(v.npc != nil && move.NpcEvent != 0)
 
 	carrier := e.Buff
 	if carrier == "" {
@@ -580,19 +592,19 @@ func (s *Server) applyControlOne(sink *frameSink, v *controlVictim, e hiteffect.
 	pushed := tag.state != "" && tag.state != s.shownState(v)
 	if pushed {
 		s.showState(sink, v, tag.state)
-	} else if !held && v.npc != nil && tag.state == "" && !displace && kind.Block&npcHeldBlock != 0 {
-		// 不推 State、又把它停住的受控（定身 / 击倒 / 封招）落在追击中的 NPC 身上：它的 State 还是
+	} else if !held && v.npc != nil && tag.state == "" && !moving && kind.Block&npcHeldBlock != 0 {
+		// 不推 State、又把它停住的受控（定身 / 击倒 / 击飞的 c13 / 封招）落在追击中的 NPC 身上：它的 State 还是
 		// 追击时推的 run，决策循环一停位置就不再推进——不推空串，客户端让它原地跑步到受控结束。
 		// 带位移的不推：位移期间它确实在动。
 		s.standChasingNpc(sink, v)
 	}
 	if tag.state != "" && kind.StateMS > 0 {
-		// 受击反应态到点就清，不等受控结束（击飞的 hurt_spitout）。同一种受控在它保持期间又落
-		// 一次时 State 没变、不重推，这里照样排：保持期从最后一次落地算。
+		// 受控期间推的 State 到点就清（种类表 StateMS：短暂的受击反应态）。同一种受控在它保持期间
+		// 又落一次时 State 没变、不重推，这里照样排：保持期从最后一次落地算。
 		s.after(time.Duration(kind.StateMS)*time.Millisecond, func() { s.controlStateLapse(v, tag) })
 	}
-	// 本击随后有没有受控帧簇（位移 / 击倒）：有，c56 归那一簇，打断簇里不再发。
-	cluster := displace || kind.Down != 0
+	// 本击随后有没有带 c56 的受控帧簇（位移 / 击倒）：有，c56 归那一簇，打断簇里不再发。
+	cluster := moving || kind.Down != 0
 	if kind.Interrupt && s.victimCasting(v) {
 		s.interruptVictim(sink, v, pushed, cluster, kind.Block)
 	}
@@ -608,8 +620,7 @@ func (s *Server) applyControlOne(sink *frameSink, v *controlVictim, e hiteffect.
 	}
 }
 
-// controlStateLapse 受控期间推的 State 到点（种类表 StateMS；击飞的 hurt_spitout 官服只保持
-// 0.33～1.02 秒）：此刻还由这一处受控推着才动——换成身上别的受控该显示的（没有就复位），
+// controlStateLapse 受控期间推的 State 到点（种类表写了 StateMS 的：短暂的受击反应态，写明到点先清）：此刻还由这一处受控推着才动——换成身上别的受控该显示的（没有就复位），
 // 受控本身照旧到期（到期时 controlEndedInto 对账，不再重发）。NPC 广播，真人走自己的帧汇，
 // 机器人走属性镜像（见 showState）。
 //
@@ -621,7 +632,10 @@ func (s *Server) controlStateLapse(v *controlVictim, tag *controlTag) {
 		return // 下线了：载体标了下线即清，这里不用对账
 	}
 	if s.shownState(v) != tag.state {
-		return // 已经被别的受控换掉，或受控已结束
+		// 已经被别的受控换掉（或受控已结束）：保持期到点，之后对账不再算它——否则身上那个先到期时，
+		// 会把这个过了保持期的 State 原样再推一遍。
+		tag.lapsed = true
+		return
 	}
 	// 对账看全表，不在同 State 的标记上停：标记的次序是头一次挂载体的次序（击飞 → 击晕 → 保持期内
 	// 又击飞，击飞的标记排在击晕前面），原先走到同 State 的那一个就返回，排在它后面的击晕被漏掉，
@@ -631,7 +645,7 @@ func (s *Server) controlStateLapse(v *controlVictim, tag *controlTag) {
 	s.withBuffs(v.handle, func(list *[]combatBuff) {
 		for i := range *list {
 			other := (*list)[i].ctrl
-			if other == nil || other.state == "" {
+			if other == nil || other.state == "" || other.lapsed {
 				continue
 			}
 			if other.state == tag.state {
@@ -644,6 +658,9 @@ func (s *Server) controlStateLapse(v *controlVictim, tag *controlTag) {
 	if reapplied {
 		return
 	}
+	// 清过就记下：身上别的带 State 的受控先到期时（controlEndedInto 对账），不再把这个已经
+	// 清掉的 State 原样再推一遍。
+	tag.lapsed = true
 	if v.npc != nil {
 		f := v.npc
 		f.mu.Lock()
@@ -684,10 +701,11 @@ func (s *Server) standChasingNpc(sink *frameSink, v *controlVictim) {
 	}
 }
 
-// controlState 受控期间推的 State：效果行写了取行的；没写取种类缺省（击晕 hurt_stun_2、
-// 击飞 hurt_spitout 有抓包依据）。都不写的（击倒、定身……）不推——官服击倒帧 156 条同刻
-// 没有 State 推送，倒地由 m24 4 那一帧让客户端自己演；早先回落到载体 buff 的动作行
-// （interactNN）没有依据（群战包勘误：交互动作与受控无关）。
+// controlState 受控期间推的 State：效果行写了取行的；没写取种类缺省（击晕 hurt_stun_2 有抓包
+// 依据）。都不写的（击倒、击退、击飞、定身……）不推——客户端收到非空 State 就直接播那个动作，
+// 与 c78 / c79 的受击通道是两套：官服 155 条 c78、156 条击倒帧同刻没有 State 推送，倒地与浮空
+// 由那几帧让客户端自己演（hurt\index.ini 的 hurtdown / hurtdownup 是客户端状态机自己接的）；
+// 早先回落到载体 buff 的动作行（interactNN）没有依据（群战包勘误：交互动作与受控无关）。
 func (s *Server) controlState(e hiteffect.Effect, kind hiteffect.Kind) string {
 	if e.State != "" {
 		return e.State
@@ -932,22 +950,42 @@ func stopRecords(f *npcFighter, at [4]float64, move knockMoveParams) []byte {
 		allDestRecord(f, folded, 0, 0, move.motion2, move.motion3, stopFlagRaw)})
 }
 
-// knockFrames 受控位移帧的值表（各一帧，消息号 24）：c56 → c79（击飞，带动作名）|
-// c78（击退，带叠加计数 N）。
-func knockFrames(victim, attacker entergen.CustomValue, move hiteffect.Move, count int) [][]entergen.CustomValue {
-	out := [][]entergen.CustomValue{{victim, entergen.CustomInt(56)}}
-	if move.Kind == hiteffect.MoveLaunch {
-		return append(out, []entergen.CustomValue{victim, entergen.CustomInt(79), attacker, entergen.CustomString(move.Action)})
-	}
-	return append(out, []entergen.CustomValue{victim, entergen.CustomInt(78), attacker, entergen.CustomString(""),
-		entergen.CustomString(""), entergen.CustomInt(int32(count)), entergen.CustomFloat32(knockSpeedMark)})
+// knockFrames NPC 受控位移帧的值表（各一帧，消息号 24）：c56 → [怪, 78, 攻击者, "", "", N, 1e8]
+// （带叠加计数 N；官服女号包的震开）。
+func knockFrames(victim, attacker entergen.CustomValue, count int) [][]entergen.CustomValue {
+	return [][]entergen.CustomValue{{victim, entergen.CustomInt(56)},
+		{victim, entergen.CustomInt(78), attacker, entergen.CustomString(""),
+			entergen.CustomString(""), entergen.CustomInt(int32(count)), entergen.CustomFloat32(knockSpeedMark)}}
 }
 
-// knockVictim 受控位移。NPC：c56 → c78 | c79 → 位移记录，位移由客户端演、演完上报落点
-// （knockAdopted 收下、回停止记录对），一直没上报的到点落终点、发停止记录（knockSettle）。
-// 玩家：帧给本人与对端，位移由受击者客户端自驱后上报（服务端不替它走），到点发停止记录。
+// knockPlayerFrames 真人 / 机器人受击者的位移帧（各一帧），按种类表的 PlayerEvent 分：
+//
+//	79（击退）  c56 → [受击者, 79, 攻击者, 动作]（官服群战包 289 条：hurt_f_1_l | 空）
+//	其余（击飞）c56 → [受击者, 78, 攻击者, 动作, "", N, 1e8]（官服群战包 378 条：空 = 客户端缺省
+//	            hurtout → hurtouting，另有 hurtout1 / hurtout2）
+func knockPlayerFrames(victim, attacker entergen.CustomValue, move hiteffect.Move, count int) [][]entergen.CustomValue {
+	if move.PlayerEvent != 0 {
+		return [][]entergen.CustomValue{{victim, entergen.CustomInt(56)},
+			{victim, entergen.CustomInt(int32(move.PlayerEvent)), attacker, entergen.CustomString(move.Action)}}
+	}
+	return [][]entergen.CustomValue{{victim, entergen.CustomInt(56)},
+		{victim, entergen.CustomInt(78), attacker, entergen.CustomString(move.Action),
+			entergen.CustomString(""), entergen.CustomInt(int32(count)), entergen.CustomFloat32(knockSpeedMark)}}
+}
+
+// knockVictim 受控位移，帧按受击者分通道（种类表 Move 的通道三列）。
+//
+//	NPC   击飞（NpcEvent=13）只发 c13[怪]：不位移，扑倒与落地由客户端按怪模板自己演
+//	      其余 c56 → c78 → 位移记录，位移由客户端演、演完上报落点（knockAdopted 收下、回停止
+//	      记录对），一直没上报的到点落终点、发停止记录（knockSettle）
+//	玩家  c56 → c78 | c79 给本人与对端；真人（NoRecord）位移由受击者客户端自驱后上报，服务端不替
+//	      它走；机器人照发位移记录、到点落终点并发停止记录
 func (s *Server) knockVictim(sink *frameSink, v *controlVictim, from [4]float64, attacker entergen.CustomValue, move hiteffect.Move) {
 	if v.npc != nil {
+		if move.NpcEvent != 0 {
+			sink.pubCustom(24, sink.npcValue(v.npc), entergen.CustomInt(int32(move.NpcEvent)))
+			return
+		}
 		s.knockNPC(sink, v.npc, from, attacker, move)
 		return
 	}
@@ -1001,7 +1039,7 @@ func (s *Server) knockNPC(sink *frameSink, f *npcFighter, from [4]float64, attac
 	f.knockOpen = combatNow().Add(time.Duration(move.MS)*time.Millisecond + knockAdoptGrace)
 	f.knockAdopted, f.knockPending, f.knockTo = false, true, to
 	f.mu.Unlock()
-	for _, values := range knockFrames(sink.npcValue(f), attacker, move, count) {
+	for _, values := range knockFrames(sink.npcValue(f), attacker, count) {
 		sink.pubCustom(24, values...)
 	}
 	// 位移记录写终点（女号包 737.174 / 738.264：拉进的终点在施法者身边、震开的在 5 米外）。
@@ -1087,14 +1125,20 @@ func (s *Server) knockPlayer(sink *frameSink, victim *Player, from [4]float64, a
 	// 落点靠它的行走上报。机器人没有客户端替它演，不吃这个窗口，到点直接落终点。
 	vst.live.moveUntil = combatNow().Add(time.Duration(move.MS)*time.Millisecond + knockMoveGrace)
 	vst.mu.Unlock()
+	for _, values := range knockPlayerFrames(playerValue(victim), attacker, move, count) {
+		sink.victimCustom(victim, 24, values...)
+	}
+	if victim.bot == nil && move.NoRecord {
+		// 真人受击者（官服：玩家线路只有 c56 → c78 | c79，没有位移记录，位置只经 0x2C 批同步）：
+		// 位移由受击者客户端演，落点靠它的行走上报——服务端不替它走，不发位移记录，到点也没有
+		// 停止记录。
+		return
+	}
 	start := victim.roleState.Position
 	to, mx, mz := knockDest(from, start, move)
 	to[3] = math.Atan2(mx, mz)
-	for _, values := range knockFrames(playerValue(victim), attacker, move, count) {
-		sink.victimCustom(victim, 24, values...)
-	}
-	// 位移记录写终点（本人线路上的帧没有官服样本，按 NPC 的同形）；受击者客户端照它自驱。
-	// 帧走 victimFrame：受击者是机器人时不经它的出口再转一遍（受众会收到双份）。
+	// 位移记录写终点（机器人受击者与 NPC 同形；真人线路上的帧没有官服样本）。受击者客户端照它
+	// 自驱。帧走 victimFrame：受击者是机器人时不经它的出口再转一遍（受众会收到双份）。
 	sink.victimFrame(victim, knockRecord(victim.wireIdent().orFixed(), to,
 		float32(move.Speed), float32(-2*math.Pi), move.Motion2, move.Motion3, move.MoveFlags), nil)
 	s.after(time.Duration(move.MS)*time.Millisecond, func() { s.knockPlayerSettle(victim, to, start, count, stopParams(move)) })
@@ -1178,11 +1222,11 @@ func (s *Server) controlEnded(sink *frameSink, target script.Handle, removed com
 
 // controlEndedInto 见 controlEnded；帧进调用方给的汇（紧跟在摘除簇之后）。
 func (s *Server) controlEndedInto(sink *frameSink, target script.Handle, tag *controlTag) {
-	// 还在身的受控里最后一个带 State 的，决定现在该显示什么（空 = 复位）。
+	// 还在身的受控里最后一个带 State 的（到点清过的不算），决定现在该显示什么（空 = 复位）。
 	want := ""
 	s.withBuffs(target, func(list *[]combatBuff) {
 		for i := range *list {
-			if other := (*list)[i].ctrl; other != nil && other.state != "" {
+			if other := (*list)[i].ctrl; other != nil && other.state != "" && !other.lapsed {
 				want = other.state
 			}
 		}

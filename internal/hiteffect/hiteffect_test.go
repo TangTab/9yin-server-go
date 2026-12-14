@@ -84,9 +84,17 @@ func TestLoadRealTables(t *testing.T) {
 		push.Move.Dist != 3 || push.Move.MS != 500 || push.Immune != "CantHitBackEffect" {
 		t.Fatalf("push = %+v", stun)
 	}
+	// 位移帧按受击者分通道（官服两份包）：击退对真人 / 机器人走 c79（hurt_f_1_l），不发位移记录；
+	// NPC 走 c56 → c78 → 位移记录（通道三列不写）。
+	if push.Move.PlayerEvent != 79 || !push.Move.NoRecord || push.Move.NpcEvent != 0 || push.Move.Action != "hurt_f_1_l" || push.State != "" {
+		t.Fatalf("push 的通道 = %+v", push)
+	}
+	// 击飞不推 State（hurt_spitout 是 LogicState=121 重伤的受击态，不归这里）：真人 / 机器人 c56 → c78
+	// （动作空 = 客户端缺省 hurtout）、不发位移记录；NPC 只发 c13。
 	launch, _ := cat.Kind("launch")
-	if launch.Move.Kind != MoveLaunch || launch.Move.MoveFlags != 0x1702 || launch.Move.Action != "hurt_f_1_l" ||
-		launch.State != "hurt_spitout" || launch.Immune != "CantHitOutEffect" || !launch.IgnoreParry {
+	if launch.Move.Kind != MoveLaunch || launch.Move.MoveFlags != 0x1702 || launch.Move.Action != "" ||
+		launch.State != "" || launch.StateMS != 0 || launch.Immune != "CantHitOutEffect" || !launch.IgnoreParry ||
+		launch.Move.PlayerEvent != 0 || !launch.Move.NoRecord || launch.Move.NpcEvent != 13 {
 		t.Fatalf("launch = %+v", launch)
 	}
 	if push.IgnoreParry || stun.IgnoreParry {
@@ -439,6 +447,69 @@ func TestStateMSAndDownColumns(t *testing.T) {
 		if _, err := Load(writeTables(t, kinds, "", "")); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: err = %v, want 含 %q", c.name, err, c.want)
 		}
+	}
+}
+
+// 位移帧的通道三列（PlayerEvent / NoRecord / NpcEvent，见 Move）：种类行与效果行都读得出来；
+// 效果行写了的换、没写的沿用种类的（引擎并入后用）；子码要是非负整数。
+func TestMoveChannelColumns(t *testing.T) {
+	kinds := strings.Replace(miniKinds, `Enabled="0"`, `Enabled="1"`, 1)
+	kinds = strings.Replace(kinds, `Move="push" Dist="3"`, `Move="push" PlayerEvent="79" NoRecord="1" MoveAction="hurt_f_1_l" Dist="3"`, 1)
+	cat := mustLoad(t, kinds, "", `<Object>
+  <Property ID="s1" Kind="push" Dist="4"/>
+  <Property ID="s2" Kind="push" Dist="2" NpcEvent="13"/>
+</Object>`)
+	kind, _ := cat.Kind("push")
+	if kind.Move.PlayerEvent != 79 || !kind.Move.NoRecord || kind.Move.NpcEvent != 0 || kind.Move.Action != "hurt_f_1_l" {
+		t.Fatalf("种类行的通道三列没读出来: %+v", kind.Move)
+	}
+	merged := func(skill string) Move {
+		rows := cat.Controls(skill, 1)
+		if len(rows) != 1 {
+			t.Fatalf("%s 应有一行: %+v", skill, rows)
+		}
+		return kind.Move.Merge(rows[0].Move)
+	}
+	if got := merged("s1"); got != (Move{Kind: MovePush, Dist: 4, MS: 500, Speed: 2, Motion2: 4, Motion3: 8,
+		MoveFlags: 0x2602, StopFlags: 10, Action: "hurt_f_1_l", PlayerEvent: 79, NoRecord: true}) {
+		t.Fatalf("效果行没写通道三列应沿用种类的（并入后）: %+v", got)
+	}
+	// 写了的换、没写的沿用（PlayerEvent 写 0 等于没写：78 是缺省，种类定了 79 的行改不回 78）。
+	if got := merged("s2"); got.NpcEvent != 13 || got.PlayerEvent != 79 || !got.NoRecord || got.Dist != 2 {
+		t.Fatalf("效果行写了 NpcEvent 应覆写种类的（并入后）: %+v", got)
+	}
+	for _, c := range []struct{ name, attr, want string }{
+		{"PlayerEvent 是负数", ` PlayerEvent="-1"`, "PlayerEvent"},
+		{"PlayerEvent 不是整数", ` PlayerEvent="79.0"`, "PlayerEvent"},
+		{"NpcEvent 是负数", ` NpcEvent="-13"`, "NpcEvent"},
+		{"NpcEvent 不是整数", ` NpcEvent="13a"`, "NpcEvent"},
+	} {
+		bad := strings.Replace(miniKinds, `Dist="3"`, `Dist="3"`+c.attr, 1)
+		if _, err := Load(writeTables(t, bad, "", "")); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("种类行%s: err = %v, want 含 %q", c.name, err, c.want)
+		}
+		rows := strings.Replace(miniKinds, `Enabled="0"`, `Enabled="1"`, 1)
+		_, err := Load(writeTables(t, rows, "", `<Object>
+  <Property ID="s1" Kind="push" Dist="4"`+c.attr+`/>
+</Object>`))
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("效果行%s: err = %v, want 含 %q", c.name, err, c.want)
+		}
+	}
+}
+
+// 通道三列并入：子码与 NpcEvent 写了才换，NoRecord 只能开。
+func TestMoveMergeChannels(t *testing.T) {
+	base := Move{Kind: MoveLaunch, Dist: 3, NoRecord: true, NpcEvent: 13}
+	if got := base.Merge(Move{Dist: 5}); got.Dist != 5 || !got.NoRecord || got.NpcEvent != 13 || got.PlayerEvent != 0 {
+		t.Fatalf("效果行只写了距离，通道三列应原样带过去: %+v", got)
+	}
+	got := Move{Kind: MovePush}.Merge(Move{PlayerEvent: 79, NoRecord: true, NpcEvent: 13})
+	if got.PlayerEvent != 79 || !got.NoRecord || got.NpcEvent != 13 {
+		t.Fatalf("效果行写了通道三列应覆写: %+v", got)
+	}
+	if got := base.Merge(Move{NoRecord: false}); !got.NoRecord {
+		t.Fatalf("NoRecord 行里关不掉种类的: %+v", got)
 	}
 }
 

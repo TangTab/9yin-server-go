@@ -1,8 +1,10 @@
-// controlfix_test.go 击飞 / 击倒真机订正（2026-12-13 晚）的回归：
+// controlfix_test.go 击飞 / 击倒真机订正（2026-12-13 晚）与位移通道订正（2026-12-14）的回归：
 //
-//	击飞的 hurt_spitout 是短暂的受击反应态（种类表 StateMS）：到点先清、受控照旧；
+//	State 是短暂的受击反应态时（种类表 StateMS）：到点先清、受控照旧——拿只在测试里用的种类
+//	flinch 验（产物表的种类里推 State 的只有击晕，不带 StateMS；位移受击不推 State）；
 //	击倒发官服那一簇帧（c56 → m24[受击者, 4, 攻击者, 1, 时长毫秒, 朝向] → 受击者位置帧），
 //	不推 State；
+//	击飞落在真人 / 机器人身上：c56 → c78，不推 State；真人没有位移记录、不替它走；
 //	受击者是 AI 玩家时 State 只到得了属性镜像（0x2D）：挂得上也要清得掉，停止记录要到对端；
 //	带位移的受控对行走的豁免只限位移窗口。
 package fssoloworld
@@ -10,9 +12,13 @@ package fssoloworld
 import (
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/lizhanyin/9yin-server-go/internal/hiteffect"
 )
 
 // pvpLines 取走三个人的在途帧。
@@ -20,15 +26,37 @@ func pvpLines(f *pvpFixture) map[string][]string {
 	return map[string][]string{"a": f.take(f.a), "b": f.take(f.b), "c": f.take(f.c)}
 }
 
-// 载体比 StateMS 短的击飞（500ms）：到期已经清过 State，StateMS 到点不再重发。
-func TestControlLaunchStateNotRepushedAfterControlEnds(t *testing.T) {
+// flinchKinds 仓内种类表＋一个只在测试里用的种类 flinch：推 State（hurt_flinch）、StateMS=700。
+// 载体用自身不带属性行的 buf_control_01（兜底载体一种一个种类，不与别的种类共用）。
+func flinchKinds(t *testing.T) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "ini", "Skill", hiteffect.KindFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Replace(string(raw), "</Object>",
+		`  <Property ID="flinch" Name="测试受击反应" Enabled="1" DefaultMS="3000" MaxMS="20000"
+            Block="skill" Props="CantUseSkill" Buff="buf_control_01" State="hurt_flinch" StateMS="700"/>
+</Object>`, 1)
+}
+
+// withFlinch 换上带 flinch 种类的种类表＋订正表＋临时加的行。
+func withFlinch(t *testing.T, extra string) *hiteffect.Catalog {
+	t.Helper()
+	return useHitEffects(t, mustLoadHitEffects(t, hitTablesDir(t, flinchKinds(t), overrideTable(t, extra))))
+}
+
+// ---- State 是短暂的受击反应态 ----
+
+// 载体比 StateMS 短的受控（500ms）：到期已经清过 State，StateMS 到点不再重发。
+func TestControlStateMSNotRepushedAfterControlEnds(t *testing.T) {
 	f := newPvpFixture(t)
-	withHitEffects(t, `  <Property ID="zs_normal_00" Kind="launch" Enabled="1" DurMS="500"/>`)
+	withFlinch(t, `  <Property ID="zs_normal_00" Kind="flinch" Enabled="1" DurMS="500"/>`)
 	f.jianghu(f.a)
 	a, b, c := f.strike()
 	f.drain()
 	for name, line := range map[string][]string{"a": a, "b": b, "c": c} {
-		pvpHas(t, name, line, "b:State=hurt_spitout")
+		pvpHas(t, name, line, "b:State=hurt_flinch")
 	}
 	// 载体 500ms 到期（夹具时钟 1500ms）：清 State、摘载体。
 	f.pump(600 * time.Millisecond)
@@ -36,7 +64,7 @@ func TestControlLaunchStateNotRepushedAfterControlEnds(t *testing.T) {
 	for name, line := range expired {
 		pvpHas(t, "到期 "+name, line, "b:State=")
 	}
-	pvpHas(t, "到期 b", expired["b"], "m169(i:1,s:buf_cant_flurry_01,b,a,s:丁戊己,s:甲乙丙")
+	pvpHas(t, "到期 b", expired["b"], "m169(i:1,s:buf_control_01,b,a,s:丁戊己,s:甲乙丙")
 	if f.s.playerControlled(f.b) != 0 {
 		t.Fatal("到期后不该再受控")
 	}
@@ -49,8 +77,8 @@ func TestControlLaunchStateNotRepushedAfterControlEnds(t *testing.T) {
 	}
 }
 
-// 击晕中再被击飞：hurt_spitout 到点后换回身上还挂着的击晕的 State，不是清空。
-func TestControlLaunchStateLapsesToOtherControl(t *testing.T) {
+// 击晕中再落一处短暂的受击反应态：到点后换回身上还挂着的击晕的 State，不是清空。
+func TestControlStateMSLapsesToOtherControl(t *testing.T) {
 	f := newPvpFixture(t)
 	withHitEffects(t, `  <Property ID="zs_normal_00" Kind="stun" Enabled="1" DurMS="6000"/>`)
 	f.jianghu(f.a)
@@ -61,27 +89,183 @@ func TestControlLaunchStateLapsesToOtherControl(t *testing.T) {
 	}
 	f.pump(3 * time.Second) // a 收完第一招
 	f.drain()
-	withHitEffects(t, `  <Property ID="zs_normal_00" Kind="launch" Enabled="1" DurMS="3000"/>`)
+	withFlinch(t, `  <Property ID="zs_normal_00" Kind="flinch" Enabled="1" DurMS="3000"/>`)
 	f.cast(f.a, basicAttack, f.b)
 	f.drain()
 	f.pump(time.Second)
 	for name, line := range pvpLines(f) {
-		pvpHas(t, "击飞 "+name, line, "b:State=hurt_spitout")
+		pvpHas(t, "受击反应 "+name, line, "b:State=hurt_flinch")
 	}
 	f.pump(700 * time.Millisecond)
 	for name, line := range pvpLines(f) {
-		if joined := strings.Join(line, " | "); !strings.Contains(joined, "b:State=hurt_stun_2") || pvpStateFrames(line) != 1 {
-			t.Errorf("%s 线：击飞的 State 到点应换回击晕的:\n%s", name, joined)
+		if joined := strings.Join(line, " | "); !pvpStateIs(line, "b:State=hurt_stun_2") || pvpStateFrames(line) != 1 {
+			t.Errorf("%s 线：受击反应的 State 到点应换回击晕的:\n%s", name, joined)
 		}
 	}
 	if !f.s.playerControlledBy(f.b, "stun") {
 		t.Fatal("击晕的载体还要在")
+	}
+	// 击晕先到期（载体 6 秒）、受击反应态的载体还在（3 秒）：身上没有该显示的了——清空，不把
+	// 到点清过的 hurt_flinch 再推一遍。
+	f.pump(1400 * time.Millisecond)
+	ended := pvpLines(f)
+	for name, line := range ended {
+		if joined := strings.Join(line, " | "); pvpStateFrames(line) != 1 || !pvpStateIs(line, "b:State=") {
+			t.Errorf("%s 线：击晕到期应把 State 清空（只推一次）:\n%s", name, joined)
+		}
+	}
+	pvpHas(t, "击晕到期 b", ended["b"], "m169(i:1,s:buf_xuanyun,")
+	if f.s.playerControlledBy(f.b, "stun") || !f.s.playerControlledBy(f.b, "flinch") {
+		t.Fatal("击晕到期了，受击反应态的载体还要在")
+	}
+	// 受击反应态的载体到期（它落地后 3 秒）：只摘载体。
+	f.pump(1500 * time.Millisecond)
+	for name, line := range pvpLines(f) {
+		if pvpStateFrames(line) != 0 {
+			t.Errorf("%s 线：载体到期不该再推 State:\n%s", name, strings.Join(line, " | "))
+		}
+	}
+	if f.s.playerControlledBy(f.b, "stun") || f.s.playerControlledBy(f.b, "flinch") {
+		t.Fatalf("两个载体都到期了，不该再受控（击晕 %v / 受击反应态 %v）",
+			f.s.playerControlledBy(f.b, "stun"), f.s.playerControlledBy(f.b, "flinch"))
+	}
+}
+
+// 受击反应态的保持期里又被击晕（State 换成击晕的）、击晕先到期：对账把 State 清空，不是把
+// 过了保持期的受击反应态再推一遍。
+func TestControlStateMSOverriddenThenOtherEnds(t *testing.T) {
+	f := newPvpFixture(t)
+	withFlinch(t, `  <Property ID="zs_normal_00" Kind="flinch" Enabled="1" DurMS="3000"/>`)
+	f.jianghu(f.a)
+	f.strike()
+	f.drain()
+	// 300ms 后又落一处击晕（直接走引擎）：State 换成 hurt_stun_2。
+	f.pump(300 * time.Millisecond)
+	f.drain()
+	withTables(t, flinchKinds(t), `  <Property ID="zs_normal_00" Kind="stun" Enabled="1" DurMS="800"/>`)
+	sink := f.s.sinkFor(f.a)
+	f.s.applyHitControl(sink, playerVictim(f.b), f.s.controlAt(basicAttack, 1, hitBeat{1, 1}, f.a),
+		playerHandle(f.a), f.a, f.a.roleState.Position, playerValue(f.a), hitBeat{1, 1}, false)
+	sink.flush()
+	for name, line := range pvpLines(f) {
+		pvpHas(t, "击晕 "+name, line, "b:State=hurt_stun_2")
+	}
+	// 受击反应态的到点（它落地后 700ms，击晕落地后约 400ms）：显示的是击晕的，不动。
+	f.pump(450 * time.Millisecond)
+	for name, line := range pvpLines(f) {
+		if pvpStateFrames(line) != 0 {
+			t.Errorf("%s 线：显示的是击晕的 State，受击反应态到点不该动它:\n%s", name, strings.Join(line, " | "))
+		}
+	}
+	// 击晕到期（它落地后 800ms）：清空——受击反应态的保持期已经过了，不换回它的。
+	f.pump(400 * time.Millisecond)
+	ended := pvpLines(f)
+	for name, line := range ended {
+		if joined := strings.Join(line, " | "); pvpStateFrames(line) != 1 || !pvpStateIs(line, "b:State=") {
+			t.Errorf("%s 线：击晕到期应把 State 清空（只推一次）:\n%s", name, joined)
+		}
+	}
+	pvpHas(t, "击晕到期 b", ended["b"], "m169(i:1,s:buf_xuanyun,")
+	if f.s.playerControlledBy(f.b, "stun") || !f.s.playerControlledBy(f.b, "flinch") {
+		t.Fatal("击晕到期了，受击反应态的载体还要在")
+	}
+	// 受击反应态的载体到期（3 秒）：只摘载体。
+	f.pump(2500 * time.Millisecond)
+	for name, line := range pvpLines(f) {
+		if pvpStateFrames(line) != 0 {
+			t.Errorf("%s 线：载体到期不该再推 State:\n%s", name, strings.Join(line, " | "))
+		}
+	}
+	if f.s.playerControlled(f.b) != 0 {
+		t.Fatal("两个载体都到期了，不该再受控")
+	}
+}
+
+// 击晕 → 受击反应态 → 到点换回击晕的 State：换回时记下的「现在显示的」也是击晕的——击晕再落
+// 一次（State 没变）不重推（原先到点只推了帧、没记，第二次落地把它当成变了，原样再推一遍）。
+func TestControlStateMSLapseRecordsShownState(t *testing.T) {
+	f := newPvpFixture(t)
+	withHitEffects(t, `  <Property ID="zs_normal_00" Kind="stun" Enabled="1" DurMS="8000"/>`)
+	f.jianghu(f.a)
+	f.strike() // 击晕落地在夹具时钟 1000ms
+	f.drain()
+	land := func(kinds string, row string) {
+		t.Helper()
+		withTables(t, kinds, row)
+		sink := f.s.sinkFor(f.a)
+		f.s.applyHitControl(sink, playerVictim(f.b), f.s.controlAt(basicAttack, 1, hitBeat{1, 1}, f.a),
+			playerHandle(f.a), f.a, f.a.roleState.Position, playerValue(f.a), hitBeat{1, 1}, false)
+		sink.flush()
+	}
+	f.pump(300 * time.Millisecond) // 1300ms
+	f.drain()
+	land(flinchKinds(t), `  <Property ID="zs_normal_00" Kind="flinch" Enabled="1" DurMS="8000"/>`)
+	for name, line := range pvpLines(f) {
+		pvpHas(t, "受击反应态 "+name, line, "b:State=hurt_flinch")
+	}
+	f.pump(800 * time.Millisecond) // 2100ms：受击反应态到点（2000ms）
+	for name, line := range pvpLines(f) {
+		if joined := strings.Join(line, " | "); pvpStateFrames(line) != 1 || !pvpStateIs(line, "b:State=hurt_stun_2") {
+			t.Errorf("%s 线：受击反应态到点应换回击晕的（只推一次）:\n%s", name, joined)
+		}
+	}
+	land(flinchKinds(t), `  <Property ID="zs_normal_00" Kind="stun" Enabled="1" DurMS="8000"/>`)
+	for name, line := range pvpLines(f) {
+		if pvpStateFrames(line) != 0 {
+			t.Errorf("%s 线：显示的已经是击晕的 State，再落一次不该重推:\n%s", name, strings.Join(line, " | "))
+		}
+	}
+}
+
+// 到点清过的受控（载体还在）不算进「该显示什么」：之后另一处受击反应态到点时清空，不换回那个
+// 已经清掉的。
+func TestControlStateMSLapseSkipsLapsed(t *testing.T) {
+	f := newPvpFixture(t)
+	withFlinch(t, `  <Property ID="zs_normal_00" Kind="flinch" Enabled="1" DurMS="8000"/>`)
+	f.jianghu(f.a)
+	f.strike() // 第一处落地在夹具时钟 1000ms，到点 1700ms
+	f.drain()
+	f.pump(300 * time.Millisecond) // 1300ms
+	f.drain()
+	// 第二处：同一种类，效果行另给了载体与 State。
+	withTables(t, flinchKinds(t), `  <Property ID="zs_normal_00" Kind="flinch" Enabled="1" DurMS="8000" Buff="buf_control_02" State="hurt_flinch_y"/>`)
+	sink := f.s.sinkFor(f.a)
+	f.s.applyHitControl(sink, playerVictim(f.b), f.s.controlAt(basicAttack, 1, hitBeat{1, 1}, f.a),
+		playerHandle(f.a), f.a, f.a.roleState.Position, playerValue(f.a), hitBeat{1, 1}, false)
+	sink.flush()
+	for name, line := range pvpLines(f) {
+		pvpHas(t, "第二处 "+name, line, "b:State=hurt_flinch_y")
+	}
+	f.pump(500 * time.Millisecond) // 1800ms：第一处的到点（1700ms），显示的已是第二处的——不动
+	for name, line := range pvpLines(f) {
+		if pvpStateFrames(line) != 0 {
+			t.Errorf("%s 线：显示的已是第二处的 State，第一处到点不该动它:\n%s", name, strings.Join(line, " | "))
+		}
+	}
+	f.pump(300 * time.Millisecond) // 2100ms：第二处的到点（2000ms）
+	for name, line := range pvpLines(f) {
+		if joined := strings.Join(line, " | "); pvpStateFrames(line) != 1 || !pvpStateIs(line, "b:State=") {
+			t.Errorf("%s 线：第二处到点应清空，不换回第一处已经清掉的 State（只推一次）:\n%s", name, joined)
+		}
+	}
+	if !f.s.playerControlledBy(f.b, "flinch") {
+		t.Fatal("State 清了两处的载体都还要在")
 	}
 }
 
 // pvpStateFrames 一条线路上主体是 b 的 State 帧有几条。
 func pvpStateFrames(line []string) int {
 	return strings.Count(strings.Join(line, " | "), "b:State=")
+}
+
+// pvpStateIs 一条线路上有没有恰好这一帧 State（整帧比：`b:State=` 不匹配 `b:State=xxx`）。
+func pvpStateIs(line []string, frame string) bool {
+	for _, item := range line {
+		if item == frame {
+			return true
+		}
+	}
+	return false
 }
 
 // newBotVictimFixture 战斗夹具＋一只机器人当受击者，完整命中控制目录。机器人克隆主人的
@@ -138,23 +322,26 @@ func botStep(bf *botFixture) string {
 	return strings.Join(botText(bf, bf.take()), " | ")
 }
 
-// ---- 击飞：State 是短暂的受击反应态 ----
+// ---- 击飞：c56 → c78，不推 State；真人没有位移记录 ----
 
-// 击飞落在玩家 b 身上：三条线都收 State=hurt_spitout → c56 → c79；StateMS=700 到点三条线
-// 都收复位，受控照旧（出招回 9023）；到点三条线都收停止记录；位移窗口里行走上报照收、
-// 窗口过了照封；载体到期只摘载体，State 不重发。
-func TestControlLaunchStateLapsesOnPlayer(t *testing.T) {
+// 击飞落在玩家 b 身上：三条线都收 c56 → c78（动作空 = 客户端缺省 hurtout → hurtouting），不推
+// State、没有位移记录——位移由受击者客户端演、落点靠它的行走上报；受控照常（出招回 9023）；
+// 位移窗口里行走上报照收、窗口过了照封；载体到期只摘载体，全程没有 State 帧、没有停止记录。
+func TestControlLaunchOnPlayer(t *testing.T) {
 	f := newPvpFixture(t)
 	withHitEffects(t, `  <Property ID="zs_normal_00" Kind="launch" Enabled="1" DurMS="3000"/>`)
 	f.jianghu(f.a)
 	a, b, c := f.strike()
 	f.drain()
 	for name, line := range map[string][]string{"a": a, "b": b, "c": c} {
-		pvpHas(t, name, line, "b:State=hurt_spitout", "m24(b,i:56)", "m24(b,i:79,a,s:hurt_f_1_l)")
-		pvpBefore(t, name, line, "b:State=hurt_spitout", "m24(b,i:56)")
+		pvpHas(t, name, line, "m24(b,i:56)", "m24(b,i:78,a,s:,s:,i:1,f:100000000.000)")
+		pvpBefore(t, name, line, "m24(b,i:56)", "m24(b,i:78,a,s:,s:,i:1,f:100000000.000)")
+		if joined := strings.Join(line, " | "); pvpStateFrames(line) != 0 || strings.Contains(joined, "alldest(b,") {
+			t.Errorf("%s 线：真人受击者的击飞不推 State、没有位移记录:\n%s", name, joined)
+		}
 	}
-	// strike 收尾那一刻（夹具时钟 1000ms）落的：State 到点 1700ms、位移到点 2100ms、
-	// 位移窗口到 3600ms、载体 4000ms 到期。
+	// strike 收尾那一刻（夹具时钟 1000ms）落的：位移到点 2100ms、位移窗口到 3600ms、载体
+	// 4000ms 到期。
 	// 位移窗口里（位移 1100ms + 宽限 1500ms）：击飞的载体封着行走，但位移由客户端演、
 	// 落点靠它的行走上报——照收。
 	f.s.handleMovementUpload(f.b, makeWalkCustom(102, 5, 200))
@@ -162,30 +349,19 @@ func TestControlLaunchStateLapsesOnPlayer(t *testing.T) {
 		t.Fatalf("击飞在途的行走上报应照收: %v", pos)
 	}
 	f.drain()
-	f.pump(650 * time.Millisecond)
-	for name, line := range pvpLines(f) {
-		if joined := strings.Join(line, " | "); joined != "" {
-			t.Fatalf("StateMS 之前不该有帧（%s 线）: %s", name, joined)
-		}
-	}
-	f.pump(50 * time.Millisecond)
-	for name, line := range pvpLines(f) {
-		pvpHas(t, "到点 "+name, line, "b:State=")
-	}
-	if !f.s.playerControlledBy(f.b, "launch") {
-		t.Fatal("State 清了受控还要在")
-	}
 	if got := strings.Join(f.cast(f.b, basicAttack, f.a), " | "); got != "m1(i:2,s:9023)" {
-		t.Fatalf("State 清了出招仍应回 9023: %s", got)
+		t.Fatalf("击飞在身出招应回 9023: %s", got)
 	}
 	f.drain()
-	// 位移到点：三条线都收停止记录；上报过的位置以客户端为准。
-	f.pump(400 * time.Millisecond)
+	// 位移到点：真人受击者没有停止记录，服务端不替它走。
+	f.pump(1100 * time.Millisecond)
 	for name, line := range pvpLines(f) {
-		pvpHas(t, "落地 "+name, line, "alldest(b,104.000,5.000,200.000,o=1.571,spd=0.0,m2=5.5,m3=9.8,f=0xa)")
+		if joined := strings.Join(line, " | "); pvpStateFrames(line) != 0 || strings.Contains(joined, "alldest(b,") {
+			t.Errorf("%s 线：到点不该有停止记录、不该有 State 帧:\n%s", name, joined)
+		}
 	}
 	if pos := f.b.roleState.Position; pos[0] != 102 {
-		t.Fatalf("上报过的位置以客户端为准，到点不该覆盖: %v", pos)
+		t.Fatalf("上报过的位置以客户端为准: %v", pos)
 	}
 	// 宽限期（位移到点后 1500ms）：受击者客户端演的落点上报还在路上——照收。
 	f.pump(1000 * time.Millisecond)
@@ -209,12 +385,12 @@ func TestControlLaunchStateLapsesOnPlayer(t *testing.T) {
 		t.Fatalf("窗口过了的行走上报不该收编: %v face=%v", pos, f.b.move.face)
 	}
 	f.drain()
-	// 载体到期：摘载体、放开属性位；State 到点时清过，不重发。
+	// 载体到期：摘载体、放开属性位；全程没推过 State。
 	f.pump(450 * time.Millisecond)
 	expired := pvpLines(f)
 	for name, line := range expired {
 		if pvpStateFrames(line) != 0 {
-			t.Errorf("到期不该再推 State（%s 线）:\n%s", name, strings.Join(line, " | "))
+			t.Errorf("到期不该推 State（%s 线）:\n%s", name, strings.Join(line, " | "))
 		}
 	}
 	pvpHas(t, "到期 b", expired["b"], "m169(i:1,s:buf_cant_flurry_01,b,a,s:丁戊己,s:甲乙丙", "b:CantMove=0")
@@ -223,16 +399,29 @@ func TestControlLaunchStateLapsesOnPlayer(t *testing.T) {
 	}
 }
 
-// 击飞的 State 保持期间（700ms）同一种受控又落一次：State 没变不重推，保持期从最后一次落地
-// 重新算——第一次的到点什么都不动，第二次的到点清一次。原先第二次不排到点、第一次到点把
-// 同一个 State 原样再推一遍，等于清不掉。
-func TestControlLaunchStateRetimedOnReapply(t *testing.T) {
+// 效果行给了起手动作（官服 CS_sl_dmgf05 的 hurtout1）：玩家通道的 c78 带它；缺省动作空的由客户端
+// 自己接（hurtout → hurtouting）。
+func TestControlLaunchCarriesRowAction(t *testing.T) {
 	f := newPvpFixture(t)
-	withHitEffects(t, `  <Property ID="zs_normal_00" Kind="launch" Enabled="1" DurMS="8000"/>`)
+	withHitEffects(t, `  <Property ID="zs_normal_00" Kind="launch" Enabled="1" DurMS="3000" MoveAction="hurtout1"/>`)
+	f.jianghu(f.a)
+	a, b, c := f.strike()
+	f.drain()
+	for name, line := range map[string][]string{"a": a, "b": b, "c": c} {
+		pvpHas(t, name, line, "m24(b,i:56) | m24(b,i:78,a,s:hurtout1,s:,i:1,f:100000000.000)")
+	}
+}
+
+// State 保持期间（700ms）同一种受控又落一次：State 没变不重推，保持期从最后一次落地重新算——
+// 第一次的到点什么都不动，第二次的到点清一次。原先第二次不排到点、第一次到点把同一个 State
+// 原样再推一遍，等于清不掉。
+func TestControlStateMSRetimedOnReapply(t *testing.T) {
+	f := newPvpFixture(t)
+	withFlinch(t, `  <Property ID="zs_normal_00" Kind="flinch" Enabled="1" DurMS="8000"/>`)
 	f.jianghu(f.a)
 	f.strike()
 	f.drain()
-	// 300ms 后又落一处击飞（直接走引擎：a 的普攻还没收招）。
+	// 300ms 后又落一处（直接走引擎：a 的普攻还没收招）。
 	f.pump(300 * time.Millisecond)
 	f.drain()
 	sink := f.s.sinkFor(f.a)
@@ -240,7 +429,6 @@ func TestControlLaunchStateRetimedOnReapply(t *testing.T) {
 		playerHandle(f.a), f.a, f.a.roleState.Position, playerValue(f.a), hitBeat{1, 1}, false)
 	sink.flush()
 	for name, line := range pvpLines(f) {
-		pvpHas(t, "再落 "+name, line, "m24(b,i:79,a,s:hurt_f_1_l)")
 		if pvpStateFrames(line) != 0 {
 			t.Errorf("%s 线：State 没变不该重推:\n%s", name, strings.Join(line, " | "))
 		}
@@ -255,30 +443,30 @@ func TestControlLaunchStateRetimedOnReapply(t *testing.T) {
 	// 第二次的到点（再落后 700ms）：清一次。
 	f.pump(300 * time.Millisecond)
 	for name, line := range pvpLines(f) {
-		if joined := strings.Join(line, " | "); pvpStateFrames(line) != 1 || !strings.Contains(joined, "b:State=") {
-			t.Errorf("%s 线：击飞的 State 应在最后一次落地 700ms 后清一次:\n%s", name, joined)
+		if joined := strings.Join(line, " | "); pvpStateFrames(line) != 1 || !pvpStateIs(line, "b:State=") {
+			t.Errorf("%s 线：State 应在最后一次落地 700ms 后清一次:\n%s", name, joined)
 		}
 	}
-	if !f.s.playerControlledBy(f.b, "launch") {
+	if !f.s.playerControlledBy(f.b, "flinch") {
 		t.Fatal("State 清了受控还要在")
 	}
 }
 
-// 击飞 → 击晕 → 保持期内又落一次击飞：受控标记的次序是头一次挂载体的次序（击飞在前、击晕在后）。
-// 最后一次击飞的 State 到点要换回击晕的 hurt_stun_2，不能清空——原先对账走到同 State 的那一个
-// 就返回，排在它后面的击晕被漏掉（身上还晕着，State 却清成空串）。
-func TestControlLaunchStateLapseSeesControlListedAfterIt(t *testing.T) {
+// 受击反应态 → 击晕 → 保持期内又落一次受击反应态：受控标记的次序是头一次挂载体的次序（受击
+// 反应态在前、击晕在后）。最后一次的 State 到点要换回击晕的 hurt_stun_2，不能清空——原先对账
+// 走到同 State 的那一个就返回，排在它后面的击晕被漏掉（身上还晕着，State 却清成空串）。
+func TestControlStateMSLapseSeesControlListedAfterIt(t *testing.T) {
 	f := newPvpFixture(t)
-	withHitEffects(t, `  <Property ID="zs_normal_00" Kind="launch" Enabled="1" DurMS="8000"/>`)
+	withFlinch(t, `  <Property ID="zs_normal_00" Kind="flinch" Enabled="1" DurMS="8000"/>`)
 	f.jianghu(f.a)
 	f.strike()
 	f.drain()
-	// strike 收尾那一刻落的击飞：State 到点在 700ms 后。
+	// strike 收尾那一刻落的受击反应态：State 到点在 700ms 后。
 	land := func(kind string) {
 		t.Helper()
 		f.pump(300 * time.Millisecond)
 		f.drain()
-		withHitEffects(t, fmt.Sprintf(`  <Property ID="zs_normal_00" Kind="%s" Enabled="1" DurMS="8000"/>`, kind))
+		withTables(t, flinchKinds(t), fmt.Sprintf(`  <Property ID="zs_normal_00" Kind="%s" Enabled="1" DurMS="8000"/>`, kind))
 		sink := f.s.sinkFor(f.a)
 		f.s.applyHitControl(sink, playerVictim(f.b), f.s.controlAt(basicAttack, 1, hitBeat{1, 1}, f.a),
 			playerHandle(f.a), f.a, f.a.roleState.Position, playerValue(f.a), hitBeat{1, 1}, false)
@@ -286,11 +474,11 @@ func TestControlLaunchStateLapseSeesControlListedAfterIt(t *testing.T) {
 		pvpLines(f)
 	}
 	land("stun")   // +300ms：State 换成 hurt_stun_2
-	land("launch") // +600ms：State 换回 hurt_spitout，保持期从这一刻起 700ms
-	if !f.s.playerControlledBy(f.b, "stun") || !f.s.playerControlledBy(f.b, "launch") {
-		t.Fatal("击晕与击飞的载体都要在")
+	land("flinch") // +600ms：State 换回 hurt_flinch，保持期从这一刻起 700ms
+	if !f.s.playerControlledBy(f.b, "stun") || !f.s.playerControlledBy(f.b, "flinch") {
+		t.Fatal("击晕与受击反应态的载体都要在")
 	}
-	// 第一次击飞的到点（+700ms）：保持期间又落过，不动。
+	// 第一次的到点（+700ms）：保持期间又落过，不动。
 	f.pump(100 * time.Millisecond)
 	for name, line := range pvpLines(f) {
 		if pvpStateFrames(line) != 0 {
@@ -300,11 +488,11 @@ func TestControlLaunchStateLapseSeesControlListedAfterIt(t *testing.T) {
 	// 第二次的到点（+1300ms）：换回击晕的，只推一次。
 	f.pump(600 * time.Millisecond)
 	for name, line := range pvpLines(f) {
-		if joined := strings.Join(line, " | "); pvpStateFrames(line) != 1 || !strings.Contains(joined, "b:State=hurt_stun_2") {
-			t.Errorf("%s 线：击飞的 State 到点应换回击晕的:\n%s", name, joined)
+		if joined := strings.Join(line, " | "); pvpStateFrames(line) != 1 || !pvpStateIs(line, "b:State=hurt_stun_2") {
+			t.Errorf("%s 线：State 到点应换回击晕的:\n%s", name, joined)
 		}
 	}
-	if !f.s.playerControlledBy(f.b, "stun") || !f.s.playerControlledBy(f.b, "launch") {
+	if !f.s.playerControlledBy(f.b, "stun") || !f.s.playerControlledBy(f.b, "flinch") {
 		t.Fatal("对账只动 State，两种受控都还要在")
 	}
 }
@@ -383,6 +571,32 @@ func TestControlKnocksDownCastingNpc(t *testing.T) {
 	}
 }
 
+// 正在出招的 NPC 被击飞（怪通道：只有 c13、自己没有 c56）：打断簇的 c56 照发——
+// m169 → CurSkillID="" → m189 → c56 → c13 → m205。
+func TestControlLaunchInterruptsCastingNpc(t *testing.T) {
+	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
+	fullHitEffects(t)
+	t.Setenv("NINEYIN_NPC_AI", "on")
+	f.engaged()
+	launch, _ := f.s.skillDefinition(f.pl, "CS_wd_tjq02")
+	f.monster.mu.Lock()
+	f.monster.cast = &npcCast{skill: launch, seq: 7}
+	f.monster.mu.Unlock()
+
+	got := strings.Join(hitOne(t, f, "CS_wd_tjq02", 1, 1), " | ")
+	want := "me:MaxHits=1 | m169(i:0,s:buf_cant_flurry_01,npc,me,s:test_monster,s:,i:T64,i:25604) | " +
+		"npc:CurSkillID= | m189(npc) | m24(npc,i:56) | m24(npc,i:13) | m205(me,s:CS_wd_tjq02,npc) | me:CurSkillID="
+	if tail := from(got, "me:MaxHits=1"); !strings.HasPrefix(tail, want) {
+		t.Fatalf("击飞打断出招的受击帧序不符:\n got: %s\nwant: %s", tail, want)
+	}
+	if f.monster.cast != nil || !npcFrozen(f.monster) {
+		t.Fatalf("被击飞后应清空出招对象并停手: cast=%v frozen=%v", f.monster.cast, npcFrozen(f.monster))
+	}
+	if pos := f.npcPos(); pos != [4]float64{101, 5, 200, 0} {
+		t.Fatalf("NPC 的击飞服务端不位移: %v", pos)
+	}
+}
+
 // ---- 追击中的 NPC 被停住 ----
 
 // startChase 让夹具怪物进入追击（玩家拉开到射程外，NPC 推 State=run 并朝玩家挪一步），返回这一步
@@ -409,6 +623,7 @@ func TestControlHeldChasingNpcStandsThenRuns(t *testing.T) {
 		{"CS_jh_xfz05", true, "", 5 * time.Second},
 		{"CS_wd_qfjf02", true, "m24(npc,i:56) | m24(npc,i:4,me,i:1,i:2000,f:", 2 * time.Second},
 		{"CS_jh_dldm07", false, "m24(npc,i:56) | m24(npc,i:78,me,s:,s:,i:1,f:100000000.000) | alldest(", 500 * time.Millisecond},
+		{"CS_wd_tjq02", true, "m24(npc,i:13)", 1500 * time.Millisecond}, // 怪通道的击飞只发 c13、不位移
 	}
 	for _, c := range cases {
 		f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
@@ -509,27 +724,26 @@ func TestControlBotVictimStateMirrorsAndClears(t *testing.T) {
 	}
 }
 
-// 击飞落在 AI 玩家身上（主人在 (100,5,200)、机器人 3 米外）：State 镜像挂得上、700ms 清
-// 得掉；c56 / c79 / 位移记录主人只收一份（原先机器人出口再转一遍，双份）；到点的停止记录
-// 到得了主人（原先发出去就没了）；受控期间导航不推进；载体到期不再推 State，之后机器人
-// 照常跟上来。
+// 击飞落在 AI 玩家身上（主人在 (100,5,200)、机器人 3 米外）：c56 / c78 / 位移记录主人只收一份
+// （原先机器人出口再转一遍，双份），不推 State；到点的停止记录到得了主人（原先发出去就没
+// 了）；受控期间导航不推进；载体到期之后机器人照常跟上来。
 func TestControlBotVictimLaunchReachesOwnerOnce(t *testing.T) {
 	bf := newBotVictimFixture(t)
-	land := "allprop(bot:State=hurt_spitout) | m24(bot,i:56) | m24(bot,i:79,me,s:hurt_f_1_l) | " +
+	land := "m24(bot,i:56) | m24(bot,i:78,me,s:,s:,i:1,f:100000000.000) | " +
 		"alldest(bot,106.000,5.000,200.000,o=1.571,spd=8.0,m2=5.5,m3=9.8,f=0x1702)"
 	if got := botControl(t, bf, "CS_wd_tjq02"); got != land {
 		t.Fatalf("机器人被击飞：主人收到的帧不符:\n got: %s\nwant: %s", got, land)
 	}
-	// StateMS=700。
-	if got := botPump(bf, 800*time.Millisecond); got != "allprop(bot:State=)" {
-		t.Fatalf("击飞的 State 应在 700ms 经镜像复位:\n got: %s", got)
-	}
 	if !bf.s.playerControlledBy(bf.bot, "launch") {
-		t.Fatal("State 清了受控还要在")
+		t.Fatal("击飞在身：机器人应受控")
+	}
+	// 没推过 State，镜像拍也就没有东西要推：到位前一刻一帧没有。
+	if got := botPump(bf, 1000*time.Millisecond); got != "" {
+		t.Fatalf("位移到点之前不该有帧: %s", got)
 	}
 	// 位移到点（1100ms）：停止记录到主人；机器人没有客户端替它演，位置直接落终点。
 	settle := "alldest(bot,106.000,5.000,200.000,o=1.571,spd=0.0,m2=5.5,m3=9.8,f=0xa)"
-	if got := botPump(bf, 400*time.Millisecond); got != settle {
+	if got := botPump(bf, 200*time.Millisecond); got != settle {
 		t.Fatalf("击飞到点的停止记录不符:\n got: %s\nwant: %s", got, settle)
 	}
 	if pos := bf.bot.roleState.Position; pos[0] < 105.99 || pos[0] > 106.01 {
@@ -539,7 +753,7 @@ func TestControlBotVictimLaunchReachesOwnerOnce(t *testing.T) {
 	if got := botPump(bf, 200*time.Millisecond); got != "" {
 		t.Fatalf("受控期间机器人不该走: %s", got)
 	}
-	// 到期（1500ms）：State 已清过，不重发；导航接着走——朝主人的行走记录。
+	// 到期（1500ms）：导航接着走——朝主人的行走记录。
 	walk := "alldest(bot,100.000,5.000,200.000,o=4.712,spd=6.0,m2=0.0,m3=0.0,f=0xf01)"
 	if got := botPump(bf, 200*time.Millisecond); got != walk {
 		t.Fatalf("载体到期不该有帧，之后机器人接着跟上主人（一条朝主人的行走记录）:\n got: %s\nwant: %s", got, walk)
@@ -550,6 +764,52 @@ func TestControlBotVictimLaunchReachesOwnerOnce(t *testing.T) {
 	}
 	if bf.s.playerControlled(bf.bot) != 0 {
 		t.Fatal("到期后不该再受控")
+	}
+}
+
+// 短暂的受击反应态（种类表 StateMS）落在 AI 玩家身上：State 镜像挂得上、到点（700ms）经同一条
+// 路立即清得掉，不等下一拍；受控照旧。
+func TestControlBotVictimStateMSLapses(t *testing.T) {
+	bf := newBotVictimFixture(t)
+	// 落地时刻错开镜像拍半个步长：到点那一刻清没清，才看得出是不是在等下一拍。
+	bf.advance(100 * time.Millisecond)
+	bf.s.CombatPump()
+	bf.take()
+	withTables(t, flinchKinds(t), `  <Property ID="CS_jh_xfz02" Kind="flinch" Enabled="1" DurMS="3000"/>`)
+	if got := botControl(t, bf, "CS_jh_xfz02"); got != "allprop(bot:State=hurt_flinch)" {
+		t.Fatalf("机器人受击反应态：主人应收到一条 State 镜像:\n got: %s", got)
+	}
+	for i := 1; i <= 6; i++ {
+		if got := botStep(bf); got != "" {
+			t.Fatalf("到点之前不该有帧（落地后 %d00ms）: %s", i, got)
+		}
+	}
+	if got := botStep(bf); got != "allprop(bot:State=)" {
+		t.Fatalf("State 应在 700ms 到点立即经镜像复位:\n got: %s", got)
+	}
+	if !bf.s.playerControlledBy(bf.bot, "flinch") {
+		t.Fatal("State 清了受控还要在")
+	}
+}
+
+// 击退落在 AI 玩家身上（产物行 CS_jh_dldm07，主人 3 米外）：机器人照玩家通道收 c56 → c79（带
+// 动作名），但它没有客户端替它演——位移记录照发、到点有停止记录（真人受击者两样都没有）。
+func TestControlBotVictimPush(t *testing.T) {
+	bf := newBotVictimFixture(t)
+	land := "m24(bot,i:56) | m24(bot,i:79,me,s:hurt_f_1_l) | " +
+		"alldest(bot,106.000,5.000,200.000,o=1.571,spd=2.0,m2=4.0,m3=8.0,f=0x2602)"
+	if got := botControl(t, bf, "CS_jh_dldm07"); got != land {
+		t.Fatalf("机器人被击退：主人收到的帧不符:\n got: %s\nwant: %s", got, land)
+	}
+	settle := "alldest(bot,106.000,5.000,200.000,o=1.571,spd=0.0,m2=4.0,m3=8.0,f=0xa)"
+	if got := botPump(bf, 400*time.Millisecond); got != "" {
+		t.Fatalf("到点之前不该有帧: %s", got)
+	}
+	if got := botPump(bf, 200*time.Millisecond); !strings.Contains(got, settle) {
+		t.Fatalf("击退到点的停止记录不符:\n got: %s\nwant: %s", got, settle)
+	}
+	if pos := bf.bot.roleState.Position; pos[0] < 105.99 || pos[0] > 106.01 {
+		t.Fatalf("机器人被击退到点应落在 106: %v", pos)
 	}
 }
 
@@ -589,11 +849,13 @@ func TestControlBotVictimHitFramesReachOwnerOnce(t *testing.T) {
 	}
 }
 
-// 主人出带击飞的普攻打中 AI 玩家：主人线路上的次序与官服同一个——受击帧在前，State 镜像与
-// 击飞帧簇紧随（镜像帧排进帧汇，不抢在汇里的帧之前到）。
+// 主人出「击晕＋拉近」的普攻打中 AI 玩家（任务技能「开太极」那种带 State 的受控同时带位移）：
+// 主人线路上的次序与官服同一个——受击帧在前，State 镜像与位移帧簇紧随（镜像帧排进帧汇，不抢
+// 在汇里的帧之前到）。位移受击（击飞 / 击退）自己不推 State，那种的次序见上一个。
 func TestControlBotVictimStateMirrorsInOrder(t *testing.T) {
 	bf := newBotVictimFixture(t)
-	withHitEffects(t, `  <Property ID="zs_normal_00" Kind="launch" Enabled="1" DurMS="3000"/>`)
+	withHitEffects(t, `  <Property ID="zs_normal_00" Kind="stun" Enabled="1" DurMS="3000"`+
+		` Knock="pull" Dist="0.5" MoveMS="850" Speed="2" Motion2="4" Motion3="8" MoveFlags="0x2602" StopFlags="0xa"/>`)
 	bf.pl.roleState.PKMode = 2
 	pos := bf.pl.roleState.Position
 	bf.bot.roleState.Position = [4]float64{pos[0] + 1, 5, pos[2], 0}
@@ -602,10 +864,10 @@ func TestControlBotVictimStateMirrorsInOrder(t *testing.T) {
 	bf.take()
 	got := botPump(bf, time.Second)
 	hit := strings.Index(got, "m24(bot,i:17,")
-	state, c56, c79 := strings.Index(got, "allprop(bot:State=hurt_spitout)"), strings.Index(got, "m24(bot,i:56)"),
-		strings.Index(got, "m24(bot,i:79,me,s:hurt_f_1_l)")
-	if !(hit >= 0 && hit < state && state < c56 && c56 < c79) {
-		t.Fatalf("击中 AI 玩家：主人线路应是 受击帧 → State 镜像 → c56 → c79:\n%s", got)
+	state, c56, c78 := strings.Index(got, "allprop(bot:State=hurt_stun_2)"), strings.Index(got, "m24(bot,i:56)"),
+		strings.Index(got, "m24(bot,i:78,me,s:,s:,i:1,f:100000000.000)")
+	if !(hit >= 0 && hit < state && state < c56 && c56 < c78) {
+		t.Fatalf("击中 AI 玩家：主人线路应是 受击帧 → State 镜像 → c56 → c78:\n%s", got)
 	}
 	if strings.Count(got, "m24(bot,i:56)") != 1 {
 		t.Fatalf("c56 主人只该收一份:\n%s", got)

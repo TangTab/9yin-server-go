@@ -22,10 +22,11 @@
                   客户端），NPC 进属性容器。载体 buff 自带这些位的不重复加
       Buff        兜底载体 buff：招式族里没有对得上种类的 buff 时挂它（空 = 必须由
                   效果行指定）。受控的时长、摘除都跟着这个 buff 走
-      State       受控期间推给目标的 State（空 = 不推；效果行写了取行的）
-      StateMS     State 保持多久（毫秒）；不写或 0 = 到受控结束才复位。击飞的 hurt_spitout 是
-                  短暂的受击反应态：官服 9 个击飞样本在 0.33～1.02 秒内推回空串（中位约
-                  0.7 秒），与受控时长无关
+      State       受控期间推给目标的 State（空 = 不推；效果行写了取行的）。客户端收到非空 State 就直接
+                  播那个动作，与 c78 / c79 的受击通道是两套——位移受击不要在这里写动作名（官服 155 条
+                  c78 同刻没有 State；hurt_spitout 只跟 LogicState=121 重伤一起出现，不归这里）
+      StateMS     State 保持多久（毫秒）；不写或 0 = 到受控结束才复位。写了就是短暂的受击反应态：
+                  到点先清（换成身上别的受控该显示的）、受控照旧
       Interrupt   1 = 落地时打断目标在途的施放
       IgnoreParry 1 = 被招架住的一击也照样落控。缺省（不写）是招架住就不受控；效果行写了
                   Unparried（描述「未招架」）的仍然挡。击飞开着的依据是用户裁决（2026-12-13：
@@ -37,16 +38,23 @@
                   形如 [受击者, 4, 攻击者, 1, 时长毫秒, 受击者朝向]，前有 c56、后有受击者的
                   位置帧（0x1F，朝向与帧里那个角相同），同刻不推 State——倒地与起身由客户端
                   按这一帧自己演；时长＝这一处受控的时长
-      Move        位移形态：空 = 原地 / push 击退（c56 → c78 → 位移记录，离开攻击者）/
-                  launch 击飞（c56 → c79 + 位移记录，离开攻击者）/ pull 拉近（c56 → c78 →
-                  位移记录，拉向攻击者）
+      Move        位移形态：空 = 原地 / push 击退（离开攻击者）/ launch 击飞（离开攻击者）/
+                  pull 拉近（拉向攻击者）。帧按受击者分通道，见下面三列
       Dist        位移距离（米）：从目标站的地方沿「攻击者 → 目标」再挪这么远；DistAbs="1"
                   时是停在离攻击者这么远；pull 恒按「停在离攻击者这么远」算，已经贴进这么
                   近的照挪这么远（穿过攻击者停到另一侧）；MoveMS 位移到位时长（毫秒）
       Speed Motion2 Motion3 MoveFlags StopFlags
                   位移记录（AllDest）的运动参数：速度、跳起速度、重力、移动记录的移动标志位、
                   停止记录对第一条的标志位（第二条恒 0x600）；位移记录写的是终点与运动方向
-      MoveAction  位移帧带的动作名（击飞 c79 的 hurt_f_1_l）-->
+      MoveAction  位移帧带的动作名：c78 的起手动作用（击飞；空 = 客户端缺省 hurtout → hurtouting，
+                  官服另有 hurtout1 / hurtout2）、c79 的受击动作（击退 hurt_f_1_l）
+      PlayerEvent 真人 / 机器人受击者的位移帧子码：不写 = 78（击飞：c56 → [受击者, 78, 攻击者,
+                  动作, "", N, 1e8]）；79 = 击退（c56 → [受击者, 79, 攻击者, 动作]）
+      NoRecord    1 = 真人受击者不发位移记录、服务端不替它落点（官服：玩家线路只有 c56 → c78 |
+                  c79，位移由受击者客户端演、落点靠它的行走上报）。机器人没有客户端替它演、NPC
+                  的位移是服务端走的，照发记录
+      NpcEvent    NPC 受击者只发这一帧（m24 子码）：击飞 = 13（官服女号包 4 条：m18 hurt_half →
+                  [怪, 13]，没有 c56 / c78、也没有位移帧）。不写 = c56 → c78 → 位移记录（击退、拉近）-->
 <Object>
   <!--击晕类。State=hurt_stun_2 是官服受击硬直态（女号包 731.440；群战包 hurt_stun_2×12，
       恢复中位 2.62 秒）。属性位六件＝真实树 220 个全控 buff 的行集（buf_xuanyun 同）。-->
@@ -76,29 +84,40 @@
   <Property ID="disarm" Name="缴械" Words="缴械|无法攻击|无法使用武器攻击"
             Enabled="1" DefaultMS="3000" BriefMS="1500" MaxMS="20000"
             Block="attack" Props="CantAttack" Buff="buf_cant_disarm_01"/>
-  <!--击退：位移形态 push。帧与运动参数取自女号包任务技能的受控位移（c56 → c78 → 位移
-      记录 → 客户端上报落点 → 停止记录对，757.405 → 758.179 → 758.248）：速度 2、跳起速度 4、
-      重力 8 是那一拍拉进的值，纯击退（离开攻击者）没有单独的样本，按同形取；距离与时长
-      是缺省值，产物行写了 Dist 的按行覆写；抓包那一招的震开（停在 5.5 米外 / 700 毫秒）是
-      任务技能的专属参数，在 HitEffect_Override.xml 里。
+  <!--击退：位移形态 push。按受击者分通道（官服两份包，2026-12-14 订正）：
+      真人 / 机器人  c56 → [受击者, 79, 攻击者, "hurt_f_1_l"]。群战包 289 条 c79 全是玩家受击者，形如
+                      c56 → [受击者, 79, 攻击者, "hurt_f_1_l" | ""]（CS_jh_jsjf03「可持续击退、击晕」、
+                      wuji_CS_xt_gqml03「昏迷」是 hurt_f_1_l），同刻没有位移记录、位置只经 0x2C 批同步——
+                      服务端不替它走，落点靠它的行走上报。c79 是通用的受击硬直帧（重击 / 击晕 / 拉近
+                      的招也发），纯击退没有单独的样本，按这一形取
+      NPC            c56 → [怪, 78, 攻击者, "", "", N, 1e8] → 位移记录 → 客户端上报落点 → 停止记录对
+                      （女号包 737.115 → 737.174 → 738.481）。运动参数取自那一拍：速度 2、跳起速度 4、
+                      重力 8。距离与时长是缺省值，产物行写了 Dist 的按行覆写；抓包那一招的震开（停在
+                      5.5 米外 / 700 毫秒）是任务技能的专属参数，在 HitEffect_Override.xml 里。
       击退不封招（群战包：击退后可立即反击），受控时长只是滑行期间的行走闸。-->
   <Property ID="push" Name="击退" Words="击退|震退"
             Enabled="1" DefaultMS="500" MaxMS="20000"
             Block="move" Props="CantMove" Buff="buf_CantMove" Immune="CantHitBackEffect"
             Move="push" Dist="3" MoveMS="500" Speed="2" Motion2="4" Motion3="8"
-            MoveFlags="0x2602" StopFlags="0xa"/>
-  <!--击飞：位移形态 launch。c56 + c79 同毫秒、State=hurt_spitout 取自群战包（9 个样本：1.967 秒等）；
-      State 只保持到 StateMS——官服在 0.33～1.02 秒内推回空串（中位约 0.7 秒），同刻 LogicState
-      121→120；浮空记录 0x1702（跳起速度 5.5 / 重力 9.8，滞空约 1.1 秒）按旁观者位移记录的
-      方言推，没有官服样本——真机不对先改这里。IgnoreParry：招架挡得住伤害、挡不住击飞（用户
-      裁决，见文件头）。-->
+            MoveFlags="0x2602" StopFlags="0xa" MoveAction="hurt_f_1_l" PlayerEvent="79" NoRecord="1"/>
+  <!--击飞：位移形态 launch。按受击者分通道（官服两份包，2026-12-14 订正；早先「c56 + c79 +
+      State=hurt_spitout」取自群战包 9 个 1.967 秒的样本，那是 LogicState=121 重伤的受击态，不是击飞）：
+      真人 / 机器人  c56 → [受击者, 78, 攻击者, 动作, "", N, 1e8]（群战包 378 条：CS_sl_dmgf05 是
+                      m18 hurt_half → c56 → c78 hurtout1；CS_jh_jysg09 / CS_xy_shl08 动作为空）。客户端
+                      的 c78 处理函数只往受击者对象上挂 hitout_action / hitout_loop（动作空 = 缺省
+                      hurtout → hurtouting，落地接 hurtdowning_01 → 倒地）。同刻不推 State，真人没有
+                      位移记录——位移由受击者客户端演、落点靠它的行走上报
+      NPC            只发 [怪, 13]（女号包 4 条：CS_jh_cqgf04 / skill_musejuben_7 是 m18 hurt_half → c13 →
+                      m24 40），扑倒与落地由客户端按怪模板自己演，服务端位置不动
+      机器人的位移记录（跳起速度 5.5 / 重力 9.8，标志 0x1702，滞空约 1.1 秒）没有官服样本，真机不对先
+      改这里。IgnoreParry：招架挡得住伤害、挡不住击飞（用户裁决，见文件头）。-->
   <Property ID="launch" Name="击飞" Words="击飞|震飞|挑飞"
             Enabled="1" DefaultMS="1500" MaxMS="20000"
             Block="move,skill,item,qinggong,parry,attack"
             Props="CantMove,CantUseSkill,CantUseItem,CantUseQingGong,CantParry,CantAttack"
-            Buff="buf_cant_flurry_01" State="hurt_spitout" StateMS="700" Interrupt="1" IgnoreParry="1" Immune="CantHitOutEffect"
+            Buff="buf_cant_flurry_01" Interrupt="1" IgnoreParry="1" Immune="CantHitOutEffect"
             Move="launch" Dist="3" MoveMS="1100" Speed="8" Motion2="5.5" Motion3="9.8"
-            MoveFlags="0x1702" StopFlags="0xa" MoveAction="hurt_f_1_l"/>
+            MoveFlags="0x1702" StopFlags="0xa" NoRecord="1" NpcEvent="13"/>
   <!--拉近：位移形态 pull，帧与击退同形（c56 → c78 → 位移记录 → 客户端上报落点 → 停止记录
       对）。参数取自女号包任务技能「开太极」第 2 拍（五次施放：737.115 / 757.405 / 782.369 /
       798.851）：速度 2、跳起速度 4、重力 8、标志 0x2602，落点上报在记录后 0.77～1.03 秒到
