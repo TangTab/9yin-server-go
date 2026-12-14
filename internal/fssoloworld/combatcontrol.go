@@ -26,19 +26,19 @@ func (s *Server) grantBuff(sink *frameSink, target script.Handle, id string, lif
 }
 
 // grantBuffWith 同 grantBuff；decorate 在落挂载点之前改这份 buff（受控载体打标记、
-// 补合成属性行——control.go）。
+// 补合成属性行——control.go）。返回是否挂上了（脚本没装载、buff 没定义、触发判定没过都是否）。
 func (s *Server) grantBuffWith(sink *frameSink, target script.Handle, id string, life time.Duration, caster script.Handle,
-	lua script.Caller, decorate func(*combatBuff)) {
+	lua script.Caller, decorate func(*combatBuff)) bool {
 	skills := s.combatLua().skills
 	if skills == nil {
-		return
+		return false
 	}
 	def, err := skills.Buff(id, 1)
 	if err != nil {
-		return
+		return false
 	}
 	if !rollBuffRatio(def.EffectRatio) {
-		return
+		return false
 	}
 	if life <= 0 {
 		life = time.Duration(def.LifeTimeMS) * time.Millisecond
@@ -55,12 +55,13 @@ func (s *Server) grantBuffWith(sink *frameSink, target script.Handle, id string,
 			sink.playerPrivate(pl, frame, nil)
 		}
 		sink.playerPrivate(pl, m169, nil)
-		return
+		return true
 	}
 	for _, frame := range own {
 		sink.pri(frame, nil)
 	}
 	sink.pub(m169, nil)
+	return true
 }
 
 // rollBuffRatio buff 的触发成功率判定（EffectRatio 百分比，官方 BUFF 函数

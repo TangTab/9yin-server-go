@@ -577,12 +577,17 @@ func (s *Server) applyControlOne(sink *frameSink, v *controlVictim, e hiteffect.
 	// 载体：挂上（已在身的重挂，只续时长——重挂前先补一条摘帧，carrierRegrant）。种类要的属性位里
 	// 载体 buff 自己没带的补成合成行；受控不跨登录（下线即清——重挂回来的是没有受控标记的空壳）。
 	rows := s.controlRows(carrier, kind)
-	s.carrierRegrant(sink, v.handle, carrier)
-	s.grantBuffWith(sink, v.handle, carrier, life, caster, lua.vm, func(buff *combatBuff) {
+	prev := s.carrierRegrant(sink, v.handle, carrier)
+	granted := s.grantBuffWith(sink, v.handle, carrier, life, caster, lua.vm, func(buff *combatBuff) {
 		buff.ctrl = tag
 		buff.scriptRows = append(buff.scriptRows, rows...)
 		buff.offLineClear = true
 	})
+	if prev != nil && !granted {
+		// 载体已在身、这一次触发判定没过（部分几率的 buff）：身上的那一条照旧，刚补的摘帧收回不了——把那一条原样
+		// 再挂回去，客户端看到的与服务端一致。官服没有这种样本。
+		s.carrierFrame(sink, v.handle, *prev, true)
+	}
 	if !s.controlOn(v.handle, carrier) {
 		return // 载体 buff 没定义或触发判定没过：这处受控不落地
 	}
@@ -828,11 +833,11 @@ func (s *Server) controlOn(target script.Handle, id string) bool {
 	return on
 }
 
-// carrierRegrant 受控载体已在受击者身上、这一击又落一次：挂之前补一条它的摘帧（m169 摘）。官服
-// 的形是先摘后挂——女号包 738.115（第三拍，载体 737.115 挂的还有 3 秒）：摘 41 → 挂 41 → 摘 42 →
-// 挂 42；载体已到期的那次（737.115）只挂。只补这一帧，身上的载体不动：重挂沿用原槽、只续时长
+// carrierRegrant 受控载体已在受击者身上、这一击又落一次：挂之前补一条它的摘帧（m169 摘），返回身上原有的那一条
+// （不在身返回 nil）。官服的形是先摘后挂——女号包 738.115（第三拍，载体 737.115 挂的还有 3 秒）：摘 41 → 挂 41 →
+// 摘 42 → 挂 42；载体已到期的那次（737.115）只挂。只补这一帧，身上的载体不动：重挂沿用原槽、只续时长
 // （addBuff），受控态与决策停摆都不因此中断（不走 takeBuff——那会把受控收尾、State 复位再推一遍）。
-func (s *Server) carrierRegrant(sink *frameSink, target script.Handle, id string) {
+func (s *Server) carrierRegrant(sink *frameSink, target script.Handle, id string) *combatBuff {
 	var prev *combatBuff
 	s.withBuffs(target, func(list *[]combatBuff) {
 		for i := range *list {
@@ -843,9 +848,16 @@ func (s *Server) carrierRegrant(sink *frameSink, target script.Handle, id string
 		}
 	})
 	if prev == nil {
-		return
+		return nil
 	}
-	frame := s.buffFrame(false, target, *prev)
+	s.carrierFrame(sink, target, *prev, false)
+	return prev
+}
+
+// carrierFrame 受击者身上一条 buff 的挂 / 摘帧（m169）怎么发：目标是别的玩家只发本人，其余广播（与 grantBuffWith
+// 同一口径）。
+func (s *Server) carrierFrame(sink *frameSink, target script.Handle, buff combatBuff, add bool) {
+	frame := s.buffFrame(add, target, buff)
 	if pl := s.playerByKey(target.ID); target.Kind == script.KindPlayer && pl != nil && pl != sink.audience {
 		sink.playerPrivate(pl, frame, nil)
 		return

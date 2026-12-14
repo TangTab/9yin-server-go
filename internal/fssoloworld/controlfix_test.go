@@ -1088,6 +1088,37 @@ func TestControlCarrierGrantWhenAbsentSendsAddOnly(t *testing.T) {
 	}
 }
 
+// 载体已在身、重挂那一次触发判定没过（带部分几率的 buff：buf_wood_stun 18%）：身上的那一条照旧，刚补的摘帧
+// 收回不了——把那一条原样再挂回去。受击者线上是摘 → 挂，受控不断（到期时刻还是头一次的）。
+func TestControlCarrierRegrantRollFailedRestores(t *testing.T) {
+	f := newPvpFixture(t)
+	kinds := strings.Replace(flinchKinds(t), "</Object>",
+		`  <Property ID="lucky" Name="测试部分几率载体" Enabled="1" DefaultMS="3000" MaxMS="20000"`+"\n"+
+			`            Block="move" Props="CantMove" Buff="buf_wood_stun"/>`+"\n</Object>", 1)
+	withTables(t, kinds, `  <Property ID="zs_normal_00" Kind="lucky" Enabled="1" Beat="all" DurMS="4000"/>`)
+	// 必中且不闪避：0.15 × 100 = 15 < 18（buf_wood_stun 的触发几率），又高于闪避 / 招架的判定线。
+	combatRoll = func() float64 { return 0.15 }
+	f.jianghu(f.a)
+	f.strike()
+	if f.s.playerControlled(f.b) == 0 {
+		t.Fatal("前提：头一次载体应挂上")
+	}
+	f.pump(time.Second) // 过了普攻的冷却（载体 4000ms 还在）
+	f.drain()
+	combatRoll = func() float64 { return 0.99 } // 触发判定不中
+	f.cast(f.a, basicAttack, f.b)
+	f.pump(time.Second)
+	joined := strings.Join(f.take(f.b), " | ")
+	del, add := "m169(i:1,s:buf_wood_stun,b,a,", "m169(i:0,s:buf_wood_stun,b,a,"
+	if strings.Count(joined, del) != 2 || strings.Count(joined, add) != 2 ||
+		strings.Index(joined, del) > strings.Index(joined, add) {
+		t.Fatalf("判定没过的两击应各是摘 → 挂（把身上那一条挂回去）:\n%s", joined)
+	}
+	if f.s.playerControlled(f.b) == 0 {
+		t.Fatal("判定没过受控也不该中断（身上那一条照旧）")
+	}
+}
+
 // 短暂的受击反应态（种类表 StateMS）落在 AI 玩家身上：State 镜像挂得上、到点（700ms）经同一条
 // 路立即清得掉，不等下一拍；受控照旧。
 func TestControlBotVictimStateMSLapses(t *testing.T) {
