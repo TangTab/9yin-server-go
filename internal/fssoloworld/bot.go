@@ -266,10 +266,10 @@ func (br *botBrain) botCombatStopAt() float64 {
 
 func brTargetFar(br *botBrain) bool { return br.botTargetDist() > br.botCombatStopAt() }
 
-// brCastReady 出招闸：过了出招间隔、没在出招中、有冷却好、付得起消耗且够得着
+// brCastReady 出招闸：过了出招间隔、没在出招中、受控位移不在途、有冷却好、付得起消耗且够得着
 // 目标的招。
 func brCastReady(br *botBrain) bool {
-	if combatNow().Before(br.b.nextCast) || br.botCasting() {
+	if combatNow().Before(br.b.nextCast) || br.botCasting() || br.s.playerInFlight(br.bot) {
 		return false
 	}
 	br.botLearnSkills()

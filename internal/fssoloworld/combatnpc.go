@@ -145,6 +145,13 @@ func (s *Server) npcThink(f *npcFighter) {
 		f.mu.Unlock()
 		return
 	}
+	if f.knockPending {
+		// 受控位移在途（control.go knockNPC）：落定 / 客户端上报落点之前不动手——位移记录
+		// 还在客户端演着（拉进 / 击退的滞空 1 秒，比它们的受控时长长），这里一追一出招，
+		// 到点又被拉回记录终点。落定时 npcReact 接回（knockSettle / knockAdopted）。
+		f.mu.Unlock()
+		return
+	}
 	target := pl.roleState.Position
 	dx, dz := target[0]-f.pos[0], target[2]-f.pos[2]
 	distance := math.Hypot(dx, dz)

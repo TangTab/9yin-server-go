@@ -1000,8 +1000,9 @@ func TestControlLaunchOnPlayerSettleWaitsForLanding(t *testing.T) {
 	}
 }
 
-// 任务技能「开太极」的拉进（订正行 Knock="pull"，走 c78 通道）落在 AI 玩家身上：到点是停止记录一条，不是落地
-// 三条——落地三条只跟击飞走（v1.6 按通道判：c78 通道一律三条，挂在击晕种类上的拉进 / 震开也被当成击飞）。
+// 任务技能「开太极」的拉进（订正行 Knock="pull"，走 c78 通道）落在 AI 玩家身上：到点（不早于滞空 1 秒 +
+// 200ms）是停止记录一条，不是落地三条——落地三条只跟击飞走（v1.6 按通道判：c78 通道一律三条，挂在击晕
+// 种类上的拉进 / 震开也被当成击飞）。
 func TestControlQuestPullOnBotSettlesSingle(t *testing.T) {
 	bf := newBotVictimFixture(t)
 	sink := bf.s.sinkFor(bf.pl)
@@ -1014,15 +1015,20 @@ func TestControlQuestPullOnBotSettlesSingle(t *testing.T) {
 		t.Fatalf("开太极拉进 AI 玩家的帧不符:\n got: %s\nwant 结尾: %s", got, record)
 	}
 	settle := "alldest(bot,100.500,5.000,200.000,o=4.712,spd=0.0,m2=4.0,m3=8.0,f=0xa)"
-	if got := botPump(bf, 1000*time.Millisecond); got != settle {
+	// 滞空 1 秒没到不落定（记录带 4 / 8；原按 MoveMS 850ms 落定）；在途机器人不推进导航，没有帧。
+	if got := botPump(bf, 1000*time.Millisecond); got != "" {
+		t.Fatalf("拉进滞空 1 秒没到不该落定:\n got: %s", got)
+	}
+	if got := botPump(bf, 250*time.Millisecond); got != settle {
 		t.Fatalf("拉进到点应是一条停止记录:\n got: %s\nwant: %s", got, settle)
 	}
 }
 
 // 任务技能「开太极」三段控制落在 AI 玩家身上（2026-12-14 用户定）：第 1 拍击晕（State 镜像、受控）；第 2 拍
-// 拉进到离玩家 0.5 米处、朝着玩家（停止记录一条），载体已在身的重挂不中断受控（挂 / 摘帧只发给受击者本人，
-// 机器人这条线看不到，真人那条线见 TestControlCarrierRegrantOnPlayer）；第 3 拍是击飞形态：记录朝外（运动方向
-// 1.571），到点是落地三条（落定后背朝运动方向）。转向在原始字节里，见 TestControlQuestLaunchRecordRotatesForward。
+// 拉进到离玩家 0.5 米处（记录朝外、转向 −2π；滞空 1 秒 + 200ms 才落定），载体已在身的重挂不中断受控（挂 / 摘帧
+// 只发给受击者本人，机器人这条线看不到，真人那条线见 TestControlCarrierRegrantOnPlayer）；第 3 拍在 1 秒后
+// 落在半空，把拉进顶掉（没有拉进的停止记录；官服群战包 1678.954 打真人就是这个形）：从拉进的终点朝外，
+// 击飞形态，到点是落地三条（落定后背朝运动方向）。转向在原始字节里，见 TestControlQuestLaunchRecordRotatesForward。
 func TestControlQuestThreeStagesOnBot(t *testing.T) {
 	bf := newBotVictimFixture(t)
 	stage := func(beat int) string {
@@ -1039,17 +1045,20 @@ func TestControlQuestThreeStagesOnBot(t *testing.T) {
 	if got := stage(2); !strings.Contains(got, pull) || !bf.s.playerControlledBy(bf.bot, "stun") {
 		t.Fatalf("第 2 拍拉进（载体已在身，重挂不中断受控）:\n got: %s\nwant 含: %s", got, pull)
 	}
-	if got := botPump(bf, 850*time.Millisecond); got != "alldest(bot,100.500,5.000,200.000,o=4.712,spd=0.0,m2=4.0,m3=8.0,f=0xa)" {
-		t.Fatalf("拉进到点应是一条停止记录、朝着玩家:\n got: %s", got)
+	// 拉进在途：滞空 1 秒 + 200ms 才到点，第 3 拍在 1 秒后就来（官服 7.0 秒）——落定之前没有停止记录
+	// （官服拉进记录之后到震飞记录之间没有落地记录）。
+	if got := botPump(bf, 850*time.Millisecond); got != "" {
+		t.Fatalf("拉进滞空 1 秒没到不该落定:\n got: %s", got)
 	}
-	// 第 3 拍：从拉进的终点 100.5 朝外飞到离玩家 5.5 米处。
+	// 第 3 拍：拉进还在途，从它的终点 100.5 朝外飞到离玩家 5.5 米处。
 	launch := "alldest(bot,105.500,5.000,200.000,o=1.571,spd=8.0,m2=7.8,m3=30.4,f=0x2602)"
 	if got := stage(3); !strings.Contains(got, launch) || !bf.s.playerControlledBy(bf.bot, "stun") {
 		t.Fatalf("第 3 拍击飞:\n got: %s", got)
 	}
 	// 到点不早于滞空 + 200ms（514 + 200 = 714ms）：落地三条，落定后背朝运动方向（4.712）。机器人夹具 200ms 一泵。
+	// 拉进的到点时刻（第 2 拍后 1200ms，在这 600ms 里）已被第 3 拍顶掉：没有拉进的停止记录。
 	if got := botPump(bf, 600*time.Millisecond); strings.Contains(got, "alldest(bot,") {
-		t.Fatalf("滞空 + 200ms 没到不该落定（600ms）: %s", got)
+		t.Fatalf("滞空 + 200ms 没到不该落定、被顶掉的拉进到点不该发停止记录（600ms）: %s", got)
 	}
 	want := landingTrio("bot", 105.5, 5, 200, math.Pi/2, 7.8, 30.4)
 	if got := botPump(bf, 200*time.Millisecond); got != want {
@@ -1058,8 +1067,8 @@ func TestControlQuestThreeStagesOnBot(t *testing.T) {
 }
 
 // 武学「开太极(古谱)」（2026-12-15 真机反馈：用户放的是这一招）：三拍落在 AI 玩家身上与任务技能同一形——
-// 第 1 拍击晕（State 镜像、受控），载体 7000ms 盖到第 2 拍；第 2 拍拉进到离玩家 0.5 米处（停止记录一条）；
-// 第 3 拍击飞（落地三条）。主人挪到离机器人 6 米处（跟随停距 3 米之外）：不受控的话机器人下一拍就朝主人走
+// 第 1 拍击晕（State 镜像、受控），载体 7000ms 盖到第 2 拍；第 2 拍拉进到离玩家 0.5 米处（在途，被 1 秒后的
+// 第 3 拍顶掉，没有停止记录）；第 3 拍击飞（落地三条）。主人挪到离机器人 6 米处（跟随停距 3 米之外）：不受控的话机器人下一拍就朝主人走
 // （用户 23:47 的抓包里载体一到期机器人就走了）——受控期间一条位移记录都不该有，期满才接着跟上。
 func TestControlTaijiSkillThreeStagesOnBot(t *testing.T) {
 	bf := newBotVictimFixture(t)
@@ -1083,8 +1092,9 @@ func TestControlTaijiSkillThreeStagesOnBot(t *testing.T) {
 	if got := stage(2); !strings.Contains(got, pull) || !bf.s.playerControlledBy(bf.bot, "stun") {
 		t.Fatalf("第 2 拍拉进（载体已在身，重挂不中断受控）:\n got: %s\nwant 含: %s", got, pull)
 	}
-	if got := botPump(bf, 1000*time.Millisecond); got != "alldest(bot,97.500,5.000,200.000,o=4.712,spd=0.0,m2=4.0,m3=8.0,f=0xa)" {
-		t.Fatalf("拉进到点应是一条停止记录、朝着玩家:\n got: %s", got)
+	// 拉进在途：滞空 1 秒 + 200ms 才到点，第 3 拍在 1 秒后就来——落定之前没有停止记录、不走动。
+	if got := botPump(bf, 1000*time.Millisecond); got != "" {
+		t.Fatalf("拉进滞空 1 秒没到不该落定、在途不该走动:\n got: %s", got)
 	}
 	launch := "alldest(bot,102.500,5.000,200.000,o=1.571,spd=8.0,m2=7.8,m3=30.4,f=0x2602)"
 	if got := stage(3); !strings.Contains(got, launch) || !bf.s.playerControlledBy(bf.bot, "stun") {
@@ -1151,13 +1161,21 @@ func TestControlTaijiSkillOnPlayer(t *testing.T) {
 				"alldest(b,100.500,5.000,200.000,o=-1.571,spd=2.0,m2=4.0,m3=8.0,f=0x2602)")
 			f.take(f.c)
 
-			// 拉进 850ms 到点（客户端没上报落点）：一条停止记录，落定后朝着攻击者（6100 + 850 = 6950ms）。
+			// 拉进在途：滞空 1 秒 + 200ms 才到点（6100 + 1200 = 7300ms），第 3 拍在 1 秒后就来——官服拉进
+			// 记录之后到震飞记录之间没有落地记录（群战包 1678.954：记录 +0.075 秒、震飞记录 +1.120 秒）。
+			// 原按 MoveMS 850ms 落定，6970ms 就有一条停止记录把目标按到地上。
+			before := f.b.roleState.Position
 			f.pump(870 * time.Millisecond) // 6970ms：第 3 拍之前
-			pvpHas(t, "b 拉进落定", f.take(f.b), "alldest(b,100.500,5.000,200.000,o=4.712,spd=0.0,m2=4.0,m3=8.0,f=0xa)")
-			f.take(f.a)
-			f.take(f.c)
+			for _, pl := range []*Player{f.b, f.a, f.c} {
+				if got := strings.Join(f.take(pl), " | "); got != "" {
+					t.Fatalf("拉进滞空 1 秒没到、第 3 拍之前不该有帧（原这里有拉进的停止记录）: %s", got)
+				}
+			}
+			if pos := f.b.roleState.Position; pos != before {
+				t.Fatalf("拉进在途服务端位置不该动: %v", pos)
+			}
 			if !f.s.playerControlledBy(f.b, "stun") {
-				t.Fatal("拉进后、第 3 拍之前 b 应还在击晕里（第 2 拍重挂的 2000ms 到 8100ms 才满）")
+				t.Fatal("拉进在途、第 3 拍之前 b 应还在击晕里（第 2 拍重挂的 2000ms 到 8100ms 才满）")
 			}
 
 			f.pump(40 * time.Millisecond) // 7010ms：第 3 拍 7000ms
@@ -1169,10 +1187,11 @@ func TestControlTaijiSkillOnPlayer(t *testing.T) {
 			f.take(f.c)
 			// 击飞不早于滞空 + 200ms 落定：落地三条，落定后背朝运动方向。定时从这一拍被处理的那一刻起算
 			//（夹具把时钟拨到 7010ms 才处理第 3 拍：7010 + 714 = 7724ms）。
+			// 7300ms 拉进的到点时刻被第 3 拍顶掉：没有停止记录；击飞自己滞空 + 200ms 没到也不落定。
 			f.pump(690 * time.Millisecond) // 7700ms
 			for _, pl := range []*Player{f.b, f.a, f.c} {
 				if got := strings.Join(f.take(pl), " | "); got != "" {
-					t.Fatalf("滞空 + 200ms 没到不该落定: %s", got)
+					t.Fatalf("滞空 + 200ms 没到不该落定、被顶掉的拉进到点不该发停止记录: %s", got)
 				}
 			}
 			f.pump(30 * time.Millisecond) // 7730ms
@@ -1302,8 +1321,11 @@ func TestControlBotVictimPush(t *testing.T) {
 	if got := botControl(t, bf, "CS_jh_dldm07"); got != land {
 		t.Fatalf("机器人被击退：主人收到的帧不符:\n got: %s\nwant: %s", got, land)
 	}
+	// 载体 500ms 到期，落定不早于滞空 1 秒 + 200ms（原按 MoveMS 500ms 落定）：到点之前没有帧。这一段验不出
+	// 在途停手（夹具里机器人登场后 1 秒内不 tick、离主人在停距上）——那个见 TestControlBotHeldWhileKnockInFlight。
+	// 机器人夹具 200ms 一泵：拨 1000ms 是到点前一刻。
 	settle := "alldest(bot,106.000,5.000,200.000,o=1.571,spd=0.0,m2=4.0,m3=8.0,f=0xa)"
-	if got := botPump(bf, 400*time.Millisecond); got != "" {
+	if got := botPump(bf, 1000*time.Millisecond); got != "" {
 		t.Fatalf("到点之前不该有帧: %s", got)
 	}
 	if got := botPump(bf, 200*time.Millisecond); !strings.Contains(got, settle) {
@@ -1324,8 +1346,10 @@ func TestControlBotVictimPull(t *testing.T) {
 	if got := botControl(t, bf, "CS_sl_lzs07"); got != land {
 		t.Fatalf("机器人被拉近：主人收到的帧不符:\n got: %s\nwant: %s", got, land)
 	}
+	// 载体 850ms 到期，落定不早于滞空 1 秒 + 200ms（原按 MoveMS 850ms 落定）：到期到落定之间不推进导航。
+	// 机器人夹具 200ms 一泵：拨 1000ms 是到点前一刻。
 	settle := "alldest(bot,100.500,5.000,200.000,o=4.712,spd=0.0,m2=4.0,m3=8.0,f=0xa)"
-	if got := botPump(bf, 750*time.Millisecond); got != "" {
+	if got := botPump(bf, 1000*time.Millisecond); got != "" {
 		t.Fatalf("到点之前不该有帧: %s", got)
 	}
 	if got := botPump(bf, 200*time.Millisecond); !strings.Contains(got, settle) {
@@ -1444,7 +1468,12 @@ func TestControlDisplacementWindowOnStunRow(t *testing.T) {
 		if rooted := f.s.playerRooted(f.b); rooted == c.window {
 			t.Errorf("%s：刚落地的 rooted = %v", c.name, rooted)
 		}
-		f.pump(2500 * time.Millisecond)
+		// 窗口跟着到点算：带拉近的到点是滞空 1 秒 + 200ms（原按 MoveMS 850ms），窗口到 3700ms。
+		f.pump(2500 * time.Millisecond) // 3500ms：带拉近的窗口还开着；不带位移的一直封着
+		if rooted := f.s.playerRooted(f.b); rooted != !c.window {
+			t.Errorf("%s：2500ms 时 rooted = %v", c.name, rooted)
+		}
+		f.pump(300 * time.Millisecond) // 3800ms：窗口过了
 		if rooted := f.s.playerRooted(f.b); !rooted {
 			t.Errorf("%s：窗口过了应封行走", c.name)
 		}

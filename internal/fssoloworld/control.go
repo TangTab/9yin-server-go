@@ -239,6 +239,8 @@ const knockMoveGrace = knockAdoptGrace
 // 没有客户端替它演位移，不吃这个窗口。原先带位移的受控整个生命期都不封行走——击飞 7 秒、
 // 开太极击晕 4 秒的载体挂着，晕着的人照样能走（2026-12-13 真机：被击飞的 AI 玩家一秒后就
 // 朝玩家走回来）。
+// 机器人受控位移在途（knockPending）视同被定住：没有客户端替它演，落定前推进了导航，到点也会被
+// 落回记录终点（knockPlayerSettle）——落定不早于滞空时间之后（knockMS），可能比它的受控时长长。
 // 同 playerControlled：不建生存态。
 func (s *Server) playerRooted(pl *Player) bool {
 	st := &pl.combat
@@ -247,6 +249,9 @@ func (s *Server) playerRooted(pl *Player) bool {
 	if !st.live.ready {
 		return false
 	}
+	if pl.bot != nil && st.live.knockPending {
+		return true
+	}
 	displacing := pl.bot == nil && !st.live.moveUntil.IsZero() && combatNow().Before(st.live.moveUntil)
 	for i := range st.live.buffs {
 		if tag := st.live.buffs[i].ctrl; tag != nil && tag.block&hiteffect.BlockMove != 0 && !(tag.move && displacing) {
@@ -254,6 +259,15 @@ func (s *Server) playerRooted(pl *Player) bool {
 		}
 	}
 	return false
+}
+
+// playerInFlight 受控位移在途（knockPlayer 起的那一段还没落定）。机器人出招前看它：位移是服务端
+// 替它演的，半空里出的招到了点又会被落回记录终点。真人的出招闸不看它（位移由它的客户端演）。
+func (s *Server) playerInFlight(pl *Player) bool {
+	st := &pl.combat
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.live.knockPending
 }
 
 // 三道闸的简写（调用点各自只关心一个位）。
@@ -1102,12 +1116,18 @@ func knockLandingEntries(id wireIdent, at [4]float64, stop knockMoveParams) []en
 		knockEntry(id, at, stop.motion2, stop.motion3, stopFlagLaunch)}
 }
 
-// knockMS 这一段位移的服务端落定时刻（位移记录之后多久）：种类 / 效果行的 MoveMS。击飞带抛起的（跳起
-// 速度、重力都不为 0）落定不早于滞空时间（2 × 跳起速度 ÷ 重力）加 knockLandGrace——受击者落地那一刻
-// 才有落点可认。缺省 15 / 30 滞空 1000 毫秒、MoveMS 1200，不受影响。
+// knockMS 这一段位移的服务端落定时刻（位移记录之后多久）：种类 / 效果行的 MoveMS。带抛起的（跳起
+// 速度、重力都不为 0——击飞、击退、拉近的记录都是）落定不早于滞空时间（2 × 跳起速度 ÷ 重力）加
+// knockLandGrace——受击者落地那一刻才有落点可认。缺省 15 / 30 滞空 1000 毫秒、MoveMS 1200，不受影响。
+//
+// 2026-12-15 订正：v1.7 起这个下限只给了击飞形态，拉进 / 击退的记录同样带 4 / 8（滞空 1000 毫秒）却按
+// MoveMS 850 / 500 毫秒落定——按记录里的 4 / 8 算弧线还在半空（850 毫秒时离地约 0.5 米、500 毫秒正在最高点）
+// 就被停止记录按到地上。官服拉进之后到第 3 拍震飞记录之间没有落地记录（群战包 1678.954 打真人：记录 +0.075 秒、第 3 拍
+// +0.992 秒、震飞记录 +1.120 秒；女号包打 NPC 的落地记录只跟客户端上报走），所以开太极第 3 拍落在
+// 落地那一刻、把拉进的落定顶掉（knockPlayerSettle 的 superseded / knockSettle 的代次）。
 func knockMS(move hiteffect.Move) time.Duration {
 	ms := time.Duration(move.MS) * time.Millisecond
-	if move.Kind == hiteffect.MoveLaunch && move.Motion2 > 0 && move.Motion3 > 0 {
+	if move.Motion2 > 0 && move.Motion3 > 0 {
 		if air := time.Duration(math.Ceil(2000*float64(move.Motion2)/float64(move.Motion3)))*time.Millisecond + knockLandGrace; air > ms {
 			ms = air
 		}
@@ -1215,6 +1235,7 @@ func settleRecord(f *npcFighter, to [4]float64, move knockMoveParams) []byte {
 // knockSettle 受控位移到点（knockMS 之后客户端一直没上报落点）：服务端位置落到终点，发停止记录
 // （settleRecord 那一条。同一个形也收服务端自己演的位移，751.753 的 350001e3 / 35000160）。期间死过 /
 // 又被位移过（代次不符）就不落；客户端上报过落点的以它的为准（上报时已经回过停止记录对）。
+// 决策循环在途时停着（combatnpc.go npcThink 看 knockPending），这里落定了把它接回。
 func (s *Server) knockSettle(f *npcFighter, to [4]float64, seq int, move knockMoveParams) {
 	f.mu.Lock()
 	if f.dead || f.knockSeq != seq || f.knockAdopted {
@@ -1222,8 +1243,12 @@ func (s *Server) knockSettle(f *npcFighter, to [4]float64, seq int, move knockMo
 		return
 	}
 	f.pos, f.knockPending = to, false
+	resume := f.logic == logicFighting && !npcControlledLocked(f) // 决策循环在途时停着（combatnpc.go npcThink）
 	f.mu.Unlock()
 	s.npcBroadcast(f, settleRecord(f, to, move))
+	if resume {
+		s.npcReact(f)
+	}
 }
 
 // knockAdopted 客户端上报受控位移里这个 NPC 的落点（C2S m914 带对象句柄，
@@ -1242,8 +1267,12 @@ func (s *Server) knockAdopted(f *npcFighter, pos [4]float64) bool {
 	}
 	f.pos, f.knockAdopted, f.knockPending = pos, true, false
 	move := f.knockMove
+	resume := f.logic == logicFighting && !npcControlledLocked(f) // 决策循环在途时停着（combatnpc.go npcThink）
 	f.mu.Unlock()
 	s.npcBroadcast(f, stopRecords(f, pos, move))
+	if resume {
+		s.npcReact(f)
+	}
 	return true
 }
 
