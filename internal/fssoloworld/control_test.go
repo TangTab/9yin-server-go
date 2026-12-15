@@ -679,7 +679,8 @@ func TestControlKindsLandOnNpc(t *testing.T) {
 }
 
 // 击退（产物行 CS_jh_dldm07）：m169 挂 buf_CantMove → c56 → c78（N=1）→ 位移记录（写终点
-// 与运动方向）；在途服务端位置不动，500ms 后落在再退 3 米处（104）、朝向转为运动方向，
+// 与运动方向）；在途服务端位置不动；载体 500ms 到期只摘载体（记录带 4 / 8，滞空 1 秒，弧线还在
+// 半空），到期到落定之间 NPC 不动手；滞空 + 200ms 后落在再退 3 米处（104）、朝向转为运动方向，
 // 发一条停止记录（标志 0）；再被打一次 N=2、从新位置再退 3 米。
 func TestControlPushesNpc(t *testing.T) {
 	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
@@ -694,8 +695,18 @@ func TestControlPushesNpc(t *testing.T) {
 	if pos := f.npcPos(); pos != [4]float64{101, 5, 200, 0} {
 		t.Fatalf("击退在途时服务端位置不应变: %v", pos)
 	}
-	if settle := strings.Join(f.pump(500*time.Millisecond), " | "); settle !=
-		"m169(i:1,s:buf_CantMove,npc,me,s:test_monster,s:,i:T64,i:0) | "+stopRecord(104, 5, 200, 1.571, 4, 8) {
+	if end := strings.Join(f.pump(500*time.Millisecond), " | "); end !=
+		"m169(i:1,s:buf_CantMove,npc,me,s:test_monster,s:,i:T64,i:0)" {
+		t.Fatalf("击退载体到期只摘载体、不落定（记录带 4 / 8，滞空 1 秒）: %s", end)
+	}
+	if pos := f.npcPos(); pos != [4]float64{101, 5, 200, 0} {
+		t.Fatalf("载体到期、落定之前服务端位置不应变: %v", pos)
+	}
+	// 载体到期（500ms）到落定（1000 + 200ms）之间：决策停着（npcThink 看 knockPending），没有帧。
+	if held := strings.Join(f.pump(650*time.Millisecond), " | "); len(held) != 0 {
+		t.Fatalf("击退在途（载体已到期）NPC 不该动手: %s", held)
+	}
+	if settle := strings.Join(f.pump(50*time.Millisecond), " | "); settle != stopRecord(104, 5, 200, 1.571, 4, 8) {
 		t.Fatalf("击退到位记录不符（一条停止记录：标志 0，位置朝向同移动记录）: %s", settle)
 	}
 	if pos := f.npcPos(); pos[0] < 103.99 || pos[0] > 104.01 || pos[3] < 1.57 || pos[3] > 1.572 {
@@ -708,7 +719,10 @@ func TestControlPushesNpc(t *testing.T) {
 		!strings.Contains(got, "alldest(npc,107.000,5.000,200.000,o=1.571,spd=2.0,m2=4.0,m3=8.0,f=0x2602)") {
 		t.Fatalf("第二次击退的帧不符: %s", from(got, "me:MaxHits=1"))
 	}
-	f.pump(500 * time.Millisecond)
+	second := strings.Join(f.pump(1200*time.Millisecond), " | ")
+	if second != "m169(i:1,s:buf_CantMove,npc,me,s:test_monster,s:,i:T64,i:0) | "+stopRecord(107, 5, 200, 1.571, 4, 8) {
+		t.Fatalf("第二次击退：载体到期摘载体、到点一条停止记录: %s", second)
+	}
 	if pos := f.npcPos(); pos[0] < 106.99 || pos[0] > 107.01 {
 		t.Fatalf("第二次击退后应在 107 米处: %v", pos)
 	}
@@ -727,16 +741,24 @@ func TestControlPushSupersedesEarlierPush(t *testing.T) {
 		!strings.Contains(got, "alldest(npc,107.000,5.000,200.000,o=1.571,spd=2.0,m2=4.0,m3=8.0,f=0x2602)") {
 		t.Fatalf("后一次击退的帧不符（应从前一段的终点 104 再退到 107）: %s", from(got, "me:MaxHits=1"))
 	}
-	// 第一次的到位时刻（500ms）：不该有停止记录，位置也不动。
-	if stale := strings.Join(f.pump(400*time.Millisecond), " | "); strings.Contains(stale, "alldest(") {
-		t.Fatalf("被后一次击退顶掉的到位回调不该发停止记录: %s", stale)
+	// 后一次之后、重挂的载体到期（100 + 500ms）之前：没有帧。
+	if quiet := strings.Join(f.pump(400*time.Millisecond), " | "); len(quiet) != 0 {
+		t.Fatalf("后一次击退之后、载体到期之前不该有帧: %s", quiet)
+	}
+	// 载体 600ms 到期：只摘载体。第一次的到位时刻（1200ms；按 MoveMS 是 500ms，记录带 4 / 8 滞空 1 秒）
+	// 被顶掉——不发停止记录、位置不动；到期到落定之间 NPC 不动手。
+	if mid := strings.Join(f.pump(550*time.Millisecond), " | "); mid != "m169(i:1,s:buf_CantMove,npc,me,s:test_monster,s:,i:T64,i:0)" {
+		t.Fatalf("载体到期只摘载体（被顶掉的那一段不发停止记录）: %s", mid)
+	}
+	if stale := strings.Join(f.pump(150*time.Millisecond), " | "); len(stale) != 0 {
+		t.Fatalf("被后一次击退顶掉的到位回调不该发停止记录、在途 NPC 不该动手: %s", stale)
 	}
 	if pos := f.npcPos(); pos[0] != 101 {
 		t.Fatalf("后一次到位之前服务端位置不该动: %v", pos)
 	}
-	// 后一次的到位时刻（100+500ms）：落在它的终点 107；停止记录一条，没有多出来的。
+	// 后一次的到位时刻（100 + 1200ms）：落在它的终点 107；停止记录一条，没有多出来的。
 	settle := strings.Join(f.pump(100*time.Millisecond), " | ")
-	if settle != "m169(i:1,s:buf_CantMove,npc,me,s:test_monster,s:,i:T64,i:0) | "+stopRecord(107, 5, 200, 1.571, 4, 8) {
+	if settle != stopRecord(107, 5, 200, 1.571, 4, 8) {
 		t.Fatalf("后一次击退的到位记录不符（停止记录一条）: %s", settle)
 	}
 	if pos := f.npcPos(); pos[0] < 106.99 || pos[0] > 107.01 {
@@ -886,11 +908,16 @@ func TestControlTaijiSkillThreeBeatsOnNpc(t *testing.T) {
 			if math.Abs(rotate+2*math.Pi) > 1e-5 {
 				t.Fatalf("拉进记录的转向应是 −2π: %v", rotate)
 			}
-			if got := strings.Join(f.pump(850*time.Millisecond), " | "); got != stopRecord(100.5, 5, 200, -1.571, 4, 8) {
-				t.Fatalf("拉进到点记录不符: %s", got)
+			// 拉进在途：滞空 1 秒 + 200ms 才到点，第 3 拍在 1000ms 后就来（官服 7.0 秒）——落定之前没有
+			// 停止记录、服务端位置不动（官服拉进记录之后到震飞记录之间没有落地记录）。
+			if got := strings.Join(f.pump(850*time.Millisecond), " | "); got != "" {
+				t.Fatalf("拉进滞空 1 秒没到不该落定: %s", got)
 			}
-			stunned("拉进落定后")
-			f.pump(150 * time.Millisecond) // 第 3 拍在 1000ms 后（官服 7.0 秒）；第 2 拍重挂的 2000ms 还没满
+			if pos := f.npcPos(); pos != [4]float64{101, 5, 200, 0} {
+				t.Fatalf("拉进在途时服务端位置不应变: %v", pos)
+			}
+			stunned("拉进在途")
+			f.pump(150 * time.Millisecond) // 第 3 拍在 1000ms 后（官服 7.0 秒）：拉进的落定（1200ms）之前；第 2 拍重挂的 2000ms 还没满
 			stunned("第 3 拍之前")
 
 			// 第 3 拍：先摘后挂；从拉进的终点朝外甩到 5.5 米处，转向 −2π（种类缺省）。
@@ -907,8 +934,10 @@ func TestControlTaijiSkillThreeBeatsOnNpc(t *testing.T) {
 			if math.Abs(rotate+2*math.Pi) > 1e-5 {
 				t.Fatalf("击飞记录的转向应是种类缺省 −2π（官服 1686.141）: %v", rotate)
 			}
+			// 击飞滞空 + 200ms（714ms）没到不落定；拉进的到点时刻（第 2 拍后 1200ms = 第 3 拍后 200ms）
+			// 已被顶掉，没有停止记录。
 			if got := strings.Join(f.pump(700*time.Millisecond), " | "); got != "" {
-				t.Fatalf("滞空 + 200ms 没到不该落定: %s", got)
+				t.Fatalf("滞空 + 200ms 没到不该落定、被顶掉的拉进到点不该发停止记录: %s", got)
 			}
 			// 落定是一条停止记录，朝向是落定后的（飞行朝向 1.571 + π）——击飞形态才是它（击退是运动方向）。
 			if got := strings.Join(f.pump(20*time.Millisecond), " | "); got != stopRecord(105.5, 5, 200, 4.712, 7.8, 30.4) {
@@ -1094,8 +1123,10 @@ func TestControlLaunchesNpcLateLandingStillAdopted(t *testing.T) {
 	}
 }
 
-// knockMS 一段位移的服务端落定时刻：照 MoveMS；击飞带抛起的要不早于滞空时间（2 × 跳起速度 ÷ 重力）
-// 加 200 毫秒——受击者落地才有落点可认，MoveMS 写得比滞空短的推到滞空之后。缺省 15 / 30、1200 不受影响。
+// knockMS 一段位移的服务端落定时刻：照 MoveMS；带抛起的（跳起速度、重力都不为 0——击飞、击退、
+// 拉进的记录都是）不早于滞空时间（2 × 跳起速度 ÷ 重力）加 200 毫秒——受击者落地才有落点可认，
+// MoveMS 写得比滞空短的推到滞空之后（2026-12-15 订正：v1.7 起只有击飞吃了这个下限，拉进 / 击退
+// 带 4 / 8 却按 850 / 500 毫秒落定）。缺省 15 / 30、1200 不受影响。
 func TestKnockMSNotBeforeLanding(t *testing.T) {
 	launch := func(ms int, m2, m3 float32) hiteffect.Move {
 		return hiteffect.Move{Kind: hiteffect.MoveLaunch, MS: ms, Motion2: m2, Motion3: m3}
@@ -1110,8 +1141,10 @@ func TestKnockMSNotBeforeLanding(t *testing.T) {
 		{"MoveMS 比滞空长：照 MoveMS", launch(3000, 15, 30), 3000 * time.Millisecond},
 		{"不抛起的（跳起速度 0）：照 MoveMS", launch(900, 0, 15), 900 * time.Millisecond},
 		{"没有重力：照 MoveMS", launch(900, 15, 0), 900 * time.Millisecond},
-		{"拉进不是击飞：照 MoveMS（女号包拉进 4 / 8、850 毫秒）",
-			hiteffect.Move{Kind: hiteffect.MovePull, MS: 850, Speed: 2, Motion2: 4, Motion3: 8}, 850 * time.Millisecond},
+		{"拉进 4 / 8、850 毫秒（女号包拉进记录、产物行 CS_sl_lzs07）：滞空 1000 + 200",
+			hiteffect.Move{Kind: hiteffect.MovePull, MS: 850, Speed: 2, Motion2: 4, Motion3: 8}, 1200 * time.Millisecond},
+		{"击退 4 / 8、500 毫秒（产物行 CS_jh_dldm07）：滞空 1000 + 200",
+			hiteffect.Move{Kind: hiteffect.MovePush, MS: 500, Speed: 2, Motion2: 4, Motion3: 8}, 1200 * time.Millisecond},
 	} {
 		if got := knockMS(c.move); got != c.want {
 			t.Errorf("%s: 落定时刻 = %v, want %v", c.name, got, c.want)
@@ -1872,7 +1905,8 @@ func joinedInOrder(joined string, parts ...string) bool {
 
 // 拉近落在 NPC 身上（产物行 CS_sl_lzs07「将目标拉至身边」）：帧与击退同形（挂载体 → c56 →
 // c78 → 位移记录），位移记录写终点与运动方向——终点在攻击者身前 0.5 米、朝向转为朝着
-// 攻击者；850ms 到点（客户端没上报）落停并发一条停止记录。站得远的也是拉到这同一个落点
+// 攻击者；载体 850ms 到期只摘载体，滞空 1 秒 + 200ms 到点（客户端没上报）落停并发一条停止记录。
+// 站得远的也是拉到这同一个落点
 // （按「离攻击者多远」算，不是「挪 0.5 米」）；已经贴进 0.5 米的穿过攻击者停到另一侧。
 func TestControlPullsNpc(t *testing.T) {
 	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
@@ -1893,9 +1927,13 @@ func TestControlPullsNpc(t *testing.T) {
 	if pos := f.npcPos(); pos != [4]float64{101, 5, 200, 0} {
 		t.Fatalf("拉近在途时服务端位置不应变: %v", pos)
 	}
-	if settle := strings.Join(f.pump(850*time.Millisecond), " | "); settle !=
-		"m169(i:1,s:buf_control_02,npc,me,s:test_monster,s:,i:T64,i:0) | "+stopRecord(100.5, 5, 200, -1.571, 4, 8) {
-		t.Fatalf("拉近到位记录不符（载体的时长就是位移时长，同刻到期）: %s", settle)
+	// 载体 850ms 到期只摘载体（记录带 4 / 8，滞空 1 秒，弧线还在半空）；再 350ms 才落定，发一条停止记录。
+	if end := strings.Join(f.pump(850*time.Millisecond), " | "); end !=
+		"m169(i:1,s:buf_control_02,npc,me,s:test_monster,s:,i:T64,i:0)" {
+		t.Fatalf("拉近载体到期只摘载体、不落定: %s", end)
+	}
+	if settle := strings.Join(f.pump(350*time.Millisecond), " | "); settle != stopRecord(100.5, 5, 200, -1.571, 4, 8) {
+		t.Fatalf("拉近到位记录不符（一条停止记录）: %s", settle)
 	}
 	if pos := f.npcPos(); pos[0] < 100.499 || pos[0] > 100.501 || pos[2] != 200 || pos[3] < -1.572 || pos[3] > -1.57 {
 		t.Fatalf("拉近后服务端位置应在攻击者身前 0.5 米、朝着攻击者: %v", pos)
@@ -1914,7 +1952,7 @@ func TestControlPullsNpc(t *testing.T) {
 			f.pl.roleState.Position, playerValue(f.pl), hitBeat{1, 1}, false)
 		sink.flush()
 		got := strings.Join(combatText(f.s, f.pl, f.monster, f.take()), " | ")
-		f.pump(850 * time.Millisecond)
+		f.pump(1200 * time.Millisecond)
 		f.take()
 		return got
 	}
@@ -1996,7 +2034,7 @@ func TestControlPullsPlayerWithoutReports(t *testing.T) {
 func TestControlAdoptsNpcKnockUpload(t *testing.T) {
 	f := newCombatFixture(t, 1, map[string]string{"MaxLife": "900000"})
 	fullHitEffects(t)
-	hitOne(t, f, "CS_jh_dldm07", 1, 1) // 击退：101 → 104，500ms
+	hitOne(t, f, "CS_jh_dldm07", 1, 1) // 击退：101 → 104，到点 1200ms（滞空 1 秒 + 200ms）
 	id, owner := f.monster.spawn.ObjectID, f.monster.spawn.OwnerID
 	me := f.pl.roleState.Position
 	near := func(pos, want [4]float64) bool {
@@ -2035,9 +2073,9 @@ func TestControlAdoptsNpcKnockUpload(t *testing.T) {
 	if pos := f.pl.roleState.Position; pos != me {
 		t.Fatalf("带 NPC 句柄的上报不是本人走了，本人位置不该动: %v", pos)
 	}
-	// 到点（500ms）：不落服务端算的 104、不发记录。
-	settle := strings.Join(f.pump(500*time.Millisecond), " | ")
-	if strings.Contains(settle, "alldest(") || !near(f.npcPos(), adopted) {
+	// 到点（1200ms；中途 500ms 载体到期只摘载体）：不落服务端算的 104、不发记录，位置留在认下的落点。
+	settle := strings.Join(f.pump(1250*time.Millisecond), " | ")
+	if settle != "m169(i:1,s:buf_CantMove,npc,me,s:test_monster,s:,i:T64,i:0)" || !near(f.npcPos(), adopted) {
 		t.Fatalf("认过落点之后到点不该再落终点: %v %s", f.npcPos(), settle)
 	}
 	// 同一段位移里的第二次上报：不认、不回（女号包 738.115 震开之后，头一次上报回了停止
@@ -2054,7 +2092,7 @@ func TestControlAdoptsNpcKnockUpload(t *testing.T) {
 	if got := strings.Join(hitOne(t, f, "CS_jh_dldm07", 1, 1), " | "); !strings.Contains(got, wantRecord) {
 		t.Fatalf("下一段击退应从认下的落点 %v 算起（记录 %s）:\n%s", adopted, wantRecord, got)
 	}
-	f.pump(2100 * time.Millisecond)
+	f.pump(2800 * time.Millisecond) // 到点 1200ms + 认领期 1500ms 已过
 	f.take()
 	settled := f.npcPos()
 	f.s.handleZhaoshiEnd(f.pl, objectPositionUpload(104, 5, 200, 0, 2, id, owner))

@@ -239,11 +239,15 @@ func TestQuestPushPullSkillControl(t *testing.T) {
 	if got != want {
 		t.Fatalf("第 2 拍拉进帧序不符:\n got: %s\nwant: %s", got, want)
 	}
-	// 拉进在途：服务端位置还没动；0.85s 后到点，停在离玩家 0.5m 处、朝着玩家。
+	// 拉进在途：服务端位置还没动；滞空（2×4÷8＝1 秒）加 200ms 之后才到点——0.85 秒时弧线还在
+	// 半空（原按 MoveMS 850ms 落定，官服拉进之后到震飞记录之间没有落地记录），停在离玩家 0.5m 处、朝着玩家。
 	if pos := f.npcPos(); pos != [4]float64{101, 5, 200, 0} {
 		t.Fatalf("拉进在途时服务端位置不应变: %v", pos)
 	}
-	if got = wantText(f.pump(850 * time.Millisecond)); got != stopRecord(100.5, 5, 200, -1.571, 4, 8) {
+	if got = wantText(f.pump(850 * time.Millisecond)); len(got) > 0 {
+		t.Fatalf("拉进滞空 1 秒没到不该落定: %s", got)
+	}
+	if got = wantText(f.pump(350 * time.Millisecond)); got != stopRecord(100.5, 5, 200, -1.571, 4, 8) {
 		t.Fatalf("拉进到点记录不符（停止记录一条）: %s", got)
 	}
 	if pos := f.npcPos(); pos[0] < 100.499 || pos[0] > 100.501 || pos[3] < -1.572 || pos[3] > -1.57 {
