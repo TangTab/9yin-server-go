@@ -49,6 +49,15 @@ trigger_custom_6=1;trigger_action_speed;32; ,2.5,CS_fight_0h_jb_16
 - 判定帧 = `trigger_hitbreak / hitback / hitdown / hitout / hitclasp`；同刻多触发只算
   一击。`trigger_action_speed` 是变速，**复位到 1 倍也是变速，不是判定帧**。
 - 段内时刻 = `Σ 帧数 × (1000/30) / 当时速度`；多段招式前段时长累加为后段起点。
+- **触发行的帧号是动作内的绝对帧**（2026-12-15 订正；此前按段内相对帧读）：一段从
+  `起始帧` 起播，触发帧减掉它才是段内时刻。依据是官服抓包——`CS_wd_tjq08` 第 3 段
+  `fight_0h_jb_10;28;58`、判定 33：官服第 3 拍在 7.0 秒（旧读法 7934）；`CS_jh_tmjt02`、
+  `wuji_CS_jy_dqd02` 同此。落在起播之前 / 段长之外的触发播不到（审计报告
+  `triggers_before_start` / `triggers_past_segment`）。换读法后全表 1,083 个招式的判定
+  时刻提前（33 毫秒～6.7 秒），没有带起始帧的段的招式逐字段不变；**产物要重建才生效**
+  （`go run ./tools/datagen action -client <客户端资源根> -out <数据根>`）。官服对不上、
+  或客户端表缺触发的招另写在 `ini/Skill/HitBeats_Override.xml`（命中节拍订正，
+  `internal/actiondata` 装载时叠在产物上）。
 - 段号越界、帧号超出段长的触发忽略；清单外的同名招式按清单序首见胜出。
 
 对拍女号包（名义时刻 → 实测，差值为链路延迟）：
