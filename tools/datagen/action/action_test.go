@@ -2,8 +2,8 @@ package action
 
 // action_test.go 构建器测试：招式表方言 → 判定时刻折算（分段累计、
 // action_speed 变速、判定集 hitbreak ∪ hitback 同刻去重、变速复位不当
-// 判定），以及产物经服务端装载器回读一致。夹具照抄客户端招式表的真实
-// 节（GBK + CRLF）。
+// 判定、触发帧是动作内的绝对帧），以及产物经服务端装载器回读一致。夹具
+// 照抄客户端招式表的真实节（GBK + CRLF）。
 
 import (
 	"os"
@@ -70,7 +70,7 @@ Mark=518ffb5e
 	if len(files) != 1 || len(warnings) != 0 {
 		t.Fatalf("清单文件 %v、告警 %v", files, warnings)
 	}
-	entries, triggers := parse(files)
+	entries, triggers, _ := parse(files)
 	if len(entries) != 1 || triggers != 3 {
 		t.Fatalf("招式 %d 条、判定触发 %d: %+v", len(entries), triggers, entries)
 	}
@@ -102,7 +102,7 @@ trigger_custom_11=1;trigger_effect;39;cqgf04_01
 trigger_custom_12=1;trigger_effect;33;cqgf04_02
 Mark=cd313b3894c3a0a905b314acdb2b1b99
 `}))
-	entries, triggers := parse([]string{filepath.Join(dir, "zhaoshi_player.ini")})
+	entries, triggers, _ := parse([]string{filepath.Join(dir, "zhaoshi_player.ini")})
 	if triggers != 1 {
 		t.Fatalf("判定触发应为 1（变速复位不计）: %d", triggers)
 	}
@@ -151,13 +151,17 @@ trigger_custom_1=1;trigger_hitbreak;5;,
 	if len(files) != 2 || len(warnings) != 1 || !strings.Contains(warnings[0], "missing.ini") {
 		t.Fatalf("清单文件 %d、告警 %v", len(files), warnings)
 	}
-	entries, triggers := parse(files)
+	entries, triggers, dropped := parse(files)
 	if len(entries) != 2 {
 		t.Fatalf("招式 %d 条: %+v", len(entries), entries)
 	}
 	// 判定触发按源表计（5 条，含 3 条越界后被忽略的）。
 	if triggers != 5 {
 		t.Fatalf("判定触发应为 5: %d", triggers)
+	}
+	// 播不到的只有那条超出段长的（40 > 29）；段号越界的不计。
+	if dropped != (dropCounts{pastSegment: 1}) {
+		t.Errorf("播不到的触发计数 = %+v, want 段长之外 1", dropped)
 	}
 	basic, dupe := entries[0], entries[1]
 	if basic.id != "zs_normal_00_01" {
@@ -174,6 +178,108 @@ trigger_custom_1=1;trigger_hitbreak;5;,
 	}
 	if dupe.source != "zhaoshi_player_2.ini" || !reflect.DeepEqual(dupe.frameList(), []int{10}) || len(dupe.hitTimes()) != 0 {
 		t.Errorf("同名招式应取清单序首见: %+v", dupe)
+	}
+}
+
+// 触发行写的是动作内的绝对帧（2026-12-15 订正）：一段从起始帧起播，触发帧减掉它才是
+// 段内时刻——开太极 [CS_wd_tjq08] 第 3 段 `fight_0h_jb_10;28;58`、判定 33：官服第 3 拍在
+// 施放后 7.0 秒（6833 ＋ 167；按相对帧是 7934）。起播之前的触发播不到、段长之外的不播
+// （都计数进审计报告）；变速触发的帧同样减起始帧。
+func TestTriggerFramesAreActionAbsolute(t *testing.T) {
+	dir := tableDir(writeTree(t, map[string]string{"zhaoshi_player.ini": `
+[CS_wd_tjq08]
+1=fight_fzq_bz_03;0;140;-1;0.6375;1
+2=Test0001;0;65;0.6375;0.12;1
+3=fight_0h_jb_10;28;58;0.12;-1;1
+trigger_custom_1=3;trigger_hitbreak;33; ,
+trigger_custom_5=1;trigger_hitbreak;10; ,
+trigger_custom_16=2;trigger_hitbreak;40; ,
+Mark=54f32e335a6784792add557273561580
+
+[shift_speed]
+1=a;20;40;-1;-1;1
+trigger_custom_1=1;trigger_action_speed;30; ,2,a
+trigger_custom_2=1;trigger_hitbreak;25; ,
+trigger_custom_3=1;trigger_hitbreak;60; ,
+trigger_custom_4=1;trigger_hitbreak;19; ,
+trigger_custom_5=1;trigger_hitbreak;61; ,
+
+[dead_only]
+1=a;10;10;-1;-1;1
+trigger_custom_1=1;trigger_hitbreak;3; ,
+`}))
+	entries, triggers, dropped := parse([]string{filepath.Join(dir, "zhaoshi_player.ini")})
+	if triggers != 8 {
+		t.Fatalf("判定触发按源表计应为 8（含 3 条播不到的）: %d", triggers)
+	}
+	if dropped != (dropCounts{beforeStart: 2, pastSegment: 1}) {
+		t.Errorf("播不到的触发计数 = %+v, want 起播之前 2 / 段长之外 1", dropped)
+	}
+	byID := map[string]*entry{}
+	for _, e := range entries {
+		byID[e.id] = e
+	}
+	// 前两段 4667 ＋ 2167；第 3 段 (33 − 28) × 33ms。
+	if got := byID["CS_wd_tjq08"].hitTimes(); !reflect.DeepEqual(got, []int{333, 6000, 7001}) {
+		t.Errorf("开太极判定时刻 = %v, want [333 6000 7001]", got)
+	}
+	if got := byID["CS_wd_tjq08"].length(); got != 8767 {
+		t.Errorf("开太极总时长 = %d, want 8767", got)
+	}
+	// 第 30 帧（段内第 10 帧）起 2 倍速：25 → 段内第 5 帧 = 167ms；60 → 段内第 40 帧 = 333 ＋ 500；
+	// 19 在起播之前、61 超出段长，都不播。
+	if got := byID["shift_speed"].hitTimes(); !reflect.DeepEqual(got, []int{167, 833}) {
+		t.Errorf("带起始帧的变速段判定时刻 = %v, want [167 833]", got)
+	}
+	if got := byID["shift_speed"].length(); got != 833 {
+		t.Errorf("带起始帧的变速段总时长 = %d, want 833", got)
+	}
+	if got := byID["dead_only"].hitTimes(); len(got) != 0 {
+		t.Errorf("起播之前的判定不该播: %v", got)
+	}
+	// Run 的审计报告带着这两个计数。
+	out := t.TempDir()
+	report := filepath.Join(out, "actiongen-report.json")
+	if err := Run(Options{Client: filepath.Dir(filepath.Dir(dir)), Out: out, ReportPath: report, Verify: true}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	raw, err := os.ReadFile(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"triggers_before_start": 2`, `"triggers_past_segment": 1`} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("审计报告应带 %s:\n%s", want, raw)
+		}
+	}
+}
+
+// 真实招式表（客户端资源根由环境变量 NINEYIN_ACTION_CLIENT 指定；没设就跳过）：官服抓包
+// 对过拍时刻的四招在绝对帧读法下的判定时刻。开太极两招、CS_jh_tmjt02 见官服群战包
+// （包注释），数字同 docs/combat/技能命中效果与控制建模.md v1.11。
+func TestRealTreeCaptureVerifiedActions(t *testing.T) {
+	client := strings.TrimSpace(os.Getenv("NINEYIN_ACTION_CLIENT"))
+	if client == "" {
+		t.Skip("没设 NINEYIN_ACTION_CLIENT（客户端资源根，含 ini/action）")
+	}
+	files, _ := includeFiles(filepath.Join(client, "ini", "action"))
+	if len(files) == 0 {
+		t.Skipf("招式表缺席 %s", client)
+	}
+	entries, _, _ := parse(files)
+	got := map[string][]int{}
+	for _, e := range entries {
+		got[e.id] = e.hitTimes()
+	}
+	for id, want := range map[string][]int{
+		"CS_wd_tjq08":      {333, 6000, 7001}, // 官服第 3 拍：m20 后 6.97～7.08 秒
+		"wuji_CS_wd_tjq08": {333, 6967},       // 客户端表第 2 段没有判定触发（订正表补那一拍）
+		"CS_jh_tmjt02":     {367, 1300},       // 官服拍间距 0.92 秒
+		"wuji_CS_jy_dqd02": {200, 767},        // 官服首击 0.23 秒
+	} {
+		if !reflect.DeepEqual(got[id], want) {
+			t.Errorf("%s 判定时刻 = %v, want %v", id, got[id], want)
+		}
 	}
 }
 

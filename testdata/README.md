@@ -148,10 +148,13 @@ structgen 的容错链（剥非法注释 / 补裸数字属性）保留未删—�
 `tools/datagen action` 把客户端招式表 `ini/action/zhaoshi_*.ini` 离线编译为
 `ini/Action/zhaoshi_hits.xml`（一招一行：`Actions` 各段动作名 / `Frames` 各段帧长 /
 `Hits` 判定时刻毫秒 / `Length` 总时长）。判定帧 = `trigger_hitbreak ∪ hitback`（同刻
-去重），30fps，按 `trigger_action_speed` 变速折算；12,770 招、1.3MB。服务端只读
+去重），30fps，按 `trigger_action_speed` 变速折算；**触发行的帧号是动作内的绝对帧**，
+减掉段的起始帧再折算（2026-12-15 订正，对得上官服；起播之前 / 段长之外的不播）；
+12,970 招、1.5MB。服务端只读
 产物（装载器 `internal/actiondata`）——战斗链按技能的 `HitAction` 取判定时刻调度
-每击结算；产物缺席时全部查询落空，按流程包 `HitTime` 回退。再生命令：
-`go run ./tools/datagen action`。
+每击结算；产物缺席时全部查询落空，按流程包 `HitTime` 回退。部署根里是散文件
+（`Res\ini\action\zhaoshi_hits.xml`），仓内只在打包层里带一份旧构建。再生命令：
+`go run ./tools/datagen action -client <客户端资源根> -out <数据根>`。
 
 ## ini/Item/ — 物品配置（九阴构建产物，黑金物品配置格式）
 
