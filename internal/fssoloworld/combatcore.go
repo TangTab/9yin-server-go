@@ -5,6 +5,7 @@ package fssoloworld
 
 import (
 	"encoding/binary"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -79,12 +80,19 @@ func (s *Server) combatLua() *combatLua {
 		// 属性公式行的求值引擎与结算引擎用同一份 specs（内容不漂移），各在各的
 		// Lua 状态里（attrformula.go 只在它上面调 EvalFormula）。
 		lua.attrEngine = script.NewEvalEngine(specs, s.trace)
+		beats := "无产物"
 		if catalog, err := actiondata.Load(); err == nil {
 			lua.actions = catalog
+			// 命中节拍订正表叠了几行；写坏了是产物照用、订正弃用——在这里留痕。
+			if n, overrideErr := catalog.BeatsOverride(); overrideErr != nil {
+				beats = fmt.Sprintf("订正表弃用: %v", overrideErr)
+			} else {
+				beats = fmt.Sprintf("%d 行订正", n)
+			}
 		}
 		s.lua = lua
-		s.trace("combat lua: 公式 %d 条（装载期跳过 %d，不可转译 %d 条 %v）脚本根=%q 招式节拍=%t",
-			installed, skipped, len(untranslatable), untranslatable, root, lua.actions != nil)
+		s.trace("combat lua: 公式 %d 条（装载期跳过 %d，不可转译 %d 条 %v）脚本根=%q 招式节拍=%t %s",
+			installed, skipped, len(untranslatable), untranslatable, root, lua.actions != nil, beats)
 	})
 	return s.lua
 }
@@ -388,7 +396,8 @@ func playerValue(who *Player) entergen.CustomValue {
 	return entergen.CustomObject(id.objectID, id.ownerID)
 }
 
-// deliver 帧汇的投递：机器人走它的出口（白名单内的自己帧会转给对端）；真人直发
+// deliver 帧汇的投递：机器人走它的出口（白名单内的自己帧会转给对端；受众已经直收过的
+// 公共帧不走到这里，见 flush）；真人直发
 // ——不再过本人的镜像，带主体的公共帧由帧汇自己分发给对端，过镜像就是双份。私有帧
 // 例外（mirror=true）：受击者的私有帧里夹着公开状态位（倒地清招的 CurSkillTarget /
 // CurSkillCanNoLimit、摘 buff 的 CantBeSkillLocked，pvp.go cancelCastOnFall），私有帧
@@ -443,17 +452,17 @@ func (k *frameSink) npcProp(f *npcFighter, name string, value entergen.PropertyV
 		[]entergen.IndexedProperty{entergen.NamedProperty(name, value)}))
 }
 
-// killNpcLocked 把 NPC 战斗体切进死亡态并作废在途起手 / 硬直 / 追击标志。
+// killNpcLocked 把 NPC 战斗体切进死亡态并作废在途起手 / 受控位移 / 追击标志。
 // 调用方持 f.mu；返回死亡前是否处于移动、巡逻或受控状态（需清 State=""）以及
 // 是否正在施法（需清 CurSkillID="" / CurSkillTarget=0）。
 func killNpcLocked(f *npcFighter, now time.Time) (clearState, wasCasting bool) {
-	clearState = f.moving || f.spawn.Schedule != nil || now.Before(f.stunUntil)
+	clearState = f.moving || f.spawn.Schedule != nil || f.ctrlState != ""
 	wasCasting = f.cast != nil
 	f.dead, f.deathAt = true, now
 	f.cast, f.moving, f.target, f.wakeDue = nil, false, 0, false
-	f.stunUntil = time.Time{}
+	f.ctrlState = ""
 	f.castSeq++
-	f.stunSeq++
+	f.knockSeq++
 	f.deathSeq++
 	return clearState, wasCasting
 }
@@ -743,6 +752,17 @@ func (k *frameSink) flush() {
 	mirror := k.audience != nil && k.s.selfMirrorOn(k.audience)
 	var public [][]byte
 	for _, frame := range k.frames {
+		if frame.who != nil && frame.noMirror && frame.who.bot != nil {
+			// 主体是机器人（AI 玩家）且调用方标了不走它的出口（control.go victimFrame）：
+			// 受众直收，其余对端直接发（经出口会把这一帧再转给受众一遍）。
+			if !frame.private && k.audience != nil && k.audience != frame.who {
+				k.s.sendToClient(k.audience, frame.data)
+			}
+			if frame.toSelf {
+				k.s.presenceSendExcept(frame.who, frame.data, k.audience)
+			}
+			continue
+		}
 		if frame.who == nil {
 			// 老口径：本人收全部（私有帧也只到本人）。
 			if k.audience != nil {
@@ -768,7 +788,13 @@ func (k *frameSink) flush() {
 				k.s.sendToClient(k.audience, frame.data)
 			}
 			if frame.toSelf {
-				k.deliver(frame.who, frame.data, frame.private)
+				if frame.who.bot != nil && !frame.private && k.audience != nil && botMirrorForwards(frame.who, frame.data) {
+					// 主体是机器人（AI 玩家）、受众刚直收了这一帧：出口会转的那些（白名单内、关于它
+					// 自己的）只发给其余对端——经出口会把同一帧再转给受众一遍（命中帧双份）。
+					k.s.presenceSendExcept(frame.who, frame.data, k.audience)
+				} else {
+					k.deliver(frame.who, frame.data, frame.private)
+				}
 			}
 		}
 		if frame.toPeers && frame.who.bot == nil {

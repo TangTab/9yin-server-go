@@ -159,6 +159,8 @@ type combatBuff struct {
 	cmdSubs    []int
 	cmdLimit   int // EffectType 2 的事件次数上限（EffectTimer 当次数）
 	hits       int
+	// ctrl 受控标记：这项 buff 是命中受控的载体时非 nil（control.go）。
+	ctrl *controlTag
 }
 
 // fightRelation fight_relation_rec 一行：对手对象 → 最近刷新时刻。
@@ -211,6 +213,19 @@ type playerLive struct {
 	attacker     uint64
 	attackerName string
 	buffs        []combatBuff
+	// knocks 自进场以来被击退的累计次数（c78 的 N）；ctrlState 受控期间推着的 State
+	//（空 = 没推；control.go）。
+	knocks    int
+	ctrlState string
+	// moveUntil 受控位移窗口的截止（control.go knockPlayer）：窗口里带位移的受控不封行走——
+	// 位移由受击者客户端演、落点靠它的行走上报；过了窗口照封（零 = 没在位移）。
+	moveUntil time.Time
+	// 受控位移在途（control.go knockPlayer；与 npcFighter 的同名三项同义）：knockPending 这一段还没到点，
+	// knockFrom 这一段的起点、knockTo 它的终点——在途又挨了一段位移时，从这一段开始没上报过的从 knockTo
+	// 算起，到点时按 knockFrom 判上报过没有。
+	knockPending bool
+	knockFrom    [4]float64
+	knockTo      [4]float64
 }
 
 // npcCast NPC 一次起手。
@@ -246,11 +261,24 @@ type npcFighter struct {
 	hurtBy   map[uint64]bool // 近期攻击者（击杀归属）
 	skills   []npcSkillRef   // 技能表（npcSkills 懒建）
 	moving   bool            // 追击/回归中（State=run 已下发）
-	// 受控（combatcontrol.go）：硬直截止与序号；自出生以来被击退的累计次数
-	// （c78 的 N，重生归零）。
-	stunUntil  time.Time
-	stunSeq    int
+	// 受控位移（control.go）：knockbacks 自出生以来被击退的累计次数（c78 的 N，重生
+	// 归零）；knockSeq 位移代次（到位回调防串，死亡 / 重生作废）。
 	knockbacks int
+	knockSeq   int
+	// 受控位移期间客户端上报的落点（C2S m914 带对象句柄；control.go knockAdopted）：
+	// knockOpen 可认的截止时刻（零 = 没在位移）、knockFrom / knockRange 起点与可认的
+	// 距离、knockMove 回停止记录要的运动参数、knockAdopted 认过（到点不再落终点）；
+	// knockPending / knockTo 这一段还在途（没认过落点、也没到点）与它的终点——在途又挨了
+	// 一段位移时从它算起。
+	knockOpen    time.Time
+	knockFrom    [4]float64
+	knockRange   float64
+	knockMove    knockMoveParams
+	knockAdopted bool
+	knockPending bool
+	knockTo      [4]float64
+	// ctrlState 受控期间推着的 State（空 = 没推；control.go）。
+	ctrlState string
 	// luaData Lua 临时数据（nx_*_data；luahost.go；懒建）
 	luaData map[string]script.DataEntry
 	// luaBoxes Lua 容器视图缓存（ShopBox；luahost.go containerObject）
@@ -281,12 +309,17 @@ type npcFighter struct {
 // m24 17 / m18 这些关于它的公共帧要进它自己的线路），互见的对端收（toPeers，
 // 跳过 audience 与主体本人）。机器人主体不转对端（它的出口 botmirror.go 自己
 // 会转）。who 为空＝老口径：公共帧只随 NPC 主体的可见性广播。
+//
+// noMirror（control.go victimFrame）：主体是机器人时不走它的出口，直接发给其余对端——
+// 出口只转白名单里的帧（位移记录 0x21 不在内），而受众在帧汇下发时已经直收到一份，
+// 经出口转的帧会再给它一遍。
 type combatFrame struct {
-	data    []byte
-	private bool
-	who     *Player
-	toSelf  bool
-	toPeers bool
+	data     []byte
+	private  bool
+	who      *Player
+	toSelf   bool
+	toPeers  bool
+	noMirror bool
 }
 
 // damageSource 一次伤害的来源描述（m24 17 的技能段）。

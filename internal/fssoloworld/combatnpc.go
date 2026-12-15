@@ -139,8 +139,9 @@ func (s *Server) npcThink(f *npcFighter) {
 		}
 		return
 	}
-	if now.Before(f.stunUntil) {
-		// 受击硬直 / 击退在途（combatcontrol.go）：不动手，硬直接束时再接上。
+	if npcControlledLocked(f) {
+		// 受控在身（击晕 / 定身 / 击退在途……，control.go）：不动手，最后一个受控
+		// 载体被摘时再接上（controlEnded）。
 		f.mu.Unlock()
 		return
 	}
@@ -401,11 +402,23 @@ func (s *Server) npcResolveHit(f *npcFighter, seq int, ref npcSkillRef, plan hit
 			entergen.CustomString(class), entergen.CustomString(pl.Name), entergen.CustomString(f.spawn.ConfigID),
 			entergen.CustomInt(int32(btoi(result.Crit))))
 	}
-	// NPC 命中附带 debuff（破架等）：判定簇之后、m205 之前，被招架的一击
-	// 同样生效（combatreact.go npcHitSpecs；帧序 jn1 3229-3247）。
+	// NPC 命中附带受控（破架等，control.go）：判定簇之后、m205 之前；破架技被招架的
+	// 一击同样生效（帧序 jn1 3229-3247）。破架的松开簇直发玩家（不经本汇），所以玩家在
+	// 格挡态时先把挂载簇发出去，保证官服帧序（挂 buf_CantParry → 摘 BuffInParry）；不在
+	// 格挡态就不必拆包。
 	if !result.Miss {
-		if spec := npcHitSpecOf(ref.def.ID); len(spec.buffs) > 0 || spec.breakParry {
-			s.applyNpcHitSpec(pl, f, spec, sink)
+		at := hitBeat{index, len(plan.times)}
+		// 受控行按 NPC 这一招的等级查（不是受击玩家的——它没学过就一律成了 1 级）。
+		if control := s.controlAt(ref.def.ID, ref.def.Level, at, nil); control != nil {
+			breaks := controlBreaksParry(control)
+			s.applyHitControl(sink, playerVictim(pl), control, npcHandle(f), nil, npcPos, sink.npcValue(f), at, result.Parried)
+			pl.parryMu.Lock()
+			parrying := pl.parrying
+			pl.parryMu.Unlock()
+			if breaks && parrying {
+				sink.flush()
+				s.setParrying(pl, false)
+			}
 		}
 	}
 	sink.pubCustom(205, sink.npcValue(f), entergen.CustomString(ref.def.ID), sink.playerObject())
@@ -661,9 +674,10 @@ func (s *Server) npcRespawn(f *npcFighter, deathSeq int) {
 	f.dead, f.hp, f.buffs = false, f.maxHPLocked(), nil
 	f.bruise, f.hpShown, f.hitShown = 0, -1, -1 // 重新物化：血条从头来（combatcore.go npcHurtAllProps）
 	f.logic, f.target, f.cast, f.fightAt, f.moving = logicNormal, 0, nil, time.Time{}, false
-	f.stunUntil, f.knockbacks = time.Time{}, 0
+	f.knockbacks, f.knockSeq = 0, f.knockSeq+1                              // 击退计数重来；死前的位移到位回调作废
+	f.knockOpen, f.knockAdopted, f.knockPending = time.Time{}, false, false // 死前那段位移的落点上报也不再认
+	f.ctrlState = ""
 	f.duel = nil   // 对打状态从头来（npcduel.go）
-	f.stunSeq++    // 死前的硬直收尾回调作废
 	f.gather = nil // 采集点回场：次数簿记重来（lifegather.go）
 	f.pos = [4]float64{float64(f.spawn.X), float64(f.spawn.Y), float64(f.spawn.Z), float64(f.spawn.Orient)}
 	spawn := f.spawn

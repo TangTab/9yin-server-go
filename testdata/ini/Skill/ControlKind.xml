@@ -1,0 +1,209 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--命中控制种类（手维护；数据根 ini\Skill\ControlKind.xml，仓内先落散文件、并入资源层后经 res 读）。
+
+    招式命中附带的控制（击晕 / 定身 / 击退……）按种类定义。招式这一维在
+    Skill_HitEffect.xml（tools/datagen hiteffect 按招式描述生成）与
+    HitEffect_Override.xml（手维护订正）里，一行只写种类 ID、时长、几率、拍号。
+    Go 只留通用引擎（internal/fssoloworld/control.go）：种类表说封什么、挂什么、
+    推什么帧。帧形与证据强度见 docs/combat/技能命中效果与控制建模.md。
+
+    一行的列：
+      ID          种类 ID（行键）
+      Name        中文名
+      Words       招式描述里的词（| 分隔）。生成器拿它把描述解析成效果；同一个词不能
+                  属于两个种类
+      Enabled     1 / 0：整个种类的开关（关了生成器不产这一类、引擎不认这一类）
+      DefaultMS   描述没写时长时的受控时长（毫秒）
+      BriefMS     描述写的是「短暂 / 数秒」时的时长（缺省取 DefaultMS）
+      MaxMS       受控时长上限（描述写了更长的按它截）
+      Block       服务端闸封哪些动作（逗号分隔）：move 行走 / skill 出招（含普攻）/
+                  item 用道具 / qinggong 轻功 / parry 招架 / attack 普攻
+      Props       受控期间给目标置位的属性位（逗号分隔）：玩家进属性面板（按 diff 推给
+                  客户端），NPC 进属性容器。载体 buff 自带这些位的不重复加
+      Buff        兜底载体 buff：招式族里没有对得上种类的 buff 时挂它（空 = 必须由
+                  效果行指定）。受控的时长、摘除都跟着这个 buff 走
+      State       受控期间推给目标的 State（空 = 不推；效果行写了取行的）。客户端收到非空 State 就直接
+                  播那个动作，与 c78 / c79 的受击通道是两套——位移受击不要在这里写动作名（官服 155 条
+                  c78 同刻没有 State；hurt_spitout 只跟 LogicState=121 重伤一起出现，不归这里）
+      StateMS     State 保持多久（毫秒）；不写或 0 = 到受控结束才复位。写了就是短暂的受击反应态：
+                  到点先清（换成身上别的受控该显示的）、受控照旧
+      Interrupt   1 = 落地时打断目标在途的施放
+      IgnoreParry 1 = 被招架住的一击也照样落控。缺省（不写）是招架住就不受控；效果行写了
+                  Unparried（描述「未招架」）的仍然挡。击飞开着的依据是用户裁决（2026-12-13：
+                  「招架会防住大量效果，但防不了击飞——会挡住伤害，但击飞的效果在」）；两份
+                  官服包里没有被招架后接着击飞的样本
+      Immune      目标身上带这个属性位时不受这一种控制（空 = 只看霸体位 CantHitEffect）
+      Hurt        受控开始时给目标推的受击动作（m18 的动作名；空 = 不推）
+      Down        受控开始时发的击倒帧（m24 子码；不写或 0 = 不发）。官服群战包 156 条击倒帧
+                  形如 [受击者, 4, 攻击者, 1, 时长毫秒, 受击者朝向]，前有 c56、后有受击者的
+                  位置帧（0x1F，朝向与帧里那个角相同），同刻不推 State——倒地与起身由客户端
+                  按这一帧自己演；时长＝这一处受控的时长
+      Move        位移形态：空 = 原地 / push 击退（离开攻击者）/ launch 击飞（离开攻击者）/
+                  pull 拉近（拉向攻击者）。帧按受击者分通道，见下面三列
+      Dist        位移距离（米）：从目标站的地方沿「攻击者 → 目标」再挪这么远；DistAbs="1"
+                  时是停在离攻击者这么远；pull 恒按「停在离攻击者这么远」算，已经贴进这么
+                  近的照挪这么远（穿过攻击者停到另一侧）；MoveMS 位移到位时长（毫秒）
+      Speed Motion2 Motion3 MoveFlags StopFlags Rotate
+                  位移记录（AllDest）的运动参数：速度、跳起速度、重力、移动记录的移动标志位、
+                  停止记录第一条的标志位（第二条恒 0x600；击飞落定是落地三条，第三条恒 0x700）。
+                  Speed 不写或 0 = 按距离 ÷ 滞空时间（2 × 跳起速度 ÷ 重力）推导，受击者恰好在落地那一刻
+                  飞满 Dist。官服现在的击飞记录不是这样填的（终点多是方向标，实际落点 = 速度 × 滞空），
+                  本服按这个式子让距离与速度自洽；行里 Speed 与 Dist 都写的，按客户端的规则飞的是
+                  Dist 与「Speed × 滞空」的小者（2026-12-14 复审）。Rotate 位移记录的转向（弧度），不写 =
+                  转一周 −2π；官服两种都有、按招走（群战包 32 条击飞记录 +2π 22 条、−2π 10 条；开太极
+                  拉进 −2π、第 3 拍 +2π），效果行里按招写
+      （没有朝向列：位移记录的朝向恒是运动方向。早先照官服击飞函数的同名列加过 FaceType，写 0 把记录朝向
+       翻成运动方向 + π——与抓包相反，2026-12-14 复审撤掉；表里残留的这一列不读）
+      MoveAction  位移帧带的动作名：c78 的起手动作用（击飞；空 = 客户端缺省 hurtout → hurtouting，
+                  官服另有 hurtout1 / hurtout2）、c79 的受击动作（击退 hurt_f_1_l、拉近空）
+      PlayerEvent 真人 / 机器人受击者的位移帧子码：不写 = 78（击飞：c56 → [受击者, 78, 攻击者,
+                  动作, "", N, 1e8]）；79 = 击退 / 拉近（c56 → [受击者, 79, 攻击者, 动作]）
+      NoRecord    1 = 真人受击者不发位移记录、服务端不替它落点（官服：c79 通道的玩家线路只有
+                  c56 → c79，位移由受击者客户端演、落点靠它的行走上报）。机器人没有客户端替它演，
+                  照发记录。击飞通道（c78）官服对真人同刻发位移记录，不要写这一列
+      NPC 受击者不看 PlayerEvent / NoRecord：一律 c56 → [怪, 78, 攻击者, "", "", N, 1e8] → 位移记录
+                  （击退、拉近、击飞形态的都有官服样本）→ 落定回停止记录对，一直没上报的到点发一条。
+                  落地三条只发给真人 / 机器人受击者（2026-12-14 订正 v1.7「NPC 吃击飞落定发三条」：官服
+                  对 NPC 吃击飞形态的记录回的是对——女号包 758.474 → 759.132）
+      m24 13 不在这张表里：它是客户端的「无效」飘字（ini/ui/fightword/fightword.ini 的 self_Flop /
+      other_Flop 用 fight\wuxiao_*.png），官服在控制落不到 NPC 身上时发（怪吃击倒、木桩吃击飞、
+      目标已死的击杀簇），条件没有判据。本服只在击杀簇按抓包清单发（combatreact.go hitSpecs 的
+      deathMark）；早先「NPC 击飞只发 m24 13」是读错了（2026-12-14 审查撤掉）-->
+<Object>
+  <!--击晕类。State=hurt_stun_2 是官服受击硬直态（女号包 731.440；群战包 hurt_stun_2×12，
+      恢复中位 2.62 秒）。属性位六件＝真实树 220 个全控 buff 的行集（buf_xuanyun 同）。-->
+  <Property ID="stun" Name="击晕" Words="击晕|眩晕|晕眩|昏迷|点穴|冰冻|冻结|魅惑|失去行动|全身麻痹|周身麻痹|无法移动和出招"
+            Enabled="1" DefaultMS="3000" BriefMS="1500" MaxMS="20000"
+            Block="move,skill,item,qinggong,parry,attack"
+            Props="CantMove,CantUseSkill,CantUseItem,CantUseQingGong,CantParry,CantAttack"
+            Buff="buf_xuanyun" State="hurt_stun_2" Interrupt="1"/>
+  <!--定身：只封行走。属性位 CantMove＝真实树 522 个定身类 buff 的行集。不打断出招。-->
+  <Property ID="root" Name="定身" Words="定身|定住|束缚|无法移动|不能移动"
+            Enabled="1" DefaultMS="3000" BriefMS="1500" MaxMS="20000"
+            Block="move" Props="CantMove" Buff="buf_cant_cantmove_01"/>
+  <!--封招：只封出招（普攻也是技能）。-->
+  <Property ID="silence" Name="封招" Words="封招|沉默|无法出招|不能出招"
+            Enabled="1" DefaultMS="3000" BriefMS="1500" MaxMS="20000"
+            Block="skill" Props="CantUseSkill" Buff="buf_cant_cantcirculate_01"/>
+  <!--禁轻功。-->
+  <Property ID="banqinggong" Name="禁轻功" Words="禁轻功|无法使用轻功"
+            Enabled="1" DefaultMS="4000" BriefMS="1500" MaxMS="20000"
+            Block="qinggong" Props="CantUseQingGong" Buff="buf_jiankong_jinqinggong"/>
+  <!--不可招架。buf_CantParry 是破架技（default_break_parry_skill / CS_wd_tjj05）官服抓包
+      挂的那一个（jn1 146.284 / 队伍包 2921.338）。-->
+  <Property ID="noparry" Name="不可招架" Words="不可招架|无法招架|不能招架"
+            Enabled="1" DefaultMS="3000" BriefMS="1500" MaxMS="20000"
+            Block="parry" Props="CantParry" Buff="buf_CantParry"/>
+  <!--缴械：封普攻。兜底 buff buf_cant_disarm_01 自身不带属性行，CantAttack 由引擎补。-->
+  <Property ID="disarm" Name="缴械" Words="缴械|无法攻击|无法使用武器攻击"
+            Enabled="1" DefaultMS="3000" BriefMS="1500" MaxMS="20000"
+            Block="attack" Props="CantAttack" Buff="buf_cant_disarm_01"/>
+  <!--击退：位移形态 push。按受击者分通道（官服两份包，2026-12-14 订正）：
+      真人 / 机器人  c56 → [受击者, 79, 攻击者, "hurt_f_1_l"]。群战包 289 条 c79 全是玩家受击者，形如
+                      c56 → [受击者, 79, 攻击者, "hurt_f_1_l" | ""]（CS_jh_jsjf03「可持续击退、击晕」、
+                      wuji_CS_xt_gqml03「昏迷」是 hurt_f_1_l），同刻没有位移记录、位置只经 0x2C 批同步——
+                      服务端不替它走，落点靠它的行走上报。c79 是通用的受击硬直帧（重击 / 击晕 / 拉近
+                      的招也发），纯击退没有单独的样本，按这一形取
+      NPC            c56 → [怪, 78, 攻击者, "", "", N, 1e8] → 位移记录 → 客户端上报落点 → 停止记录对
+                      （女号包 737.115 → 737.174 → 738.481）。运动参数取自那一拍：速度 2、跳起速度 4、
+                      重力 8。距离与时长是缺省值，产物行写了 Dist 的按行覆写；抓包那一招的震开（停在
+                      5.5 米外 / 700 毫秒）是任务技能的专属参数，在 HitEffect_Override.xml 里。
+      击退不封招（群战包：击退后可立即反击），受控时长只是滑行期间的行走闸。-->
+  <Property ID="push" Name="击退" Words="击退|震退"
+            Enabled="1" DefaultMS="500" MaxMS="20000"
+            Block="move" Props="CantMove" Buff="buf_CantMove" Immune="CantHitBackEffect"
+            Move="push" Dist="3" MoveMS="500" Speed="2" Motion2="4" Motion3="8"
+            MoveFlags="0x2602" StopFlags="0xa" MoveAction="hurt_f_1_l" PlayerEvent="79" NoRecord="1"/>
+  <!--击飞：位移形态 launch。按受击者分通道（官服两份包，2026-12-14 订正；早先「c56 + c79 +
+      State=hurt_spitout」取自群战包 9 个 1.967 秒的样本，那是 LogicState=121 重伤的受击态，不是击飞）：
+      NPC / 真人 / 机器人  同一条路：c56 → [受击者, 78, 攻击者, 动作, "", N, 1e8] → 位移记录（与 c78 同刻）→
+                      落地停止记录。官服击飞函数（FsGame.dll 的 PlayHitOut，效果表 FuncNo 16「选定目标击飞」）
+                      不分受击者类型：免疫位（Dead / CantBeLtd / CantBeLtdHitMove）没挡住就调内核 Jump 发位移
+                      记录，同刻把 (角度, 重力, 跳起速度, 终点) 自定义给客户端。客户端的 c78 处理函数只往
+                      受击者对象上挂 hitout_action / hitout_loop（动作空 = 缺省 hurtout → hurtouting，落地接
+                      hurtdowning_01 → 倒地）。同刻不推 State。
+                      2026-12-14 订正 v1.5「真人没有位移记录」：群战包 240 处击飞里 22 处旁观者收到了受击者
+                      的记录，其中 7 处与 c78 同一毫秒（480.999、525.966、532.145、1064.500、1113.618、
+                      1558.365、2555.990 的 +0.000），只可能是服务端发的；其余没收到（推断是受击者在位移
+                      同步范围外，没有验证）。（2026-12-14 复审订正：早先写 41 处、5 处同刻。）
+      位移记录（AllDest，三种受击者同形；字段取自官服 2014 版的击飞函数 PlayHitOut，现在的官服有两处不同，见下）：
+        跳起速度 / 重力  = KnockFlySpeed / |GravityParam|（种类表 Motion2 / Motion3）
+        终点            = 受击者位置 + (sin, cos)(angle) × KnockFlyDistance（Dist）；angle = atan2(受击者 −
+                          攻击者 的 Δx, Δz)，即背离攻击者（自身命中时取自身朝向 + HitOutAngle + π）
+        滞空时间        = 2 × 跳起速度 ÷ 重力；官服要求滞空时间不为 0（跳起速度、重力都不为 0）
+        速度            2014 版 = Distance ÷ 滞空时间（受击者恰好在落地那一刻到终点）——Speed 不写时本服照此推导，
+                          让距离与速度自洽。现在的官服不是这样填的（2026-12-14 复审订正，早先写「群战包对得上」
+                          是错的）：32 条击飞记录里终点多数在起点外 5 米，速度却各不相同（0～12），量出来的落点
+                          是速度 × 滞空（5.5 × 0.6 = 3.30 米、1 × 0.53 = 0.53 米，起点可靠的两处）——终点
+                          只是方向标，客户端实际水平位移 = 速度 × 滞空、不超过到终点的距离；速度 0 的是原地抛起
+        朝向            恒是运动方向（2026-12-14 复审订正 v1.6 的「运动方向 + π」）：带抛起的 22 条里 14 条有
+                          起跳前位置的，起点连终点的方向与记录朝向逐一吻合（误差 ≤ 0.03 弧度）；效果表的
+                          FaceType 只进发给受击者客户端的自定义，不进记录。不抛起的一族（跳起速度 0、重力 15、
+                          速度 0、终点离起点 0～10 米，10 条）记录朝向是受击者原来的朝向
+        落定            真人受击者：落地三条 0xa / 0x600 / 0x700（群战包六处记录齐全的落地）：飞行朝向 d → 0xa 是
+                          d + π 折回 [0, 2π)、0x600 是 d − π 的原值（可以是负的）、0x700 是 d；落地晚于击飞记录
+                          0.45～1.35 秒。受击者落地后面朝攻击者（飞行朝向 + π）；NPC 受击者同此（女号包 738.115
+                          五个怪的落地上报朝向 = 各自记录朝向 − π），但落定记录是停止记录对（2026-12-14 订正
+                          v1.7：三条只有真人受击者的样本）
+        标志            官服 2014 版传 Jump 的 0x1a00（击退是 0x1900，差的那一位 0x100 = 有抛起）；现在的官服
+                          首条 0x2602、受击者客户端飞行中上报的转发 0x2b03、落地 0xa / 0x600 / 0x700；转向 ±2π
+                          两种都有（+6.28 22 条、−6.28 10 条），种类 / 效果行的 Rotate 列按招写，不写 −2π
+        锁              官服挂 KnockFlyLockBuffer（缺省 buf_trigger_locked），生命期 = KnockFlyLockTime +
+                          滞空毫秒数（锁从落地后开始算；表里多数写 1000 毫秒）。本服的受控时长是 DurMS（从命中起算）
+      缺省取 15 / 30、距离 2 米、MoveMS 1200（滞空 1000 毫秒 + 200）：官服 2014 版效果表里玩家招式最常见的一组
+                      （66 行击飞里 19 行是 15 / 30：挑斩、阴风刺骨、宠物超重拳、挑斩击飞，距离 0.1～3、锁 1000；
+                      其次 10 / 30 有 12 行；NPC 技能里常见 3 / 10、距离 3、锁 1000）。
+                      当前官服抓包（群战包 32 条击飞记录，带抛起 22 条）量到 14 组跳起速度 / 重力：5 / 10（4 条）、
+                      20 / 35（3 条）、15 / 25、8 / 30.2、10 / 40（各 2 条），16.77 / 30、16.2 / 30、16 / 30、
+                      12 / 20.4、6 / 20、10 / 30.4、8 / 25（各 1 条），另有 4 / 8、7.8 / 30.4 两组是开太极的拉进 /
+                      震开——按技能改在 HitEffect_Override.xml 里写 Motion2 / Motion3 / Dist。
+                      服务端落定（回停止记录、认终点）不早于滞空时间 + 200 毫秒：MoveMS 写得比它短的按它算。
+      早先的 0x1702 + 5.5 / 9.8 是玩家跳跃那一族的记录形（群战包解码文本里 0x1702 共 712 条，重力全是 9.8，
+                      与轻功起跳 0x3104 同一组物理），2026-12-14 真机击飞播成了跳跃，换掉。（2026-12-14 复审
+                      订正：早先写「全包 5890 条」。）
+      IgnoreParry：招架挡得住伤害、挡不住击飞（用户裁决，见文件头）。-->
+  <Property ID="launch" Name="击飞" Words="击飞|震飞|挑飞"
+            Enabled="1" DefaultMS="1500" MaxMS="20000"
+            Block="move,skill,item,qinggong,parry,attack"
+            Props="CantMove,CantUseSkill,CantUseItem,CantUseQingGong,CantParry,CantAttack"
+            Buff="buf_cant_flurry_01" Interrupt="1" IgnoreParry="1" Immune="CantHitOutEffect"
+            Move="launch" Dist="2" MoveMS="1200" Motion2="15" Motion3="30"
+            MoveFlags="0x2602" StopFlags="0xa"/>
+  <!--拉近：位移形态 pull。按受击者分通道（2026-12-14 审查）：
+      真人 / 机器人  c56 → [受击者, 79, 攻击者, ""]，同刻没有位移记录（群战包 1021.081：
+                      CS_by_xhmdl04「招式命中敌人，可将其拉近自身」打真人受击者，m18 hurt_half → c56 →
+                      c79 动作空 → m24 40）；服务端不替真人走、落点靠它的行走上报
+      NPC            c56 → [怪, 78, 攻击者, "", "", N, 1e8] → 位移记录 → 客户端上报落点 → 停止记录对。
+                      参数取自女号包任务技能「开太极」第 2 拍（五次施放：737.115 / 757.405 / 782.369 /
+                      798.851）：速度 2、跳起速度 4、重力 8、标志 0x2602，落点上报在记录后 0.77～1.03 秒到
+                      （按 850 毫秒算）。终点是「朝着攻击者挪，停在离攻击者 0.5 米处」——远处目标的终点离
+                      玩家 0.500 米（782.369 的两个）；已经贴进 0.5 米的照挪 0.5 米、穿过攻击者停到另一侧
+                      （798.851 离玩家 0.17 米、0.34 米的两个各挪了 0.50 米）。
+      拉近本身不是控制，只封位移期间的行走；描述里同时写了击晕 / 定身的由那几种类的行
+      各自落。终点一律按「离攻击者多远」算：描述里「拉到某物 / 某处中央」的（拉扯至黑子
+      中央这类）终点不准，真机不对在 HitEffect_Override.xml 里关行。兜底载体
+      buf_control_02 自身不带属性行，CantMove 由引擎补；图标表现待真机。免疫位沿用击退的
+      CantHitBackEffect（数据里没有拉近专用的免疫位）。-->
+  <Property ID="pull" Name="拉近" Words="拉近|拉至|拉到|拉扯|拉拽|拖拽|拽至|拖至|牵引"
+            Enabled="1" DefaultMS="850" MaxMS="20000"
+            Block="move" Props="CantMove" Buff="buf_control_02" Immune="CantHitBackEffect"
+            Move="pull" Dist="0.5" MoveMS="850" Speed="2" Motion2="4" Motion3="8"
+            MoveFlags="0x2602" StopFlags="0xa" PlayerEvent="79" NoRecord="1"/>
+  <!--击倒：服务端受控（封位 / 冻结 AI / 打断），不位移。官服群战包 156 条击倒帧（2026-12-13 晚补数，
+      早先「两份包里没有击倒样本」是漏数）：c56 → m24[受击者, 4, 攻击者, 1, 时长毫秒, 受击者朝向]
+      → 受击者位置帧，时长 2000（145 条）/ 3000（11 条）与招式描述的秒数对得上；同刻不推 State，
+      前后也没有 hurtdown* 的 State 推送——倒地与起身（客户端 hurt\index.ini 里的 hurtdown /
+      hurtdownloop / hurtdownup）是客户端按这一帧自己演（Down 列）。
+      重发（2026-12-14 按出招时间线订正）：倒地中再出一次招照发一遍、时长照旧（qzjf04 在 +0.418 /
+      +0.730 秒、txd08 在 +0.622 秒，同刻都有新的 m205）；同一招的后续击不发（jgjf06 首倒后 +0.2 秒的
+      后续击 1 例无帧；首倒后 1.1～1.4 秒打到倒地者身上的是接着出的 jgjf05，别的技能，也无帧）——
+      缺省拍＝首击与此一致。
+      描述里的「压制倒地状态的敌人，使其无法起身」（wuji_CS_jh_sjjc05，官服 57 条）是另一种效果，
+      不归这个种类。
+      同义词：震倒（CS_jy_xsd04，官服 2 条）、踹倒、抡倒。-->
+  <Property ID="knockdown" Name="击倒" Words="击倒|摔倒|震倒|踹倒|抡倒"
+            Enabled="1" DefaultMS="2000" MaxMS="20000"
+            Block="move,skill,item,qinggong,parry,attack"
+            Props="CantMove,CantUseSkill,CantUseItem,CantUseQingGong,CantParry,CantAttack"
+            Buff="buff_tm3nei_down" Interrupt="1" Immune="CantHitDownEffect" Down="4"/>
+</Object>

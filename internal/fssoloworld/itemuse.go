@@ -202,6 +202,11 @@ func (s *Server) useItemOnce(pl *Player, message entergen.CustomInbound, chain *
 		s.trace("item use: 读条进行中忽略 view=%d slot=%d client=%d", view, slot, pl.Conn1)
 		return
 	}
+	// 受控中封道具（击晕 / 击倒……）：静默（control.go）。
+	if s.itemControlled(pl) {
+		s.trace("item use: 受控中忽略 view=%d slot=%d client=%d", view, slot, pl.Conn1)
+		return
+	}
 	st := &pl.roleState
 	index := bagRowIndex(st, page, int(slot))
 	if index < 0 {

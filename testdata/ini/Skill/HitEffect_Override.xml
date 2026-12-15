@@ -1,0 +1,184 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--命中控制效果·手维护订正（数据根 ini\Skill\HitEffect_Override.xml，仓内先落散文件、并入
+    资源层后经 res 读）。与生成物 Skill_HitEffect.xml 同格式，按技能优先：
+
+      · 同一招、同一等级、同一种类、同一拍的效果行，这里有的以这里为准（改行 / 关行）；
+      · 这里多出来的种类是加行（生成器按描述没解析出来的）；
+      · Kind="*" 且 Enabled="0"：这一招（Level=0 是全部等级）的生成行整批关掉；
+      · 只想关某一拍写 Beat（空 = 缺省拍，all / last / 第几击的数字）。
+
+    行的列（没写的取缺省）：
+      ID Level      技能 ConfigID；等级（0 = 全部等级）
+      Kind          控制种类 ID（ControlKind.xml）
+      Enabled       1 / 0；关着的行要写 Cond 说明为什么
+      DurMS         受控时长（毫秒；0 = 载体 buff 自带的生命期，再没有取种类缺省；超过种类
+                    上限的按上限截）
+      Chance        几率（百分比，缺省 100）
+      Target        victim 受击者（缺省；引擎只认这一种）/ attacker 出招的人 / self 自己
+      Beat          生效拍：空 = 缺省拍（首击）/ all 每击 / last 最后一击 / 数字 第几击。
+                    受控的载体 buff 在生效拍上重挂（已在身的先摘后挂、只续时长）；随行 buff 首击全挂，
+                    其后每次先摘再挂
+      Unparried     1 = 只对没招架住的受击者生效（描述写了「未招架」）
+      IgnoreParry   1 = 招架中也生效（描述写了「无视招架」，或破架技）。被招架住的一击受不受
+                    控先看种类的 IgnoreParry（击飞开着：招架挡得住伤害、挡不住击飞），行里
+                    写了 Unparried 的仍然挡
+      BreakParry    1 = 破架：受击者在招架中就松架，玩家对玩家另发破架提示 m24 12
+      Buff          载体 buff（空 = 种类兜底 buff）；Riders 随控制一并挂的其它 buff（分号分隔）
+      State         受控期间的 State（空 = 取种类缺省；都不写的不推。客户端收到非空 State 就直接
+                    播那个动作，与位移帧 c78 / c79 是两套——位移受击不要在这里写动作名）
+      HitBuff HitBuffMS
+                    命中硬直 buff 与它的时长（毫秒）：首击挂到受击者身上的「被这一招
+                    打中」标记（抓包：buf_<命中动作> 3 秒）
+      Knock FromBeat
+                    位移形态与起始拍：push 击退 / pull 拉近 / launch 击飞，空 = 按种类的位移
+                    形态；FromBeat 缺省 1（首击起）。一个拍一条行：同一招的第 2、3 拍各写
+                    Beat="2" / Beat="3" 的行。行里改了形态的，通道三列不跟着那个形态的种类走
+                    （仍是本种类的，或行里自己写的）；落定记录跟着形态走——Knock="launch"（击飞）时
+                    真人 / 机器人受击者落定发落地三条，其余是一条；NPC 受击者不看形态：上报落点
+                    回停止记录对、一直没上报的到点发一条
+      Dist DistAbs MoveMS Speed Motion2 Motion3 MoveFlags StopFlags Rotate
+                    覆写位移参数：Dist = 位移距离（米），缺省是「从目标站的地方再挪
+                    这么远」，DistAbs="1" 是「停在离攻击者这么远」（抓包复原的震开用）；
+                    拉近恒按「停在离攻击者这么远」算，已贴进这么近的照挪这么远；MoveMS
+                    到点时长（击飞不早于滞空 + 200 毫秒），其余是位移记录的运动参数（停止
+                    记录 / 落地三条沿用同一组）。Speed 不写 = 距离 ÷ 滞空时间（2 × 跳起速度
+                    ÷ 重力）。Rotate 位移记录的转向（弧度），不写 = 转一周 −2π（任务技能「开太极」
+                    第 3 拍官服是 +2π，行里写足小数 6.283185307179586 才与官服记录逐字节相同；真招式
+                    CS_wd_tjq08 的官服样本是 −2π，不写）。没有朝向列：
+                    位移记录的朝向恒是运动方向（早先的 FaceType 列 2026-12-14 复审撤掉，写了不读）
+      MoveAction PlayerEvent NoRecord
+                    覆写位移帧的通道（含义见 ControlKind.xml 同名列）：MoveAction 位移帧带的
+                    动作名；PlayerEvent 真人 / 机器人受击者的位移帧子码（不写 = 78，79 = 击退 /
+                    拉近）；NoRecord 1 = 真人受击者不发位移记录（只该用在 c79 通道）
+      Lua           兜底脚本路径：非空时命中调脚本的 on_hit(self, skill, target, beat)，
+                    不走通用引擎
+      Cond          不生效的原因（Enabled=0 时写）
+      Source        依据：capture 官服抓包 / manual 人工裁决-->
+<Object>
+  <!--任务技能「开太极」：女号包 731~800 秒四次施放（731 / 751 / 776 / 792 秒）逐帧复原，一拍一行
+      （原先写死在 combatreact.go hitSpecs / combatcontrol.go）。命中动作 CS_wd_tjq08，判定帧
+      333 / 6000 / 7000ms（2026-12-15 起按官服，见命中节拍订正表 HitBeats_Override.xml；原按产物 7934）。
+      第 1 拍：挂 41（击晕）→ 挂 42（减速 8 秒）→ State=hurt_stun_2 → 挂 buf_CS_wd_tjq08
+      （命中硬直 3 秒）。击晕要一直晕到第 2 拍拉进（2026-12-14 用户定的三段：击晕直到拉进）：首拍
+      在 333ms、第 2 拍在 6000ms，写 6000 盖过去。官服是 4000——731.440 挂、735.450 期满，怪在
+      736.200 就开始出手，到 737.115 才被拉进。
+      第 2 拍 拉进：载体已在身 → 摘 41 → 挂 41（官服 738.115 那一拍的形）→ 摘 42 → 挂 42 →
+      c56 → c78 → 位移记录（终点与运动方向，转向 -2π），目标头朝着施法者挪、停在离施法者 0.5 米处
+      （速度 2，约 850 毫秒；782.369 那一拍远处目标的终点离玩家 0.500 米，已贴身的照挪 0.5 米穿到
+      另一侧），朝向转为朝着施法者；客户端演完上报落点（记录后 0.77～1.03 秒），回停止记录对
+      （758.179 上报 → 758.248：标志 0xa / 0x600）。
+      第 3 拍 击飞：同上，沿各自方向甩到离施法者 5.5 米外（速度 8、跳起速度 7.8、重力 30.4，约
+      700 毫秒；738.115 那一拍五个终点在 5.1~5.8 米）。受击者顺着记录朝向头朝外飞、转一周背着地
+      （转向 +2π，758.474），落地后朝向是记录朝向加 π——背朝施法者（738.115 那一拍五个怪的落地
+      上报逐一如此）。形态是击飞（launch）：真人 / 机器人受击者落定发落地三条；NPC 上报落点回
+      停止记录对（759.047 上报 → 759.132，7.8 / 30.4）。
+      DistAbs：终点按「离攻击者多远」算。
+      2026-12-13 订正：原行把两拍写反了（第 2 拍推到 5.3 米外、第 3 拍拉回身前 0.7 米），
+      并用 Knock=pushpull 按拍号奇偶交替；按 m914 上报与 0x2C 记录重解后是先拉进后震开。
+      2026-12-14：第 3 拍原写 Knock=push（击退），改击飞；转向原不分正负，按官服写 +2π；首拍
+      击晕原照官服写 4000，改盖到第 2 拍。官服第 3 拍在第二拍后 1.0 秒（737.115 → 738.115）。
+      2026-12-15：判定帧改按官服 333 / 6000 / 7000ms（命中节拍订正表；此前按产物 7934、第二拍后 1.93 秒）。-->
+  <Property ID="skill_musejuben_4" Kind="stun" Enabled="1" Beat="1" DurMS="6000"
+            Buff="buf_skill_musejuben_41" Riders="buf_skill_musejuben_42"
+            State="hurt_stun_2"
+            HitBuff="buf_CS_wd_tjq08" HitBuffMS="3000"
+            Source="capture" Clause="命中击晕并减速"/>
+  <Property ID="skill_musejuben_4" Kind="stun" Enabled="1" Beat="2" DurMS="4000"
+            Buff="buf_skill_musejuben_41" Riders="buf_skill_musejuben_42"
+            State="hurt_stun_2"
+            Knock="pull" Dist="0.5" MoveMS="850" Speed="2" Motion2="4" Motion3="8" MoveFlags="0x2602" StopFlags="0xa"
+            Source="capture" Clause="第 2 拍把目标拉到身前"/>
+  <Property ID="skill_musejuben_4" Kind="stun" Enabled="1" Beat="3" DurMS="4000"
+            Buff="buf_skill_musejuben_41" Riders="buf_skill_musejuben_42"
+            State="hurt_stun_2"
+            Knock="launch" Dist="5.5" DistAbs="1" MoveMS="700" Speed="8" Motion2="7.8" Motion3="30.4"
+            MoveFlags="0x2602" StopFlags="0xa" Rotate="6.283185307179586"
+            Source="capture" Clause="第 3 拍把周围目标击飞"/>
+
+  <!--武学「开太极(古谱)」CS_wd_tjq08 与它的无为形态 wuji_CS_wd_tjq08（2026-12-15 真机反馈「换了文件还是没有
+      眩晕与拉人」：用户放的是这一招，不是上面的任务技能；两者共用命中动作，表里是两招）。描述是「对周边
+      敌人造成伤害；同时夺取敌人自控能力，将其拉引近身，继而震飞」——生成器只认出「震飞」并落到首击，
+      「夺取自控能力」「拉引近身」都不在词表里，所以首击只发了一击缺省击飞、后两拍只有伤害。
+      官服群战包 25 次真人施放（CS_wd_tjq08 19 次、wuji_ 6 次）逐拍一致：
+        第 1 拍  施放后 0.30~0.44 秒   m18 hurt_half → 受击者 State=hurt_stun_2 → m205，没有位移帧；
+        第 2 拍  施放后 6.00~6.08 秒   m18 → c56 → c78[受击者, 施放者, "", "", N, 1e8] → m205；
+        第 3 拍  第 2 拍后 0.94~1.07 秒 同第 2 拍的一串（震飞；受击者随即离地，位置帧 y 0.56 → 2.08 → 2.38）。
+      记录（1678.954 那一次，受击者 0e0100d7）：
+        拉进  1685.096  终点离施放者 0.500 米、朝向 = 朝施放者的方向、速度 2、跳起 4、重力 8、转向 −2π、0x2602；
+        震开  1686.141  朝向 = 拉进朝向 + π（顺着受击者来路甩回去）、终点 = 起点 + 5.5 米、速度 8、
+                        跳起 7.8、重力 30.4、转向 −2π（任务技能的样本 758.474 是 +2π，各按各的样本）、0x2602。
+      载体用这一招自带的 buf_CS_wd_tjq08（属性行盖得住击晕的封位——自带四个，其余由引擎补成合成行；生命期
+      7000，官服从首击挂上正好盖过第 3 拍；任务技能
+      另挂它 3 秒当命中硬直标记，这里它就是载体，不再写 HitBuff）。时长：首拍 7000 盖到第 2 拍；第 2 拍
+      重挂写 2000 盖到第 3 拍（官服第 2 拍后 1.0 秒）；第 3 拍重挂 1500 = 击飞种类的缺省（滞空 + 落地后的锁），
+      不再照搬任务技能的 4000——官服这时载体只剩 0.3 秒。
+      判定帧按官服 333 / 6000 / 7000ms（2026-12-15，命中节拍订正表 HitBeats_Override.xml）：招式节拍产物是
+      7934（生成器读判定触发帧没减段起始帧），无为形态的客户端表还缺第 2 拍的触发、产物只有两拍。-->
+  <Property ID="CS_wd_tjq08" Kind="launch" Enabled="0"
+            Cond="「继而震飞」是第 3 拍（官服群战包 25 次施放：首击只击晕、第 2 拍拉进、第 3 拍震飞），生成器落到了首击；见下面三行"
+            Source="manual" Word="震飞" Clause="继而震飞"/>
+  <Property ID="CS_wd_tjq08" Kind="stun" Enabled="1" Beat="1" DurMS="7000" Buff="buf_CS_wd_tjq08"
+            Source="capture" Clause="同时夺取敌人自控能力"/>
+  <Property ID="CS_wd_tjq08" Kind="stun" Enabled="1" Beat="2" DurMS="2000" Buff="buf_CS_wd_tjq08"
+            Knock="pull" Dist="0.5" MoveMS="850" Speed="2" Motion2="4" Motion3="8" MoveFlags="0x2602" StopFlags="0xa"
+            Source="capture" Clause="将其拉引近身"/>
+  <Property ID="CS_wd_tjq08" Kind="stun" Enabled="1" Beat="3" DurMS="1500" Buff="buf_CS_wd_tjq08"
+            Knock="launch" Dist="5.5" DistAbs="1" MoveMS="700" Speed="8" Motion2="7.8" Motion3="30.4"
+            MoveFlags="0x2602" StopFlags="0xa"
+            Source="capture" Clause="继而震飞"/>
+  <Property ID="wuji_CS_wd_tjq08" Kind="launch" Enabled="0"
+            Cond="同 CS_wd_tjq08（无为形态，描述相同）"
+            Source="manual" Word="震飞" Clause="继而震飞"/>
+  <Property ID="wuji_CS_wd_tjq08" Kind="stun" Enabled="1" Beat="1" DurMS="7000" Buff="buf_CS_wd_tjq08"
+            Source="capture" Clause="同时夺取敌人自控能力"/>
+  <Property ID="wuji_CS_wd_tjq08" Kind="stun" Enabled="1" Beat="2" DurMS="2000" Buff="buf_CS_wd_tjq08"
+            Knock="pull" Dist="0.5" MoveMS="850" Speed="2" Motion2="4" Motion3="8" MoveFlags="0x2602" StopFlags="0xa"
+            Source="capture" Clause="将其拉引近身"/>
+  <Property ID="wuji_CS_wd_tjq08" Kind="stun" Enabled="1" Beat="3" DurMS="1500" Buff="buf_CS_wd_tjq08"
+            Knock="launch" Dist="5.5" DistAbs="1" MoveMS="700" Speed="8" Motion2="7.8" Motion3="30.4"
+            MoveFlags="0x2602" StopFlags="0xa"
+            Source="capture" Clause="继而震飞"/>
+
+  <!--破架普攻（monc050600）：被招架的一击之后挂 buf_CantParry 3 秒并踢出格挡态——
+      jn1 146.284 挂、149.295 摘（定义档行 82101 的 LifeTime 是 5000，生命期取抓包值）。
+      每击都挂、被招架的一击也挂。-->
+  <Property ID="default_break_parry_skill" Kind="noparry" Enabled="1" Beat="all" DurMS="3000"
+            Buff="buf_CantParry" IgnoreParry="1" BreakParry="1"
+            Source="capture" Clause="破架：被招架的一击之后 CantParry=1 → 摘 BuffInParry"/>
+
+  <!--玩家对玩家的破架技（队伍.pcapng 2921.338 / 2921.347）：命中后挂 buf_CantParry 3.0 秒
+      → 摘 BuffInParry 踢出格挡态，另发破架提示 m24 12。每击 body_hit_3_self 受击特效仍在
+      combatreact.go hitSpecs（那不是控制）。-->
+  <Property ID="CS_wd_tjj05" Kind="noparry" Enabled="1" Beat="all" DurMS="3000"
+            Buff="buf_CantParry" IgnoreParry="1" BreakParry="1"
+            Source="capture" Clause="破架：命中后挂 buf_CantParry 并踢出格挡态"/>
+
+  <!--按描述生成的拉进行里，原句不是「把目标拉过来」的两处（整招关掉这一种，其余种类照旧）。-->
+  <Property ID="skill_clone034_yhc_ywx09" Kind="pull" Enabled="0"
+            Cond="原句「拉扯影响范围20米」只说了作用范围，没说把目标拉到哪"
+            Source="manual" Word="拉扯" Clause="拉扯影响范围20米"/>
+  <Property ID="skill_jjgc_ghlz_003" Kind="pull" Enabled="0"
+            Cond="原句说的是拖拽目标时出现 QTE，不是命中拉近"
+            Source="manual" Word="拖拽" Clause="拖拽目标将出现QTE"/>
+
+  <!--空中形态（2026-12-14 审查）：CS_jh_sjjc08 的描述末句「招式在空中施展时，效果变弱：伤害变低，
+      只能击倒未招架的敌人」——空中形态 _sky 不是击飞而是击倒。生成器照主描述给 _sky 也落了击飞行，
+      这里关掉、补击倒行。依据：官服群战包里 CS_jh_sjjc08_sky 的命中伴随的是击倒帧（m24 4，2000 毫秒）。-->
+  <Property ID="CS_jh_sjjc08_sky" Kind="launch" Enabled="0" Unparried="1"
+            Cond="空中施展时只能击倒（描述末句），击飞行关掉"
+            Source="manual" Word="击飞" Clause="命中未招架的敌人打断其招式并将其击飞"/>
+  <Property ID="CS_jh_sjjc08_sky" Kind="knockdown" Enabled="1" DurMS="2000" Unparried="1"
+            Source="capture" Word="击倒" Clause="招式在空中施展时，效果变弱：伤害变低，只能击倒未招架的敌人"/>
+
+  <!--魅影施展的招式（2026-12-14 审查）：CS_jh_myjf04_npc 的描述是占位串（desc_CS_jh_myjf04_npc_1），
+      生成器解析不出来；按主招描述「挥剑施展招式【惊魂未定】，之后击倒周围敌人，击倒效果持续3秒」
+      与官服群战包（8 条击倒帧，时长都是 3000）补行。-->
+  <Property ID="CS_jh_myjf04_npc" Kind="knockdown" Enabled="1" DurMS="3000"
+            Source="capture" Clause="魅影挥剑施展【惊魂未定】，之后击倒周围敌人，击倒效果持续3秒"/>
+
+  <!--「箫音：破防去除定身效果，变为击倒目标」：击倒也以破防为条件（同句的定身生成器已判成条件），
+      破防类控制没做，关着。时长取官服群战包（这一招的 2 条击倒帧都是 3000）。-->
+  <Property ID="wuji_CS_jz_yxjf04" Kind="knockdown" Enabled="0" DurMS="3000"
+            Cond="以破防为条件（「破防去除定身效果，变为击倒目标」），破防类控制没做"
+            Source="manual" Word="击倒" Clause="变为击倒目标"/>
+</Object>

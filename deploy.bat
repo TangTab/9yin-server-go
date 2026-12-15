@@ -18,6 +18,10 @@ rem    [4] Mirror the scripts\ tree (host + module\{combat,neigong,...})
 rem        into the target, overwriting - Lua logic ships with the exe
 rem        (2026-11-08: F: deploy was missing scripts\module\combat\
 rem        formula.lua and the combat engine silently fell back)
+rem        Then copy testdata\ini\Skill\*.xml into the target
+rem        Res\ini\skill\, overwriting - the hit-control tables
+rem        (ControlKind / HitEffect_Override / Skill_HitEffect) are read
+rem        from there; loose files win over the packed .rep layers
 rem    [5] Create env.server in the target root with default values
 rem        when missing (existing file is never touched)
 rem    [6] Run sql-replay.exe from the target root against MySQL to apply
@@ -100,6 +104,25 @@ if exist "%~dp0scripts" (
     echo   [scripts] repo has no scripts\ tree - skipped
 )
 
+rem   hit-control tables: testdata\ini\Skill\*.xml -> target Res\ini\skill\, overwrite
+rem   (read from the data root at run time; loose files win over packed .rep layers)
+set /a TABLE_N=0
+if exist "%~dp0testdata\ini\Skill\" (
+    if not exist "%NINEYIN_SERVER_ROOT%\Res\ini\skill" mkdir "%NINEYIN_SERVER_ROOT%\Res\ini\skill"
+    for %%f in ("%~dp0testdata\ini\Skill\*.xml") do (
+        copy /y "%%~ff" "%NINEYIN_SERVER_ROOT%\Res\ini\skill\" >nul
+        if errorlevel 1 (
+            echo [ERROR] Failed to copy hit-control table %%~nxf.
+            goto deploy_fail
+        )
+        set /a TABLE_N+=1
+        echo   [tables] %%~nxf ^(overwrite^)
+    )
+) else (
+    echo   [tables] repo has no testdata\ini\Skill - skipped
+)
+if defined NINEYIN_DATA_ROOT echo   [tables] NOTE NINEYIN_DATA_ROOT=%NINEYIN_DATA_ROOT% - tables must sit under that root
+
 rem ---------- [5/6] env.server -> create with defaults if missing ----------
 echo [5/6] Checking env.server...
 if exist "%NINEYIN_SERVER_ROOT%\env.server" (
@@ -136,6 +159,7 @@ echo Deploy finished.
 echo   build     : %BUILD_N% file(s) copied to bin\ (existing overwritten)
 echo   server-cmd: %CMD_NEW% added, %CMD_SKIP% skipped (already present)
 echo   scripts   : %SCRIPT_N% file(s) mirrored (existing overwritten)
+echo   tables    : %TABLE_N% file(s) copied to Res\ini\skill\ (existing overwritten)
 echo   Target    : %NINEYIN_SERVER_ROOT%
 echo   Start with: %NINEYIN_SERVER_ROOT%\start-9yin.bat
 echo ==========================================

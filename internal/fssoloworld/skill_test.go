@@ -38,6 +38,13 @@ func newSkillFixture(t *testing.T) *skillFixture {
 		t.Skipf("技能构建产物缺席（go run ./tools/datagen skill）: %v", err)
 	}
 	s := newNpcTestServer(t)
+	// 命中控制目录（control.go）：既有用例装「种类表＋订正表」，不装按招式描述生成的产物
+	// ——它们断言的是抓包帧序，而夹具里用到的技能有 40 多个在产物里带着受控行。抓包
+	// 复原的那几行（任务技能推—拉、两条破架）照常走表；产物里的行由 control_test.go
+	// 换上完整目录专门验。
+	prevHitEffects := hitEffectsOverride
+	hitEffectsOverride = handHitEffects(t)
+	t.Cleanup(func() { hitEffectsOverride = prevHitEffects })
 	// 登记进玩家表（combatTick 按表驱动）；存档水位推到远期，位移收编
 	// 不触发 store 存档（测试内网无连接，徒增日志）。
 	pl := s.players.AddPlayer(7, 0, "")

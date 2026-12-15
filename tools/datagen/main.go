@@ -9,6 +9,7 @@
 //	item    物品配置 ini/Item
 //	skill   技能配置 ini/Skill
 //	action  招式判定节拍 ini/Action
+//	hiteffect 命中控制效果 ini/Skill/Skill_HitEffect.xml
 //	propflag 属性同步标志 property_flags.xml
 //
 // 2026-11-25 起只有 item / skill 必须构建（模型重建）。NPC、任务域、任务文案、
@@ -24,6 +25,8 @@
 //	-client  客户端资源解压根（含 share/、text/、lua64/），参数传入
 //	-heijin  黑金参考资源根（层文件 h001.rep 所在目录），缺省仓内
 //	         testdata/references
+//	-data    服务端数据根（ini/Skill 产物与 share/modifypack；hiteffect 用），
+//	         缺省同 -out
 //
 // 各构建器的输入在两类根下的位置见对应子包的文件头说明。
 package main
@@ -37,6 +40,7 @@ import (
 
 	"github.com/lizhanyin/9yin-server-go/internal/mpq/res"
 	"github.com/lizhanyin/9yin-server-go/tools/datagen/action"
+	"github.com/lizhanyin/9yin-server-go/tools/datagen/hiteffect"
 	"github.com/lizhanyin/9yin-server-go/tools/datagen/item"
 	"github.com/lizhanyin/9yin-server-go/tools/datagen/npc"
 	"github.com/lizhanyin/9yin-server-go/tools/datagen/patrol"
@@ -52,6 +56,7 @@ type inputs struct {
 	Client string // 客户端资源解压根
 	Heijin string // 黑金参考资源根（空串 = 不用黑金样本）
 	Out    string // 输出根：生成物以散文件落在其下的对应目录
+	Data   string // 服务端数据根（ini/Skill 产物与 share/modifypack；空 = 输出根）
 	Repo   string // 仓库根（审计报告落在 artifacts/local）
 	Verify bool   // 生成后用服务端装载器回读校验
 }
@@ -69,6 +74,7 @@ var builders = []builder{
 	{"item", "物品配置 ini/Item", buildItem},
 	{"skill", "技能配置 ini/Skill", buildSkill},
 	{"action", "招式判定节拍 ini/Action", buildAction},
+	{"hiteffect", "命中控制效果 ini/Skill/Skill_HitEffect.xml", buildHitEffect},
 	{"propflag", "属性同步标志 property_flags.xml", buildPropFlag},
 }
 
@@ -77,6 +83,7 @@ func main() {
 	client := flag.String("client", defaultClientDirectory, "客户端资源解压根（含 share/、text/、lua64/）")
 	heijin := flag.String("heijin", "", "黑金参考资源根（层文件 h001.rep 所在目录）；缺省 <仓库>/testdata/references，显式置空则不用黑金样本")
 	out := flag.String("out", "", "输出根：生成物先以散文件落在这里；缺省 <仓库>/testdata")
+	data := flag.String("data", "", "服务端数据根（hiteffect 读 ini/Skill 产物与 share/modifypack）；缺省同 -out")
 	verify := flag.Bool("verify", true, "生成后用服务端装载器回读校验")
 	args := reorderArgs(os.Args[1:])
 	if err := flag.CommandLine.Parse(args); err != nil {
@@ -84,7 +91,7 @@ func main() {
 	}
 
 	repo := repoRoot()
-	in := inputs{Client: filepath.Clean(*client), Out: *out, Repo: repo, Verify: *verify}
+	in := inputs{Client: filepath.Clean(*client), Data: *data, Out: *out, Repo: repo, Verify: *verify}
 	in.Heijin = *heijin
 	if in.Heijin == "" && !flagWasPassed(args, "heijin") {
 		in.Heijin = filepath.Join(repo, "testdata", "references")
@@ -274,6 +281,20 @@ func buildSkill(in inputs) error {
 	})
 }
 
+// buildHitEffect ini/Skill/Skill_HitEffect.xml：按招式描述（客户端 text/chineses）解析
+// 命中控制效果。控制种类表 ControlKind.xml 取自输出根；技能 / buff 产物与属性包取自
+// 数据根（-data）。
+func buildHitEffect(in inputs) error {
+	return hiteffect.Run(hiteffect.Options{
+		Client:     in.Client,
+		Data:       in.Data,
+		Out:        in.Out,
+		ReportPath: filepath.Join(in.Repo, "artifacts", "local", "hiteffectgen-report.json"),
+		AuditPath:  filepath.Join(in.Repo, "artifacts", "local", "hiteffectgen-audit.tsv"),
+		Verify:     in.Verify,
+	})
+}
+
 // buildPropFlag 数据根 property_flags.xml：属性同步标志（realtime 初值＝官服
 // 0x10 可推面内嵌白名单；线型取官方 0x09 表）。不读客户端资源根。
 func buildPropFlag(in inputs) error {
@@ -292,7 +313,7 @@ func buildAction(in inputs) error {
 }
 
 // valueFlagNames 带取值的选项（值跟在下一个参数里；`-name=value` 形式不需要）。
-var valueFlagNames = map[string]bool{"client": true, "heijin": true, "out": true}
+var valueFlagNames = map[string]bool{"client": true, "heijin": true, "out": true, "data": true}
 
 // reorderArgs 把命令行重排成「选项在前、构建器名在后」再交给 flag 解析：
 // 标准库的 flag 遇到第一个位置参数就停止解析，不重排的话

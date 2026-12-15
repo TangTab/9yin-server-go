@@ -72,8 +72,9 @@ func newNPCSpace(spawn npcfeed.Spawn, eval *attrspace.EvalContext) *attrspace.Sp
 }
 
 // npcBuffSource 为 NPC 身上的通用 buff 建属性容器来源：定义层 + 等级层
-// @PropModifyPackRec 按包号去重后查 modifypack.Prop，与玩家 buffSource 同口径
-// （叠层 buff 每层各算一份，entergen/panel.go buffSource）。
+// @PropModifyPackRec 按包号去重后查 modifypack.Prop，与玩家 buffSource 同口径（叠层 buff 每层各算
+// 一份，entergen/panel.go buffSource）；引擎补的合成属性行（受控的种类要、载体 buff 自己没带的位，
+// control.go）按直加行一并给。
 func (s *Server) npcBuffSource(buff combatBuff) attrspace.Source {
 	return attrspace.NewFuncSource(
 		attrspace.SourceID{Kind: attrspace.KindBuff, Key: buff.id},
@@ -82,6 +83,11 @@ func (s *Server) npcBuffSource(buff combatBuff) attrspace.Source {
 			packs := modifypack.Default()
 			if catalog == nil || packs == nil {
 				return
+			}
+			for _, row := range buff.scriptRows {
+				if row.Prop != "" && row.Value != 0 {
+					out.Row(modifypack.Row{Target: buff.id, Prop: row.Prop, Value: row.Value, Mode: modifypack.ModeAdd})
+				}
 			}
 			defPacks, lvlPacks, ok := catalog.Packs(buff.id, buff.level)
 			if !ok {

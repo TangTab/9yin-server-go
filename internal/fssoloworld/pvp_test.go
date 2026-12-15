@@ -79,6 +79,10 @@ func newPvpFixture(t *testing.T) *pvpFixture {
 		t.Skipf("技能构建产物缺席（go run ./tools/datagen skill）: %v", err)
 	}
 	s := newNpcTestServer(t)
+	// 命中控制目录同 skill_test.go：只装两张手维护表（破架技的抓包帧序走订正行）。
+	prevHitEffects := hitEffectsOverride
+	hitEffectsOverride = handHitEffects(t)
+	t.Cleanup(func() { hitEffectsOverride = prevHitEffects })
 	prevRoll, prevAfter, prevNow, prevObs := combatRoll, combatAfterFunc, combatNow, clientSendObserver
 	combatRoll = func() float64 { return 0.99 } // 不闪避、不暴击
 	combatAfterFunc = func(d time.Duration, run func()) *time.Timer { s.after(d, run); return nil }

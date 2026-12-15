@@ -88,6 +88,9 @@ func (s *Server) qgSpendQingGong(pl *Player, base int32) (int, bool) {
 // qgAcceptHold 按下：首条上报扣 Consume、挂状态 buff、起扣点定时器。状态在身时收到
 // 同一动作的连发＝按住中，不重复扣点（buff 已不在——到期 / 被清——则算重新按下）。
 func (s *Server) qgAcceptHold(pl *Player, def qinggong.Definition) {
+	if s.qgControlled(pl) {
+		return // 禁轻功的受控在身（control.go）
+	}
 	link := qgLinkOf(pl)
 	if link.hold == def.ID && s.qgHasBuff(pl, def.BufferID) {
 		return

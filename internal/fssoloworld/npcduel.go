@@ -638,8 +638,9 @@ func (s *Server) npcDuelThink(f *npcFighter) {
 	t.mu.Unlock()
 
 	f.mu.Lock()
-	if f.dead || f.logic != logicFighting || !npcTargetIsNPC(f.target) || f.cast != nil || now.Before(f.stunUntil) {
-		// 硬直在途：npcStunEnd 会把决策接回来。
+	if f.dead || f.logic != logicFighting || !npcTargetIsNPC(f.target) || f.cast != nil || npcControlledLocked(f) {
+		// 受控在身（击晕 / 定身 / 击退在途……，control.go）：不动手，最后一个受控载体
+		// 被摘时 controlEnded → npcReact → npcThink 把这条决策接回来。
 		f.mu.Unlock()
 		return
 	}

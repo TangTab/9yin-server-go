@@ -146,6 +146,7 @@ func (s *Server) expireBuff(target script.Handle, buff combatBuff) {
 	s.buffRemoveHook(target, buff) // on_buffer_remove（luabuff.go）
 	m169, own := s.buffDetachCluster(target, taken)
 	s.deliverBuffFrames(target, append([][]byte{m169}, own...)...)
+	s.controlEnded(nil, target, taken) // 受控载体到期：State 复位、NPC 接回决策（control.go）
 }
 
 // buffTick 周期触发（EffectType 3：X 秒内每 EffectTimer 一次）：钩子
@@ -397,6 +398,7 @@ func (s *Server) detachBuffWhere(target script.Handle, match func(combatBuff) bo
 		s.buffRemoveHook(target, *removed) // on_buffer_remove（luabuff.go）
 		m169, own := s.buffDetachCluster(target, *removed)
 		s.deliverBuffFrames(target, append([][]byte{m169}, own...)...)
+		s.controlEnded(nil, target, *removed) // 受控载体被摘（control.go）
 	}
 }
 
@@ -443,24 +445,36 @@ func (s *Server) breakFlow(h script.Handle) {
 		}
 		st := &pl.combat
 		st.mu.Lock()
-		active, skillID := st.curSkill != "", st.curSkill
-		st.curSkill, st.castSeq = "", st.castSeq+1
-		canNoLimit := st.takeCanNoLimit()
-		st.mu.Unlock()
-		if active || canNoLimit {
-			b := newFrameBuilder(pl)
-			if active {
-				b.prop("CurSkillID", entergen.StringValue(""))
-			}
-			if canNoLimit {
+		skillID := st.curSkill
+		var frames [][]byte
+		if st.channel != nil {
+			// 闪击通道里被打断：只清出招对象，通道的收束留给它自己的下一拍（skillflash.go；
+			// 帧序有专门用例）。
+			frames = s.breakFlowChannelLocked(pl, st)
+			st.mu.Unlock()
+		} else {
+			// 其余按收招的清法清干净：出招锁位（CantMove / CantParry）、腾空标志、出招
+			// 目标、暂存冲锋与施放期的自身 buff 一并放开——原来只清 CurSkillID，锁位留在
+			// 客户端身上（pvp.go cancelCastLocked）。
+			active := skillID != ""
+			frames, _, _ = s.cancelCastLocked(pl, st, false)
+			if len(frames) == 0 && st.canNoLimit {
+				// 没有在途的施放可作废、只剩本次施放留下的 NoLimit 标志：照旧补一帧。
+				st.canNoLimit = false
+				b := newFrameBuilder(pl)
 				b.prop("CurSkillCanNoLimit", entergen.ByteValue(0))
+				frames = b.frames
 			}
-			s.sendFrames(pl, b.frames)
+			st.mu.Unlock()
+			s.sendFrames(pl, frames)
+			if active {
+				s.skillBreakHook(pl, skillID)
+			}
+			return
 		}
-		if active {
-			if def, ok := s.skillDefinition(pl, skillID); ok {
-				s.skillLuaFinish(pl, def, true) // skill_break（luaskill.go；锁外）
-			}
+		s.sendFrames(pl, frames)
+		if skillID != "" {
+			s.skillBreakHook(pl, skillID)
 		}
 	case script.KindNPC:
 		f := s.fighterByHandle(h.ID)
@@ -474,5 +488,31 @@ func (s *Server) breakFlow(h script.Handle) {
 		if active {
 			s.npcBroadcast(f, npcProperty(f, "CurSkillID", entergen.StringValue("")))
 		}
+	}
+}
+
+// breakFlowChannelLocked 闪击通道里被打断：只清出招对象（通道的收束留给它自己的下一拍，
+// skillflash.go）。返回要发给本人的帧。调用方持 combatState.mu。
+func (s *Server) breakFlowChannelLocked(pl *Player, st *combatState) [][]byte {
+	active := st.curSkill != ""
+	st.curSkill, st.castSeq = "", st.castSeq+1
+	canNoLimit := st.takeCanNoLimit()
+	if !active && !canNoLimit {
+		return nil
+	}
+	b := newFrameBuilder(pl)
+	if active {
+		b.prop("CurSkillID", entergen.StringValue(""))
+	}
+	if canNoLimit {
+		b.prop("CurSkillCanNoLimit", entergen.ByteValue(0))
+	}
+	return b.frames
+}
+
+// skillBreakHook 被作废的那次施放补发 skill_break（luaskill.go；锁外）。
+func (s *Server) skillBreakHook(pl *Player, skillID string) {
+	if def, ok := s.skillDefinition(pl, skillID); ok {
+		s.skillLuaFinish(pl, def, true)
 	}
 }

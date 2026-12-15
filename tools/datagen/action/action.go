@@ -338,6 +338,15 @@ func parse(files []string) (entries []*entry, hitTriggers int) {
 }
 
 // applyTriggers 把触发帧落到各段（段号越界或帧越界的忽略）。
+//
+// ⚠️ 已知与官服不符（2026-12-15 查实，没改）：触发帧在这里按「段内相对帧」读，没减
+// 段的起始帧（行里第 2 列，如 `3=fight_0h_jb_10;28;58;…` 那一段从动画第 28 帧起播）。
+// 官服抓包对得上的读法是动画绝对帧——开太极 CS_wd_tjq08 第 3 拍：触发写在第 33 帧，
+// 这里算 33 × 33 = 1100ms → 7934，官服是 (33 − 28) × 33 = 167ms → 7000；另两招同此
+// （CS_jh_tmjt02 拍间距官服 0.92 秒 / 这里 1.20；wuji_CS_jy_dqd02 首击官服 0.23 /
+// 这里 1.13）。全表起始帧 > 0 的段 1264 个、其上判定触发 1625 处；`_sky` 一类的克隆段
+// 把起始帧之前的触发删掉了，也印证是绝对帧。改动牵涉面大，待裁决；已订正的招写在
+// ini/Skill/HitBeats_Override.xml（internal/actiondata 装载时叠在产物上）。
 func applyTriggers(e *entry, triggers []trigger) {
 	for _, t := range triggers {
 		if t.seg < 1 || t.seg > len(e.segs) {
