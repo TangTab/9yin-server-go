@@ -72,7 +72,7 @@ func TestLoadUsesProcessCache(t *testing.T) {
 	}
 }
 
-// taijiProduct 开太极两行按生成器改读法之前的产物写（本体第 3 拍 7934；无为形态客户端表缺第 2 拍的
+// taijiProduct 开太极两行按部署根产物的现状写（本体第 3 拍 7934；无为形态客户端表缺第 2 拍的
 // 判定触发、只有两拍），外加一行不相干的招。
 const taijiProduct = `<Object>` +
 	`<Property ID="CS_wd_tjq08" Actions="fight_fzq_bz_03;Test0001;fight_0h_jb_10" Frames="140;65;58" ` +

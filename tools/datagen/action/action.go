@@ -7,17 +7,9 @@
 //
 //	[CS_jh_cqgf01]
 //	1=tzcq_10;0;45;-1;-1;1                       段号=动作名;起始帧;帧长;入混合;出混合;标志
-//	trigger_custom_1=1;trigger_hitbreak;13;...   段号;触发类型;帧;参数
+//	trigger_custom_1=1;trigger_hitbreak;13;...   段号;触发类型;段内帧;参数
 //	trigger_custom_2=1;trigger_hitback;18;0.3,hurt_f_1_s,,0.2
 //	trigger_custom_6=1;trigger_action_speed;32; ,2.5,CS_fight_0h_jb_16
-//
-// 触发行的帧号是**动作内的绝对帧**，不是从段头数起的相对帧（2026-12-15 订正）：
-// 一段从「起始帧」起播，触发帧减掉它才是段内时刻。依据是官服抓包——开太极
-// CS_wd_tjq08 第 3 段 `fight_0h_jb_10;28;58`、判定 `trigger_hitbreak;33`：官服
-// 第 3 拍在施放后 7.0 秒（前两段 6833ms ＋ (33−28)×33ms），按相对帧算是 7934；
-// CS_jh_tmjt02、wuji_CS_jy_dqd02 量到的拍时刻同样只对得上绝对帧；`_sky` 一类
-// 的克隆段把起始帧之前的触发删掉了。落在起播之前、段长之外的触发播不到，计数
-// 进审计报告。
 //
 // 官服的命中判定帧 = hitbreak ∪ hitback（同刻去重），30fps，段内帧时刻按
 // action_speed 变速折算（docs/combat/寒心恨雪与太极剑舞引导机制.md；女号
@@ -86,7 +78,6 @@ type hitMark struct {
 
 type segment struct {
 	action string
-	start  int // 起始帧：这一段从动作的第几帧起播（触发行写的是动作内的帧号）
 	frames int
 	speeds []speedChange
 	hits   []hitMark
@@ -148,10 +139,6 @@ type report struct {
 	StaggerBeats        int        `json:"stagger_beats"`
 	Warnings            []string   `json:"warnings,omitempty"`
 	Verify              *verifyRpt `json:"verify,omitempty"`
-
-	// 起播之前 / 段长之外播不到的触发数（判定与变速都算）——换读法、换表之后对一眼。
-	BeforeStart int `json:"triggers_before_start"`
-	PastSegment int `json:"triggers_past_segment"`
 }
 
 type verifyRpt struct {
@@ -169,7 +156,7 @@ func Run(opt Options) error {
 	if len(files) == 0 {
 		return fmt.Errorf("招式表清单缺席或为空 %s（zhaoshi_list.ini）", filepath.Join(dir, "zhaoshi_list.ini"))
 	}
-	entries, hitTriggers, dropped := parse(files)
+	entries, hitTriggers := parse(files)
 	outDir := filepath.Join(opt.Out, "ini", "Action")
 	out := filepath.Join(outDir, actiondata.FileName)
 	if err := genutil.WriteFile(out, render(entries)); err != nil {
@@ -194,8 +181,7 @@ func Run(opt Options) error {
 	}
 	rep := &report{Input: dir, Out: outDir, Files: len(files), Sections: len(entries),
 		SectionsWithHit: withHits, HitTriggers: hitTriggers, Warnings: warnings,
-		SectionsWithStagger: withStagger, StaggerBeats: staggerBeats,
-		BeforeStart: dropped.beforeStart, PastSegment: dropped.pastSegment}
+		SectionsWithStagger: withStagger, StaggerBeats: staggerBeats}
 	if opt.Verify {
 		v := &verifyRpt{}
 		if catalog, err := actiondata.LoadDir(outDir); err != nil {
@@ -232,8 +218,8 @@ func Run(opt Options) error {
 	if err := os.WriteFile(opt.ReportPath, append(blob, '\n'), 0o644); err != nil {
 		return err
 	}
-	fmt.Printf("action: %d 档 %d 招式（带判定 %d，判定触发 %d；服务端发受击帧的 %d 招 / %d 拍；起播之前播不到的触发 %d、段长之外 %d）→ %s\n",
-		len(files), len(entries), withHits, hitTriggers, withStagger, staggerBeats, dropped.beforeStart, dropped.pastSegment, out)
+	fmt.Printf("action: %d 档 %d 招式（带判定 %d，判定触发 %d；服务端发受击帧的 %d 招 / %d 拍）→ %s\n",
+		len(files), len(entries), withHits, hitTriggers, withStagger, staggerBeats, out)
 	for _, w := range warnings {
 		fmt.Println("  警告:", w)
 	}
@@ -279,14 +265,8 @@ func includeFiles(dir string) (files []string, warnings []string) {
 	return files, warnings
 }
 
-// dropCounts 没落到段上的触发行数（审计报告用）。
-type dropCounts struct {
-	beforeStart int // 帧在这一段的起始帧之前：起播之前，播不到
-	pastSegment int // 帧超出段长
-}
-
-// parse 各档招式表 → 招式清单序（同名招式首见胜出），以及播不到的触发数。
-func parse(files []string) (entries []*entry, hitTriggers int, dropped dropCounts) {
+// parse 各档招式表 → 招式清单序（同名招式首见胜出）。
+func parse(files []string) (entries []*entry, hitTriggers int) {
 	index := map[string]*entry{}
 	for _, path := range files {
 		raw, err := os.ReadFile(path)
@@ -297,7 +277,7 @@ func parse(files []string) (entries []*entry, hitTriggers int, dropped dropCount
 		var triggers []trigger
 		flush := func() {
 			if cur != nil {
-				applyTriggers(cur, triggers, &dropped)
+				applyTriggers(cur, triggers)
 			}
 			triggers = nil
 		}
@@ -346,9 +326,6 @@ func parse(files []string) (entries []*entry, hitTriggers int, dropped dropCount
 				}
 				fields := strings.Split(value, ";")
 				seg := segment{action: strings.TrimSpace(fields[0]), frames: -1}
-				if len(fields) > 1 {
-					seg.start = atoi(fields[1])
-				}
 				if len(fields) > 2 {
 					seg.frames = atoi(fields[2])
 				}
@@ -357,32 +334,33 @@ func parse(files []string) (entries []*entry, hitTriggers int, dropped dropCount
 		}
 		flush()
 	}
-	return entries, hitTriggers, dropped
+	return entries, hitTriggers
 }
 
-// applyTriggers 把触发帧落到各段：触发行写的是动作内的绝对帧，这一段从
-// seg.start 起播，减掉它才是段内帧。段号越界、帧在起播之前或段长之外的忽略
-// （后两种计数）。
-func applyTriggers(e *entry, triggers []trigger, dropped *dropCounts) {
+// applyTriggers 把触发帧落到各段（段号越界或帧越界的忽略）。
+//
+// ⚠️ 已知与官服不符（2026-12-15 查实，没改）：触发帧在这里按「段内相对帧」读，没减
+// 段的起始帧（行里第 2 列，如 `3=fight_0h_jb_10;28;58;…` 那一段从动画第 28 帧起播）。
+// 官服抓包对得上的读法是动画绝对帧——开太极 CS_wd_tjq08 第 3 拍：触发写在第 33 帧，
+// 这里算 33 × 33 = 1100ms → 7934，官服是 (33 − 28) × 33 = 167ms → 7000；另两招同此
+// （CS_jh_tmjt02 拍间距官服 0.92 秒 / 这里 1.20；wuji_CS_jy_dqd02 首击官服 0.23 /
+// 这里 1.13）。全表起始帧 > 0 的段 1264 个、其上判定触发 1625 处；`_sky` 一类的克隆段
+// 把起始帧之前的触发删掉了，也印证是绝对帧。改动牵涉面大，待裁决；已订正的招写在
+// ini/Skill/HitBeats_Override.xml（internal/actiondata 装载时叠在产物上）。
+func applyTriggers(e *entry, triggers []trigger) {
 	for _, t := range triggers {
 		if t.seg < 1 || t.seg > len(e.segs) {
 			continue
 		}
 		seg := &e.segs[t.seg-1]
-		local := t.frame - seg.start
-		switch {
-		case local < 0:
-			dropped.beforeStart++
-			continue
-		case seg.frames >= 0 && local > seg.frames:
-			dropped.pastSegment++
-			continue
-		}
 		if t.isSpeed {
-			seg.speeds = append(seg.speeds, speedChange{local, t.speed})
+			seg.speeds = append(seg.speeds, speedChange{t.frame, t.speed})
 			continue
 		}
-		seg.hits = append(seg.hits, hitMark{frame: local, animated: t.animated})
+		if seg.frames >= 0 && t.frame > seg.frames {
+			continue
+		}
+		seg.hits = append(seg.hits, hitMark{frame: t.frame, animated: t.animated})
 	}
 	for i := range e.segs {
 		s := &e.segs[i]
@@ -390,7 +368,7 @@ func applyTriggers(e *entry, triggers []trigger, dropped *dropCounts) {
 	}
 }
 
-// elapsed 段内第 frame 帧（自段头数起）的时刻（毫秒；按 action_speed 变速折算）。
+// elapsed 段内第 frame 帧起点的时刻（毫秒；按 action_speed 变速折算）。
 func (s *segment) elapsed(frame int) int {
 	if frame < 0 {
 		frame = 0
