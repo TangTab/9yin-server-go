@@ -110,7 +110,7 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		return
 	}
 	if len(fields) < 2 {
-		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|bag|equiptmpl|treasure|mail|dummy|bot|scene|guide|rage|move|livepoint|faculty|holdfaculty|livespeed|actratio|five|pk|jingmai|title|origin|ngpoint|binglu|trigger|vip|relive|weather|chat|shop|body|chest|life|jyz|wuji|companion|tiguan|task|school|save> <who> [args]\r>gm ratio [key [倍率|reset]] / gm loot [normal|always|off|reset] / gm items <query> [viewID] [limit] / gm taolu <type> / gm ngbooks / gm switch list|open|close <号> / gm bot taolus：无目标玩家\r>end\r")
+		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|bag|equiptmpl|treasure|mail|dummy|bot|scene|guide|rage|move|livepoint|faculty|holdfaculty|livespeed|place|actratio|five|pk|jingmai|title|origin|ngpoint|binglu|trigger|vip|relive|weather|chat|shop|body|chest|life|jyz|wuji|companion|tiguan|task|school|save> <who> [args]\r>gm ratio [key [倍率|reset]] / gm loot [normal|always|off|reset] / gm items <query> [viewID] [limit] / gm taolu <type> / gm ngbooks / gm switch list|open|close <号> / gm bot taolus：无目标玩家\r>end\r")
 		return
 	}
 	sub, who := fields[0], fields[1]
@@ -447,6 +447,9 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 	case "livespeed":
 		// gm livespeed <who> <0-1000>：历练转化速度加成 %（faculty.go）。
 		s.gmLiveSpeedCommand(nc, pl, who, fields)
+	case "place":
+		// gm place <who> [0-6|auto]：读所处风水宝地 / 钉住（place.go）。
+		s.gmPlaceCommand(nc, pl, who, fields)
 	case "actratio":
 		// gm actratio <who> [倍率|reset]：演武收益倍率读/设（全服热值，
 		// facultyact.go）。

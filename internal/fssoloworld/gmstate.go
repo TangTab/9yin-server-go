@@ -64,8 +64,9 @@ func (s *Server) gmStateCommand(nc net.Conn, pl *Player) {
 	// 货币三币各占一段（currency.go）；修为 / 潜能是当前余额（gm faculty / gm holdfaculty）。
 	fmt.Fprintf(nc, ">money=%d official=%d gold=%d faculty=%d hold=%d\r",
 		st.Money, st.OfficialSilver, st.Gold, st.Faculty, st.HoldFaculty)
-	fmt.Fprintf(nc, ">scene=%s pos=%.3f,%.3f,%.3f,%.3f\r", st.Scene,
-		st.Position[0], st.Position[1], st.Position[2], st.Position[3])
+	// place＝风水宝地读数（place.go：<位号><名>，没在宝地里「-」）。
+	fmt.Fprintf(nc, ">scene=%s pos=%.3f,%.3f,%.3f,%.3f place=%s\r", st.Scene,
+		st.Position[0], st.Position[1], st.Position[2], st.Position[3], placeReading(s.placeTableOf(), st.CurPlace))
 	// 运行内功取实际生效的那本（CurNeiGong 没指到书上时回退首本，neigonguse.go）。
 	cur, curLevel := "", 0
 	if running := runningBookOf(st); running != nil {

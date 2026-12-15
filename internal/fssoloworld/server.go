@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lizhanyin/9yin-server-go/internal/eventbus"
+	"github.com/lizhanyin/9yin-server-go/internal/placedata"
 	"github.com/lizhanyin/9yin-server-go/internal/reactor"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 	"github.com/lizhanyin/9yin-server-go/internal/tiguandata"
@@ -148,6 +149,15 @@ type Server struct {
 	// weather 场景天气簿（weather.go；mu 保护。New 按 env 定自动轮换基准周期；
 	// 零值＝固定晴天）。
 	weather weatherBook
+
+	// 风水宝地（place.go）：placeCache 按权威摆放目录缓存的标记 / 城内判定（placeMu
+	// 保护）；placeResolve / placeTable 是测试缝（nil＝从数据根装载）；placeErrOnce 让
+	// 「加成表读坏了」只报一次。
+	placeMu      sync.Mutex
+	placeCache   map[string]*scenePlaces
+	placeResolve func(dir string) *scenePlaces
+	placeTable   *placedata.Table
+	placeErrOnce sync.Once
 }
 
 // New 创建 Server（ctor 缺省对齐 DefaultConfig）。

@@ -390,7 +390,13 @@ func appearanceProps(ctx Context) []IndexedProperty {
 		ap("CurFillValue", Int32Value(int32(curFill))),
 		ap("TotalFillValue", Int32Value(int32(curTotal))),
 		ap("CurLevel", Int32Value(int32(curLevel))),
-		ap("FillSpeed", Int32Value(state.FacultyFillSpeed)),
+		ap("FillSpeed", Int32Value(state.FacultyFillSpeed)))
+	if state.CurPlace > 0 {
+		// 风水宝地（官服 0x0D：… → CurLevel → CurFillValue → TotalFillValue → CurPlaceList → …；
+		// 没在宝地里不带。官服只有 0x0D 与单属性帧带它，多值 0x10 帧不带——人物数据批里不加）。
+		props = append(props, ap("CurPlaceList", StringValue(placeListText(state.CurPlace))))
+	}
+	props = append(props,
 		ap("LiveGroove_1", Int32Value(state.LiveGrooves[1])),
 		ap("LiveGroove_2", Int32Value(state.LiveGrooves[2])),
 		ap("LiveGroove_3", Int32Value(state.LiveGrooves[3])),

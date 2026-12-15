@@ -99,16 +99,43 @@ func (t facultyTarget) cultivatable() bool {
 }
 
 // facultySpeedOf 主修炼位当前层的普通内修速度（修炼度/分钟）：wuxuelevelinfo.ini 第三列
-// （ng_* 172；客户端 faculty_query:GetFillSpeed 同源）；曲线缺这一级 / 目录缺席回退
-// normalFacultyFillPerMinute。configID 不是主修炼位上的东西时同样回退。
+// （ng_* 172；客户端 faculty_query:GetFillSpeed 同源）× 地点加成（place.go：身处风水宝地
+// 时按主修炼位武学的五行查加成表，向下取整）。加成表落的是需求刻度（较适合 +10 / 最适合
+// +20 / 市 −8）：坐忘功（阴柔）在水宝地 172 → 206；官服帧的 172 → 180 是官服按客户端表
+// 那一刻度（+5%）算的，机制相同、刻度不同。曲线缺这一级 / 目录缺席回退
+// normalFacultyFillPerMinute，地点加成照乘。configID 不是主修炼位上的东西时回退且不加成
+// （没有五行可查）。
 func (s *Server) facultySpeedOf(st *rolestate.RoleState, configID string) int32 {
-	catalog := s.neiGongCatalogOf()
-	if target, ok := s.facultyTargetOf(st); ok && target.configID == configID {
-		if speed, ok := catalog.LevelSpeed(configID, int32(target.level)); ok {
-			return speed
+	base := int32(normalFacultyFillPerMinute)
+	target, ok := s.facultyTargetOf(st)
+	if !ok || target.configID != configID {
+		return base
+	}
+	if speed, ok := s.neiGongCatalogOf().LevelSpeed(configID, int32(target.level)); ok {
+		base = speed
+	}
+	return facultyScaleByPlace(base, s.placeTableOf().SpeedAdd(st.CurPlace, s.facultyWuXingOf(st, target)))
+}
+
+// facultyScaleByPlace 表速按地点加成放大：base × (100 + add) / 100，向下取整；加成 0 原样。
+func facultyScaleByPlace(base, add int32) int32 {
+	if add == 0 {
+		return base
+	}
+	return max(base*(100+add)/100, 0)
+}
+
+// facultyWuXingOf 主修炼位武学的五行（1 刚 … 7 阳刚；地点加成按它查表——官服暮色样本：
+// 运行内功阴柔、修炼招式 CS_jz_xytf03 阴，洞 × 阴＝5 → 180 对得上，按运行内功取是 3 → 177
+// 对不上）：内功书取存档行 WuXing、缺则 wuxuebaseinfo nWuXing；招式 / 轻功取 nWuXing。
+// 查不到 0（不加成）。
+func (s *Server) facultyWuXingOf(st *rolestate.RoleState, target facultyTarget) int32 {
+	if target.kind == facultyKindBook {
+		if book := facultyBookOf(st, target.configID); book != nil && book.WuXing != 0 {
+			return int32(book.WuXing)
 		}
 	}
-	return normalFacultyFillPerMinute
+	return s.neiGongCatalogOf().WuXingOf(target.configID)
 }
 
 // facultyTargetAddFill 本层进度加 n（调用方已从修为里等额扣过）；t.fill 同步。

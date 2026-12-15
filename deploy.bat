@@ -22,6 +22,9 @@ rem        Then copy testdata\ini\Skill\*.xml into the target
 rem        Res\ini\skill\, overwriting - the hit-control tables
 rem        (ControlKind / HitEffect_Override / Skill_HitEffect) are read
 rem        from there; loose files win over the packed .rep layers
+rem        Then copy testdata\ini\Faculty\*.xml into the target
+rem        Res\ini\faculty\ the same way (PlaceSpeedAdd.xml - fengshui
+rem        place speed bonus table; internal/placedata reads it)
 rem    [5] Create env.server in the target root with default values
 rem        when missing (existing file is never touched)
 rem    [6] Run sql-replay.exe from the target root against MySQL to apply
@@ -120,6 +123,23 @@ if exist "%~dp0testdata\ini\Skill\" (
     )
 ) else (
     echo   [tables] repo has no testdata\ini\Skill - skipped
+)
+rem   faculty tables: testdata\ini\Faculty\*.xml -> target Res\ini\faculty\, overwrite
+rem   (PlaceSpeedAdd.xml: fengshui place speed bonus; same loose-file-wins rule)
+set /a FACULTY_N=0
+if exist "%~dp0testdata\ini\Faculty\" (
+    if not exist "%NINEYIN_SERVER_ROOT%\Res\ini\faculty" mkdir "%NINEYIN_SERVER_ROOT%\Res\ini\faculty"
+    for %%f in ("%~dp0testdata\ini\Faculty\*.xml") do (
+        copy /y "%%~ff" "%NINEYIN_SERVER_ROOT%\Res\ini\faculty\" >nul
+        if errorlevel 1 (
+            echo [ERROR] Failed to copy faculty table %%~nxf.
+            goto deploy_fail
+        )
+        set /a FACULTY_N+=1
+        echo   [tables] %%~nxf ^(overwrite^)
+    )
+) else (
+    echo   [tables] repo has no testdata\ini\Faculty - skipped
 )
 if defined NINEYIN_DATA_ROOT echo   [tables] NOTE NINEYIN_DATA_ROOT=%NINEYIN_DATA_ROOT% - tables must sit under that root
 

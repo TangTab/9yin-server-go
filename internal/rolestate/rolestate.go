@@ -103,7 +103,11 @@ type RoleState struct {
 	HoldFaculty        int32     `json:"holdFaculty,omitempty"`        // 潜能修为（235 黄金赎回，支付币=黄金 CapitalType0）
 	LiveSpeedPower     int32     `json:"liveSpeedPower,omitempty"`     // 历练转化速度加成 %
 	FacultyLastAdvance time.Time `json:"facultyLastAdvance,omitempty"` // 整分钟结算余数
-	LivepointLast      time.Time `json:"livepointLast,omitempty"`      // 100s 步进余数
+	// CurPlace 风水宝地位号（玩家属性 CurPlaceList 的值：0 无 / 1 山 / 2 水 / 3 洞 / 4 林 / 5 雪 /
+	// 6 市；fssoloworld/place.go）。只在普通内修开始、整分钟结算到期、进场满一分钟这三个时点
+	// 重算，其余时候带着旧值（官服帧口径）。
+	CurPlace      int32     `json:"curPlace,omitempty"`
+	LivepointLast time.Time `json:"livepointLast,omitempty"` // 100s 步进余数
 	// 演武当日已耗碎银（玩家属性 ActCostSuiYin，文）与所属日期（2006-01-02）：
 	// 日期不是今天即清零（facultyact.go；演武窗悬浮提示的「今日可用余额」）。
 	ActCostSuiYin int32  `json:"actCostSuiYin,omitempty"`

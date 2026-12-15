@@ -83,6 +83,10 @@ type Player struct {
 	npcScene      string
 	patrolReadyAt time.Time
 	npcMoveState  map[uint32]string
+	// 风水宝地（place.go）：placeFixAt＝进场后到期纠正旧值的时刻（npcMu 保护；零值＝
+	// 没排）；placePin＝gm place 钉住的位号（nil＝按位置判；只在事件循环上碰）。
+	placeFixAt time.Time
+	placePin   *int32
 	// taskMu 串行化任务进度变更（taskrecord.go：消息线程与占位/影像定时
 	// 器都会写 roleState 的任务字段）。
 	taskMu sync.Mutex

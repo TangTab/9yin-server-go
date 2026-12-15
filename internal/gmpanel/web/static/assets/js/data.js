@@ -211,6 +211,7 @@
       ["buff", has(kv.buffs)],
       ["攻击模式", kv.pk === undefined ? "-" : kv.pk + " " + (PK_CN[kv.pk] || "")],
       ["逻辑态", kv.logic === undefined ? "-" : kv.logic + " " + (LOGIC_CN[kv.logic] || "")],
+      ["宝地", has(kv.place)],
       ["场景", has(kv.scene)],
       ["坐标", has(kv.pos), true],
       ["会员", has(kv.vip), true],

@@ -188,6 +188,9 @@ func (s *Server) handleFaculty(pl *Player, message entergen.CustomInbound) {
 		if wasAct {
 			s.facultyPose(pl, false)
 		}
+		// 风水宝地：开始时重算，变了就是应答的头两帧 CurPlaceList → FillSpeed（官服暮色
+		// 362.026："6" → ""，172 → 172 数值相同也推）；没变这两帧都不发（place.go）。
+		s.placeRefresh(pl, true)
 		s.sendFacultyReset(pl)
 		s.facultyBegin(pl, facultyStyleNormal)
 		s.sendFacultyState(pl)
@@ -388,8 +391,10 @@ func (s *Server) advanceFaculty(pl *Player, now time.Time) (facultyTarget, bool,
 //	升级拍（官服 847.442）：facultyCapped——行帧＋玩家进度面先推溢出值（860）→
 //	升一层、余量丢弃（CurFillValue→0）→ 新层行帧 → 升级通知簇 → 停修
 //	State=0/Style=0 → m191 13/23/14（弹「继续修炼 / 更换武功」，点继续才再发
-//	11；满层 m191 14 第二值＝1）。
+//	11；满层 m191 14 第二值＝1）→ 升层后补推 → 存档。
 //
+// 风水宝地（place.go）：进场满一分钟的到期纠正；结算到期的那一拍先重算宝地（官服
+// 暮色 2642.857：CurPlaceList → FillSpeed → 结算批，且这一拍就按新速度结算）。
 // 修为耗尽自动停修（advanceFaculty 未推进）照发状态帧，否则客户端一直
 // 显示内修中而进度不动。
 func (s *Server) facultyTick() {
@@ -398,8 +403,12 @@ func (s *Server) facultyTick() {
 		if pl.State != PlOnline || !pl.haveRoleState {
 			continue
 		}
+		s.placeExpire(pl, now)
 		s.facultyReconcileAct(pl)
 		s.facultySyncSpeed(pl)
+		if s.facultySettlementDue(&pl.roleState, now) {
+			s.placeRefresh(pl, false)
+		}
 		wasConverting := pl.roleState.FacultyState == facultyStateConvert
 		target, moved, capped := s.advanceFaculty(pl, now)
 		if !moved {
@@ -417,6 +426,19 @@ func (s *Server) facultyTick() {
 		}
 		s.facultyCapped(pl, target)
 	}
+}
+
+// facultySettlementDue 这一拍 advanceFaculty 会不会结算（条件与它的前半段同口径：
+// 普通内修进行中、速度 > 0、时钟已到整分钟）。只在到期的那一拍重算风水宝地——
+// 每秒都算就变成位移触发了。
+func (s *Server) facultySettlementDue(st *rolestate.RoleState, now time.Time) bool {
+	if st.FacultyState != facultyStateConvert || st.FacultyStyle != facultyStyleNormal || st.FacultyFillSpeed <= 0 {
+		return false
+	}
+	if st.FacultyLastAdvance.IsZero() || now.Before(st.FacultyLastAdvance) {
+		return false
+	}
+	return now.Sub(st.FacultyLastAdvance) >= time.Minute
 }
 
 // livepointTick 内修历练层 tick（timerCheck 每秒、100s 步进）：累积

@@ -217,6 +217,7 @@
     }))] },
     { name: "holdfaculty", usage: "gm holdfaculty <who> <值>", desc: "潜能修为直设", args: [WHO, NUM("值 ≥ 0", 0)] },
     { name: "livespeed", usage: "gm livespeed <who> <0-1000>", desc: "历练转化速度加成 %（单个玩家）", args: [WHO, NUM("0–1000", 0, 1000)] },
+    { name: "place", usage: "gm place <who> [0-6|auto]", desc: "风水宝地：读所处宝地 / 钉住（0 无 1 山 2 水 3 洞 4 林 5 雪 6 市；auto 解除）", args: [WHO, OPT(ENUM([["0", "0 无"], ["1", "1 山"], ["2", "2 水"], ["3", "3 洞"], ["4", "4 林"], ["5", "5 雪"], ["6", "6 市"], ["auto", "auto 解除"]]))] },
     { name: "actratio", usage: "gm actratio <who> [倍率|reset]", desc: "演武收益倍率读 / 设（与 gm ratio act 同一处值）", args: [WHO, RATIO_VALUE] },
     { name: "five", usage: "gm five <who>", desc: "读五维四来源分量", args: [WHO] },
     { name: "pk", usage: "gm pk <who> [和平|江湖]", desc: "攻击模式读 / 设（1 和平 / 2 江湖；本人、旁观者与 AI 玩家一起切）", args: [WHO, OPT(ENUM([["和平", "和平模式"], ["江湖", "江湖模式"]]))] },

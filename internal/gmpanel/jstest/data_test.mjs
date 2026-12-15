@@ -52,7 +52,7 @@ if (!appDir) {
     "str=8(3+5) dex=3(3+0) ing=4(4+0) spi=5(5+0) sta=6(3+3)",
     "hp=150/162 mp=40/55 parry=98/100 rage=0/80 fp=0",
     "money=9999 official=12 gold=3 faculty=123456 hold=0",
-    "scene=ini\\scene\\born03 pos=1.500,2.500,3.500,1.000",
+    "scene=ini\\scene\\born03 pos=1.500,2.500,3.500,1.000 place=2水",
     "skills=27 neigong=6 cur=ng_wd_001 curLevel=1 facultySeed=0 buffs=2",
     "sex=2 pk=1 logic=0",
     "panel=MaxHP:162(122+40),PhyDef:18(18+0),StiDef:0(0+13)",
@@ -84,12 +84,12 @@ if (!appDir) {
   eq(S.statePanelRows(null), []);
   // 快照格（「角色状态」子页与在线角色抽屉共用）：读的是 world 内存里此刻生效的值
   const cells = Object.fromEntries(S.stateCells(kv).map(([k, v]) => [k, v]));
-  eq([cells["臂力"], cells["身法"], cells["罡气"], cells["体魄"], cells["气血"], cells["内力"], cells["招架耐力"], cells["怒气"], cells["修为"], cells["当前内功"], cells["buff"], cells["攻击模式"], cells["逻辑态"]],
-    ["8(3+5)", "3", "5", "6(3+3)", "150/162", "40/55", "98/100", "0/80", "123,456", "ng_wd_001 L1", "2", "1 和平", "0 常态"]);
+  eq([cells["臂力"], cells["身法"], cells["罡气"], cells["体魄"], cells["气血"], cells["内力"], cells["招架耐力"], cells["怒气"], cells["修为"], cells["当前内功"], cells["buff"], cells["攻击模式"], cells["逻辑态"], cells["宝地"]],
+    ["8(3+5)", "3", "5", "6(3+3)", "150/162", "40/55", "98/100", "0/80", "123,456", "ng_wd_001 L1", "2", "1 和平", "0 常态", "2水"]);
   assert.equal(S.stateCells(kv).filter(([, , wide]) => wide).length, 2, "坐标与会员占整行");
   // 旧版 world（只回存档白板）：有的键照出，没有的键「-」
   const old = Object.fromEntries(S.stateCells(S.parseState(["account=a name=b state=Online", "str=3 dex=3 ing=3 spi=3 sta=3", "hp=70 mp=40 parry=100", "money=1 official=0 gold=0", "scene= pos=0,0,0,0", "skills=1 neigong=1 cur=x facultySeed=0"])).map(([k, v]) => [k, v]));
-  eq([old["臂力"], old["气血"], old["怒气"], old["潜能"], old["buff"], old["逻辑态"], old["场景"], old["坐标"]], ["3", "70", "-", "-", "-", "-", "-", "0,0,0,0"], "旧方言照出；没有的键、未进场的空场景都显示「-」");
+  eq([old["臂力"], old["气血"], old["怒气"], old["潜能"], old["buff"], old["逻辑态"], old["宝地"], old["场景"], old["坐标"]], ["3", "70", "-", "-", "-", "-", "-", "-", "0,0,0,0"], "旧方言照出；没有的键、未进场的空场景都显示「-」");
 
   // parseLogLine：internal/logline 前缀行 / 面板标记行 / 无前缀行
   const t = Date.parse("2026-12-02T14:02:11.482");

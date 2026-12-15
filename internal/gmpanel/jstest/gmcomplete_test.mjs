@@ -38,7 +38,7 @@ const vals = (line, c = full) => {
 };
 
 /* ---- 1. 命令表 ---- */
-assert.equal(G.COMMANDS.length, 61, "命令条数（world gmcmd.go 的 case + ratio / loot / items / taolu / ngbooks 五个无目标分流；world 加命令时前端命令表一起改）");
+assert.equal(G.COMMANDS.length, 62, "命令条数（world gmcmd.go 的 case + ratio / loot / items / taolu / ngbooks 五个无目标分流；world 加命令时前端命令表一起改）");
 assert.equal(new Set(G.COMMANDS.map((c) => c.name)).size, G.COMMANDS.length, "命令名不重复");
 assert.equal(G.COMMANDS[0].name, "ratio", "补全列表按表的语义序（ratio / 读状态 / 改属性打头），不按字典序");
 for (const c of G.COMMANDS) {
@@ -175,6 +175,11 @@ assert.equal(res("gm five 叶孤鸿 ").usage, "gm five <who>");
 eq(vals("gm pk 叶孤鸿 "), ["和平", "江湖"], "pk 模式位（可省）");
 assert.equal(res("gm pk 叶孤鸿 ").usage, "gm pk <who> [和平|江湖]");
 assert.equal(res("gm pk 叶孤鸿 江湖 ").items.length, 0, "江湖之后没有更多位");
+
+// 风水宝地：位号位可省（裸命令读数）＝ 0..6 / auto；填进去的是位号（不带中文名）
+eq(vals("gm place 叶孤鸿 "), ["0", "1", "2", "3", "4", "5", "6", "auto"], "place 位号位（可省）");
+assert.equal(res("gm place 叶孤鸿 ").usage, "gm place <who> [0-6|auto]");
+assert.equal(res("gm place 叶孤鸿 auto ").items.length, 0, "auto 之后没有更多位");
 
 /* ---- 3. Tab 补全的行尾替换 ---- */
 assert.equal(G.replaceTail("gm st", "state"), "gm state ");

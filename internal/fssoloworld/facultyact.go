@@ -122,6 +122,17 @@ func facultyGainOf(base int32) int64 {
 	return max((int64(base)*int64(actRoll())*permille+500)/1000, 1)
 }
 
+// facultyPlaceGain 演武收益再乘地点加成（用户裁决：演武吃加成；官服没有身处宝地的演武
+// 样本——推定）：gain × (100 + add) / 100，向下取整、保底 1。加成按主修炼位武学的五行
+// × 玩家身上 CurPlaceList 的存值查表（演武开始不重算宝地，place.go）；加成 0 原样。
+func (s *Server) facultyPlaceGain(pl *Player, gain int64) int64 {
+	add := s.placeTableOf().SpeedAdd(pl.roleState.CurPlace, s.facultyWuXingOfTarget(&pl.roleState))
+	if add == 0 {
+		return gain
+	}
+	return max(gain*(100+int64(add))/100, 1)
+}
+
 // sendFacultyReset m191 13（普通内修退出）＋ m191 23（演武退出：客户端关
 // 演武窗）。官服选书/开始/停/演武各拍的前导或收尾。
 func (s *Server) sendFacultyReset(pl *Player) {
@@ -317,7 +328,7 @@ func (s *Server) handleFacultyActPay(pl *Player, message entergen.CustomInbound)
 		s.trace("faculty: 演武支付不足 payment=%d fee=%d client=%d", payment, fee, pl.Conn1)
 		return
 	}
-	gain := facultyGainOf(row.Base[card])
+	gain := s.facultyPlaceGain(pl, facultyGainOf(row.Base[card]))
 	if int64(st.Faculty) < gain {
 		s.sendFacultyNotice(pl, noticeNoFaculty)
 		return

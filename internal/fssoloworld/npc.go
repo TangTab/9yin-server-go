@@ -170,6 +170,7 @@ func (s *Server) sceneNPCEnter(pl *Player, scene string, origin [4]float64) [][]
 	pl.npcScene = dir
 	pl.npcVisible = visible
 	pl.patrolReadyAt = time.Now().Add(patrolFirstBroadcastDelay)
+	pl.placeFixAt = time.Now().Add(placeFixDelay) // 风水宝地：旧值带一分钟到期纠正（place.go）
 	pl.npcMoveState = nil
 	pl.taskMarks = nil // 对象号随场景变：任务标记缓存（taskrecord.go）重置
 	pl.npcMu.Unlock()
