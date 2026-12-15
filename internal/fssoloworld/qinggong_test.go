@@ -815,14 +815,53 @@ func TestQingGongSkillBreak(t *testing.T) {
 	}
 }
 
-// 初级轻功开始（216 qinggong_9 0）清链。
-func TestQingGongBasicClearsChain(t *testing.T) {
+// 缓降不在身的轻身术松开（216 qinggong_9 0）零应答、不清链（官服 5 份有轻身术上报的抓包：
+// 不在身 9/9 零应答）。清链的是其余非链动作的松开＝初级轻功开始（qinggonghold_test.go）。
+func TestQingGongStrayLightReleaseKeepsChain(t *testing.T) {
 	s, pl := qgFixture(t)
 	link := qgLinkOf(pl)
 	link.curType, link.stage = 24, 1
 	frames := qgCapture(t, pl, func() { s.handleQingGongAction(pl, qgAction("qinggong_9", 0)) })
-	if len(frames) == 0 || link.curType != 0 {
-		t.Fatalf("初级轻功开始应清链: %s", qgFrameOps(frames))
+	if len(frames) != 0 || link.curType != 24 || link.stage != 1 {
+		t.Fatalf("缓降不在身的松开应零应答、不清链: %s cur=%d stage=%d", qgFrameOps(frames), link.curType, link.stage)
+	}
+}
+
+// 冲刺窗口（qinggongLink.qgInRushWindow，规则 2）：段活跃时、以及段被清后距段接受不足 1.5s
+// 时，qinggong_20 / 24 的 marker 0 都是「被打断的旧动作回落」而不是动画播完，忽略；出窗才是
+// 恢复帧。2026-12-15 审查补：窗口判据抽成方法后规则 2 与轻身术的按下上报共用，此前规则 2
+// 没有直接用例。
+func TestQingGongRushWindowIgnoresResumeReports(t *testing.T) {
+	s, pl := qgFixture(t)
+	timers := &qgFakeTimers{}
+	timers.install(t)
+	qgSetPool(pl, 150)
+	link := qgLinkOf(pl)
+	for _, action := range []string{"qinggong_20", "qinggong_24"} {
+		// 段活跃（21＝一段冲刺）：距段接受已过 1.5s 也算窗口内。
+		link.curType, link.stage = 21, 1
+		link.lastRushAccept = time.Now().Add(-2 * time.Second)
+		frames := qgCapture(t, pl, func() { s.handleQingGongAction(pl, qgAction(action, 0)) })
+		if len(frames) != 0 || link.curType != 21 {
+			t.Fatalf("冲刺段活跃时 %s 0 应忽略: %s cur=%d", action, qgFrameOps(frames), link.curType)
+		}
+		// 段已清、距段接受不足 1.5s：仍忽略。
+		link.curType, link.stage = 0, 0
+		link.lastRushAccept = time.Now()
+		frames = qgCapture(t, pl, func() { s.handleQingGongAction(pl, qgAction(action, 0)) })
+		if len(frames) != 0 || link.curType != 0 {
+			t.Fatalf("段接受后 1.5s 内 %s 0 应忽略: %s cur=%d", action, qgFrameOps(frames), link.curType)
+		}
+		// 出窗：恢复帧照收（腾跃上报→腾跃；滑翔上报在腾跃态→进滑翔）。
+		link.lastRushAccept = time.Now().Add(-2 * time.Second)
+		if action == "qinggong_24" {
+			link.curType, link.stage = 20, 0
+		}
+		frames = qgCapture(t, pl, func() { s.handleQingGongAction(pl, qgAction(action, 0)) })
+		if len(frames) == 0 || link.curType == 0 {
+			t.Fatalf("出窗后 %s 0 应受理: %s cur=%d", action, qgFrameOps(frames), link.curType)
+		}
+		link.curType, link.stage = 0, 0
 	}
 }
 
@@ -963,8 +1002,30 @@ func TestQingGongEntrySignal(t *testing.T) {
 			t.Fatalf("入场信号组缺 m%d: %s", id, qgFrameOps(frames))
 		}
 	}
-	if qgFindCustom(frames, 228) >= 0 {
-		t.Fatal("m228 指令组默认关")
+	// 2026-12-14 起 m228 [19][20][6] 默认开（客户端要靠 228=6 走 EnterQingGong
+	// 进「0x21 喂位移」的飞行态，否则滑翔漂移不吃方向键——会话 62942 取证）。
+	saw19, saw20, saw6 := false, false, false
+	for _, frame := range frames {
+		if len(frame) > 0 && frame[0] == 0x1E && qgCustomID(frame) == 228 {
+			for _, value := range qgCustomValues(t, frame) {
+				switch v, _ := value.ExactInt32(); v {
+				case 19:
+					saw19 = true
+				case 20:
+					saw20 = true
+				case 6:
+					saw6 = true
+				}
+			}
+		}
+	}
+	if !saw19 || !saw20 || !saw6 {
+		t.Fatalf("入场信号组缺 m228 [19][20][6]: 19=%v 20=%v 6=%v: %s", saw19, saw20, saw6, qgFrameOps(frames))
+	}
+	// 2 秒去重：紧跟的第二帧带 int 20 也不重发（重复下发会把客户端反复切进冲刺）。
+	frames2 := qgCapture(t, pl, func() { s.qingGongOnMovement(pl, msg) })
+	if qgFindCustom(frames2, 228) >= 0 {
+		t.Fatal("m228 指令组应 2 秒去重")
 	}
 	saw := false
 	for _, props := range qgPropFrames(t, frames) {

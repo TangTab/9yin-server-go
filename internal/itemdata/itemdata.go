@@ -68,13 +68,13 @@ func (c *Catalog) Lookup(configID string) (Entry, bool) {
 // 一次散文件状态（整档字节按档留着复用之前，这里是每次未命中读一遍整档：
 // 部署树 Equipment.xml 9MB × 2.9 万件 ≈ 18s，事件循环整段卡死）。
 // 与 Lookup 的差别只在索引在册但回读失败的行（产物在进程运行期被重写、
-// 读盘出错）：Has 仍算在册。
+// 读盘出错）：Has 仍算在册（Lookup 的按档重建自愈不影响这里——Has 不回读）。
 func (c *Catalog) Has(configID string) bool {
 	if c == nil {
 		return false
 	}
 	if c.xml != nil {
-		_, ok := c.xml.index[configID]
+		_, ok := c.xml.indexAt(configID) // 读锁（运行期按档重建会改写索引）
 		return ok
 	}
 	_, ok := c.entries[configID]
@@ -95,7 +95,7 @@ func (c *Catalog) Count() int {
 		return 0
 	}
 	if c.xml != nil {
-		return len(c.xml.index)
+		return c.xml.indexCount()
 	}
 	return len(c.entries)
 }
@@ -108,7 +108,7 @@ func (c *Catalog) Each(visit func(Entry)) {
 		return
 	}
 	if c.xml != nil {
-		for configID := range c.xml.index {
+		for _, configID := range c.xml.indexKeys() {
 			if entry, ok := c.Lookup(configID); ok {
 				visit(entry)
 			}

@@ -486,6 +486,11 @@ type BagItem struct {
 	// MaxAmount 堆叠上限（入包时取自物品模板行；0=未记——行帧回落旧口径，
 	// 叠堆不设限）。
 	MaxAmount int `json:"maxAmount,omitempty"`
+	// PackRemain 扩容包从扩展页取下时携带的计时（0=未记——全新包计时未开始，
+	// 行上 Hardiness 回落模板满额）：按天的包记**绝对到期 unix 秒**（Expires
+	// 原值，下线仍在走，再放回原样归还）、按小时的包记取下时的剩余在线秒
+	//（在背包里不消耗）；再次落锚从它续算，行上 Hardiness 按剩余显示。
+	PackRemain int64 `json:"packRemain,omitempty"`
 	// ItemTraits 实例属性面（装备系统模型设计书 §四）：品质 / 词条 / 幻化 / 耐久 /
 	// 开光 / 绑定——背包行与装备行共用，穿脱时随件携带。
 	ItemTraits

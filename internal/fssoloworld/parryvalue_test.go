@@ -1,10 +1,12 @@
 package fssoloworld
 
 // parryvalue_test.go 格挡值的闸门、持架消耗与耗尽松架（用户 2026-12-02 裁决；parryvalue.go）：
-// 格挡值 ≤ 0 不能进入格挡；战斗中持架每秒扣上限的 1%（小数累积）、招架中不回复；
-// 非战斗持架不消耗也不回复；耗尽自动松架（松开簇），松开后回复照常。
+// 格挡值 ≤ 0 不能进入格挡；释放可移动的招式（NoLimit 技，用户 2026-12-14 裁决）不能举架
+//（按压回执簇见 parry.go sendManualParryAckDuringCast）；战斗中持架每秒扣上限的 1%（小数
+// 累积）、招架中不回复；非战斗持架不消耗也不回复；耗尽自动松架（松开簇），松开后回复照常。
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -33,6 +35,71 @@ func parryValues(frames [][]byte) []int {
 	for _, props := range sentProps(frames) {
 		if v, ok := props["ParryValue"]; ok {
 			out = append(out, int(v))
+		}
+	}
+	return out
+}
+
+func TestParryGateWhileCastingMovableSkill(t *testing.T) {
+	s, pl, frames := newParryTestServer(t)
+	setParryLive(pl, logicFighting, 72)
+	st := &pl.combat
+	st.mu.Lock()
+	st.canNoLimit = true // 正在施放可移动技（受理簇 CurSkillCanNoLimit=1）
+	st.mu.Unlock()
+	sendM54(s, pl, 2, 0) // 按下（二值方言）
+	// 官服方言（挑战包 tjj07 457.615–457.704）：承认按键但不举架——ParryValue →
+	// ParryRatio → ParryValue → InManualParry=1 四帧；不置 InParry、不挂 BuffInParry。
+	if names := frameNames(*frames); strings.Join(names, ",") != "ParryValue,ParryRatio,ParryValue,InManualParry" {
+		t.Fatalf("施放中按压应答帧序 %v", names)
+	}
+	if isParrying(pl) {
+		t.Fatal("施放可移动技时按下不该举架")
+	}
+	// 长按重发（回执位已置）：零应答（官服对 458.564 起的重发同样零帧）。
+	*frames = nil
+	sendM54(s, pl, 2, 0)
+	if len(*frames) != 0 {
+		t.Fatalf("长按重发应零帧：帧 %d", len(*frames))
+	}
+	// 施放中松开：单帧 InManualParry=0（未举架，无松开簇）。
+	sendM54(s, pl, 2, 1)
+	if names := frameNames(*frames); strings.Join(names, ",") != "InManualParry" {
+		t.Fatalf("施放中松开应单帧 InManualParry=0，得 %v", names)
+	}
+	// 再次按压：回执位已清，重新回四帧。
+	*frames = nil
+	sendM54(s, pl, 2, 0)
+	if names := frameNames(*frames); len(names) != 4 || names[3] != "InManualParry" {
+		t.Fatalf("回执位清后按压应重新回四帧，得 %v", names)
+	}
+	// 收招簇复位（takeCanNoLimit；breakFlow 打断同路）之后，长按重发的下一次按压照常举架（战斗簇 7 帧）。
+	*frames = nil
+	st.mu.Lock()
+	st.takeCanNoLimit()
+	st.mu.Unlock()
+	sendM54(s, pl, 2, 0)
+	if len(*frames) != 7 || !isParrying(pl) {
+		t.Fatalf("收招后应能进入格挡：帧 %d（要 7）, parrying=%t", len(*frames), isParrying(pl))
+	}
+	// 格挡值耗尽＋施放中按压：照旧零帧（值闸方言不因施放改变）。
+	sendM54(s, pl, 2, 1) // 先真路松架（七帧松开簇，清回执位）
+	*frames = nil
+	st.mu.Lock()
+	st.canNoLimit, st.live.parry = true, 0
+	st.mu.Unlock()
+	sendM54(s, pl, 2, 0)
+	if len(*frames) != 0 || isParrying(pl) {
+		t.Fatalf("施放中且格挡值 0 应零帧：帧 %d, parrying=%t", len(*frames), isParrying(pl))
+	}
+}
+
+// frameNames 逐属性单帧簇的帧名序列（每帧一个属性；sendParryProp 方言）。
+func frameNames(frames [][]byte) []string {
+	var out []string
+	for _, props := range sentProps(frames) {
+		for name := range props {
+			out = append(out, name)
 		}
 	}
 	return out

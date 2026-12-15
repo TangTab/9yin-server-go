@@ -117,9 +117,9 @@ func TestGMItemsTemplateNameFilter(t *testing.T) {
 
 	got := echoGMItems(t, s, "-")
 	for _, want := range []string{
-		">additem_0011|雪莲果|1||99\r",  // 无名 → 字表（小写键混写回落）
+		">additem_0011|雪莲果|1||99\r", // 无名 → 字表（小写键混写回落）
 		">gift_card_x|贺岁礼卡|1||10\r", // 码名 → 字表
-		">wanju_01|布偶|1||99\r",       // 内联中文名原样
+		">wanju_01|布偶|1||99\r",      // 内联中文名原样
 		"gm items: 3 行",
 	} {
 		if !strings.Contains(got, want) {
@@ -132,6 +132,64 @@ func TestGMItemsTemplateNameFilter(t *testing.T) {
 	// 补来的显示名也进匹配面：按中文名能搜到码名 / 无名行。
 	if got := echoGMItems(t, s, "雪莲果"); !strings.Contains(got, ">additem_0011|雪莲果|") {
 		t.Fatalf("字表名检索: %q", got)
+	}
+}
+
+// TestGMItemsAliasSearch 客户端文案名当检索别名：显示名（内联名）与文案名
+// 不一致的行（玲珑装备箱=机关箱这类），按客户端叫法也能搜到，行显示双名
+// 「机关箱（玲珑装备箱）」（desc2 商城短名的规格尾缀剥掉）；同源只差尾缀的
+// 不叠双名；desc2 的整段描述不进别名（免命中过宽）。
+func TestGMItemsAliasSearch(t *testing.T) {
+	s, _ := newCustomTestServer(t)
+	root := t.TempDir()
+	itemDir := filepath.Join(root, "share", "item")
+	if err := os.MkdirAll(itemDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ini := "[EQUIPBAG_006]\nName=机关箱\nViewID=2\nMaxAmount=1\n" +
+		"[STUFFBAG_005_hd]\nName=优质收藏箱（14天）\nViewID=3\nMaxAmount=1\n" +
+		"[yao_wan_01]\nName=回气丹\nViewID=1\nMaxAmount=99\n"
+	if err := os.WriteFile(filepath.Join(itemDir, "tool_item.ini"), []byte(ini), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	textDir := filepath.Join(root, "text", "chineses")
+	if err := os.MkdirAll(textDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	idres := "EQUIPBAG_006=玲珑装备箱(720时·玄)\r\n" + // desc2 的商城短名（带规格尾缀）
+		"STUFFBAG_005_hd=优质收藏箱(720时·玄)\r\n" + // 与内联名同源只差尾缀 → 不叠双名
+		"yao_wan_01=使用后恢复气血。江湖郎中的常备药。\r\n" // 整段描述（句号）
+	if err := os.WriteFile(filepath.Join(textDir, "desc2.idres"), []byte(idres), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// stringname 普通异名（真实根上 4.6 万行、混键值错位）：只进匹配面，不叠双名。
+	if err := os.WriteFile(filepath.Join(textDir, "stringname.idres"), []byte("yao_wan_01=回春丹\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NINEYIN_DATA_ROOT", root)
+	resetGMItemSearch()
+	t.Cleanup(resetGMItemSearch)
+
+	// 按客户端叫法搜：命中，行显示双名（尾缀剥掉）。
+	got := echoGMItems(t, s, "玲珑装备箱")
+	if !strings.Contains(got, ">EQUIPBAG_006|机关箱（玲珑装备箱）|2||1\r") || !strings.Contains(got, "gm items: 1 行") {
+		t.Fatalf("文案别名应命中且双名显示: %q", got)
+	}
+	// 同源只差规格尾缀的：不叠双名，显示原内联名；按剥尾纯名也命中。
+	if got := echoGMItems(t, s, "优质收藏箱"); !strings.Contains(got, ">STUFFBAG_005_hd|优质收藏箱（14天）|3||1\r") {
+		t.Fatalf("同源尾缀不叠双名: %q", got)
+	}
+	// 描述整段不进别名：搜描述里的词不应命中。
+	if got := echoGMItems(t, s, "江湖郎中"); !strings.Contains(got, "gm items: 0 行") {
+		t.Fatalf("描述段不应进别名: %q", got)
+	}
+	// 普通异名（stringname）只进匹配面：搜得到、显示不叠双名。
+	if got := echoGMItems(t, s, "回春丹"); !strings.Contains(got, ">yao_wan_01|回气丹|1||99\r") {
+		t.Fatalf("普通异名应命中且不叠双名: %q", got)
+	}
+	// 内联名照旧可搜。
+	if got := echoGMItems(t, s, "机关箱"); !strings.Contains(got, "gm items: 1 行") {
+		t.Fatalf("内联名检索: %q", got)
 	}
 }
 

@@ -84,7 +84,7 @@ func TestHasLeavesRowCacheUntouched(t *testing.T) {
 	if got := len(cache.items); got != before {
 		t.Fatalf("Has 走进了行缓存：%d → %d 条", before, got)
 	}
-	if _, ok := cache.get("yaopin_01"); !ok {
+	if _, _, ok := cache.get("yaopin_01"); !ok {
 		t.Fatal("Has 冲掉了热行 yaopin_01")
 	}
 	if _, ok := catalog.Lookup("book_01"); !ok {

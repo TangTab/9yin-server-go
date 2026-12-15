@@ -297,6 +297,8 @@
     let seq = 0; // 最新一次加载序：迟到的旧结果丢弃
     let filter = ""; // 过滤词与输入框文本分离：打开时输入框里是已选目标的名字，不算过滤
     const matches = () => !filter ? items : items.filter((it) => String(it.search || it.label).toLowerCase().includes(filter));
+    // 高亮项对齐当前选中：pick 不改 active，再打开时若沿用旧索引，高亮会落在别的项上（Enter 就选错）
+    const syncActive = () => { active = value ? items.findIndex((it) => it.value === value) : items.length ? 0 : -1; };
     const showLabel = () => {
       input.value = value ? label : "";
       input.title = label;
@@ -330,6 +332,12 @@
         onClick: () => pick(it),
       }, [h("span", { class: "combo-lbl" }, [it.label]), it.sub ? h("span", { class: "combo-sub" }, [it.sub]) : null, it.state ? pstateBadge(it.state) : null])) : [h("div", { class: "combo-empty" }, [filter ? "没有匹配的" + (o.kind || "人") : o.empty || "（名单为空）"])]));
       el.setAttribute("aria-expanded", opened ? "true" : "false");
+      const on = list.querySelector(".combo-opt.on");
+      if (on && opened) { // 高亮行滚进可视区：长名单里选中项常在 260px 视口外
+        const lr = list.getBoundingClientRect(), or = on.getBoundingClientRect();
+        if (or.top < lr.top) list.scrollTop -= lr.top - or.top;
+        else if (or.bottom > lr.bottom) list.scrollTop += or.bottom - lr.bottom;
+      }
     }
     // metaLink 弹层提示行里的文字链。pointerdown 必须 preventDefault：否则按下就把
     // 焦点从输入框拿走 → blur 收起弹层 → click 落空（真浏览器里「刷新 / 重试」点不动）。
@@ -350,7 +358,7 @@
       loadedAt = Date.now();
       // 提示行的计数不含 aux 项（「不配 / 随机」这类挂在清单头上的固定选项）
       meta.replaceChildren(h("span", {}, ["共 " + items.filter((it) => !it.aux).length + " " + (o.unit || "人") + " · 输入即过滤"]), metaLink("刷新", () => load(true)));
-      active = value ? items.findIndex((it) => it.value === value) : items.length ? 0 : -1;
+      syncActive();
       render();
     }
     const open = (force) => {
@@ -359,7 +367,7 @@
       input.select();
       // 懒加载：没取过、或上次取已超过 10s 才请求；否则直接用手里的名单
       if (force || !items.length || Date.now() - loadedAt > 10000) load(force);
-      else render();
+      else { syncActive(); render(); }
     };
     const api = {
       el,

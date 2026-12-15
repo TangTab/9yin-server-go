@@ -24,7 +24,8 @@ package fssoloworld
 //
 // 拒绝方言：读条进行中/出招锁定中/冷却中/不可使用 → 零应答（官服 #11~#14
 // 移动中连点无任何下行）；打坐中 → m1[2,"9402"]（「正在打坐，不能执行该
-// 操作。」，sitcross.go 态机）。
+// 操作。」，sitcross.go 态机）；空中使用带读条的物品 → 零应答（瞬时物品与
+// 专属方言分支不受限）。
 //
 // 读条：m25 的时长就是功能包的 PrepareTime，0＝瞬时、不读条（官服
 // 初始账号登陆-任务-入门 +1241.207：1w修为丹 m31 → 紧跟 m1[1,"1012",10000]，
@@ -173,9 +174,9 @@ func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
 	})
 }
 
-// useItemOnce 一次右键的受理：gate（读条进行中 / 出招 / 打坐 / 冷却）→ 专属分支 → 效果
-// 预检 → 受理。链 chain 记连续使用要用的几样（受理成立填 accepted，这一件办成填 done）；
-// nil＝不关心。
+// useItemOnce 一次右键的受理：gate（读条进行中 / 出招 / 打坐 / 冷却 / 空中带读条）→
+// 专属分支 → 效果预检 → 受理。链 chain 记连续使用要用的几样（受理成立填 accepted，这一件
+// 办成填 done）；nil＝不关心。
 func (s *Server) useItemOnce(pl *Player, message entergen.CustomInbound, chain *useChain) {
 	if len(message.Values) != 4 {
 		s.trace("item use: 畸形 values=%d client=%d", len(message.Values), pl.Conn1)
@@ -273,6 +274,13 @@ func (s *Server) useItemOnce(pl *Player, message entergen.CustomInbound, chain *
 	pl.combat.mu.Unlock()
 	if cooling {
 		s.trace("item use: %s 冷却中忽略 client=%d", item.ConfigID, pl.Conn1)
+		return
+	}
+	// 空中不能使用带读条的物品（m25 进度条起跑前拦下，效果 / 扣件都不落）：
+	// 瞬时物品（功能包无 PrepareTime）与专属方言分支（坐骑确认窗 / 扩容包 / VIP /
+	// 御风——空中激活正是御风的用法）不受限。静默零应答，与出招 / 冷却闸同方言。
+	if hasPack && funcPack.PrepareTimeMS > 0 && yufengItemOf(def) == nil && s.playerAirState(pl) {
+		s.trace("item use: %s 空中忽略 client=%d", item.ConfigID, pl.Conn1)
 		return
 	}
 	// 骑乘中使用道具：先发下马帧组再走受理（官服 716.764 m31 → 716.802 下马

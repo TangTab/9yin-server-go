@@ -23,6 +23,11 @@ package fssoloworld
 //     没有任何别的上行）——客户端引擎对 ItemType=31 的包右键直接发移动；它
 //     认的是背包行上的 ViewID/Hardiness 等整行属性（BagPackSource 钩子），
 //     最小行右键零上行；
+//   - 取下＝msg30 从扩展页拖回同分类页背包页（moveBagPackFromExt）：锚点
+//     范围内已腾空且未过期才受理，包作为逐件实例行入包、剩余时长记在行上
+//     （PackRemain），再次落锚从剩余续算；过期锚点的出路是客户端腾空后自动
+//     msg34 删除，不取下。官服取下无抓包样本（12-02 真机 `30 122 1 121 13`
+//     当时被当「未知背包页」忽略），帧序按落锚的逆：删锚点行 → 入包行。
 //   - 背包页上的包行＝官服整行（S #2778：TextureType/ViewID/ColorLevel/ArtPack/
 //     ValidTime/ValidType/IsMarketItem/Level/Hardiness/MaxHardiness），四个分类页
 //     同形，由 entergen.bagPackViewRow 出。
@@ -34,6 +39,7 @@ package fssoloworld
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -286,10 +292,21 @@ func (s *Server) applyBagAnchor(pl *Player, item rolestate.BagItem, def *itemdat
 	if anchor.UID == "" {
 		anchor.UID = st.NewItemUID(now)
 	}
-	if profile.validTime > 0 {
-		anchor.Begin, anchor.Expires = now, now+int64(profile.validTime)*86400
-	} else if profile.maxHardiness > 0 {
-		anchor.RemainSec, anchor.CountSince = int64(profile.maxHardiness)*3600, now
+	switch {
+	case profile.validTime > 0:
+		anchor.Begin = now
+		anchor.Expires = now + int64(profile.validTime)*86400
+		// 取下再放回的包（moveBagPackFromExt 记在行上的计时）：按天记的是
+		// 绝对到期原值，原样归还——取下放背包里的日子不豁免。
+		if expire := item.PackRemain; expire > now {
+			anchor.Expires = expire
+		}
+	case profile.maxHardiness > 0:
+		total := int64(profile.maxHardiness) * 3600
+		anchor.RemainSec, anchor.CountSince = total, now
+		if remain := item.PackRemain; remain > 0 && remain < total {
+			anchor.RemainSec = remain // 按小时记的是剩余在线秒，从这续算
+		}
 	}
 	st.BagAnchors = append(st.BagAnchors, anchor)
 	index := len(st.BagAnchors) - 1
@@ -416,4 +433,78 @@ func (s *Server) moveBagPackToExt(pl *Player, srcView, srcSlot, dstView, dstSlot
 	s.sendFrames(pl, frames)
 	s.sendRoleSave(pl) // 扣件之后：档里锚点在、包不在
 	s.trace("bag toolbox: 拖入 %s → 扩展页 %d client=%d", item.ConfigID, dstPage, pl.Conn1)
+}
+
+// moveBagPackFromExt msg30 从扩展页拖回背包页（取下扩容包，srcView∈{3,122,
+// 124,126}）：范围内已腾空且未过期的锚点才受理——删锚点行（0x19 扩展页）、包
+// 作为逐件实例行入包（不走叠堆：UID/剩余随行）、剩余时长记在行上 PackRemain。
+// 过期锚点拒收（客户端腾空后自动 msg34 删）；放回页须与锚点同分类页（包行
+// ViewID 即扩哪页）。事件循环上调用。
+func (s *Server) moveBagPackFromExt(pl *Player, srcView, srcSlot, dstView, dstSlot int32) {
+	st := &pl.roleState
+	page := entergen.BagExtPageOf(uint16(srcView))
+	dstPage := bagViewIDOfWire(dstView)
+	if page == 0 || dstPage == 0 || dstPage != page {
+		s.trace("bag toolbox: 取下视图异常 %d→%d（目标须同分类页的背包页）client=%d",
+			srcView, dstView, pl.Conn1)
+		return
+	}
+	index := -1
+	for i := range st.BagAnchors {
+		if st.BagAnchors[i].Page == page && st.BagAnchors[i].Slot == int(srcSlot) {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		s.trace("bag toolbox: 扩展页 %d 格 %d 无锚点 client=%d", page, srcSlot, pl.Conn1)
+		return
+	}
+	now := time.Now().Unix()
+	anchor := st.BagAnchors[index]
+	if anchor.Expired(now) {
+		s.trace("bag toolbox: %s 已过期（范围腾空后客户端自动删），取下拒收 client=%d",
+			anchor.ConfigID, pl.Conn1)
+		return
+	}
+	for _, item := range st.BagItems {
+		if item.ViewID == page && anchor.Covers(item.Slot) {
+			s.trace("bag toolbox: %s 范围 %d..%d 内还有 %s（格 %d），取下拒收 client=%d",
+				anchor.ConfigID, anchor.BeginPos(), anchor.EndPos(), item.ConfigID, item.Slot, pl.Conn1)
+			return
+		}
+	}
+	slot := s.resolveBagSlot(pl, st, dstPage, int(dstSlot), anchor.ConfigID, "bag toolbox 取下")
+	if slot == 0 {
+		return
+	}
+	// 携带的计时（不计时包 0：行 Hardiness 回落模板满额）：按天记绝对到期
+	// 原值（再放回原样归还）、按小时记剩余在线秒（在背包里不消耗）。
+	packRemain := anchor.RemainSeconds(now)
+	if anchor.ValidTime > 0 {
+		packRemain = anchor.Expires
+	}
+	st.BagAnchors = append(st.BagAnchors[:index], st.BagAnchors[index+1:]...)
+	item := rolestate.BagItem{
+		Slot: slot, ConfigID: anchor.ConfigID, ItemType: anchor.ItemType,
+		Amount: 1, ViewID: dstPage, UID: anchor.UID, Bind: anchor.Bind,
+		MaxAmount:  1, // 官服包行 MaxAmount=1（逐件实例）
+		PackRemain: packRemain,
+	}
+	st.BagItems = append(st.BagItems, item)
+	push, err := entergen.BagItemPushFrames(item)
+	if err != nil { // 回滚：不留看不到行的半改状态
+		st.BagItems = st.BagItems[:len(st.BagItems)-1]
+		st.BagAnchors = slices.Insert(st.BagAnchors, index, anchor)
+		s.trace("bag toolbox: 取下入包帧编码失败，已回滚 %s: %v", anchor.ConfigID, err)
+		return
+	}
+	s.scheduleAnchorTick(pl)
+	s.sendToClient(pl, entergen.BagAnchorRemoveFrames(page, int(srcSlot)))
+	for _, frame := range push {
+		s.sendToClient(pl, frame)
+	}
+	s.sendRoleSave(pl)
+	s.trace("bag toolbox: 取下 %s 页%d 格%d → 背包 %d.%d（计时 %d）client=%d",
+		anchor.ConfigID, page, srcSlot, dstPage, slot, item.PackRemain, pl.Conn1)
 }

@@ -108,6 +108,13 @@ func statLoose(path string) fileStamp {
 // 层内容随资源仓 Reload / ResetPathCache 更新。只留字节、不持有文件句柄，
 // 产物在服务运行期间可以原地重写（那之后要重新装载目录，偏移已不对；长度
 // 不变、又落在同一个时钟节拍里的重写从大小 / 修改时间上看不出来）。
+// stampNow 最近一次读盘时的文件印记（缓存行的来源比对）。
+func (f *xmlFile) stampNow() fileStamp {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.stamp
+}
+
 func (f *xmlFile) raw() ([]byte, error) {
 	stamp := statLoose(f.path)
 	f.mu.Lock()
@@ -129,33 +136,40 @@ func (f *xmlFile) raw() ([]byte, error) {
 
 // xmlCatalog 构建产物的索引态。
 type xmlCatalog struct {
-	dir     string
-	files   []*xmlFile        // path_config.xml 登记档（原序）
-	index   map[string]rowPos // ConfigID → 行位置（首行胜出）
-	packs   map[string]packTable
-	cache   defCache
+	dir   string
+	files []*xmlFile // path_config.xml 登记档（原序）
+	mu    sync.RWMutex
+	index map[string]rowPos // ConfigID → 行位置（首行胜出；mu 守护——运行期按档重建会改写）
+	packs map[string]packTable
+	cache defCache
 	missing []string // 缺席的静态包文件（诊断面）
 }
 
 // packTable 一个静态包：行 ID → 属性。
 type packTable map[string]map[string]string
 
-// defCache 有界行缓存（环形淘汰）。
+// defCache 有界行缓存（环形淘汰）。条目带来源印记（散文件大小 / 修改时间）：
+// 文件重写后缓存行按过期处理（lookup 里比对）。
 type defCache struct {
 	mu    sync.Mutex
-	items map[string]*Definition
+	items map[string]cachedRow
 	ring  []string
 	next  int
 }
 
-func (c *defCache) get(id string) (*Definition, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	def, ok := c.items[id]
-	return def, ok
+type cachedRow struct {
+	def   *Definition
+	stamp fileStamp
 }
 
-func (c *defCache) put(id string, def *Definition) {
+func (c *defCache) get(id string) (*Definition, fileStamp, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	row, ok := c.items[id]
+	return row.def, row.stamp, ok
+}
+
+func (c *defCache) put(id string, def *Definition, stamp fileStamp) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if len(c.items) >= cap(c.ring) {
@@ -165,7 +179,15 @@ func (c *defCache) put(id string, def *Definition) {
 	} else {
 		c.ring = append(c.ring, id)
 	}
-	c.items[id] = def
+	c.items[id] = cachedRow{def: def, stamp: stamp}
+}
+
+// purge 清空行缓存（按档重建索引后调：旧偏移解析出的行——包括碰巧行 ID
+// 对得上而内容已过期的——不能再留着）。
+func (c *defCache) purge() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.items, c.ring, c.next = map[string]cachedRow{}, c.ring[:0], 0
 }
 
 // LoadXML 装载 ini/Item 构建产物目录（不经进程级缓存）。path_config.xml
@@ -179,7 +201,7 @@ func LoadXML(dir string) (*Catalog, error) {
 		dir:   dir,
 		index: map[string]rowPos{},
 		packs: map[string]packTable{},
-		cache: defCache{items: map[string]*Definition{}, ring: make([]string, 0, defCacheCap)},
+		cache: defCache{items: map[string]cachedRow{}, ring: make([]string, 0, defCacheCap)},
 	}
 	for _, row := range doc.Rows {
 		path := strings.ReplaceAll(row.Str("Path", ""), `\`, string(filepath.Separator))
@@ -256,28 +278,118 @@ func loadPackTable(path string) (packTable, error) {
 	return table, nil
 }
 
-// lookup 按偏移回读并解析一行（有界缓存）。
+// lookup 按偏移回读并解析一行（有界缓存）。**行 ID 校验＋按档重建自愈**：
+// 产物在服务运行期被原地重写后（raw 会照常读到新字节），索引里的偏移已过期
+// ——按旧偏移解析出来的是别的行，且照样「成功」。不校验 ID 的旧实现里这
+// 是静默错行：2026-12-14 真机 SkillBook.xml 运行期重写后 book_qinggong_27/28
+// 拿到邻行的 ItemType=0/LogicPack=2，客户端看到 ItemType=0 的书不给用（连
+// 使用请求都不发）。对不上时按档重建一次索引、用同一份字节再试，仍对不上
+// 才算查无（并摘索引，防后续每次查询重扫整档）。文件读不到 / 偏移越界与旧
+// 行为一致：直接查无，不触发重扫。
 func (x *xmlCatalog) lookup(id string) (*Definition, bool) {
-	if def, ok := x.cache.get(id); ok {
-		return def, true
-	}
-	pos, ok := x.index[id]
+	pos, ok := x.indexAt(id)
 	if !ok {
 		return nil, false
 	}
-	// raw 返回的可能是留存的整档字节或资源仓读缓存的内部对象：buf 只被解析、不被改写。
+	// 缓存行带来源印记：散文件变了（大小 / 修改时间）就当缓存过期，回读重建
+	// ——否则重写前查过的行会一直吃旧定义。层内容（无散文件）检测不了，照旧信任。
+	if def, stamp, ok := x.cache.get(id); ok {
+		if cur := statLoose(pos.file.path); !cur.ok || cur.same(stamp) {
+			return def, true
+		}
+	}
 	raw, err := pos.file.raw()
-	if err != nil || pos.off < 0 || pos.off+int64(pos.n) > int64(len(raw)) {
+	if err != nil {
+		return nil, false // 文件读不到：与旧行为一致，不触发重扫
+	}
+	if pos.off >= 0 && pos.off+int64(pos.n) <= int64(len(raw)) {
+		if def, ok := parseRow(raw, pos, id, x.packs); ok {
+			x.cache.put(id, def, pos.file.stampNow())
+			return def, true
+		}
+	}
+	// 偏移越界（文件变短）或行 ID 对不上（读到别的行）：产物被原地重写——
+	// 按档重建一次索引、同一份字节再试。
+	x.reindexFile(pos.file)
+	pos, ok = x.indexAt(id)
+	if !ok {
 		return nil, false
 	}
+	if def, ok := parseRow(raw, pos, id, x.packs); ok {
+		x.cache.put(id, def, pos.file.stampNow())
+		return def, true
+	}
+	x.dropIndex(id) // 重写后这行已不在（字节在手、ID 仍对不上）：摘掉防反复重扫
+	return nil, false
+}
+
+// parseRow 在整档字节上按偏移解析一行；ok=false：畸形元素或**行 ID 与请求
+// 不符**（偏移过期读到了别的行）。buf 只被解析、不被改写。
+func parseRow(raw []byte, pos rowPos, id string, packs map[string]packTable) (*Definition, bool) {
 	buf := raw[pos.off : pos.off+int64(pos.n)]
 	attrs := map[string]string{}
 	if end, _ := scanAttributes(buf, len("<Property"), attrs); end < 0 {
 		return nil, false
 	}
-	def := &Definition{id: id, attrs: attrs, packs: x.packs}
-	x.cache.put(id, def)
-	return def, true
+	if attrs["ID"] != id {
+		return nil, false
+	}
+	return &Definition{id: id, attrs: attrs, packs: packs}, true
+}
+
+// indexAt 索引查询（读锁：运行期按档重建会改写 index）。
+func (x *xmlCatalog) indexAt(id string) (rowPos, bool) {
+	x.mu.RLock()
+	defer x.mu.RUnlock()
+	pos, ok := x.index[id]
+	return pos, ok
+}
+
+// indexCount / indexKeys 计数与键快照（读锁；Each 在快照上迭代，Lookup
+// 期间别的协程按档重建也不崩）。
+func (x *xmlCatalog) indexCount() int {
+	x.mu.RLock()
+	defer x.mu.RUnlock()
+	return len(x.index)
+}
+
+func (x *xmlCatalog) indexKeys() []string {
+	x.mu.RLock()
+	defer x.mu.RUnlock()
+	keys := make([]string, 0, len(x.index))
+	for id := range x.index {
+		keys = append(keys, id)
+	}
+	return keys
+}
+
+// dropIndex 墓碑：重写后行已不在这档里（重建后偏移仍解析不出这一 ID）——
+// 从索引里摘掉，别让后续每次查询都白扫一遍整档。
+func (x *xmlCatalog) dropIndex(id string) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	delete(x.index, id)
+}
+
+// reindexFile 按档重建索引（写锁内重扫该档全部行）。先摘掉本档持有的全部
+// 条目再重扫——indexFile 的「同 ID 首行胜出」会跳过已在索引里的 ID，不清
+// 的话旧偏移条目永远更新不了；别档（装载序更早）持有的 ID 不动，重扫照旧
+// 让位，首行胜出语义不变。重建后清行缓存：旧偏移解析出的定义里可能有行 ID
+// 碰巧对上、内容却已过期的残留。文件读不出来就只清缓存（索引留旧值，等文
+// 件回来再触发）。
+func (x *xmlCatalog) reindexFile(file *xmlFile) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	for id, pos := range x.index {
+		if pos.file == file {
+			delete(x.index, id)
+		}
+	}
+	if err := x.indexFile(file); err != nil {
+		x.cache.purge()
+		return
+	}
+	x.cache.purge()
 }
 
 // eachByType 按 path_config.xml 登记的 Type 顺序流式扫对应模板档，逐行回调

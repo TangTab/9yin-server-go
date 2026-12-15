@@ -3,9 +3,18 @@ package fssoloworld
 // qinggonghold.go 按住型初级轻功的服务端状态机：qgdefine 里 UseType=1 且带状态
 // buff 的动作——神行无踪 qinggong_8（buf_qg_fast 疾跑）、踏波行 qinggong_2
 // （buf_qg_drift 踏水）、壁虎游墙 qinggong_10 / 上天梯 qinggong_11（buf_qg_climb
-// 爬墙）、遁沙行 qinggong_26（buf_qg_under_sand）。链动作 20..25 在 qinggonglink.go；
-// 轻身术 qinggong_9（空中按空格的短按 / 长按另有语义，还牵着高阶链）不在这里；
-// 纤云步法一族 14..19 也是 UseType=1 但没有状态 buff，不上这条通路。
+// 爬墙）、遁沙行 qinggong_26（buf_qg_under_sand）、轻身术 qinggong_9（buf_qg_light
+// 缓降）。链动作 20..25 在 qinggonglink.go；纤云步法一族 14..19 也是 UseType=1
+// 但没有状态 buff，不上这条通路。
+//
+// 轻身术（2026-12-15 接入）：空中按住跳跃键＝缓降，客户端同样连发 qinggong_9 marker 1、
+// 松开 marker 0（会话 50704：C#5536–5552 连发 16 条，落地后 C#5562 收回）。此前被当成
+// 「另有语义」排除在这条通路外——不扣点、不挂 buff，按住没有任何反应。官服形与本通路
+// 一致（资料\江湖禁地-暮色.pcapng 等 5 份有轻身术上报的抓包：按下＝点数帧 → 槽串 → m169 加 buf_qg_light，
+// 连发零应答；松开＝m169 摘 → 清槽，缓降不在身时零应答），客户端引擎的空中判定也是按
+// 名字查这张 buff（fxgamelogic.dll 0x11b16aa0：身上有 buf_qg_light 就不许再空中跳）。
+// 与其它按住型唯一的差别在链路侧（qinggonglink.go handleQingGongAction）：松开上报
+// 只摘缓降、不清链；冲刺窗口内的按下上报忽略。
 //
 // 客户端上报（参考仓真机日志 2026-09-20 16:20：按住神行无踪的逐帧记录）：
 //
@@ -38,16 +47,16 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/skilldata"
 )
 
-// qgTypeLight 轻身术的动作号（空中按空格：短按＝二 / 三段跳、长按＝轻身，不上这条通路）。
+// qgTypeLight 轻身术的动作号（按住型：空中按住跳跃键缓降；与链路的交集见 qinggonglink.go）。
 const qgTypeLight = 9
 
 // qgHoldBuffParam 心法 buff 包改的那个参数（每拍持续修改轻功点）。
 const qgHoldBuffParam = "CCQGP"
 
 // qgHoldDef 按住型初级轻功的动作定义：UseType=1（按住持续）且带状态 buff。链动作
-// （20..25）与轻身术（9）不算；目录缺席 false。
+// （20..25）不算；目录缺席 false。
 func qgHoldDef(num int, name string) (qinggong.Definition, bool) {
-	if qingGongCatalogSet == nil || qinggong.IsAdvancedType(num) || num == qgTypeLight {
+	if qingGongCatalogSet == nil || qinggong.IsAdvancedType(num) {
 		return qinggong.Definition{}, false
 	}
 	def, ok := qingGongCatalogSet.Actions.Lookup(name)

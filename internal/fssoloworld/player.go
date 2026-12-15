@@ -152,11 +152,15 @@ type Player struct {
 	// parrying=当前格挡权威位。双方言：0/1 直判（0=按下）与令牌上报
 	//（按压=基调+parryTokenDelta）共用这两个字段；基调随副本切景轮换，
 	// 由 K 形判别自动采纳。parrySlot=架中格挡 buff 占着的 BufferInfo 槽号
-	//（0=没占到；松开时清同一槽并释放登记）。
-	parryMu       sync.Mutex
-	parryBaseline int64
-	parrying      bool
-	parrySlot     int
+	//（0=没占到；松开时清同一槽并释放登记）。manualParryAck=InManualParry
+	//（按键意图回执位）已置 1 未清——举架簇末帧、可移动招施放中的按压
+	// 应答（sendManualParryAckDuringCast）置；松架簇末帧、施放中的松开
+	// 单帧清（挑战包 tjj07：457.704 置、465.220 举架簇没重发）。
+	parryMu        sync.Mutex
+	parryBaseline  int64
+	parrying       bool
+	parrySlot      int
+	manualParryAck bool
 	// combat 技能/冷却会话态（skill.go；连接生命周期，不落库）：冷却表
 	// 行镜像、进行中技能、MP、冲锋暂存。
 	combat combatState

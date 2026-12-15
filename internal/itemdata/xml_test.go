@@ -443,3 +443,46 @@ func TestRepositoryProductEachReadsEachFileOnce(t *testing.T) {
 		t.Errorf("Each 应每个档只读盘一次：读了 %d 次（档 %d 个、行 %d）", got, len(used), rows)
 	}
 }
+
+// TestXMLRuntimeRewriteSelfHeals 产物在服务运行期被原地重写：索引偏移过期后，
+// lookup 必须按档重建自愈——按旧偏移解析出的是邻行（2026-12-14 真机
+// book_qinggong_27/28 拿到邻行 ItemType=0/LogicPack=2、客户端不给用），
+// 而不是静默把错行当成功；重写后行 ID 消失的查无、别档行不受牵连。
+func TestXMLRuntimeRewriteSelfHeals(t *testing.T) {
+	dir := fixtureProduct(t)
+	catalog, err := LoadXML(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e, ok := catalog.Lookup("book_01"); !ok || e.ItemType != 23 {
+		t.Fatalf("重写前 book_01 应可查: %+v ok=%v", e, ok)
+	}
+	// 运行期重写：在 book_01 之前插进一行更长的（book_01 偏移整体后移），
+	// 且内容改成 ItemType=77——旧偏移落在插入行上、行 ID 对不上。
+	writeProduct(t, dir, "SkillBook.xml", `<?xml version="1.0" encoding="utf-8"?>
+<Object>
+	<Property ID="book_00" script="SkillBook" ItemType="11" ViewID="1" Name="插进来的长行——把后面行的偏移整体后移" FuncPack="118" LearnSkillPack="3837"/>
+	<Property ID="book_01" script="SkillBook" ItemType="77" ViewID="1" Name="重写后的招式书" FuncPack="118" LearnSkillPack="3837"/>
+</Object>
+`)
+	e, ok := catalog.Lookup("book_01")
+	if !ok || e.ItemType != 77 || e.Name != "重写后的招式书" {
+		t.Fatalf("重写后 book_01 应按档重建拿到新行: %+v ok=%v", e, ok)
+	}
+	if e, ok := catalog.Lookup("yaopin_01"); !ok || e.ItemType != 1 {
+		t.Fatalf("别档行不受牵连: %+v ok=%v", e, ok)
+	}
+	// 再重写一次：行 book_01 从档里删掉——查无（且不返回插入行 / 旧行）。
+	writeProduct(t, dir, "SkillBook.xml", `<?xml version="1.0" encoding="utf-8"?>
+<Object>
+	<Property ID="book_00" script="SkillBook" ItemType="11" ViewID="1" Name="只剩这一行" FuncPack="118" LearnSkillPack="3837"/>
+</Object>
+`)
+	if _, ok := catalog.Lookup("book_01"); ok {
+		t.Fatal("行已删：应查无")
+	}
+	if e, ok := catalog.Lookup("book_00"); !ok || e.ItemType != 11 {
+		t.Fatalf("删行后 book_00 仍应可查: %+v ok=%v", e, ok)
+	}
+}
+

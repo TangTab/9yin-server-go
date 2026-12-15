@@ -25,6 +25,8 @@ package entergen
 // 数据与算术在 rolestate/baganchor.go；受理链在 fssoloworld/bagtoolbox.go。
 
 import (
+	"time"
+
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 )
 
@@ -163,7 +165,8 @@ var BagPackSource func(configID string) (BagPackStatic, bool)
 
 // bagPackViewRow 背包页上的扩容包行（官服建号-05-轻功 S #2778/#2781/#2784…：
 // 四个分类页同形）——与落位后的锚点行同一属性序，不带格位/起算；包还在背包里
-// 计时没开始，Hardiness＝MaxHardiness。客户端右键放包靠这行认ItemType=31/
+// 计时没开始，Hardness＝MaxHardiness；从扩展页取下的包（PackRemain>0）按剩余
+// 小时显示（向上取整，同锚点行 Hardness 口径）。客户端右键放包靠这行认ItemType=31/
 // ViewID/耐久，缺属性右键不出请求（2026-12-01 真机：最小行右键零上行）。
 func bagPackViewRow(item rolestate.BagItem, p BagPackStatic) []ViewProperty {
 	uid := item.UID
@@ -174,6 +177,16 @@ func bagPackViewRow(item rolestate.BagItem, p BagPackStatic) []ViewProperty {
 	if amount <= 0 {
 		amount = 1
 	}
+	hardness := p.MaxHardiness
+	if item.PackRemain > 0 {
+		remain := item.PackRemain
+		if p.ValidTime > 0 { // 按天的包记的是绝对到期 unix 秒（Expires 原值）
+			remain -= time.Now().Unix()
+		}
+		if remain > 0 {
+			hardness = int((remain + 3599) / 3600) // 向上取整，同锚点行 Hardness 口径
+		}
+	}
 	props := packRowBaseProps(packRow{
 		configID: item.ConfigID, uid: uid,
 		itemType: p.ItemType, textureType: p.TextureType, viewID: p.ViewID, colorLevel: p.ColorLevel,
@@ -181,7 +194,7 @@ func bagPackViewRow(item rolestate.BagItem, p BagPackStatic) []ViewProperty {
 		validTime: p.ValidTime, validType: p.ValidType,
 		isMarketItem: p.IsMarketItem, level: p.Level, maxHardiness: p.MaxHardiness,
 	}, amount, maxAmountOf(item), nil)
-	return append(props, packHardinessProps(p.MaxHardiness, p.MaxHardiness)...)
+	return append(props, packHardinessProps(hardness, p.MaxHardiness)...)
 }
 
 // anchorPropFrames 锚点视图对象上逐属性单帧（0x10 VIEWOBJ：objectID=扩展页、

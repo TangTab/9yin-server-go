@@ -64,6 +64,12 @@ func (l *qinggongLink) qgRushing() bool {
 	return l.curType >= qinggong.TypeRush1 && l.curType <= qinggong.TypeRush3
 }
 
+// qgInRushWindow 冲刺窗口：冲刺段活跃，或距最近一次接受冲刺段不足 1.5s（规则 2 与轻身术
+// 的按下上报共用）。
+func (l *qinggongLink) qgInRushWindow() bool {
+	return l.qgRushing() || time.Since(l.lastRushAccept) < rushResumeAfterAcceptMS*time.Millisecond
+}
+
 // nextStage 下一段段位（服务端段位＋1，上限 3）。
 func (l *qinggongLink) nextStage() int {
 	if l.stage >= 3 {
@@ -105,10 +111,16 @@ func (s *Server) handleQingGongAction(pl *Player, message entergen.CustomInbound
 	// 规则 2：冲刺段活跃（或距最近一次接受冲刺段不足 1.5s）时收到的
 	// qinggong_20 / 24 marker 0 上报 → 忽略（按冲刺打断旧动作回落的状态上报，
 	// 与 217 冲刺几乎同秒到达，不是「动画播完」）。
-	if marker == 0 && (num == qinggong.TypeRise || num == qinggong.TypeGlide) {
-		if link.qgRushing() || time.Since(link.lastRushAccept) < rushResumeAfterAcceptMS*time.Millisecond {
-			return
-		}
+	if marker == 0 && (num == qinggong.TypeRise || num == qinggong.TypeGlide) && link.qgInRushWindow() {
+		return
+	}
+
+	// 轻身术的按下上报在冲刺窗口内同样忽略：空中按跳跃键时客户端在 217 冲刺的同一簇里
+	// 夹带 qinggong_9 marker 1，受理它会按「初级轻功开始」清掉
+	// 刚受理的冲刺段（会话 50704：C#9537 冲刺 → C#9538 / 9539 qinggong_9 1 → C#9540
+	// qinggong_20 0 → C#9542 qinggong_9 0；窗口内共 3 条，全是这种）。
+	if num == qgTypeLight && marker == 1 && link.qgInRushWindow() {
+		return
 	}
 
 	switch {
@@ -142,18 +154,28 @@ func (s *Server) handleQingGongAction(pl *Player, message entergen.CustomInbound
 			s.qgAcceptGlide(pl)
 		}
 		return
+	case num == qgTypeLight && marker == 0:
+		// 轻身术的松开：缓降在身才摘，不在身零应答——官服 5 份有轻身术上报的抓包里在身 15/15 回摘帧、
+		// 不在身 9/9 零应答。不走下面「初级轻功开始：清链」的老语义：它是「松开缓降」，不是
+		// 初级轻功的开始；空中按跳跃键时这条上报紧跟在 217 冲刺后面出现（C#9542），照老
+		// 语义会把刚受理的冲刺段清掉（真机实证：段开始组 S#22802–22819 之后紧跟整组链清空
+		// S#22822–22827；55 次冲刺里它紧跟在 217 后面的 2 次，段开始组之后都紧跟链清空组）。
+		if link.hold != "" && link.hold == name {
+			s.qgEndHold(pl, "松开", true)
+		}
+		return
 	case marker != 0:
 		// 按住型初级轻功（UseType=1 带状态 buff：神行无踪 / 踏波行 / 壁虎游墙 / 上天梯 /
-		// 遁沙行）的「按下」＝开始（qinggonghold.go；按住期间客户端连发同一条，状态在身时
-		// 不重复扣点）。其余的 marker 1 只有急降「按住」一种语义，忽略。
+		// 遁沙行 / 轻身术）的「按下」＝开始（qinggonghold.go；按住期间客户端连发同一条，
+		// 状态在身时不重复扣点）。其余的 marker 1 只有急降「按住」一种语义，忽略。
 		if def, ok := qgHoldDef(num, name); ok {
 			s.qgAcceptHold(pl, def)
 		}
 		return
 	case !qinggong.IsAdvancedType(num):
-		// 非链动作的 marker 0＝结束。在身的按住型动作正是它 → 结束按住状态（不是它
-		// ＝迟到上报 / 别的动作的松开，按住态不动——按住神行时松开跳跃键就是这种）；
-		// 随后照旧＝初级轻功开始：清链（有没有按住态在身都清，不能被它拦掉）。
+		// 其余非链动作的 marker 0＝结束。在身的按住型动作正是它 → 结束按住状态（不是它
+		// ＝迟到上报 / 别的动作的松开，按住态不动）；随后照旧＝初级轻功开始：清链（有没有
+		// 按住态在身都清，不能被它拦掉）。轻身术的松开在上面单独处理（只摘缓降、不清链）。
 		if link.hold != "" && link.hold == name {
 			s.qgEndHold(pl, "松开", true)
 		}

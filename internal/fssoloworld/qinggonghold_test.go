@@ -7,10 +7,11 @@ package fssoloworld
 //
 //	qgdefine      神行无踪 qinggong_8（UseType=1，BufferID=buf_qg_fast，Consume=10）、
 //	              踏波行 qinggong_2（UseType=1，buf_qg_drift）、遁沙行 qinggong_26
-//	              （UseType=1，buf_qg_under_sand）、雁行功 qinggong_7（UseType=0 瞬时）
+//	              （UseType=1，buf_qg_under_sand）、轻身术 qinggong_9（UseType=1，
+//	              buf_qg_light）、雁行功 qinggong_7（UseType=0 瞬时）
 //	buff          buf_qg_fast / buf_qg_drift：LifeTime 600000，逐级行 CCQGP=-7 / EffectTimer=1000；
-//	              buf_qg_under_sand 同款但 CCQGP=-1；buf_qg_fast 等级层属性包 6311
-//	              （RunSpeedAdd +3——疾跑提速的来源）
+//	              buf_qg_under_sand 同款但 CCQGP=-1；buf_qg_light 同款但 CCQGP=-10；
+//	              buf_qg_fast 等级层属性包 6311（RunSpeedAdd +3——疾跑提速的来源）
 //	心法          QG_T_001 五层：@BuffModifyPackRec（1–3 层包 51＝buf_qg_fast CCQGP+1，
 //	              4–5 层包 54＝+2）；QG_T_004 单层：包 57（+2）/ 58（仅 1 级行，+4）/
 //	              59（仅 2 级行，+5）；
@@ -505,8 +506,8 @@ func TestQingGongHoldDrainReducedToZero(t *testing.T) {
 	}
 }
 
-// TestQingGongHoldGates 不受理的场合全零帧：未学、轻功值不足、骑乘中；瞬时动作
-// （UseType=0）与轻身术（9）不走按住通路。
+// TestQingGongHoldGates 不受理的场合全零帧：未学（疾跑、缓降各验一次）、轻功值不足、
+// 骑乘中；瞬时动作（UseType=0）不走按住通路。
 func TestQingGongHoldGates(t *testing.T) {
 	s, pl, _ := qgHoldFixture(t)
 	link := qgLinkOf(pl)
@@ -518,6 +519,11 @@ func TestQingGongHoldGates(t *testing.T) {
 	frames := qgCapture(t, pl, func() { s.handleQingGongAction(pl, qgAction("qinggong_8", 1)) })
 	if len(frames) != 0 || link.hold != "" {
 		t.Fatalf("未学应零帧: %s hold=%q", qgFrameOps(frames), link.hold)
+	}
+	st.QingGongCategories = []string{"qinggong_8"}
+	frames = qgCapture(t, pl, func() { s.handleQingGongAction(pl, qgAction("qinggong_9", 1)) })
+	if len(frames) != 0 || link.hold != "" || s.qgHasBuff(pl, "buf_qg_light") {
+		t.Fatalf("未学的轻身术应零帧: %s hold=%q", qgFrameOps(frames), link.hold)
 	}
 	st.QingGongCategories = categories
 
@@ -538,15 +544,203 @@ func TestQingGongHoldGates(t *testing.T) {
 		t.Fatalf("骑乘中应忽略: %s hold=%q", qgFrameOps(frames), link.hold)
 	}
 
-	// 瞬时动作与轻身术的 marker 1：不是按住型，零帧。
-	for _, name := range []string{"qinggong_7", "qinggong_9"} {
-		frames = qgCapture(t, pl, func() { s.handleQingGongAction(pl, qgAction(name, 1)) })
-		if len(frames) != 0 || link.hold != "" {
-			t.Fatalf("%s 的 marker 1 应零帧: %s hold=%q", name, qgFrameOps(frames), link.hold)
-		}
+	// 瞬时动作的 marker 1：不是按住型，零帧。
+	frames = qgCapture(t, pl, func() { s.handleQingGongAction(pl, qgAction("qinggong_7", 1)) })
+	if len(frames) != 0 || link.hold != "" {
+		t.Fatalf("qinggong_7 的 marker 1 应零帧: %s hold=%q", qgFrameOps(frames), link.hold)
 	}
 	if qgNormalPool(pl) != 150 {
 		t.Fatalf("以上都不该扣点：轻功值 = %d", qgNormalPool(pl))
+	}
+}
+
+// qgHasProp 帧序里有没有某单属性帧。
+func qgHasProp(t *testing.T, frames [][]byte, name string) bool {
+	t.Helper()
+	for _, props := range qgPropFrames(t, frames) {
+		if _, ok := props[name]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// TestQingGongHoldLightBody 轻身术（qinggong_9 缓降）的按住全链路（用户「轻身术无效」：
+// 此前被排除在按住型之外，客户端连发 qinggong_9 1 服务端零应答）：按下扣 Consume＋挂
+// buf_qg_light、帧序按官服（点数帧 → 槽串 → m169 加）、不动速度位；按住期间连发不重复扣；
+// 每拍按它自己的 CCQGP −10；松开摘（m169 摘 → 清槽）、在途的拍作废；轻功值见底状态自动
+// 结束；缓降不在身的松开零应答、不清链。
+func TestQingGongHoldLightBody(t *testing.T) {
+	s, pl, timers := qgHoldFixture(t)
+	link := qgLinkOf(pl)
+	const light = "buf_qg_light"
+
+	frames := qgCapture(t, pl, func() { s.handleQingGongAction(pl, qgAction("qinggong_9", 1)) })
+	qgWantProp(t, frames, "QingGongPoint", 140)
+	if !qgBuff169(t, frames, light, false) || !s.qgHasBuff(pl, light) {
+		t.Fatalf("按下应挂缓降 buff: %s", qgFrameOps(frames))
+	}
+	// 帧序按官服（江湖禁地-暮色 803.08s）：点数帧 → 槽串 → m169 加。
+	if point, slot, add := qgLightFrameOrder(t, frames, light); !(point < slot && slot < add) {
+		t.Fatalf("按下帧序应为点数帧 → 槽串 → m169 加（点数=%d 槽串=%d 加=%d）: %s", point, slot, add, qgFrameOps(frames))
+	}
+	if link.hold != "qinggong_9" || link.holdDrain != 10 || link.holdTick != 1000 {
+		t.Fatalf("按住态 = %q drain=%d tick=%d，要 qinggong_9 / 10 / 1000", link.hold, link.holdDrain, link.holdTick)
+	}
+	// 缓降是客户端按 buff 自己做的，服务端不动速度位。
+	if qgHasProp(t, frames, "MoveSpeed") || qgHasProp(t, frames, "RunSpeedAdd") {
+		t.Fatalf("缓降不该动速度位: %s", qgFrameOps(frames))
+	}
+
+	// 按住期间连发同一条（会话 50704：0.9 秒 16 条）：不重复扣点、不重挂。
+	for i := 0; i < 15; i++ {
+		if frames = qgCapture(t, pl, func() { s.handleQingGongAction(pl, qgAction("qinggong_9", 1)) }); len(frames) != 0 {
+			t.Fatalf("第 %d 条连发应零帧: %s", i+2, qgFrameOps(frames))
+		}
+	}
+	if got := qgNormalPool(pl); got != 140 {
+		t.Fatalf("连发后轻功值 = %d，要 140（不重复扣点）", got)
+	}
+
+	// 扣点拍：每拍 −10（buf_qg_light 的 CCQGP，不是疾跑的 −7）。
+	frames = qgCapture(t, pl, func() { timers.fireOne() })
+	qgWantProp(t, frames, "QingGongPoint", 130)
+
+	// 松开：摘、清态；在途的拍作废。帧序按官服：m169 摘 → 清槽。
+	frames = qgCapture(t, pl, func() { s.handleQingGongAction(pl, qgAction("qinggong_9", 0)) })
+	if !qgBuff169(t, frames, light, true) || s.qgHasBuff(pl, light) || link.hold != "" {
+		t.Fatalf("松开应摘缓降 buff 并清按住态: %s hold=%q", qgFrameOps(frames), link.hold)
+	}
+	if remove, clear := qgLightEndOrder(t, frames, light); !(remove < clear) {
+		t.Fatalf("松开帧序应为 m169 摘 → 清槽（摘=%d 清槽=%d）: %s", remove, clear, qgFrameOps(frames))
+	}
+	if frames = qgCapture(t, pl, func() { timers.fire() }); len(frames) != 0 || qgNormalPool(pl) != 130 {
+		t.Fatalf("松开后不应再扣点: %s pool=%d", qgFrameOps(frames), qgNormalPool(pl))
+	}
+
+	// 再按：重新计费；轻功值见底状态自动结束。
+	s.handleQingGongAction(pl, qgAction("qinggong_9", 1))
+	if got := qgNormalPool(pl); got != 120 || link.hold != "qinggong_9" {
+		t.Fatalf("再按应重新受理: pool=%d hold=%q", got, link.hold)
+	}
+	qgSetNormalPool(pl, 8)
+	frames = qgCapture(t, pl, func() { timers.fireOne() })
+	qgWantProp(t, frames, "QingGongPoint", 0)
+	if !qgBuff169(t, frames, light, true) || s.qgHasBuff(pl, light) || link.hold != "" {
+		t.Fatalf("轻功值耗尽应结束状态: %s hold=%q", qgFrameOps(frames), link.hold)
+	}
+
+	// 游离松开（缓降不在身）：零应答——滑翔态里也不清链（官服 5 份有轻身术上报的抓包：不在身的
+	// qinggong_9 0 9/9 零应答）。
+	link.curType, link.stage = 24, 1
+	frames = qgCapture(t, pl, func() { s.handleQingGongAction(pl, qgAction("qinggong_9", 0)) })
+	if len(frames) != 0 || link.curType != 24 || link.stage != 1 {
+		t.Fatalf("缓降不在身的松开应零应答、不清链: %s cur=%d stage=%d", qgFrameOps(frames), link.curType, link.stage)
+	}
+	link.curType, link.stage = 0, 0
+}
+
+// qgLightFrameOrder 按下帧序里点数帧、槽串帧（某个 BufferInfoN 非空）、该 buff 的 m169 加帧
+// 各自的下标（没有＝-1）。
+func qgLightFrameOrder(t *testing.T, frames [][]byte, buff string) (point, slot, add int) {
+	t.Helper()
+	point, slot, add = -1, -1, -1
+	for i, frame := range frames {
+		switch {
+		case qgHasProp(t, [][]byte{frame}, "QingGongPoint"):
+			point = i
+		case qgIsBuffSlotFrame(t, frame, false):
+			slot = i
+		case qgBuff169(t, [][]byte{frame}, buff, false):
+			add = i
+		}
+	}
+	return point, slot, add
+}
+
+// qgLightEndOrder 松开帧序里该 buff 的 m169 摘帧、清槽帧（某个 BufferInfoN 置空）的下标。
+func qgLightEndOrder(t *testing.T, frames [][]byte, buff string) (remove, clear int) {
+	t.Helper()
+	remove, clear = -1, -1
+	for i, frame := range frames {
+		switch {
+		case qgBuff169(t, [][]byte{frame}, buff, true):
+			remove = i
+		case qgIsBuffSlotFrame(t, frame, true):
+			clear = i
+		}
+	}
+	return remove, clear
+}
+
+// qgIsBuffSlotFrame 是不是 buff 槽串帧：0x10 里带某个 BufferInfoN，值为空（cleared）或非空。
+func qgIsBuffSlotFrame(t *testing.T, frame []byte, cleared bool) bool {
+	t.Helper()
+	for _, props := range qgPropFrames(t, [][]byte{frame}) {
+		for name, value := range props {
+			if strings.HasPrefix(name, "BufferInfo") && (value == "") == cleared {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// TestQingGongLightReportsIgnoredInRushWindow 冲刺窗口内的轻身术「按下」上报忽略（会话
+// 50704：217 冲刺之后同一簇里夹带 qinggong_9 1）——受理它会按「初级轻功开始」清掉刚受理的
+// 冲刺段。段活跃期间与段接受后 1.5s 内都算窗口内；出窗后按住照常受理。「松开」上报不受
+// 窗口影响：缓降在身才摘，摘的时候链不动。
+func TestQingGongLightReportsIgnoredInRushWindow(t *testing.T) {
+	s, pl, _ := qgHoldFixture(t)
+	link := qgLinkOf(pl)
+	const light = "buf_qg_light"
+	qgSetPool(pl, 150)
+
+	// 真实路径受理一段冲刺：段活跃。
+	frames := qgCapture(t, pl, func() { s.handleQingGongOp(pl, qgRushMsg("qgskill_gj_air_rush_1_typ1")) })
+	if link.curType != qinggong.TypeRush1 || link.stage != 1 {
+		t.Fatalf("前置：一段应受理: %s cur=%d stage=%d", qgFrameOps(frames), link.curType, link.stage)
+	}
+	pool, normal := qgPoolOf(pl), qgNormalPool(pl)
+	// 同一簇里的瞬态上报：起（1）被窗口吞掉，落（0）缓降不在身——都零帧，链不动、不扣点、
+	// 不挂缓降。
+	for _, marker := range []int32{1, 1, 0} {
+		frames = qgCapture(t, pl, func() { s.handleQingGongAction(pl, qgAction("qinggong_9", marker)) })
+		if len(frames) != 0 || link.curType != qinggong.TypeRush1 || link.stage != 1 ||
+			link.hold != "" || s.qgHasBuff(pl, light) {
+			t.Fatalf("冲刺窗口内 qinggong_9 %d 应忽略: %s cur=%d stage=%d hold=%q",
+				marker, qgFrameOps(frames), link.curType, link.stage, link.hold)
+		}
+	}
+	if qgPoolOf(pl) != pool || qgNormalPool(pl) != normal {
+		t.Fatalf("瞬态上报不该扣点: 高阶池 %d→%d 普通池 %d→%d", pool, qgPoolOf(pl), normal, qgNormalPool(pl))
+	}
+
+	// 段已被清掉、但距段接受不足 1.5s：仍忽略。
+	link.curType, link.stage, link.rushName = 0, 0, ""
+	link.lastRushAccept = time.Now()
+	frames = qgCapture(t, pl, func() { s.handleQingGongAction(pl, qgAction("qinggong_9", 1)) })
+	if len(frames) != 0 || link.hold != "" || qgNormalPool(pl) != normal {
+		t.Fatalf("段接受后 1.5s 内应忽略: %s hold=%q pool=%d", qgFrameOps(frames), link.hold, qgNormalPool(pl))
+	}
+
+	// 出窗：按住照常受理。
+	link.lastRushAccept = time.Now().Add(-2 * time.Second)
+	frames = qgCapture(t, pl, func() { s.handleQingGongAction(pl, qgAction("qinggong_9", 1)) })
+	if link.hold != "qinggong_9" || !s.qgHasBuff(pl, light) {
+		t.Fatalf("出窗后应受理缓降: %s hold=%q", qgFrameOps(frames), link.hold)
+	}
+
+	// 缓降在身时又起了一段冲刺（进窗口）：松开照摘，链不动。
+	qgSetPool(pl, 150)
+	s.handleQingGongOp(pl, qgRushMsg("qgskill_gj_air_rush_1_typ1"))
+	if link.curType != qinggong.TypeRush1 || link.stage != 1 || link.hold != "qinggong_9" {
+		t.Fatalf("前置：冲刺应受理、缓降仍在身: cur=%d stage=%d hold=%q", link.curType, link.stage, link.hold)
+	}
+	frames = qgCapture(t, pl, func() { s.handleQingGongAction(pl, qgAction("qinggong_9", 0)) })
+	if !qgBuff169(t, frames, light, true) || link.hold != "" || s.qgHasBuff(pl, light) ||
+		link.curType != qinggong.TypeRush1 || link.stage != 1 {
+		t.Fatalf("窗口内的松开应只摘缓降、不动链: %s hold=%q cur=%d stage=%d", qgFrameOps(frames), link.hold, link.curType, link.stage)
 	}
 }
 
@@ -620,9 +814,10 @@ func TestQingGongHoldSwitchAction(t *testing.T) {
 	}
 }
 
-// TestQingGongHoldKeepsChainClearOnRelease 非链动作的松开上报＝初级轻功开始＝清链，这条
-// 老语义不受按住态影响：按住神行时松开跳跃键（qinggong_9 0）照旧清链、按住态不动；
-// 神行自己的松开既结束按住也清链。
+// TestQingGongHoldKeepsChainClearOnRelease 其余非链动作（夹具里的雁行功 qinggong_7）的松开
+// 上报＝初级轻功开始＝清链，这条老语义不受按住态影响、也没有被轻身术带着改：按住神行时
+// 缓降不在身的 qinggong_9 0 零应答、链不动（它只是「松开缓降」），qinggong_7 0 照旧清链；
+// 两者都不动按住态。神行自己的松开既结束按住也清链。
 func TestQingGongHoldKeepsChainClearOnRelease(t *testing.T) {
 	s, pl, _ := qgHoldFixture(t)
 	link := qgLinkOf(pl)
@@ -631,19 +826,29 @@ func TestQingGongHoldKeepsChainClearOnRelease(t *testing.T) {
 	// 按住期间起了高阶链（腾跃后滑翔）。
 	link.curType, link.stage = 24, 1
 	s.sendFrames(pl, s.qgAddBuffFrames(pl, buffQGGliding, glidingBuffMS, 1))
-	// 松开跳跃键：清链，神行还在身。
-	s.handleQingGongAction(pl, qgAction("qinggong_9", 0))
-	if link.curType != 0 || link.stage != 0 || s.qgHasBuff(pl, buffQGGliding) {
-		t.Fatalf("按住期间非链动作的松开应照旧清链: cur=%d stage=%d gliding=%t", link.curType, link.stage, s.qgHasBuff(pl, buffQGGliding))
+	// 缓降不在身的松开上报：零应答，链与神行都不动。
+	frames := qgCapture(t, pl, func() { s.handleQingGongAction(pl, qgAction("qinggong_9", 0)) })
+	if len(frames) != 0 || link.curType != 24 || link.stage != 1 || !s.qgHasBuff(pl, buffQGGliding) {
+		t.Fatalf("缓降不在身的松开不该清链: %s cur=%d stage=%d gliding=%t",
+			qgFrameOps(frames), link.curType, link.stage, s.qgHasBuff(pl, buffQGGliding))
 	}
 	if link.hold != "qinggong_8" || !s.qgHasBuff(pl, qgTestFast) {
 		t.Fatalf("别的动作的松开不该动按住态: hold=%q fast=%t", link.hold, s.qgHasBuff(pl, qgTestFast))
+	}
+	// 其余非链动作的松开：照旧清链，神行还在身。
+	s.handleQingGongAction(pl, qgAction("qinggong_7", 0))
+	if link.curType != 0 || link.stage != 0 || s.qgHasBuff(pl, buffQGGliding) {
+		t.Fatalf("按住期间其余非链动作的松开应照旧清链: cur=%d stage=%d gliding=%t",
+			link.curType, link.stage, s.qgHasBuff(pl, buffQGGliding))
+	}
+	if link.hold != "qinggong_8" || !s.qgHasBuff(pl, qgTestFast) {
+		t.Fatalf("qinggong_7 的松开不该动按住态: hold=%q fast=%t", link.hold, s.qgHasBuff(pl, qgTestFast))
 	}
 
 	// 神行自己的松开：按住结束，链也清。
 	link.curType, link.stage = 24, 1
 	s.sendFrames(pl, s.qgAddBuffFrames(pl, buffQGGliding, glidingBuffMS, 1))
-	frames := qgCapture(t, pl, func() { s.handleQingGongAction(pl, qgAction("qinggong_8", 0)) })
+	frames = qgCapture(t, pl, func() { s.handleQingGongAction(pl, qgAction("qinggong_8", 0)) })
 	if link.hold != "" || s.qgHasBuff(pl, qgTestFast) || link.curType != 0 || s.qgHasBuff(pl, buffQGGliding) {
 		t.Fatalf("神行自己的松开应结束按住并清链: hold=%q cur=%d gliding=%t fast=%t %s",
 			link.hold, link.curType, s.qgHasBuff(pl, buffQGGliding), s.qgHasBuff(pl, qgTestFast), qgFrameOps(frames))
@@ -753,10 +958,11 @@ func TestQingGongHoldStaleTimer(t *testing.T) {
 }
 
 // TestQingGongHoldDrainRealRoot 部署根对拍（NINEYIN_QINGGONG_ROOT）：动作表里 UseType=1
-// 且带状态 buff 的正是这五个——踏波行 / 神行无踪 / 壁虎游墙 / 上天梯 / 遁沙行，状态
-// buff 的 1 级逐级行给出拍长与每拍扣点；心法 buff 包按目标 buff 各减各的（疾跑：五门
-// 单层心法各 +1；踏水：踏波行 4 层起 +1；爬墙 / 遁沙：没有心法管）。多出别的按住型
-// 动作、心法的 CCQGP 行指向别的 buff，都要过目。
+// 且带状态 buff 的正是这八个——踏波行 / 神行无踪 / 壁虎游墙 / 上天梯 / 遁沙行 / 轻身术 /
+// 鲸起潮生 / 玄蛟坠渊，状态 buff 的 1 级逐级行给出拍长与每拍扣点；心法 buff 包按目标
+// buff 各减各的（疾跑：五门单层心法各 +1；踏水：踏波行 4 层起 +1；缓降：只有 QG_EM_007
+// 一层 +1；爬墙 / 遁沙 / 泳姿：没有心法管）。多出别的按住型动作、心法的 CCQGP 行指向
+// 别的 buff，都要过目。
 func TestQingGongHoldDrainRealRoot(t *testing.T) {
 	qgRealRoot(t)
 	root := os.Getenv("NINEYIN_QINGGONG_ROOT")
@@ -778,9 +984,12 @@ func TestQingGongHoldDrainRealRoot(t *testing.T) {
 	}{
 		"qinggong_2":  {"buf_qg_drift", 7, 1000},
 		"qinggong_8":  {"buf_qg_fast", 7, 1000},
+		"qinggong_9":  {"buf_qg_light", 10, 1000},
 		"qinggong_10": {"buf_qg_climb", 7, 1000},
 		"qinggong_11": {"buf_qg_climb", 7, 1000},
 		"qinggong_26": {"buf_qg_under_sand", 1, 1000},
+		"qinggong_27": {"buf_qg_swim_raise", 4, 1000},
+		"qinggong_28": {"buf_qg_swim_sink", 4, 1000},
 	}
 	// 全集：目录里被认下的按住型动作与上表一致。
 	seen := map[string]bool{}
@@ -826,12 +1035,15 @@ func TestQingGongHoldDrainRealRoot(t *testing.T) {
 		{"buf_qg_drift", map[string]int32{"QG_JH_02_001": 4}, 6},
 		{"buf_qg_drift", map[string]int32{"QG_JH_02_001": 4, "QG_SL_005": 1, "QG_JL_007": 1}, 4},
 		{"buf_qg_drift", fastPassives, 7}, // 疾跑的心法不减踏水
+		{"buf_qg_light", map[string]int32{"QG_EM_007": 1}, 9},
+		{"buf_qg_light", fastPassives, 10}, // 疾跑的心法不减缓降
 	} {
 		if got := qgDrainOf(t, skills, c.buff, c.learned); got != c.want {
 			t.Errorf("%s 心法 %v 下每拍扣 = %d，要 %d", c.buff, c.learned, got, c.want)
 		}
 	}
-	// 全部心法满层在学：疾跑 −5、踏水 −3，爬墙 / 遁沙没有心法管。
+	// 全部心法满层在学：疾跑 −5、踏水 −3，缓降只收了 QG_EM_007 一层（−1）；爬墙 / 遁沙 /
+	// 两个泳姿没有心法管。
 	all := map[string]int32{}
 	for _, skill := range set.Skills.All() {
 		all[skill.ID] = skill.MaxLevel
@@ -839,7 +1051,10 @@ func TestQingGongHoldDrainRealRoot(t *testing.T) {
 	for _, c := range []struct {
 		buff string
 		want int
-	}{{"buf_qg_fast", 2}, {"buf_qg_drift", 4}, {"buf_qg_climb", 7}, {"buf_qg_under_sand", 1}} {
+	}{
+		{"buf_qg_fast", 2}, {"buf_qg_drift", 4}, {"buf_qg_climb", 7}, {"buf_qg_under_sand", 1},
+		{"buf_qg_light", 9}, {"buf_qg_swim_raise", 4}, {"buf_qg_swim_sink", 4},
+	} {
 		if got := qgDrainOf(t, skills, c.buff, all); got != c.want {
 			t.Errorf("全部心法满层：%s 每拍扣 = %d，要 %d", c.buff, got, c.want)
 		}

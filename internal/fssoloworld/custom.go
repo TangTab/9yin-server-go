@@ -63,10 +63,11 @@ const (
 	clientCustomCheckedSelect   int32 = 305 // 返回选择角色 [305, 1 预检|0 确认]（selectreturn.go）
 )
 
-// 梳妆阁（attire.go）：保存形象 / 显示档位。
+// 梳妆阁（attire.go / attirecollect.go）：保存形象 / 显示档位 / 右键图纸收藏。
 const (
-	clientCustomAttireEquipBlend int32 = 692
-	clientCustomShowEquipType    int32 = 61
+	clientCustomAttireEquipBlend  int32 = 692
+	clientCustomShowEquipType     int32 = 61
+	clientCustomBeginCollectEquip int32 = 685
 )
 
 // 风物志 / 身份装（card.go / fashion.go）：卡牌穿脱、保存形象、卡牌技能；时装穿脱、激活。
@@ -226,6 +227,12 @@ func (s *Server) dispatchCustom(pl *Player, message entergen.CustomInbound) {
 		// 落档 + 外观 0x10（attire.go）。
 		if s.requireRoleState(pl, id) {
 			s.handleShowEquipType(pl, message)
+		}
+	case clientCustomBeginCollectEquip:
+		// msg685 右键换装图纸收藏进梳妆阁（form_bag_func do_equipblend_collect →
+		// custom_equipblend_collect）：校验图纸 + 扣件（attirecollect.go）。
+		if s.requireRoleState(pl, id) {
+			s.handleAttireCollectBlueprint(pl, message)
 		}
 	case clientCustomCard:
 		// msg180 风物志卡牌（form_card_* → custom_card）：穿 / 脱 / 保存形象 /

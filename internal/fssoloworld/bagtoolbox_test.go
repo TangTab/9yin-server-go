@@ -705,6 +705,97 @@ func TestBagItemPushFramesBagPackRow(t *testing.T) {
 	}
 }
 
+// 取下扩容包＝msg30 从扩展页拖回同分类页背包页（12-02 真机 `30 122 1 121 13`
+// 方向，当时被当「未知背包页」忽略）：范围内已腾空且未过期才受理；包作为逐件
+// 实例行入包、按天记绝对到期原值（行 Hardiness 按剩余显示）；再拖回去从原到期
+// 续算，不重置满额。过期/范围有物/跨页/无锚点零应答。
+func TestMoveBagPackFromExt(t *testing.T) {
+	requireItemProducts(t)
+	requireBagToolbox(t)
+	f := newItemUseFixture(t)
+	saves := captureRoleSaves(t)
+	st := &f.pl.roleState
+	putPack(f, 4, "SC_ITEMBAG_005", 1)
+	f.s.dispatchCustom(f.pl, entergen.CustomInbound{Opcode: 0x0A, Values: bagToolboxInts(30, 2, 4, 3, 1)})
+	f.take()
+	if len(st.BagAnchors) != 1 {
+		t.Fatalf("预置：应落一锚: %+v", st.BagAnchors)
+	}
+
+	// 范围内有物品：零应答、锚点不动（先把到期改小，后面行显示断言才有区分度）。
+	expire := time.Now().Unix() + 7200 // 剩 2 小时（模板满额 720 小时）
+	st.BagAnchors[0].Expires = expire
+	st.BagItems = append(st.BagItems, rolestate.BagItem{Slot: 19, ConfigID: "stuff", ItemType: 3, ViewID: 1, Amount: 1, Seq: 2})
+	f.s.dispatchCustom(f.pl, entergen.CustomInbound{Opcode: 0x0A, Values: bagToolboxInts(30, 3, 1, 2, 13)})
+	if frames := f.take(); len(frames) != 0 || len(st.BagAnchors) != 1 || len(st.BagItems) != 1 {
+		t.Fatalf("范围内有物品应零应答不动状态: %x anchors=%+v bag=%+v", frames, st.BagAnchors, st.BagItems)
+	}
+	// 跨页（道具页扩展页 3 → 装备页 121）：拒收。
+	f.s.dispatchCustom(f.pl, entergen.CustomInbound{Opcode: 0x0A, Values: bagToolboxInts(30, 3, 1, 121, 13)})
+	if frames := f.take(); len(frames) != 0 || len(st.BagAnchors) != 1 {
+		t.Fatalf("跨页取下应零应答: %x anchors=%+v", frames, st.BagAnchors)
+	}
+	// 无锚点的格：拒收。
+	f.s.dispatchCustom(f.pl, entergen.CustomInbound{Opcode: 0x0A, Values: bagToolboxInts(30, 3, 2, 2, 13)})
+	if frames := f.take(); len(frames) != 0 || len(st.BagAnchors) != 1 {
+		t.Fatalf("无锚点格取下应零应答: %x anchors=%+v", frames, st.BagAnchors)
+	}
+	// 过期锚点：拒收（出路是客户端腾空后自动 msg34 删）。
+	st.BagAnchors = append(st.BagAnchors, rolestate.BagAnchor{
+		Page: 1, Slot: 2, ConfigID: "SC_ITEMBAG_005", Boost: 18, ItemType: 31, Level: 8,
+		MaxHardiness: 720, ValidTime: 30, ValidType: 2, Begin: time.Now().Unix() - 100, Expires: time.Now().Unix() - 1,
+	})
+	f.s.dispatchCustom(f.pl, entergen.CustomInbound{Opcode: 0x0A, Values: bagToolboxInts(30, 3, 2, 2, 14)})
+	if frames := f.take(); len(frames) != 0 || len(st.BagAnchors) != 2 {
+		t.Fatalf("过期锚点取下应零应答: %x anchors=%+v", frames, st.BagAnchors)
+	}
+	st.BagAnchors = st.BagAnchors[:1] // 撤掉过期锚，腾空范围（物品在 19 已入）
+	st.BagItems = nil
+
+	// 取下成功：删锚点行（0x19 扩展页 3）→ 入包行（背包页 2）。
+	f.s.dispatchCustom(f.pl, entergen.CustomInbound{Opcode: 0x0A, Values: bagToolboxInts(30, 3, 1, 2, 13)})
+	frames := f.take()
+	if len(st.BagAnchors) != 0 || len(st.BagItems) != 1 {
+		t.Fatalf("取下应删锚入包: anchors=%+v bag=%+v", st.BagAnchors, st.BagItems)
+	}
+	bag := st.BagItems[0]
+	if bag.Slot != 13 || bag.ViewID != 1 || bag.ConfigID != "SC_ITEMBAG_005" || bag.MaxAmount != 1 || bag.PackRemain != expire {
+		t.Fatalf("包行应落 2.13、带到期原值: %+v（want expire %d）", bag, expire)
+	}
+	var extRemoved bool
+	var bagRow map[string]entergen.PropertyValue
+	for _, frame := range frames {
+		if frame[0] == 0x19 && int(frame[1])|int(frame[2])<<8 == 3 {
+			extRemoved = true
+		}
+		if frame[0] == 0x18 && int(frame[1])|int(frame[2])<<8 == 2 {
+			bagRow = decodeAnchorRow(t, frame)
+		}
+	}
+	if !extRemoved || bagRow == nil {
+		t.Fatalf("应有扩展页删行与背包页行帧: %x", frames)
+	}
+	// 行＝官服整行形态，Hardiness 按剩余显示（剩 2 小时 → 2；模板满额 720）。
+	if got := bagRow["Hardiness"].Int32; got != 2 {
+		t.Fatalf("取下的包行 Hardiness 应按剩余显示 2: %d %v", got, bagRow)
+	}
+	// 行＝官服整行减 BindStatus（这个包未绑，零值省略）。
+	if bagRow["ValidTime"].Int32 != 30 || bagRow["MaxHardiness"].Int32 != 720 || len(bagRow) != 17 {
+		t.Fatalf("取下的包行应与官服整行同形（未绑省 BindStatus）: %v", bagRow)
+	}
+
+	// 再拖回去：从原到期续算（Expires 原样归还，不重置满 30 天）。
+	f.s.dispatchCustom(f.pl, entergen.CustomInbound{Opcode: 0x0A, Values: bagToolboxInts(30, 2, 13, 3, 1)})
+	f.take()
+	if len(st.BagAnchors) != 1 || len(st.BagItems) != 0 {
+		t.Fatalf("再拖回应落锚扣件: anchors=%+v bag=%+v", st.BagAnchors, st.BagItems)
+	}
+	if st.BagAnchors[0].Expires != expire {
+		t.Fatalf("再拖回应从原到期续算: got %d want %d", st.BagAnchors[0].Expires, expire)
+	}
+	assertSavesConsistent(t, saves, "SC_ITEMBAG_005")
+}
+
 // bagToolboxInts 整型值表（msg30/msg34 参数构造）。
 func bagToolboxInts(values ...int32) []entergen.CustomInboundValue {
 	out := make([]entergen.CustomInboundValue, 0, len(values))

@@ -95,9 +95,36 @@ func (s *Server) handleParryState(pl *Player, message entergen.CustomInbound) {
 
 	pl.parryMu.Lock()
 	already := pl.parrying
+	ack := pl.manualParryAck
 	pl.parryMu.Unlock()
+	if !engage && !already && ack {
+		// 施放中被承认过的按键松开（未举架）：单帧 InManualParry=0、清回执位，
+		// 没有松开簇（没架可松）。
+		pl.parryMu.Lock()
+		pl.manualParryAck = false
+		pl.parryMu.Unlock()
+		s.sendParryProp(pl, entergen.NamedProperty("InManualParry", entergen.Int32Value(0)))
+		return
+	}
 	if already == engage {
 		return // 无变迁零帧（回帧自激成洪流）
+	}
+	if engage && s.castingMovableSkill(pl) {
+		// 释放可移动的招式（NoLimit）期间按压（用户 2026-12-14 裁决「不能进入
+		// 格挡」；官服挑战包 tjj07 太极剑舞 457.575–457.704）：承认按键但不举架
+		// ——ParryValue → ParryRatio → ParryValue → InManualParry=1 四帧，不置
+		// InParry、不挂 BuffInParry、不减移速；长按重发（回执位已置）与官服一样
+		// 零应答。收招后的第一条按压照常举架（官服 465.093→465.220 完整按压簇）。
+		// 格挡值 ≤ 0 / CantParry 不过的照旧零帧（与那两道闸的方言一致）。
+		if s.canEnterParry(pl) && !ack {
+			pl.parryMu.Lock()
+			pl.manualParryAck = true
+			pl.parryMu.Unlock()
+			s.sendManualParryAckDuringCast(pl)
+		}
+		s.trace("manual parry deferred: no-limit cast, parry value %d/%d ack=%t client=%d",
+			s.parryValue(pl), s.parryValueTotal(pl), ack, pl.Conn1)
+		return
 	}
 	if engage && !s.canEnterParry(pl) {
 		// 格挡值 ≤ 0（用户 2026-12-02 裁决；parryvalue.go）或身上有 CantParry（破架
@@ -113,6 +140,21 @@ func (s *Server) handleParryState(pl *Player, message entergen.CustomInbound) {
 		engage, value, pl.parryBaseline, pl.Conn1)
 }
 
+// sendManualParryAckDuringCast 可移动的招式施放中按压的官服应答（挑战包
+// tjj07 457.615–457.704）：格挡值 meter 全量同步（ParryValue 发两遍——官服
+// 两个推送路径各一次，照抄）＋ InManualParry=1。只承认按键意图，不举架。
+func (s *Server) sendManualParryAckDuringCast(pl *Player) {
+	parry, total := s.parryValue(pl), s.parryValueTotal(pl)
+	for _, prop := range []entergen.IndexedProperty{
+		entergen.NamedProperty("ParryValue", entergen.Int32Value(parry)),
+		entergen.NamedProperty("ParryRatio", entergen.Int32Value(hpRatio(int(parry), int(total)))),
+		entergen.NamedProperty("ParryValue", entergen.Int32Value(parry)),
+		entergen.NamedProperty("InManualParry", entergen.Int32Value(1)),
+	} {
+		s.sendParryProp(pl, prop)
+	}
+}
+
 // setParrying 格挡权威位变迁的唯一落点（按下 true／松开 false）：架起时给格挡
 // buff 占第一个空闲 BufferInfo 槽，松开时清同一槽并释放登记，然后发官服应答
 // 簇。调用方不持 pl.parryMu / combatState.mu。
@@ -123,14 +165,14 @@ func (s *Server) setParrying(pl *Player, parrying bool) {
 		slot := allocBuffSlotLocked(st, pl, parryBuffName)
 		st.mu.Unlock()
 		pl.parryMu.Lock()
-		pl.parrying, pl.parrySlot = true, slot
+		pl.parrying, pl.parrySlot, pl.manualParryAck = true, slot, true
 		pl.parryMu.Unlock()
 		s.sendParryStateFrame(pl)
 		return
 	}
 	pl.parryMu.Lock()
 	slot := pl.parrySlot
-	pl.parrying = false
+	pl.parrying, pl.manualParryAck = false, false
 	pl.parryMu.Unlock()
 	s.sendParryStateFrame(pl) // 先发松开簇：带着槽号去清同一槽的串
 	pl.parryMu.Lock()

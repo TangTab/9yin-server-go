@@ -277,12 +277,15 @@ func (s *Server) qgSelfWaypoint(pl *Player, link *qinggongLink, frame qgMoveFram
 		}
 	}
 	link.wpPos, link.wpAt = [3]float64{pos.x, pos.y, pos.z}, now
-	// Motion3：地面 9.8、空中 0（moveID 高位 0x70000000 起跳 / 0x20000000 空中
-	// 位移时不叠加重力）。
+	// Motion3：地面 9.8、空中 0。空中族 moveID＝高位 0x70000000 起跳 / 0x20000000
+	// 空中位移 / 0xA0000000 高位变体（滑翔 / 下落位移帧与空中缓降心跳，§9.7 表；
+	// 与 qgTrackGround 过滤的是同一族）——0xA 族漏认会在御风滑翔下落时按 9.8
+	// 叠重力，客户端播跌落（2026-12-14 真机反馈）。
 	airHigh := frame.hasMove && (uint32(frame.moveID)&0xF0000000 == 0x70000000 ||
-		uint32(frame.moveID)&0xF0000000 == 0x20000000)
-	// Motion3：空中族 moveID（起跳 / 空中位移）为 0（不叠重力，交给客户端插值），
-	// 其余 9.8——飞行窗口里也有地面帧（腾跃受理后还没离地的那几帧）。
+		uint32(frame.moveID)&0xF0000000 == 0x20000000 ||
+		uint32(frame.moveID)&0xF0000000 == 0xA0000000)
+	// Motion3：空中族 moveID（起跳 / 空中位移 / 空中缓降）为 0（不叠重力，交给
+	// 客户端插值），其余 9.8——飞行窗口里也有地面帧（腾跃受理后还没离地的那几帧）。
 	motion3 := float32(9.8)
 	if airHigh {
 		motion3 = 0

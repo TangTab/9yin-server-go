@@ -447,8 +447,9 @@ func TestQingGongDescentTrackerReset(t *testing.T) {
 	}
 }
 
-// 自机航点 Motion3：地面帧叠重力 9.8，起跳 / 空中位移帧（moveID 高位
-// 0x70000000 / 0x20000000）为 0。
+// 自机航点 Motion3：地面帧叠重力 9.8，空中族帧（moveID 高位 0x70000000 起跳 /
+// 0x20000000 空中位移 / 0xA0000000 高位变体——滑翔 / 下落位移帧与空中缓降心跳）
+// 为 0。0xA 族漏认会让御风滑翔下落被叠 9.8 重力（客户端播跌落）。
 func TestQingGongWaypointGravity(t *testing.T) {
 	s, pl := qgFixture(t)
 	link := qgLinkOf(pl)
@@ -459,7 +460,9 @@ func TestQingGongWaypointGravity(t *testing.T) {
 	if got := qgaWaypointMotion3(t, frames); got != 9.8 {
 		t.Fatalf("地面帧 Motion3 = %.2f, want 9.8", got)
 	}
-	for _, moveID := range []int32{0x70010005, 0x20010005} {
+	// 0xA… 高位超过 int32 正值域，负数补码写法（botnav.go 同款）：空中缓降心跳
+	// 0xA0004C00 / 滑翔位移帧 0xA0003404。
+	for _, moveID := range []int32{0x70010005, 0x20010005, -0x5FFFB400, -0x5FFFCBFC} {
 		frames = qgCapture(t, pl, func() {
 			s.qingGongOnMovement(pl, qgMoveMsg(moveID, 5, 100, 60, 100, 110, 60.01, 90))
 		})
@@ -588,7 +591,10 @@ func TestQingGongWideStringParams(t *testing.T) {
 	if link.curType != 21 {
 		t.Fatalf("217 子令 6 应收宽串段名: cur=%d", link.curType)
 	}
-	frames = qgCapture(t, pl, func() { s.handleQingGongAction(pl, wide(qgAction("qinggong_9", 0).Values, 1)) })
+	// 216：滑翔态里、冲刺窗口外的 qinggong_24 0＝退出滑翔（清链组）。规则 2 与轻身术的按下
+	// 上报都会被窗口吞掉，先出窗。
+	link.curType, link.lastRushAccept = 24, time.Now().Add(-2*time.Second)
+	frames = qgCapture(t, pl, func() { s.handleQingGongAction(pl, wide(qgAction("qinggong_24", 0).Values, 1)) })
 	if link.curType != 0 || len(frames) == 0 {
 		t.Fatalf("216 应收宽串动作名: cur=%d frames=%s", link.curType, qgFrameOps(frames))
 	}

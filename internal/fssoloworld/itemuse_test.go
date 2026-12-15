@@ -341,6 +341,49 @@ func TestUseItemMoneyBagAndCooldown(t *testing.T) {
 	}
 }
 
+// 空中不能使用带读条的物品（useItemOnce 的空中闸）：钱袋（PrepareTime=1000）
+// 起跳后右键 → 零应答、不读条、不扣件、不写冷却；停步落地后放行。瞬时物品
+//（inst_money，功能包无 PrepareTime）空中照常受理。
+func TestUseItemAirborneGate(t *testing.T) {
+	useItemProduct(t)
+	f := newItemUseFixture(t)
+	st := &f.pl.roleState
+	st.BagItems = []rolestate.BagItem{
+		{Slot: 3, ConfigID: "money_bag", ItemType: 37, ViewID: 1, Amount: 1, MaxAmount: 1, Seq: 1},
+		{Slot: 7, ConfigID: "inst_money", ItemType: 37, ViewID: 1, Amount: 1, Seq: 9},
+	}
+	// 起跳（位移镜像置空中态）：带读条的被拦下。
+	f.s.notePlayerMotion(f.pl, moveStateTakeoff)
+	f.s.dispatchCustom(f.pl, useMsg(2, 3, 1))
+	if frames := f.take(); len(frames) != 0 || f.busy() || len(st.BagItems) != 2 || st.Money != 0 {
+		t.Fatalf("空中使用带读条物品应零应答不动状态: frames=%d busy=%t bag=%d money=%d",
+			len(frames), f.busy(), len(st.BagItems), st.Money)
+	}
+	f.pl.combat.mu.Lock()
+	rows := len(f.pl.combat.cooldowns)
+	f.pl.combat.mu.Unlock()
+	if rows != 0 {
+		t.Fatalf("空中拒绝不应写冷却: %d 行", rows)
+	}
+	// 同是空中，瞬时物品不受限：入账 + 扣件对即发、无读条流。
+	f.s.dispatchCustom(f.pl, useMsg(2, 7, 1))
+	instant := f.take()
+	if len(instant) != 3 || st.Money != 50 || f.busy() {
+		t.Fatalf("空中瞬时使用应受理（3 帧入账＋扣件对）: %d 帧 % x money=%d", len(instant), instant, st.Money)
+	}
+	// 停步落地：带读条的放行，读条结束入账扣件。
+	f.s.notePlayerStop(f.pl, [4]float64{1, 2, 3, 0})
+	f.s.dispatchCustom(f.pl, useMsg(2, 3, 1))
+	if accept := f.take(); len(accept) != 3 || !f.busy() {
+		t.Fatalf("落地后应受理（m25＋行锁＋State 三帧）: %d 帧 % x busy=%t", len(accept), accept, f.busy())
+	}
+	f.finish(t)
+	f.take()
+	if st.Money != 550 || len(st.BagItems) != 0 {
+		t.Fatalf("落地受理后应入账扣件: money=%d bag=%+v", st.Money, st.BagItems)
+	}
+}
+
 // 堆叠余量：扣 1 件 = 0x19 + 0x18（减堆），行保留。
 func TestUseItemStackConsume(t *testing.T) {
 	useItemProduct(t)
