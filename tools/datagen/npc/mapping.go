@@ -76,6 +76,13 @@ var columnBindings = map[string]binding{
 	"GuildFunc":    {Server: "GuildFunc"},
 	"GemGameNpcID": {Server: "GemGameNpcID"},
 
+	// ---- direct：传送门列（funnpc/door.txt：传送包编号 / 传送门开关）——
+	// 场景里摆放的 Door NPC 的走近传送路线按它联查 door_data
+	//（fssoloworld/portals.go；与 npcfeed/load_share.go npcColumnBindings
+	// 同步）。两列都不在 0x09 属性表，不进 0x0D 头行块。
+	"DoorPackageID": {Server: "DoorPackageID"},
+	"IsClose":       {Server: "IsClose"},
+
 	// ---- direct：NPC 业报列（源表中文列注释：善恶参数/地位评分——
 	// 2026-11-24 对话通用行门控定案：官服只对 Character 有值且 KarmaLevel≥1
 	// 的 NPC 发「赠送物品/侠恶查询」两行）。npcfeed 0x28 尾部常量族按同名

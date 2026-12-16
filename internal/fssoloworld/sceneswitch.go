@@ -505,6 +505,7 @@ func (s *Server) gmSceneCommand(nc net.Conn, pl *Player, who string, fields []st
 		fmt.Fprintf(nc, ">gm scene: %v\r", err)
 		return
 	}
+	pl.portalArmed = true // 传送门迟滞不拦 GM：落到触发圆里当场能触发（portals.go）
 	fmt.Fprintf(nc, ">gm scene %s: → %s (%s) %.2f,%.2f,%.2f switching (0x0C→0x0B→0x0D→0x09)\r",
 		who, dest.Resource, dest.Config, dest.Position[0], dest.Position[1], dest.Position[2])
 }

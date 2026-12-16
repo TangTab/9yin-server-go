@@ -108,7 +108,13 @@ func TestPropBuiltOnItemRows(t *testing.T) {
 			t.Errorf("%s 不该带 PropBuilt: %q", name, got)
 		}
 	}
-	if got := propBuiltOf(rolestate.ItemTraits{Skills: []string{"1"}}); got != "2,1;" {
+	if got := propBuiltOf(nil, nil, []string{"1"}); got != "2,1;" {
 		t.Errorf("只有招式词条 = %q, want %q", got, "2,1;")
+	}
+	if got := propBuiltOf([]string{"2,3506;", "1,13242;"}, []string{"8530"}, []string{"4666"}); got != "2,3506;;1,13242;;" {
+		t.Errorf("开光词条优先 = %q", got)
+	}
+	if got := propBuiltOf(nil, nil, nil); got != "" {
+		t.Errorf("没有词条 = %q, want 空", got)
 	}
 }

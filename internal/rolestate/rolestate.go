@@ -522,9 +522,18 @@ type ItemTraits struct {
 	// Hardiness / MaxHardiness 耐久（0＝未记，行帧回落 100）。
 	Hardiness    int `json:"hardiness,omitempty"`
 	MaxHardiness int `json:"maxHardiness,omitempty"`
-	// BuildCount / MaxBuildCount 开光（后置玩法，先存与发；0＝未记，行帧回落 2 / 2）。
+	// BuildCount / MaxBuildCount 开光：已开次数（0＝没开过）与次数上限（模板写死的值，没写
+	// 按品质 木 / 铜 2、铁 / 银 4、金 / 玉 6）。
 	BuildCount    int `json:"buildCount,omitempty"`
 	MaxBuildCount int `json:"maxBuildCount,omitempty"`
+	// BuildRule 开光链上当前这一步的规则号（rule/equip_prop_rule.ini 节号；新件入包时定
+	// 链头，开一步往下走一步）。0＝模板不可开光 / 数据里配不出链头。
+	BuildRule int `json:"buildRule,omitempty"`
+	// BuildStop 被继续概率掐断：还没开满也不能再开。
+	BuildStop bool `json:"buildStop,omitempty"`
+	// Built 开光出来的词条，按开的顺序记 "1,<属性包>" / "2,<招式包>"（行帧 PropBuilt 的源；
+	// 包本身同时记在 Props / Skills 里进属性容器）。随机词条不记在这里。
+	Built []string `json:"built,omitempty"`
 	// Bind 绑定状态（0 未绑定；后置玩法）。
 	Bind int `json:"bind,omitempty"`
 	// Level 实例等级档（0＝未记，行帧回落目录真值）；宝物精炼后写 QLV。

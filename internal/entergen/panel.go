@@ -164,9 +164,15 @@ func SetNeiGongEquipPacks(fn NeiGongEquipPacksFunc) {
 type EquipItemAttrs struct {
 	Direct map[string]float64
 	Packs  []string
+	// SkillPacks @SkillModifyPackRec（招式加成包）。面板的招式加成走宿主的 equippedSkillPacks；
+	// 这里给装备行的记录行用（模板包与实例词条同一条通道）。
+	SkillPacks []string
 	// EffectPack 模板的 EffectPackID（特殊效果包的节号；0＝没有）。面板不用它，装备行
 	// 按它带 EffectPackID（items.go appendAffixEffectProp）。
 	EffectPack int
+	// Taozhuang 模板的 TaozhuangID（套装的节号；空＝不属于套装）。面板不用它（套装 buff 走
+	// EquipBuffs），装备行按它带 TaoZhuangID——客户端认套装、数件数靠这一位。
+	Taozhuang string
 }
 
 // EquipItemsFunc 装备属性取面：宿主登记装备目录（share/item/equipment.ini，

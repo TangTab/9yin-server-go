@@ -110,7 +110,7 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		return
 	}
 	if len(fields) < 2 {
-		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|bag|equiptmpl|treasure|mail|dummy|bot|scene|guide|rage|move|livepoint|faculty|holdfaculty|livespeed|place|actratio|five|pk|jingmai|title|origin|ngpoint|binglu|trigger|vip|relive|weather|chat|shop|body|chest|life|jyz|wuji|companion|tiguan|task|school|save> <who> [args]\r>gm ratio [key [倍率|reset]] / gm loot [normal|always|off|reset] / gm items <query> [viewID] [limit] / gm taolu <type> / gm ngbooks / gm switch list|open|close <号> / gm bot taolus：无目标玩家\r>end\r")
+		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|bag|equiptmpl|build|treasure|mail|dummy|bot|scene|guide|rage|move|livepoint|faculty|holdfaculty|livespeed|place|actratio|five|pk|jingmai|title|origin|ngpoint|binglu|trigger|vip|relive|weather|chat|shop|body|chest|life|jyz|wuji|companion|tiguan|task|school|save> <who> [args]\r>gm ratio [key [倍率|reset]] / gm loot [normal|always|off|reset] / gm items <query> [viewID] [limit] / gm taolu <type> / gm ngbooks / gm switch list|open|close <号> / gm bot taolus：无目标玩家\r>end\r")
 		return
 	}
 	sub, who := fields[0], fields[1]
@@ -255,6 +255,7 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		}
 		s.closeCorpseLootBox(pl, true)
 		pl.roleState.Position = v
+		pl.portalArmed = true // 传送门迟滞不拦 GM：tp 到触发圆里当场能触发（portals.go）
 		s.sendToClient(pl, entergen.LocationFrame(1, 1, float32(v[0]), float32(v[1]), float32(v[2]), float32(v[3])))
 		s.presenceStop(pl, v) // 看得到他的人收落位处的停止记录（presence.go）
 		fmt.Fprintf(nc, ">gm tp %s → %.3f,%.3f,%.3f,%.3f sent (0x1F)\r", who, v[0], v[1], v[2], v[3])
@@ -375,6 +376,9 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		// GM 定制（模板）装备生成：60501 家族＋词条（weapon 厨师/铁匠、
 		// armor 八部位固定红词条、wrist 徒手/暗器招式口径）。
 		s.gmEquipTemplate(pl, nc, fields)
+	case "build":
+		// 装备开光：看行 / 定链头 / 清开光 / 列可选链头（equipbuild.go）。
+		s.gmBuild(pl, nc, fields)
 	case "treasure":
 		// 异宝：发放宝物（入包掷词条）/ 开火浣台窗 / 发火浣台 / 看行 / 重掷
 		//（treasure.go）。

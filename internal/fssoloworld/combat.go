@@ -44,6 +44,7 @@ import (
 	"time"
 
 	"github.com/lizhanyin/9yin-server-go/internal/attrspace"
+	"github.com/lizhanyin/9yin-server-go/internal/behavior"
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/npcfeed"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
@@ -124,6 +125,10 @@ func combatEnabled() bool { return os.Getenv("NINEYIN_COMBAT") != "off" }
 // 玩家侧命中结算照常）——真机 A/B 开关：NPC 还手表现不对时不必回滚代码
 // 即可对照。
 func npcAIEnabled() bool { return os.Getenv("NINEYIN_NPC_AI") != "off" }
+
+// npcTreeEnabled NINEYIN_NPC_TREE=off 让 NPC 战斗决策走 12-16 之前的 if 链
+// （combatnpc.go npcThinkChain）——真机 A/B 开关；对照过就删旧链。
+func npcTreeEnabled() bool { return os.Getenv("NINEYIN_NPC_TREE") != "off" }
 
 // ---- 战斗体状态 ----
 
@@ -307,6 +312,8 @@ type npcFighter struct {
 	bruise float64
 	// hpShown / hitShown 最近一次下发的血 / 淤血线比值（-1＝没发过）：比值没变不重发。
 	hpShown, hitShown int32
+	// tree 战斗决策的行为树 npc.melee（npcai.go；f.mu 护；首次决策时懒建）
+	tree *behavior.Tree[*npcBrain]
 }
 
 // combatFrame 带可见性标记的下行帧：private 只发攻击者本人，public 同时

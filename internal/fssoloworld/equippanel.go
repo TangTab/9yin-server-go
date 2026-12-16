@@ -118,9 +118,8 @@ func resetEquipCatalog() {
 	resetDollTables()
 }
 
-// registerEquipPanel 给面板登记装备的三个取值面：装备属性、套装 / 特效 buff、行级条件
-// （另登记特殊武器的模板包取面——specialweapon.go）。数据根里没有装备目录时全部撤销
-// （面板回退 EquipPhyDef，带条件的行不计入）。
+// registerEquipPanel 给面板登记装备的三个取值面：装备属性、套装 / 特效 buff、行级条件。
+// 数据根里没有装备目录时全部撤销（面板回退 EquipPhyDef，带条件的行不计入）。
 func (s *Server) registerEquipPanel() {
 	if s.equipCatalogOf() == nil {
 		entergen.SetEquipItems(nil)
@@ -128,10 +127,9 @@ func (s *Server) registerEquipPanel() {
 		entergen.SetCondEval(nil)
 		entergen.SetEquipLooks(nil)
 		entergen.SetItemArtPack(nil)
-		entergen.SetSpecialWeaponPacks(nil)
+		entergen.SetEquipBuild(nil)
 		return
 	}
-	entergen.SetSpecialWeaponPacks(specialWeaponPacksOf)
 	entergen.SetEquipItems(func(configID string) (entergen.EquipItemAttrs, bool) {
 		item, ok := equipCatalogCached.Item(configID)
 		if !ok {
@@ -142,9 +140,13 @@ func (s *Server) registerEquipPanel() {
 			attrs.Direct[prop.Name] += prop.Value
 		}
 		attrs.Packs = item.Packs
+		attrs.SkillPacks = item.SkillPacks
 		attrs.EffectPack, _ = strconv.Atoi(item.EffectPackID) // 装备行的 EffectPackID（模板值）
+		attrs.Taozhuang = item.TaozhuangID                    // 装备行的 TaoZhuangID（客户端认套装）
 		return attrs, true
 	})
+	// 装备行的开光位（equipbuild.go）。
+	entergen.SetEquipBuild(s.equipBuildRowOf)
 	entergen.SetEquipBuffs(func(state rolestate.RoleState) []rolestate.ActiveBuff {
 		worn := make([]equipdata.Worn, 0, len(state.Equips))
 		for _, equip := range state.Equips {
@@ -186,15 +188,17 @@ func (s *Server) registerEquipPanel() {
 
 // ---- 实例 ----
 
-// itemTraitsOf 物品获取时的实例属性面：品质 / 耐久 / 开光上限取装备模板（share 目录
-// 可用时）；开光玩法后置，先写成满。不是装备或目录缺席＝全零（行帧回落旧口径）。
+// itemTraitsOf 物品获取时的实例属性面：品质 / 耐久取装备模板（share 目录可用时）；模板
+// 可开光的件定次数上限与开光链头（equipbuild.go；已开次数从 0 起）。不是装备或目录缺席
+// ＝全零（行帧回落旧口径）。
 func (s *Server) itemTraitsOf(configID string) rolestate.ItemTraits {
 	item, ok := s.equipCatalogOf().Item(configID)
 	if !ok {
 		return rolestate.ItemTraits{}
 	}
-	return rolestate.ItemTraits{ColorLevel: item.ColorLevel, Hardiness: item.Hardiness, MaxHardiness: item.MaxHardiness,
-		BuildCount: item.MaxBuildCount, MaxBuildCount: item.MaxBuildCount}
+	traits := rolestate.ItemTraits{ColorLevel: item.ColorLevel, Hardiness: item.Hardiness, MaxHardiness: item.MaxHardiness}
+	traits.MaxBuildCount, traits.BuildRule = s.equipBuildInit(item)
+	return traits
 }
 
 // canWear 穿戴门槛（装备系统模型设计书 §3.4）：性别（NeedSex：0 男 / 1 女 / 2 不限）、

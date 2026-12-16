@@ -72,6 +72,79 @@ func TestStrengthScaledCriterion(t *testing.T) {
 	}
 }
 
+// ---- 按数据认（测试核对数据事实用的取面；行与面板都不认特殊武器，见 specialweapon.go）----
+
+// strengthScaled 属性包是不是「按实力等级分档」的动态包：每一行都带条件，条件求得了，
+// 且只看实力点数（恒真的开关不带属性名，不计）。求不了的叶子同样不带属性名——所以
+// 「波段 & 求不了的场景门」要靠 Known 排除。调用方保证 pack / evaluator 非空。
+func strengthScaled(pack *modifypack.Pack, evaluator *condrule.Evaluator) bool {
+	if len(pack.Rows) == 0 {
+		return false
+	}
+	for _, row := range pack.Rows {
+		if !evaluator.Known(row.Cond) {
+			return false
+		}
+		if props := evaluator.Props(row.Cond); len(props) != 1 || props[0] != "PowerLevel" {
+			return false
+		}
+	}
+	return true
+}
+
+// specialWeaponPacks 一件特殊武器的模板面：Props 是 @PropModifyPackRec、Skills 是
+// @SkillModifyPackRec（源表序）。
+type specialWeaponPacks struct {
+	Props, Skills []string
+}
+
+// specialWeaponTable 特殊武器表：按装备目录 / 属性包集 / 条件求值器三样输入建一次；任一
+// 输入换了（测试重置目录）下一次取面重建。
+type specialWeaponTable struct {
+	catalog   *equipdata.Catalog
+	packs     *modifypack.Set
+	evaluator *condrule.Evaluator
+	items     map[string]specialWeaponPacks
+}
+
+// specialWeaponsCached 上一次建的表；equipCatalogMu 保护（装备目录与求值器也在那把锁后面换）。
+var specialWeaponsCached *specialWeaponTable
+
+// specialWeaponPacksOf 一件是不是特殊武器、模板包是什么；ok=false＝不是特殊武器（或装备
+// 目录 / 属性包集 / 求值器还没就位）。
+func specialWeaponPacksOf(configID string) (specialWeaponPacks, bool) {
+	equipCatalogMu.Lock()
+	catalog, packs, evaluator := equipCatalogCached, modifypack.Default(), condEvalCached
+	table := specialWeaponsCached
+	if table == nil || table.catalog != catalog || table.packs != packs || table.evaluator != evaluator {
+		table = buildSpecialWeapons(catalog, packs, evaluator)
+		specialWeaponsCached = table
+	}
+	equipCatalogMu.Unlock()
+	found, ok := table.items[configID]
+	return found, ok
+}
+
+// buildSpecialWeapons 按三样输入建表（调用方持 equipCatalogMu）；输入不全给空表。
+func buildSpecialWeapons(catalog *equipdata.Catalog, packs *modifypack.Set, evaluator *condrule.Evaluator) *specialWeaponTable {
+	table := &specialWeaponTable{catalog: catalog, packs: packs, evaluator: evaluator,
+		items: map[string]specialWeaponPacks{}}
+	if catalog != nil && packs != nil && evaluator != nil {
+		catalog.Each(func(item equipdata.Item) bool {
+			for _, pid := range item.Packs {
+				if pack, found := packs.Prop(pid); found && strengthScaled(pack, evaluator) {
+					table.items[item.ConfigID] = specialWeaponPacks{
+						Props: item.Packs, Skills: item.SkillPacks,
+					}
+					break
+				}
+			}
+			return true
+		})
+	}
+	return table
+}
+
 // zhenpaiBands 镇派兵器（13 把共用包 95258 / 95259 / 95252 / 95253）各实力波段的四条属性：
 // 气血上限 / 内力上限 / 轻功值上限 / 招架耐力上限。
 var zhenpaiBands = map[int32][4]int32{
@@ -137,12 +210,12 @@ func TestSpecialWeaponsByData(t *testing.T) {
 	// 模板面：镇派兵器 4 条属性包＋招式包；倚天剑只有 4 条属性包。EffectPackID 不在这份面里——
 	// 所有装备行都从装备属性取面带（TestEquipRowsCarryTemplateEffectPack）。
 	lengyue, _ := specialWeaponPacksOf("blade_leader_jyw_001")
-	if want := (entergen.SpecialWeaponPacks{Props: []string{"95258", "95259", "95252", "95253"},
+	if want := (specialWeaponPacks{Props: []string{"95258", "95259", "95252", "95253"},
 		Skills: []string{"9659", "9679", "9699", "9719", "9739", "10562", "12715"}}); !reflect.DeepEqual(lengyue, want) {
 		t.Errorf("冷月刀模板面 = %+v, want %+v", lengyue, want)
 	}
 	yitian, _ := specialWeaponPacksOf("sword_ytj_001")
-	if want := (entergen.SpecialWeaponPacks{Props: []string{"95510", "95511", "95512", "95513"}}); !reflect.DeepEqual(yitian, want) {
+	if want := (specialWeaponPacks{Props: []string{"95510", "95511", "95512", "95513"}}); !reflect.DeepEqual(yitian, want) {
 		t.Errorf("倚天剑模板面 = %+v, want %+v", yitian, want)
 	}
 }
@@ -359,49 +432,6 @@ func TestPowerLevelChangeRepushesSpecialWeapon(t *testing.T) {
 	s.applyPowerLevel(pl, 6, s.powerTitle(6))
 	if got := strings.Join(buffText(f), " | "); !strings.Contains(got, "me:MaxHPAdd=1000") || !strings.Contains(got, "me:MaxParryAdd=300") {
 		t.Errorf("倚天剑 5 → 6 点应换到第 2 档：\n%s", got)
-	}
-}
-
-// TestSpecialWeaponTableFollowsInputs 表跟着三样输入走：装备目录 / 属性包集 / 求值器任一
-// 换了（重置目录、换数据根），下一次取面重建、不沿用旧表；恢复后重新认得出。
-func TestSpecialWeaponTableFollowsInputs(t *testing.T) {
-	equipFixture(t)
-	const blade = "blade_leader_jyw_001"
-	if _, ok := specialWeaponPacksOf(blade); !ok {
-		t.Fatal("真实树该认出冷月刀")
-	}
-	for name, swap := range map[string]func(fn func()){
-		"装备目录": func(fn func()) {
-			equipCatalogMu.Lock()
-			saved := equipCatalogCached
-			equipCatalogCached = nil
-			equipCatalogMu.Unlock()
-			defer func() { equipCatalogMu.Lock(); equipCatalogCached = saved; equipCatalogMu.Unlock() }()
-			fn()
-		},
-		"求值器": func(fn func()) {
-			equipCatalogMu.Lock()
-			saved := condEvalCached
-			condEvalCached = nil
-			equipCatalogMu.Unlock()
-			defer func() { equipCatalogMu.Lock(); condEvalCached = saved; equipCatalogMu.Unlock() }()
-			fn()
-		},
-		"属性包集": func(fn func()) {
-			saved := modifypack.Default()
-			modifypack.SetDefault(nil)
-			defer modifypack.SetDefault(saved)
-			fn()
-		},
-	} {
-		swap(func() {
-			if packs, ok := specialWeaponPacksOf(blade); ok {
-				t.Errorf("%s没了还认出冷月刀（%+v）：沿用了旧表", name, packs)
-			}
-		})
-		if _, ok := specialWeaponPacksOf(blade); !ok {
-			t.Errorf("%s恢复后认不出冷月刀", name)
-		}
 	}
 }
 

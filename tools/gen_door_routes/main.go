@@ -6,6 +6,11 @@
 // MoveTargetX/Y/Z（触发点）+ TargetScene/TargetX/Y/Z/Orient（目的地）。
 // 半径用 SpringRange 缺省口径 8（门 NPC 模板粒度数据不在本表，取默认）。
 //
+// 产物两段：<Scene> 按源场景归组的路线（走近判定基线，只收带 SceneName
+// 的节）；<Package> 全部带 TargetScene 的节的传送包索引（按包号查目的地
+// 与 MoveTarget——场景里实际摆放的 Door NPC 走近路线按它联查，覆盖
+// SceneName 为空的节）。
+//
 // 用法：go run ./tools/gen_door_routes -src <door_data.ini> [-out <xml>]
 package main
 
@@ -53,6 +58,7 @@ func main() {
 	defer f.Close()
 
 	byScene := map[string][]route{}
+	packages := []route{} // 全量传送包索引（含无 SceneName 的节）
 	scanned, kept := 0, 0
 	section := ""
 	cur := route{}
@@ -60,9 +66,12 @@ func main() {
 		if section == "" || cur.targetConfig == "" {
 			return
 		}
-		// 过滤：无源场景（副本包裹门——点击/任务制，无场景归属）丢弃；
-		// 触发点全零的路线保留但 radius=0（仅点击路径可用，走近圆判定
-		// 跳过——防 0,0,0 半径 8 在世界原点误触发）。
+		cur.id = section
+		packages = append(packages, cur)
+		// 场景路线：无源场景（SceneName 为空——出生镇 / 主城去新门派、
+		// 副本出口这类门，归属要看场景里实际摆放的 Door NPC）不入基线；
+		// 触发点全零的路线保留但 radius=0（基线圆判定跳过，防 0,0,0
+		// 半径 8 在世界原点误触发——摆放路线改用门 NPC 自己的坐标）。
 		cur.scene = normalizeSceneName(cur.scene)
 		if cur.scene == "" {
 			return
@@ -124,11 +133,12 @@ func main() {
 		scenes = append(scenes, name)
 	}
 	sort.Strings(scenes)
+	sort.Slice(packages, func(i, j int) bool { return packageLess(packages[i].id, packages[j].id) })
 
 	var b strings.Builder
 	b.WriteString("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n")
 	b.WriteString("<!-- 客户端 share/rule/door_data.ini 提取（tools/gen_door_routes）；请勿手改 -->\n")
-	fmt.Fprintf(&b, "<DoorRoutes scenes=\"%d\" routes=\"%d\">\n", len(scenes), kept)
+	fmt.Fprintf(&b, "<DoorRoutes scenes=\"%d\" routes=\"%d\" packages=\"%d\">\n", len(scenes), kept, len(packages))
 	for _, name := range scenes {
 		fmt.Fprintf(&b, "  <Scene name=%q>\n", name)
 		for _, r := range byScene[name] {
@@ -139,12 +149,28 @@ func main() {
 		}
 		b.WriteString("  </Scene>\n")
 	}
+	for _, r := range packages {
+		fmt.Fprintf(&b, "  <Package id=%q triggerX=\"%s\" triggerY=\"%s\" triggerZ=\"%s\""+
+			" targetConfig=%q targetX=\"%s\" targetY=\"%s\" targetZ=\"%s\" targetOrient=\"%s\"/>\n",
+			r.id, fnum(r.triggerX), fnum(r.triggerY), fnum(r.triggerZ), r.targetConfig,
+			fnum(r.targetX), fnum(r.targetY), fnum(r.targetZ), fnum(r.targetOrient))
+	}
 	b.WriteString("</DoorRoutes>\n")
 
 	if err := os.WriteFile(*out, []byte(b.String()), 0o644); err != nil {
 		fatal(err)
 	}
-	fmt.Printf("door routes: %d sections scanned, %d routes across %d scenes → %s\n", scanned, kept, len(scenes), *out)
+	fmt.Printf("door routes: %d sections scanned, %d routes across %d scenes, %d packages → %s\n", scanned, kept, len(scenes), len(packages), *out)
+}
+
+// packageLess 传送包号排序：纯数字按数值（2 < 10 < 1000），其余按字典序。
+func packageLess(a, b string) bool {
+	na, aerr := strconv.Atoi(a)
+	nb, berr := strconv.Atoi(b)
+	if aerr == nil && berr == nil {
+		return na < nb
+	}
+	return a < b
 }
 
 func atof(s string) float64 {

@@ -60,6 +60,12 @@
       armor: { label: "防具八部位（固定红词条）", args: [ENUM(ARMORS)] },
       wrist: { label: "护腕（徒手 / 暗器招式口径）", args: [] },
     })] },
+    { name: "build", usage: "gm build <who> info <view> <slot> | setrule <view> <slot> <规则号> | reset <view> <slot> | heads <configID>", desc: "装备开光：看行（次数 / 链头 / 当前步 / 可选链头 / 可用的减免券）/ 定链头（清开光态）/ 重新定链头 / 列可选链头", args: [WHO, SUB({
+      info: { label: "看开光态", args: [ENUM([["1", "身上（slot＝部位槽）"], ["121", "装备背包页"]]), NUM("格 / 部位槽")] },
+      setrule: { label: "改到指定规则（equip_prop_rule.ini 节号）并清掉开光出来的词条", args: [ENUM([["1", "身上（slot＝部位槽）"], ["121", "装备背包页"]]), NUM("格 / 部位槽"), NUM("规则号")] },
+      reset: { label: "重新定链头（清开光态）", args: [ENUM([["1", "身上（slot＝部位槽）"], ["121", "装备背包页"]]), NUM("格 / 部位槽")] },
+      heads: { label: "列这件模板能用的链头（职业 / 首步池 / 材料）", args: [TEXT("装备 configID")] },
+    })] },
     { name: "treasure", usage: "gm treasure <who> give <configID> [n] | open <view> <slot> <1|2|3> | huohuan [n] | info <view> <slot> | reroll <view> <slot> | window <1|2|3|4>", desc: "异宝：发放 / 火浣台 / 看行 / 重掷 / 开窗", args: [WHO, SUB({
       give: { label: "发放宝物（入包掷词条）", args: [TEXT("宝物 configID"), OPT(NUM("个数"))] },
       open: { label: "开火浣台窗（指定格）", args: [NUM("view"), NUM("slot"), ENUM([["1", "精炼"], ["2", "重制"], ["3", "洗炼"]])] },
@@ -178,10 +184,10 @@
       settle: { label: "结算（按进度判成功 / 失败；已出结果的重开结果窗）", args: [] },
       leave: { label: "离馆（撤限时行、清怪、回出馆落点）", args: [] },
     }))] },
-    { name: "bot", usage: "gm bot <who> [spawn [name=<X>] [mode=follow|assist] [n=1..5] [taolu=<套路>] [skills=<招式…>] [level=<N>] [neigong=<内功>] [nglevel=<N>] [hp=<N>] [dmg=<N>]] | clear | list | follow [<队长>] | assist [<队长>] | dismiss <名> | foe", desc: "AI 玩家：按 <who> 的档案克隆出机器人（跟随 / 陪打，同场景所有人可见）；套路 / 招式 / 内功 / 层数 / 血量 / 每击伤害可配（清单 gm bot taolus；面板「AI 玩家」子页有表单）；性别与 <who> 一致、不可配；不带子动作＝生成", args: [WHO, SUB({
-      spawn: { label: "生成（不带子动作也是它）", args: [REST("选项，空格分隔：name=<名字>（下划线转空格） mode=follow|assist n=<1..5> taolu=<键|名|random>（gm bot taolus 列出） skills=<configID|招式名,…>（只出列出的） level=<N|max> neigong=<号|名>（gm ngbooks 列出） nglevel=<N|max> hp=<血上限白板> dmg=<每击固定伤害>")] },
+    { name: "bot", usage: "gm bot <who> [spawn [name=<X>] [mode=follow|assist] [style=attack|defense] [n=1..5] [taolu=<套路>] [skills=<招式…>] [level=<N>] [neigong=<内功>] [nglevel=<N>] [hp=<N>] [dmg=<N>]] | clear | list | follow [<队长>] | assist [<队长>] | dismiss <名> | foe", desc: "AI 玩家：按 <who> 的档案克隆出机器人（跟随 / 陪打，同场景所有人可见；登场满血满蓝，脱战后打坐回血）；套路 / 招式 / 内功 / 层数 / 血量 / 每击伤害 / 分类可配（清单 gm bot taolus；面板「AI 玩家」子页有表单）；性别与 <who> 一致、不可配；不带子动作＝生成", args: [WHO, SUB({
+      spawn: { label: "生成（不带子动作也是它）", args: [REST("选项，空格分隔：name=<名字>（下划线转空格） mode=follow|assist style=attack|defense（分类：主进攻格挡少 / 主防御格挡多，不配不格挡） n=<1..5> taolu=<键|名|random>（gm bot taolus 列出） skills=<configID|招式名,…>（只出列出的） level=<N|max> neigong=<号|名>（gm ngbooks 列出） nglevel=<N|max> hp=<血上限白板> dmg=<每击固定伤害>")] },
       clear: { label: "清除其全部机器人（下线 / 切场景时也会自动清除）", args: [] },
-      list: { label: "名 | 模式 | 状态 | 血/上限 | 目标 | 坐标 | 可出招数 | 套路 | 内功", args: [] },
+      list: { label: "名 | 模式 | 状态 | 血/上限 | 目标 | 坐标 | 可出招数 | 套路 | 内功 | 分类", args: [] },
       follow: { label: "切跟随（队长缺省 = <who>）", args: [OPT(WHO)] },
       assist: { label: "切陪打（跟随 + 打怪；队长缺省 = <who>）", args: [OPT(WHO)] },
       dismiss: { label: "解散单个", args: [TEXT("机器人名")] },

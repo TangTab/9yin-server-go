@@ -143,6 +143,10 @@ type Player struct {
 	sceneSwitch   *sceneSwitchState
 	// portalCoolAt 传送门触发冷却水位（portals.go；场景级 2s）。
 	portalCoolAt time.Time
+	// portalArmed 传送门已武装（portals.go 迟滞）：零值未武装——上报位置先
+	// 落在全部触发圆之外才武装；传送落位后解除，走出触发圆重新武装。只在
+	// 事件循环上读写。
+	portalArmed bool
 	// presence 玩家互见簿记（presence.go；presenceMu 保护）：对他人可见的场景、我客户端
 	// 上已建档的别的玩家、客户端上有我的对象的别的玩家、上次广播给旁观者的外观快照。
 	presence presenceState

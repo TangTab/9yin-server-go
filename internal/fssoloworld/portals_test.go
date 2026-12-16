@@ -1,13 +1,16 @@
 package fssoloworld
 
-// 传送门单测：doordata 装载（入仓 XML）/resource 推导/圆判定触发执行器
-// /冷却与点击专用路线跳过。
+// 传送门单测：doordata 装载（入仓 XML）/resource 推导/传送包索引/圆判定
+// 触发执行器/冷却/摆放的 Door NPC 路线/迟滞防弹跳。
 
 import (
+	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/lizhanyin/9yin-server-go/internal/doordata"
+	"github.com/lizhanyin/9yin-server-go/internal/npcfeed"
 )
 
 func TestDoorDataLoaded(t *testing.T) {
@@ -68,8 +71,21 @@ func TestCheckPortalTriggersTransfer(t *testing.T) {
 	}
 	target := doordata.ResourceOfConfig(route.TargetConfig)
 	sameScene := target == pl.roleState.Resource
+	trigger := [4]float64{route.TriggerX, route.TriggerY, route.TriggerZ, 0}
 
-	s.checkPortal(pl, [4]float64{route.TriggerX, route.TriggerY, route.TriggerZ, 0})
+	// 迟滞：零值未武装——站在圆里不触发；先在全部触发圆之外上报一次才武装。
+	s.checkPortal(pl, trigger)
+	if pl.portalArmed || pl.roleState.Resource != "born03" || s.sceneSwitchInFlight(pl) {
+		t.Fatalf("unarmed portal fired: armed=%v resource=%s switching=%v",
+			pl.portalArmed, pl.roleState.Resource, s.sceneSwitchInFlight(pl))
+	}
+	far := [4]float64{route.TriggerX + 500, route.TriggerY, route.TriggerZ + 500, 0}
+	s.checkPortal(pl, far)
+	if !pl.portalArmed {
+		t.Fatal("portal not armed after a position outside every trigger circle")
+	}
+
+	s.checkPortal(pl, trigger)
 	if sameScene {
 		if pl.roleState.Position[0] != route.TargetX || pl.roleState.Position[2] != route.TargetZ {
 			t.Fatalf("same-scene portal did not move player: %+v", pl.roleState.Position)
@@ -85,12 +101,252 @@ func TestCheckPortalTriggersTransfer(t *testing.T) {
 			time.Sleep(time.Millisecond)
 		}
 	}
+	if pl.portalArmed {
+		t.Fatal("portal must disarm after a transfer (hysteresis: leave the circles first)")
+	}
+}
 
-	// 冷却：冷却窗内再次进圈不重复触发（位置已变/或同场景锁定原位）。
+// TestPlacedPortalRoutes 摆放的 Door NPC → 路线：MoveTarget 非零用 MoveTarget、
+// 全零用门自己的摆放坐标；半径取模板 SpringRange（没配 / 离谱取 8）；关门
+// （IsClose=1）与没有传送包的门不触发；非 Door 类不看。
+func TestPlacedPortalRoutes(t *testing.T) {
+	templates := map[string]npcfeed.TemplateRow{
+		"DoorMoveTarget": {Script: "Door", Attrs: map[string]string{"DoorPackageID": "4", "SpringRange": "3", "IsClose": "0"}},
+		"DoorNoMoveTarget": {Script: "door", Attrs: map[string]string{ // 类名不分大小写
+			"DoorPackageID": " 2198 ", "SpringRange": "500", "IsClose": "0"}}, // SpringRange 离谱 → 8
+		"DoorClosed":    {Script: "Door", Attrs: map[string]string{"DoorPackageID": "27", "SpringRange": "8", "IsClose": "1"}},
+		"DoorNoPackage": {Script: "Door", Attrs: map[string]string{"DoorPackageID": "999999"}},
+		"CloneDoor":     {Script: "CloneDoor", Attrs: map[string]string{"DoorPackageID": "1020"}},
+		"CloneExit":     {Script: "Door", Attrs: map[string]string{"CloneDoorPackageID": "1021"}},
+		"Common":        {Script: "CommonNpc", Attrs: map[string]string{"DoorPackageID": "4"}},
+	}
+	placements := []npcfeed.Placement{
+		{ID: "Common", X: 900, Y: 1, Z: 900},
+		{ID: "CloneDoor", X: 800, Y: 1, Z: 800},
+		{ID: "CloneExit", X: 700, Y: 1, Z: 700},
+		{ID: "DoorNoPackage", X: 600, Y: 1, Z: 600},
+		{ID: "DoorClosed", X: 500, Y: 1, Z: 500},
+		{ID: "Ghost", X: 400, Y: 1, Z: 400}, // 摆放了但模板缺席
+		{ID: "DoorNoMoveTarget", X: 454.2, Y: 15.4, Z: 306.9},
+		{ID: "DoorMoveTarget", X: 882.5, Y: 56.7, Z: 717.3},
+	}
+	routes, skipped := placedPortalRoutes(placements, templates)
+	if len(routes) != 2 || skipped != 3 {
+		t.Fatalf("routes=%+v skipped=%d, want 2 routes / 3 skipped", routes, skipped)
+	}
+	byID := map[string]portalRoute{}
+	for _, r := range routes {
+		byID[r.id] = r
+	}
+	withMove, withoutMove := byID["4"], byID["2198"]
+	pkg4, _ := doordata.PackageOf("4")
+	pkg2198, _ := doordata.PackageOf("2198")
+	// 包 4（烟雨庄 → 苏州）：圆心 = MoveTarget（门外侧过门点，离门模型 10 米），不是门坐标。
+	if withMove.id != "4" || withMove.target != pkg4 || withMove.radius != 3 ||
+		withMove.triggerX != pkg4.TriggerX || withMove.triggerY != pkg4.TriggerY || withMove.triggerZ != pkg4.TriggerZ {
+		t.Fatalf("MoveTarget route = %+v", withMove)
+	}
+	// 包 2198（恶人谷 → 昆仑派）：MoveTarget 全零 → 圆心 = 门自己的摆放坐标。
+	if withoutMove.id != "2198" || withoutMove.target != pkg2198 || withoutMove.radius != 8 ||
+		withoutMove.triggerX != 454.2 || withoutMove.triggerY != 15.4 || withoutMove.triggerZ != 306.9 {
+		t.Fatalf("placement route = %+v", withoutMove)
+	}
+	// 门模型在圆外（部署根实测：门离 MoveTarget 约 10 米）——走到门跟前不触发，
+	// 要走过门到外侧的 MoveTarget。
+	if portalHit(882.5, 717.3, withMove.triggerX, withMove.triggerZ, withMove.radius) {
+		t.Fatal("door model must be outside its own circle (the trigger is the MoveTarget beyond the gate)")
+	}
+	if !portalHit(454.2+7.9, 306.9, withoutMove.triggerX, withoutMove.triggerZ, withoutMove.radius) ||
+		portalHit(454.2+8.1, 306.9, withoutMove.triggerX, withoutMove.triggerZ, withoutMove.radius) {
+		t.Fatal("placement circle boundary wrong")
+	}
+	if portalRadius("") != 8 || portalRadius("0") != 8 || portalRadius("-3") != 8 || portalRadius("100") != 100 || portalRadius(" 2 ") != 2 {
+		t.Fatal("portalRadius fallbacks wrong")
+	}
+}
+
+// TestPortalAtBaselineThenPlaced 圆判定取首个命中：基线在前（半径 0 的点击
+// 专用路线不参与——那扇门的圆由摆放路线给），摆放路线在后。
+func TestPortalAtBaselineThenPlaced(t *testing.T) {
+	baseline := []doordata.Route{
+		{Package: doordata.Package{ID: "2075", TargetConfig: `ini\scene\scene16`}, Radius: 0}, // MoveTarget 全零
+		{Package: doordata.Package{ID: "4", TriggerX: 892.366, TriggerY: 55.34, TriggerZ: 718.45, TargetConfig: `ini\scene\city02_SuZhou`}, Radius: 8},
+	}
+	placed := []portalRoute{
+		{id: "2075", triggerX: 792.75, triggerY: 2.468, triggerZ: 1824.25, radius: 8, target: doordata.Package{ID: "2075", TargetConfig: `ini\scene\scene16`}},
+		{id: "4", triggerX: 892.366, triggerY: 55.34, triggerZ: 718.45, radius: 8, target: doordata.Package{ID: "4", TargetConfig: `ini\scene\city02_SuZhou`}},
+	}
+	if hit, ok := portalAt(baseline, placed, 0, 0); ok {
+		t.Fatalf("world origin must not hit the radius-0 baseline route: %+v", hit)
+	}
+	if hit, ok := portalAt(baseline, placed, 892.366+8, 718.45); !ok || hit.id != "4" || hit.target.TargetConfig != `ini\scene\city02_SuZhou` {
+		t.Fatalf("baseline hit = %+v ok=%v", hit, ok)
+	}
+	if hit, ok := portalAt(baseline, placed, 796, 1824.25); !ok || hit.id != "2075" {
+		t.Fatalf("placed hit = %+v ok=%v", hit, ok)
+	}
+	if hit, ok := portalAt(baseline, placed, 796, 1832.26); ok { // 水平距 8.01
+		t.Fatalf("outside the placed circle hit: %+v", hit)
+	}
+}
+
+// seedPlacedPortals 把摆放路线种进玩家的场景目录（独占进程级目录缓存；键走
+// playerSceneKey 同一解析）。
+func seedPlacedPortals(t *testing.T, s *Server, pl *Player, placed []portalRoute) {
+	t.Helper()
+	resetNpcCatalog(t)
+	key := strings.ToLower(s.playerSceneKey(pl, pl.roleState.Resource))
+	npcCatalogMu.Lock()
+	npcCatalogCache[key] = &npcCatalog{dir: key, portals: placed}
+	npcCatalogMu.Unlock()
+}
+
+// sameScenePortal 同场景传送包：落点 (x, 2.468, z)。
+func sameScenePortal(id string, x, z float64) doordata.Package {
+	return doordata.Package{ID: id, TargetConfig: `ini\scene\born03_YanYuZhuang`, TargetX: x, TargetY: 2.468, TargetZ: z}
+}
+
+// TestCheckPortalCooldown 冷却：武装态下冷却窗内进圈不重复传送，窗口过了才
+// 触发。落点就在同一个圆里的同场景门（gotodoor 族）靠迟滞不连触。
+func TestCheckPortalCooldown(t *testing.T) {
+	s, pl := newCustomTestServer(t)
+	pinSceneBorn03(t, pl)
+	// A：圆心 (100,100)，落点 (104,104) 仍在圆里。
+	seedPlacedPortals(t, s, pl, []portalRoute{{id: "A", triggerX: 100, triggerZ: 100, radius: 8, target: sameScenePortal("A", 104, 104)}})
+	at := func(x, z float64) [4]float64 { return [4]float64{x, 2.468, z, 0} }
+
+	s.checkPortal(pl, at(400, 400)) // 圈外 → 武装
 	before := pl.roleState.Position
-	pl.portalCoolAt = time.Now().Add(time.Hour) // 显式冷却窗
-	s.checkPortal(pl, [4]float64{route.TriggerX, route.TriggerY, route.TriggerZ, 0})
-	if pl.roleState.Position != before {
-		t.Fatal("portal fired during cooldown")
+	pl.portalCoolAt = time.Now().Add(time.Hour)
+	s.checkPortal(pl, at(100, 100))
+	if pl.roleState.Position != before || !pl.portalArmed {
+		t.Fatalf("portal fired during cooldown: pos %+v → %+v armed=%v", before, pl.roleState.Position, pl.portalArmed)
+	}
+	pl.portalCoolAt = time.Time{}
+	s.checkPortal(pl, at(100, 100))
+	if pos := pl.roleState.Position; pos[0] != 104 || pos[2] != 104 {
+		t.Fatalf("portal did not fire after the cooldown: %+v", pos)
+	}
+	// 落点还在 A 的圆里：冷却已清零也不连触（迟滞），走出圆才重新武装。
+	s.checkPortal(pl, at(104, 104))
+	if pos := pl.roleState.Position; pos[0] != 104 || pos[2] != 104 {
+		t.Fatalf("same-scene endpoint inside its own circle re-fired: %+v", pos)
+	}
+}
+
+// TestCheckPortalHysteresisNoBounce 迟滞防弹跳：A 门落点在 B 门的触发圆里
+//（金陵 → 燕京包 47 的落点正是回程门包 30 的圆心）。落位后不触发，走出
+// 全部触发圆才重新武装，再进 B 的圆才走 B。
+func TestCheckPortalHysteresisNoBounce(t *testing.T) {
+	s, pl := newCustomTestServer(t)
+	pinSceneBorn03(t, pl)
+	// A：圆心 (100,100) → 落 (200,200)；B：圆心 (200,200) → 落 (300,300)。
+	seedPlacedPortals(t, s, pl, []portalRoute{
+		{id: "A", triggerX: 100, triggerZ: 100, radius: 8, target: sameScenePortal("A", 200, 200)},
+		{id: "B", triggerX: 200, triggerZ: 200, radius: 8, target: sameScenePortal("B", 300, 300)},
+	})
+
+	at := func(x, z float64) [4]float64 { return [4]float64{x, 2.468, z, 0} }
+	// 走到 A 的圆心：触发，落到 (200,200)——B 的圆心。
+	s.checkPortal(pl, at(0, 0))
+	s.checkPortal(pl, at(100, 100))
+	if pos := pl.roleState.Position; pos[0] != 200 || pos[2] != 200 {
+		t.Fatalf("portal A did not land on (200,200): %+v", pos)
+	}
+	// 落位后冷却早已过期也不能被 B 送走（冷却清零，只靠迟滞）。
+	pl.portalCoolAt = time.Time{}
+	s.checkPortal(pl, at(200, 200))
+	if pos := pl.roleState.Position; pos[0] != 200 || pos[2] != 200 {
+		t.Fatalf("bounced back through portal B on landing: %+v", pos)
+	}
+	// 走出全部触发圆 → 武装（checkPortal 只做判定，位置由 absorbPlayerPosition
+	// 收编——这里只看武装态）。
+	s.checkPortal(pl, at(400, 400))
+	if !pl.portalArmed {
+		t.Fatal("portal not armed after a position outside every trigger circle")
+	}
+	// 再进 B 的圆：走 B。
+	s.checkPortal(pl, at(200, 200))
+	if pos := pl.roleState.Position; pos[0] != 300 || pos[2] != 300 {
+		t.Fatalf("portal B did not fire after re-arming: %+v", pos)
+	}
+}
+
+// TestPortalRoutesRealRoot 真数据根对拍（NINEYIN_PORTAL_ROOT 指部署根 Res；未设
+// skip）：场景目录装载时摆放在场景里的 Door NPC 出走近路线。恶人谷 → 昆仑派
+//（2198，MoveTarget 全零）的圆心是门自己的摆放坐标、半径取模板 SpringRange；
+// 燕京三个关门（27 / 28 / 29，传送门开关 IsClose=1）不出路线。
+func TestPortalRoutesRealRoot(t *testing.T) {
+	root := strings.TrimSpace(os.Getenv("NINEYIN_PORTAL_ROOT"))
+	if root == "" {
+		t.Skip("NINEYIN_PORTAL_ROOT 未设置（指部署根 Res 跑真数据根对拍）")
+	}
+	// 模板树与场景目录都是进程级缓存：本用例换根装载，结束后清掉还给后面的用例。
+	npcfeed.ResetStore()
+	t.Cleanup(npcfeed.ResetStore)
+	t.Setenv("NINEYIN_DATA_ROOT", root)
+	s, _ := newCustomTestServer(t)
+	resetNpcCatalog(t)
+
+	byID := func(dir string) map[string]portalRoute {
+		out := map[string]portalRoute{}
+		for _, r := range s.sceneNPCCatalog(dir).portals {
+			out[r.id] = r
+		}
+		return out
+	}
+	erengu := byID("born02_erengu")
+	door, ok := erengu["2198"]
+	if !ok {
+		t.Fatalf("恶人谷没有 2198（→ 昆仑派）的走近路线；有：%v", erengu)
+	}
+	placements, err := npcfeed.LoadPlacements(root, "born02_erengu")
+	if err != nil {
+		t.Fatal(err)
+	}
+	templates, _, err := npcfeed.LoadStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var placed int
+	for _, p := range placements {
+		if tpl, ok := templates[p.ID]; ok && strings.TrimSpace(tpl.Attrs["DoorPackageID"]) == "2198" {
+			placed++
+			if door.triggerX != p.X || door.triggerY != p.Y || door.triggerZ != p.Z || door.radius != 8 {
+				t.Fatalf("2198 圆心应为门自己的摆放坐标 (%.3f,%.3f,%.3f) 半径 8，实得 (%.3f,%.3f,%.3f) 半径 %.0f",
+					p.X, p.Y, p.Z, door.triggerX, door.triggerY, door.triggerZ, door.radius)
+			}
+		}
+	}
+	if placed != 1 {
+		t.Fatalf("恶人谷摆放的 2198 门数 = %d, want 1", placed)
+	}
+	pkg, _ := doordata.PackageOf("2198")
+	if door.target != pkg || !portalHit(door.triggerX, door.triggerZ, door.triggerX, door.triggerZ, door.radius) {
+		t.Fatalf("2198 路线 = %+v", door)
+	}
+	for _, id := range []string{"2211", "2241", "2", "3", "2133"} {
+		if _, ok := erengu[id]; !ok {
+			t.Errorf("恶人谷缺走近路线 %s；有：%v", id, erengu)
+		}
+	}
+	yanjing := byID("city01_yanjing")
+	for _, id := range []string{"27", "28", "29"} {
+		if r, ok := yanjing[id]; ok {
+			t.Errorf("燕京 %s 是关门（IsClose=1），不该出路线：%+v", id, r)
+		}
+	}
+	for _, id := range []string{"24", "25", "26", "30", "63", "2142"} {
+		if _, ok := yanjing[id]; !ok {
+			t.Errorf("燕京缺走近路线 %s；有：%v", id, yanjing)
+		}
+	}
+	// 金陵 → 燕京（47）的落点在燕京回金陵门（30）的触发圆里：迟滞存在的依据。
+	back, ok := yanjing["30"]
+	if !ok {
+		t.Fatal("燕京缺 30（→ 金陵）")
+	}
+	if r, ok := byID("city03_jinling")["47"]; !ok || !portalHit(r.target.TargetX, r.target.TargetZ, back.triggerX, back.triggerZ, back.radius) {
+		t.Fatalf("金陵 → 燕京 47 的落点应落在燕京回金陵门 30 的触发圆里：47=%+v ok=%v 30=%+v", r, ok, back)
 	}
 }

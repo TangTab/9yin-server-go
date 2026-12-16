@@ -108,7 +108,9 @@ func (s *Server) npcReact(f *npcFighter) {
 	}
 }
 
-// npcThink NPC 战斗决策：目标失效/超时 → 脱战；超距 → 追击；贴身 → 起手。
+// npcThink NPC 战斗决策一拍（反应延迟后、追击每拍、收招后各排一次）：对手是 NPC 的
+// 走对打链；对玩家的走行为树 npc.melee（npcai.go），NINEYIN_NPC_TREE=off 走 12-16
+// 之前的 if 链（npcThinkChain，真机对照用）。
 func (s *Server) npcThink(f *npcFighter) {
 	if s.npcDuelHeld(f) {
 		return // 脚本的延时指令在身：到点才出手（npcduel.go npcEngageAfter）
@@ -117,6 +119,17 @@ func (s *Server) npcThink(f *npcFighter) {
 		s.npcDuelThink(f) // 对手是 NPC：另一条决策与命中链（npcduel.go）
 		return
 	}
+	if npcTreeEnabled() {
+		s.npcThinkTree(f)
+		return
+	}
+	s.npcThinkChain(f)
+}
+
+// npcThinkChain 12-16 之前的 if 链（NINEYIN_NPC_TREE=off 时走）：目标失效/超时 →
+// 脱战；超距 → 追击；贴身 → 起手。与 npc.melee 只差一处——「出招中」和「目标失效」
+// 并在一处判（行为树设计书 Q3）。真机对照过就删。
+func (s *Server) npcThinkChain(f *npcFighter) {
 	pl := s.playerByKey(f.target)
 	now := combatNow()
 	f.mu.Lock()

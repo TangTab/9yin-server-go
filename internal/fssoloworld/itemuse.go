@@ -1048,6 +1048,36 @@ func (s *Server) consumeItemCountFrame(pl *Player, index int, view, slot int32, 
 	return remove
 }
 
+// consumeItemByConfigID 从背包扣 count 个 configID（分类页 / 道具页都算，拼写大小写不敏感）：
+// 从尾行往前扣——删行不影响更小下标。不足时一个都不扣，返回 false（珍宝的火浣台、开光
+// 的材料与减免券共用）。
+func (s *Server) consumeItemByConfigID(pl *Player, configID string, count int) bool {
+	if count <= 0 {
+		return true
+	}
+	st := &pl.roleState
+	var rows []int
+	total := 0
+	for i := range st.BagItems {
+		if strings.EqualFold(st.BagItems[i].ConfigID, configID) {
+			total += st.BagItems[i].Amount
+			rows = append(rows, i)
+		}
+	}
+	if total < count {
+		return false
+	}
+	left := count
+	for i := len(rows) - 1; i >= 0 && left > 0; i-- {
+		index := rows[i]
+		take := min(st.BagItems[index].Amount, left)
+		wire := int32(entergen.BagViewOf(st.BagItems[index].ViewID))
+		s.sendFrames(pl, s.consumeItemCountFrame(pl, index, wire, int32(st.BagItems[index].Slot), take))
+		left -= take
+	}
+	return true
+}
+
 // useItemLockFrame 使用中的行上锁/解锁：0x10 视图对象帧（isViewObject=1，
 // obj=线缆视图号，own=行号），LockStatus=1/0（官服 `10 01 02 00 00 00
 // 05 00 00 00 01 00 72 07 01 00 00 00`）。

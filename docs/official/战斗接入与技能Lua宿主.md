@@ -223,6 +223,10 @@ NPC AI（`combatnpc.go`）：被发现或被击 → `npcReactDelay` 后决策；
 死亡后尸体留 `corpseKeep`，`npcRespawnDelay` 后重生。NPC 的技能取战斗行技能列经
 `Skill_StaticToId` 联查。
 
+**2026-12-16 订正**：对玩家的这段决策改走行为树 `npc.melee`（`npcai.go`，《行为树系统设计书》），判断次序
+不变，只把「出招中」从「目标失效」里拆出来（出招中被重入决策不再脱战）；`NINEYIN_NPC_TREE=off` 走原来的
+if 链（`npcThinkChain`）。上面追击写的 `0x1F` 是旧描述，追击 / 归位的位移是 `0x21` 移动记录（进度 §172）。
+
 开关（真机 A/B 用，不必回滚代码）：
 
 | 环境变量 | 作用 |

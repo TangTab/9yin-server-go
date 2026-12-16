@@ -211,8 +211,9 @@ func TestEquipmentBuffsInPanel(t *testing.T) {
 	}
 }
 
-// TestItemRowsByInstance 行帧按实例发：品质 / 耐久 / 开光 / 绑定取实例，旧档零值回落
-// 旧口径（1 / 100 / 2·2 / 0），UniqueID 没有时才按槽位哈希。
+// TestItemRowsByInstance 行帧按实例发：品质 / 耐久 / 绑定取实例，旧档零值回落旧口径
+// （1 / 100 / 0），UniqueID 没有时才按槽位哈希。开光位走宿主取面（equipbuild.go）：
+// 取面给了才带，已开次数 0 不带 CurBuildCount；不可开光的件（取面给全零）一位都不带。
 func TestItemRowsByInstance(t *testing.T) {
 	value := func(props []ViewProperty, name string) PropertyValue {
 		idx := playerIdx(name)
@@ -224,7 +225,25 @@ func TestItemRowsByInstance(t *testing.T) {
 		t.Fatalf("行里没有 %s", name)
 		return PropertyValue{}
 	}
-	traits := rolestate.ItemTraits{ColorLevel: 6, Hardiness: 80, MaxHardiness: 120, BuildCount: 1, MaxBuildCount: 3, Bind: 1}
+	has := func(props []ViewProperty, name string) bool {
+		for _, prop := range props {
+			if prop.Index == playerIdx(name) {
+				return true
+			}
+		}
+		return false
+	}
+	// 开光位取面：实例有规则号＝可开光的件（上限、已开次数按实例；没掐断、没开满就还能开）。
+	SetEquipBuild(func(configID string, traits rolestate.ItemTraits) EquipBuildRow {
+		if traits.BuildRule == 0 {
+			return EquipBuildRow{}
+		}
+		row := EquipBuildRow{Max: traits.MaxBuildCount, Count: traits.BuildCount, Pool: 2422, NextRule: 5860}
+		row.CanBuild = !traits.BuildStop && traits.BuildCount < traits.MaxBuildCount
+		return row
+	})
+	t.Cleanup(func() { SetEquipBuild(nil) })
+	traits := rolestate.ItemTraits{ColorLevel: 6, Hardiness: 80, MaxHardiness: 120, BuildCount: 1, MaxBuildCount: 3, BuildRule: 5842, Bind: 1}
 	for _, row := range []struct {
 		name  string
 		props []ViewProperty
@@ -235,29 +254,38 @@ func TestItemRowsByInstance(t *testing.T) {
 		for name, want := range map[string]PropertyValue{
 			"UniqueID": StringValue("R-001-1-0007"), "ColorLevel": Int32Value(6), "Hardiness": Int32Value(80),
 			"MaxHardiness": Int32Value(120), "CurBuildCount": Int32Value(1), "MaxBuildCount": Int32Value(3), "BindStatus": Int32Value(1),
+			"IsCanBuild": Int32Value(1), "PropGetPack": Int32Value(2422), "RandomRulePack": Int32Value(5860),
 		} {
 			if got := value(row.props, name); !reflect.DeepEqual(got, want) {
 				t.Errorf("%s %s = %+v, want %+v", row.name, name, got, want)
 			}
 		}
 	}
-	// 旧档回落。
+	// 旧档回落：没有规则号＝行上不带开光位。
 	old := bagItemViewRow(rolestate.BagItem{ViewID: 2, ConfigID: "cloth_b0001", EquipType: "Cloth", Seq: 1})
 	for name, want := range map[string]PropertyValue{
-		"ColorLevel": Int32Value(1), "Hardiness": Int32Value(100), "MaxHardiness": Int32Value(100),
-		"CurBuildCount": Int32Value(2), "MaxBuildCount": Int32Value(2), "BindStatus": Int32Value(0),
+		"ColorLevel": Int32Value(1), "Hardiness": Int32Value(100), "MaxHardiness": Int32Value(100), "BindStatus": Int32Value(0),
 	} {
 		if got := value(old, name); !reflect.DeepEqual(got, want) {
 			t.Errorf("旧档 %s = %+v, want %+v", name, got, want)
 		}
 	}
+	for _, name := range []string{"MaxBuildCount", "CurBuildCount", "IsCanBuild", "PropGetPack", "RandomRulePack"} {
+		if has(old, name) {
+			t.Errorf("旧档行不该带 %s", name)
+		}
+	}
 	if got := value(old, "UniqueID"); !reflect.DeepEqual(got, StringValue(itemUIDOf(1, 0))) {
 		t.Errorf("旧档 UniqueID = %+v, want 按槽位哈希的回落", got)
 	}
-	// 有上限没当前值：按满。
-	plain := equipItemViewRow(rolestate.EquipItem{ConfigID: "w", ItemTraits: rolestate.ItemTraits{MaxBuildCount: 4}})
-	if got := value(plain, "CurBuildCount"); !reflect.DeepEqual(got, Int32Value(4)) {
-		t.Errorf("CurBuildCount = %+v, want 4（上限）", got)
+	// 没开过：只带上限，不带 CurBuildCount；开满 / 掐断的不带 IsCanBuild。
+	fresh := equipItemViewRow(rolestate.EquipItem{ConfigID: "w", ItemTraits: rolestate.ItemTraits{BuildRule: 5842, MaxBuildCount: 4}})
+	if got := value(fresh, "MaxBuildCount"); !reflect.DeepEqual(got, Int32Value(4)) || has(fresh, "CurBuildCount") || !has(fresh, "IsCanBuild") {
+		t.Errorf("没开过：MaxBuildCount = %+v CurBuildCount=%t IsCanBuild=%t", got, has(fresh, "CurBuildCount"), has(fresh, "IsCanBuild"))
+	}
+	stopped := equipItemViewRow(rolestate.EquipItem{ConfigID: "w", ItemTraits: rolestate.ItemTraits{BuildRule: 5842, MaxBuildCount: 6, BuildCount: 2, BuildStop: true}})
+	if has(stopped, "IsCanBuild") || !reflect.DeepEqual(value(stopped, "CurBuildCount"), Int32Value(2)) {
+		t.Errorf("掐断：IsCanBuild=%t CurBuildCount=%+v", has(stopped, "IsCanBuild"), value(stopped, "CurBuildCount"))
 	}
 }
 

@@ -36,13 +36,13 @@ func writeEquipTmplTree(t *testing.T) string {
 	root := t.TempDir()
 	files := map[string]string{
 		"share/item/equipment.ini": "[ssword_60501]\n" +
-			"EquipType=Weapon\nItemType=105\nColorLevel=6\nLevel=51\n" +
+			"EquipType=Weapon\nItemType=105\nColorLevel=6\nLevel=51\nIsCanBuild=1\n" +
 			"Hardiness=100\nMaxHardiness=100\nMaxBuildCount=6\nMinMeleeDamage=22\n" +
 			"[wrist_60501]\n" +
-			"EquipType=Wrist\nItemType=145\nColorLevel=6\nLevel=51\nMaxBuildCount=6\nPhyDef=105\n" +
+			"EquipType=Wrist\nItemType=145\nColorLevel=6\nLevel=51\nIsCanBuild=1\nMaxBuildCount=6\nPhyDef=105\n" +
 			"@PropModifyPackRec=95006\n@SkillModifyPackRec=88001\n" +
 			"[cloth_60501]\n" +
-			"EquipType=Cloth\nItemType=150\nColorLevel=6\nLevel=51\nPhyDef=60\n" +
+			"EquipType=Cloth\nItemType=150\nColorLevel=6\nLevel=51\nIsCanBuild=1\nMaxBuildCount=6\nPhyDef=60\n" +
 			"@PropModifyPackRec=95026\n",
 		"share/item/senior_weapon_rand.ini": "[ssword_60501]\nr=13049,13050,13052\n",
 		"share/modifypack/skillpack.ini": skillPackINI("3001", "learned_a", "0.1") +
@@ -163,8 +163,8 @@ func TestEquipTemplateWeapon(t *testing.T) {
 	if len(item.Skills) != 0 {
 		t.Errorf("厨师不带招式词条: %v", item.Skills)
 	}
-	if item.ColorLevel != 6 || item.MaxBuildCount != 6 || item.BuildCount != 6 {
-		t.Errorf("实例属性面 = %+v, want 品质 6 / 开光 6/6", item.ItemTraits)
+	if item.ColorLevel != 6 || item.MaxBuildCount != 6 || item.BuildCount != 0 || item.BuildRule != 0 {
+		t.Errorf("实例属性面 = %+v, want 品质 6 / 开光 0/6（新件没开过；合成根没有开光规则表，定不出链头）", item.ItemTraits)
 	}
 	if item.ItemType != 105 || item.EquipType != "Weapon" {
 		t.Errorf("行数据 = itemType %d equipType %q（装备模板补全）", item.ItemType, item.EquipType)

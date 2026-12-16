@@ -72,6 +72,9 @@ func (s *Server) botSpawnConfigured(owner *Player, cfg botConfig, profile *botPr
 		return nil, fmt.Errorf("克隆档案失败: %w", err)
 	}
 	state.SP = 0 // 怒气是会话值（storeLoadEnter 同口径）
+	// 登场满血满蓝：克隆档带着生成者此刻的 CurHP / CurMP，不归零就带着伤上场（ensureLiveLocked /
+	// ensureVitals 按存档持久值起算，0＝未持久化按满值）。
+	state.CurHP, state.CurMP = 0, 0
 	// AI 玩家设置（套路 / 招式 / 内功 / 血量）落在克隆档上、进场之前生效（botconfig.go）。
 	// 性别不做设置项：克隆人性别与生成者一致（2026-12-08 用户裁决）。它在别人眼里的性别由
 	// 旁观者建档的 Sex 位表达（entergen/bystander.go：女号带 Sex=1，取的就是这份克隆档的 Sex）。
@@ -124,7 +127,7 @@ func (s *Server) botSpawnConfigured(owner *Player, cfg botConfig, profile *botPr
 
 	// 标记先于任何下行帧（R1：进场帧从第一帧起走机器人出口）。
 	bot := s.players.AddPlayer(key, 0, account)
-	bot.bot = &botState{owner: ownerKey, leader: ownerKey, mode: cfg.mode}
+	bot.bot = &botState{owner: ownerKey, leader: ownerKey, mode: cfg.mode, style: cfg.style}
 	if profile != nil { // 出招范围 / 套路 / 每击伤害（档的那一面已落在克隆档上）
 		bot.bot.skillSet, bot.bot.taolu, bot.bot.dmg = profile.use, profile.taolu, profile.dmg
 	}

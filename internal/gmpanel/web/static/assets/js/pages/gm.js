@@ -1110,11 +1110,13 @@
 
       /* ---- AI 玩家（world botconfig.go / bot.go）：按目标档案克隆机器人 + 设置 ----
        * 设置项都是 gm bot <who> spawn 的选项：taolu= 套路键、skills= 招式 configID 串、
-       * level= / neigong= / nglevel= / hp= / dmg=。性别不在设置里——克隆人性别与目标
-       * 一致（world 对 sex= 一律拒绝）。套路清单与内功目录静默取（gm bot taolus /
-       * gm ngbooks，不进应答输出），生成 / 清除 / 切模式才进。 */
+       * level= / neigong= / nglevel= / hp= / dmg=、style= 分类（主进攻格挡少 / 主防御格挡多）。
+       * 性别不在设置里——克隆人性别与目标一致（world 对 sex= 一律拒绝）。套路清单与内功
+       * 目录静默取（gm bot taolus / gm ngbooks，不进应答输出），生成 / 清除 / 切模式才进。 */
       function subBot(box) {
         const modeSel = h("select", { class: "sel", "aria-label": "模式" }, [["follow", "跟随"], ["assist", "陪打"]].map(([v, l]) => h("option", { value: v }, [l])));
+        // 分类（world bot.go）：不格挡（不带 style=）/ 主进攻——血量吃紧才架 / 主防御——对手一起手就架。
+        const styleSel = h("select", { class: "sel", "aria-label": "分类" }, [["", "不格挡"], ["attack", "主进攻（格挡少）"], ["defense", "主防御（格挡多）"]].map(([v, l]) => h("option", { value: v }, [l])));
         const count = field("数量 1–5", "1", "w-xs");
         const nameIn = field("名字（可空；空格转下划线）", "", "w-lg");
         const level = numInp("招式层数（空＝满层）", 150);
@@ -1191,6 +1193,7 @@
           const skills = skillsArg();
           if (skills === undefined) return;
           const parts = ["gm bot", who(), "spawn", "mode=" + modeSel.value];
+          if (styleSel.value) parts.push("style=" + styleSel.value);
           if (count.value.trim()) parts.push("n=" + count.value.trim());
           if (nameIn.value.trim()) parts.push("name=" + nameIn.value.trim().replace(/\s+/g, "_")); // world 把下划线转回空格
           if (taoluCombo.value) parts.push("taolu=" + taoluCombo.value);
@@ -1208,8 +1211,9 @@
 
         /* 状态表：gm bot <who> list 静默重读（换目标 / 生成后 / 每两拍），不进应答输出 */
         const MODE_CN = { follow: "跟随", assist: "陪打" };
-        const STATE_CN = { stand: "站立", walk: "行走", cast: "出招" };
-        const t = UI.table([{ title: "名字" }, { title: "模式" }, { title: "状态" }, { title: "血量" }, { title: "坐标" }, { title: "可出招" }, { title: "套路" }, { title: "内功" }]);
+        const STATE_CN = { stand: "站立", walk: "行走", cast: "出招", sit: "打坐", guard: "架招" };
+        const STYLE_CN = { attack: "主进攻", defense: "主防御" };
+        const t = UI.table([{ title: "名字" }, { title: "模式" }, { title: "状态" }, { title: "血量" }, { title: "坐标" }, { title: "可出招" }, { title: "套路" }, { title: "内功" }, { title: "分类" }]);
         const note = h("span", { class: "hint" });
         let bots = [], pickedName = "", botSeq = 0; // botSeq：迟到的旧清单不作数
         const taoluLabel = (key) => {
@@ -1229,7 +1233,8 @@
             h("td", { class: "num" }, [String(b.skills)]),
             h("td", { class: "mono" }, [b.taolu ? taoluLabel(b.taolu) : "-"]),
             h("td", { title: b.ngID }, [b.ngID ? (b.ngName ? b.ngName + " " : "") + b.ngLevel : "-"]),
-          ])) : [UI.emptyRow(8, "（场上没有 AI 玩家）", "users")]);
+            h("td", {}, [b.style ? STYLE_CN[b.style] || b.style : "不格挡"]),
+          ])) : [UI.emptyRow(9, "（场上没有 AI 玩家）", "users")]);
         }
         async function readBots() {
           const seq = ++botSeq;
@@ -1259,7 +1264,7 @@
         const after = (lines) => (lines ? readBots() : undefined); // 取消 / 没发时不重读
         box.append(
           title("users", "生成 AI 玩家", hint("按目标的档案克隆出机器人（同场景所有人可见；不占名额、不存档）；设置只落在克隆出来的那一份档上，目标的档不动")),
-          h("div", { class: "frow" }, [h("label", {}, ["模式"]), modeSel, count, nameIn, act("生成", spawn, "btn-primary"), act("清除全部", () => need() && send("gm bot " + who() + " clear").then(after), "btn-danger")]),
+          h("div", { class: "frow" }, [h("label", {}, ["模式"]), modeSel, styleSel, count, nameIn, act("生成", spawn, "btn-primary"), act("清除全部", () => need() && send("gm bot " + who() + " clear").then(after), "btn-danger")]),
           h("div", { class: "frow" }, [h("label", {}, ["套路"]), taoluCombo.el, hint("整套学会，只出其中可出的招；「随机」＝每只各摇一套")]),
           h("div", { class: "frow" }, [h("label", {}, ["招式"]), h("div", { style: "flex:1;min-width:280px" }, [skillsTa])]),
           h("div", { class: "frow" }, [h("label", {}, ["内功"]), ngCombo.el, ngLevel, level, hint("学会并设为运行内功")]),

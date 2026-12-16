@@ -6,9 +6,11 @@ package fssoloworld
 
 import (
 	"encoding/binary"
+	"fmt"
 	"io"
 	"math"
 	"net"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -583,10 +585,14 @@ func TestBotLowHPDoesNotFight(t *testing.T) {
 	st := &f.bot.combat
 	st.mu.Lock()
 	st.live.hp = st.live.maxHP / 10
+	st.live.fightAt = combatNow() // 战斗 / 脱战过渡中：不坐下调息（一坐就回满，测不到停手）
 	st.mu.Unlock()
 	f.pumpTs(4 * time.Second)
 	if f.bot.bot.target != 0 {
 		t.Fatalf("低血量应停手只跟随，target=%#x", f.bot.bot.target)
+	}
+	if f.bot.sitting() {
+		t.Fatal("战斗活动中不该打坐")
 	}
 	f.monster.mu.Lock()
 	hp := f.monster.hp
@@ -594,6 +600,324 @@ func TestBotLowHPDoesNotFight(t *testing.T) {
 	if hp < 100 {
 		t.Fatalf("低血量不应出招，怪掉血了 hp=%d", hp)
 	}
+	// 脱战后坐下回满（TestBotSitsToRecover），血量回到停手线上就重新参战——此前低于
+	// 停手线只能清除后重新生成。
+	st.mu.Lock()
+	st.live.fightAt = time.Time{}
+	st.mu.Unlock()
+	f.pumpTs(400 * time.Millisecond)
+	if !f.bot.sitting() {
+		t.Fatal("脱战后应坐下回血")
+	}
+	for i := 0; i < sitcrossFullRecoverySeconds; i++ {
+		f.s.combatTick() // 每秒一跳
+	}
+	f.pumpTs(2 * time.Second)
+	if f.bot.bot.target == 0 || f.bot.sitting() {
+		t.Fatalf("回满后应起立重新参战：target=%#x sitting=%v", f.bot.bot.target, f.bot.sitting())
+	}
+}
+
+// TestBotSpawnFullVitals 登场满血满蓝：克隆档带着生成者此刻的 CurHP / CurMP，此前只在
+// 配了 hp= 时才归零——生成者带着伤，机器人就带着同样的伤上场（用户 2026-12-16
+// 「创建时恢复最大值」）。
+func TestBotSpawnFullVitals(t *testing.T) {
+	f := botOwnerPrep(t, newCombatFixture(t, 8, nil))
+	f.pl.roleState.CurHP, f.pl.roleState.CurMP = 1, 1 // 生成者残血残蓝
+	bot, err := f.s.botSpawn(f.pl, botFollow, "", botSpawnAhead, 0)
+	if err != nil {
+		t.Fatalf("botSpawn: %v", err)
+	}
+	f.take()
+	st := &bot.combat
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	f.s.ensureLiveLocked(st, bot)
+	st.ensureVitals(bot)
+	if hp, mp := st.live.hp, st.mp; hp != st.live.maxHP || mp != playerMaxMP(bot) {
+		t.Fatalf("登场应满血满蓝：hp=%d/%d mp=%d/%d", hp, st.live.maxHP, mp, playerMaxMP(bot))
+	}
+	if f.pl.roleState.CurHP != 1 || f.pl.roleState.CurMP != 1 {
+		t.Fatalf("生成者的档被动了：CurHP=%d CurMP=%d", f.pl.roleState.CurHP, f.pl.roleState.CurMP)
+	}
+}
+
+// botHasM24 收件人帧集里有没有以 (obj, own) 为主体的 m24 指定子码。
+func botHasM24(t *testing.T, frames [][]byte, sub int32, obj, own uint32) bool {
+	t.Helper()
+	for _, frame := range frames {
+		if len(frame) < 3 || frame[0] != 0x1E {
+			continue
+		}
+		message, err := entergen.ParseCustomMessage(frame)
+		if err != nil || len(message.Values) < 3 || message.Values[0].Type != 2 || message.Values[0].Int32 != 24 ||
+			message.Values[1].Type != 8 || message.Values[2].Type != 2 || message.Values[2].Int32 != sub {
+			continue
+		}
+		if binary.LittleEndian.Uint32(message.Values[1].Raw[:]) == obj &&
+			binary.LittleEndian.Uint32(message.Values[1].Raw[4:]) == own {
+			return true
+		}
+	}
+	return false
+}
+
+// botParrying 机器人此刻举着架。
+func botParrying(bot *Player) bool {
+	bot.parryMu.Lock()
+	defer bot.parryMu.Unlock()
+	return bot.parrying
+}
+
+// TestBotSitsToRecover 脱战后回血回蓝：打坐（C2S 240，与真人同一条链）十秒回满，回满 / 要
+// 跟队时起立。此前只有站桩慢回（体魄公式，量级可忽略），血量过了停手线就再也不参战（用户
+// 2026-12-16「回复问题」）。
+func TestBotSitsToRecover(t *testing.T) {
+	f := newBotFixture(t, botFollow, 8)
+	f.take()
+	bot := f.bot
+	st := &bot.combat
+	st.mu.Lock()
+	f.s.ensureLiveLocked(st, bot)
+	st.ensureVitals(bot)
+	maxHP := st.live.maxHP
+	st.live.hp, st.mp, st.live.fightAt = maxHP/10, 0, combatNow()
+	st.mu.Unlock()
+	obj, own := f.botKey()
+
+	// 战斗 / 脱战过渡中不坐（服务端也会拒）。登场 botFirstTick 后才有第一拍。
+	f.pumpTs(2 * time.Second)
+	if bot.sitting() {
+		t.Fatal("战斗活动中不该打坐")
+	}
+	st.mu.Lock()
+	st.live.fightAt = time.Time{}
+	st.mu.Unlock()
+	f.pumpTs(600 * time.Millisecond)
+	if !bot.sitting() {
+		t.Fatal("脱战后血不满应坐下（C2S 240）")
+	}
+	if !botHasM24(t, f.take(), msg24SitcrossEnter, obj, own) {
+		t.Fatal("主人应收到它坐下的 m24 40（镜像白名单）")
+	}
+	// 每秒一跳、十跳回满：主人看得到血条涨（0x2D HPRatio）与治疗飘字；回满后的下一拍起立。
+	for i := 0; i < sitcrossFullRecoverySeconds; i++ {
+		f.s.combatTick() // 每秒一跳
+		f.pumpTs(time.Second)
+	}
+	st.mu.Lock()
+	hp, mp := st.live.hp, st.mp
+	st.mu.Unlock()
+	if hp != maxHP || mp != playerMaxMP(bot) {
+		t.Fatalf("十跳应回满：hp=%d/%d mp=%d/%d", hp, maxHP, mp, playerMaxMP(bot))
+	}
+	sent := f.take()
+	if !botHasM24(t, sent, msg24HealHP, obj, own) || !frameWith(sent, 0x2D, obj, own, 3) {
+		t.Fatal("主人应收到治疗飘字与血量镜像（0x2D）")
+	}
+	if bot.sitting() {
+		t.Fatal("回满应起立")
+	}
+	if !botHasM24(t, sent, msg24SitcrossExit, obj, own) {
+		t.Fatal("主人应收到它起立的 m24 41")
+	}
+
+	// 又掉了血：坐下；队长走远要跟队——先起立再走（位移上报不退坐，不收就带着坐姿走）。
+	st.mu.Lock()
+	st.live.hp = maxHP / 2
+	st.mu.Unlock()
+	f.pumpTs(600 * time.Millisecond)
+	if !bot.sitting() {
+		t.Fatal("又掉血应再坐下")
+	}
+	f.pl.roleState.Position = [4]float64{130, 5, 200, math.Pi / 2}
+	f.pumpTs(200 * time.Millisecond)
+	if bot.sitting() || !bot.bot.nav.hasDest {
+		t.Fatalf("跟队前应起立并设目的地：sitting=%v hasDest=%v", bot.sitting(), bot.bot.nav.hasDest)
+	}
+	if !botHasM24(t, f.take(), msg24SitcrossExit, obj, own) {
+		t.Fatal("主人应收到它起立的 m24 41")
+	}
+}
+
+// TestBotCastsYunGong 运功：落在自己身上的自增益招（三环套月）进可出招集，buff 不在身时
+// 优先出（不看射程）、m211 不带目标（带了目标就不落在自己身上，selfland.go），buff 在身
+// 不重出；与出招不同套路的运功不出（换套路共享冷却，出了就把出招锁住）；其余照旧出招打怪。
+func TestBotCastsYunGong(t *testing.T) {
+	const tjj04 = "CS_wd_tjj04" // 太极剑的实招：与三环套月同套路
+	// 怪在 (105,5,200)，机器人落在 (103,5,200)：差 2m，会走近到射程里再出招（贴身 1m 落在
+	// 范围技的「太近」带里，TestBotSkillRange）。
+	f := newBotFixture(t, botAssist, 5)
+	f.take()
+	bot, s := f.bot, f.s
+	def, ok := s.skillDefinition(bot, sanHuan)
+	buff, yunGong := s.botYunGong(def)
+	if !ok || !yunGong {
+		t.Fatalf("测试层：%s 应是运功招（挂同名 buff）", sanHuan)
+	}
+	for id, want := range map[string]string{
+		sanHuan: "", "CS_wd_tjj02": "无伤害包", // 天马行空：换血换蓝，满血满蓝出它反而亏血
+		"CS_jh_cqgf03": "无伤害包", // 架招
+		"CS_jh_cqgf01": "锁定技", "CS_jh_cqgf01a": "冲锋技",
+	} {
+		def, ok := s.skillDefinition(bot, id)
+		if !ok {
+			t.Fatalf("测试层应有招式 %s", id)
+		}
+		if got := s.botSkillUnusable(def); got != want {
+			t.Errorf("%s 不出原因=%q，want %q", id, got, want)
+		}
+	}
+
+	// 招式集：跨套路的运功不出；同套路的进（顺序照配置）；只有运功时照出。
+	learn := func(set ...string) *botBrain {
+		t.Helper()
+		bot.bot.skills, bot.bot.yunGong, bot.bot.reach = nil, nil, 0
+		bot.bot.skillSet = set
+		br := &botBrain{s: s, bot: bot, b: bot.bot}
+		br.botLearnSkills()
+		return br
+	}
+	if br := learn(sanHuan, areaSkill); !botSameList(br.b.skills, []string{areaSkill}) || len(br.b.yunGong) != 0 {
+		t.Fatalf("与出招不同套路的运功不该进招式集：skills=%v yunGong=%v", br.b.skills, br.b.yunGong)
+	}
+	if br := learn(sanHuan); !botSameList(br.b.skills, []string{sanHuan}) || br.b.yunGong[sanHuan] != buff.ID {
+		t.Fatalf("只有运功时照出：skills=%v yunGong=%v", br.b.skills, br.b.yunGong)
+	}
+	br := learn(sanHuan, tjj04)
+	if !botSameList(br.b.skills, []string{sanHuan, tjj04}) || br.b.yunGong[sanHuan] != buff.ID {
+		t.Fatalf("同套路的运功应进招式集：skills=%v yunGong=%v", br.b.skills, br.b.yunGong)
+	}
+
+	// 选招：运功优先（离目标 50m 也出——它落在自己身上）；buff 在身不重出。
+	pick := func(dist float64, want string) {
+		t.Helper()
+		if id, ok := botPickSkill(br, dist); !ok || id != want {
+			t.Fatalf("选招（dist=%.0f）=%q ok=%v，want %s", dist, id, ok, want)
+		}
+	}
+	pick(50, sanHuan)
+	st := &bot.combat
+	st.mu.Lock()
+	st.live.buffs = append(st.live.buffs, combatBuff{id: buff.ID})
+	st.mu.Unlock()
+	pick(1, tjj04)
+
+	// 端到端：首招是运功、buff 挂上；之后照旧出招打怪（同套路不占共享冷却）。
+	st.mu.Lock()
+	st.live.buffs = nil
+	st.mu.Unlock()
+	obj, own := f.botKey()
+	f.pumpTs(3 * time.Second)
+	st.mu.Lock()
+	active := botBuffActive(&st.live, buff.ID)
+	st.mu.Unlock()
+	if !active {
+		t.Fatal("运功应落在自己身上（buff 在身）——m211 带了目标就不落")
+	}
+	if !customWithSubject(t, f.take(), 20, obj, own) {
+		t.Fatal("主人应收到它的 m20 出招广播")
+	}
+	f.pumpTs(6 * time.Second)
+	f.monster.mu.Lock()
+	hp := f.monster.hp
+	f.monster.mu.Unlock()
+	if hp >= 100 {
+		t.Fatalf("运功之后应照旧出招打怪：hp=%d", hp)
+	}
+}
+
+// TestBotGuardStyle 分类（gm bot style=）：主防御见对手起手就架、主进攻只在血量吃紧（不高于
+// botGuardLowHP）时架、不配不架。架招经 m54（与真人同一条链），主人经 0x2D 收得到 InParry；
+// 对手收招就松架；打它的也可以是玩家（关系表里的对手）。
+func TestBotGuardStyle(t *testing.T) {
+	for _, tc := range []struct {
+		style  botStyle
+		lowHP  bool
+		guards bool
+		note   string
+	}{
+		{botStyleNone, false, false, "不配：不架"},
+		{botStyleNone, true, false, "不配：血少吃紧也不架"},
+		{botStyleAttack, false, false, "主进攻：血量充足不架（格挡少）"},
+		{botStyleAttack, true, true, "主进攻：血量吃紧才架"},
+		{botStyleDefense, false, true, "主防御：见起手就架（格挡多）"},
+	} {
+		t.Run(fmt.Sprintf("style=%v/lowHP=%v", tc.style, tc.lowHP), func(t *testing.T) {
+			f := newBotFixture(t, botFollow, 8)
+			bot := f.bot
+			bot.bot.style = tc.style
+			f.take()
+			st := &bot.combat
+			st.mu.Lock()
+			f.s.ensureLiveLocked(st, bot)
+			if tc.lowHP {
+				st.live.hp = st.live.maxHP * 2 / 5 // 40%：高于停手线、不高于 botGuardLowHP
+			}
+			st.live.fightAt = combatNow() // 在打：不坐下调息
+			st.live.relations = []fightRelation{{target: *f.target()}}
+			st.mu.Unlock()
+			monsterCasts := func(casting bool) {
+				f.monster.mu.Lock()
+				if casting {
+					f.monster.cast = &npcCast{}
+				} else {
+					f.monster.cast = nil
+				}
+				f.monster.mu.Unlock()
+			}
+			monsterCasts(true)
+			f.pumpTs(1400 * time.Millisecond) // 登场 botFirstTick 后才有第一拍
+			if got := botParrying(bot); got != tc.guards {
+				t.Fatalf("%s：对手起手时举架=%v", tc.note, got)
+			}
+			// 举架镜像给主人（0x2D InParry=1）。
+			if seen := botInParry(t, f.take(), bot.wireIdent()); tc.guards && seen != "1" {
+				t.Fatalf("举架应镜像给主人（0x2D InParry=1），got %q", seen)
+			}
+			if !tc.guards {
+				return
+			}
+			// 对手收招：松架，主人收得到 InParry=0。
+			monsterCasts(false)
+			f.pumpTs(600 * time.Millisecond)
+			if botParrying(bot) {
+				t.Fatal("对手收招后应松架")
+			}
+			if seen := botInParry(t, f.take(), bot.wireIdent()); seen != "0" {
+				t.Fatalf("松架应镜像给主人（0x2D InParry=0），got %q", seen)
+			}
+			// 打它的是玩家（生成者起手）：同样架。
+			st.mu.Lock()
+			st.live.relations = []fightRelation{{target: wireKeyOf(f.pl)}}
+			st.mu.Unlock()
+			f.pl.combat.mu.Lock()
+			f.pl.combat.curSkill = areaSkill
+			f.pl.combat.mu.Unlock()
+			f.pumpTs(600 * time.Millisecond)
+			f.pl.combat.mu.Lock()
+			f.pl.combat.curSkill = ""
+			f.pl.combat.mu.Unlock()
+			if !botParrying(bot) {
+				t.Fatal("玩家对手起手也应架")
+			}
+		})
+	}
+}
+
+// botInParry 收件人帧集里 id 这个对象的 0x2D 增量里 InParry 的现值（没有这一项回空串）。
+func botInParry(t *testing.T, frames [][]byte, id wireIdent) string {
+	t.Helper()
+	seen := ""
+	for _, frame := range pkFramesOf(frames, 0x2D) {
+		if len(frame) >= 11 && binary.LittleEndian.Uint32(frame[3:]) == id.objectID &&
+			binary.LittleEndian.Uint32(frame[7:]) == id.ownerID {
+			if v := presenceDelta(t, frame, id)["InParry"]; v != "" {
+				seen = v
+			}
+		}
+	}
+	return seen
 }
 
 // TestBotKillCreditToOwner 机器人补刀的掉落归属是生成者——箱子绑在机器人名下
@@ -729,11 +1053,28 @@ func TestGmBotCommand(t *testing.T) {
 		{"mode=foe", "M2"},
 		{"skills=x", "招式无法识别"}, // 套路 / 招式 / 内功 / 血量 / 伤害选项的用例在 botconfig_test.go
 		{"tree=dump", "未实现"},
+		{"style=wat", "unknown style"},
 		{"wat=1", "unknown option"},
 	} {
 		if got := gm("bot", "机器人主", "spawn", tc[0]); !strings.Contains(got, tc[1]) {
 			t.Fatalf("选项 %s 应报 %q：%q", tc[0], tc[1], got)
 		}
+	}
+	// 分类 style=：英文键与中文都认，回执带 style=；list 末列是分类（没配 -）。
+	for _, tc := range [][2]string{{"style=主防御", "defense"}, {"style=attack", "attack"}} {
+		if got := gm("bot", "机器人主", "spawn", tc[0]); !strings.Contains(got, "mode=follow style="+tc[1]) {
+			t.Fatalf("选项 %s 应答：%q", tc[0], got)
+		}
+	}
+	var styles []string
+	for _, line := range botLines(gm("bot", "机器人主", "list")) {
+		if fields := strings.Split(line, "|"); len(fields) == 12 {
+			styles = append(styles, fields[11])
+		}
+	}
+	sort.Strings(styles)
+	if !botSameList(styles, []string{"attack", "defense"}) {
+		t.Fatalf("list 末列应是分类：%v", styles)
 	}
 	if got := gm("bot", "机器人主", "foe"); !strings.Contains(got, "M2") {
 		t.Fatalf("对打应答: %q", got)

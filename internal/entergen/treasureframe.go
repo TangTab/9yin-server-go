@@ -92,20 +92,16 @@ func SetDollPropName(fn DollPropNameFunc) {
 
 // itemRecordFrames 一件物品的记录行集——宝物 / 翡翠娃娃走 RandomPropRec /
 // RandomSkillRec / TempTersureRec（权威显示轨），且**不再**发 PropModifyPackRec /
-// SkillModifyPackRec（两套同发客户端 tooltip 会把词条渲染两遍）；普通装备照旧。
-// 实例没有词条的特殊武器（镇派兵器 / 倚天剑）：词条在模板上，模板包走同一条记录行
-// 通道（实例已烙词条的仍以实例为准，与面板的「实例权威」同规则）。
+// SkillModifyPackRec（两套同发客户端 tooltip 会把词条渲染两遍）；普通装备照旧：
+// 模板包在前、实例词条在后（equipAffixesOf——实例生成时已含模板前缀的只发实例这一份，
+// 与面板的「实例权威」同规则；模板包是装备基础属性的一部分，tooltip 的属性段靠这些
+// 记录行才列得出来）。
 func itemRecordFrames(objectID uint32, slot uint16, configID, equipType string, itemType int, traits rolestate.ItemTraits) ([][]byte, error) {
 	if traits.Treasure != nil && (IsTreasureRow(configID, equipType, itemType) || IsDollRow(configID, equipType, itemType)) {
 		return TreasureRecordFrames(objectID, slot, traits.Treasure)
 	}
-	props, skills := traits.Props, traits.Skills
-	if len(props)+len(skills) == 0 {
-		if packs, ok := specialWeaponPacksOf(configID); ok {
-			props, skills = packs.Props, packs.Skills
-		}
-	}
-	return ItemAffixRecordFrames(objectID, slot, props, skills)
+	affixes := equipAffixesOf(configID, traits)
+	return ItemAffixRecordFrames(objectID, slot, affixes.props, affixes.skills)
 }
 
 // treasureViewProps 宝物行的专属视图属性；只对宝物调用（普通装备多发会让

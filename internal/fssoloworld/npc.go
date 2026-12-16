@@ -75,6 +75,9 @@ type npcCatalog struct {
 	spawns []npcfeed.Spawn
 	stats  npcfeed.Stats
 	bind   npcfeed.PatrolBindStats
+	// portals 场景里摆放的 Door NPC 的走近传送路线（portals.go；世界场景
+	// 目录装载时一次，实例目录不带——副本出口走 cloneLeave）。
+	portals []portalRoute
 	// sceneID scenes.ini 场景号（-1=未收录）：官服形态 ident 的 obj 高字节
 	// 来源，玩家进场分配与 NPC 共用。
 	sceneID int
@@ -404,9 +407,11 @@ func (s *Server) sceneNPCCatalog(key string) *npcCatalog {
 	}
 	catalog.spawns, catalog.stats = spawns, stats
 	catalog.taskSpawns = s.loadTaskSpawns(dir)
-	s.trace("npc catalog: 场景 %s 摆放 %d 联查 %d 战斗命中 %d 闸拦 %d → 物化 %d 条（怪 %d；任务触发摆放 %d 条；巡逻 walkers=%d stand=%d missingPath=%d far=%d）",
+	routes, portalSkipped := s.loadScenePortals(root, dir)
+	catalog.portals = routes
+	s.trace("npc catalog: 场景 %s 摆放 %d 联查 %d 战斗命中 %d 闸拦 %d → 物化 %d 条（怪 %d；任务触发摆放 %d 条；巡逻 walkers=%d stand=%d missingPath=%d far=%d；走近传送门 %d 条，关门 / 无传送包 %d）",
 		dir, stats.Placements, stats.Resolved, stats.CombatHit, stats.Skipped, len(spawns), stats.Monsters, catalog.taskSpawnCount(),
-		catalog.bind.Walkers, catalog.bind.Stand, catalog.bind.MissingPath, catalog.bind.FarOrShort)
+		catalog.bind.Walkers, catalog.bind.Stand, catalog.bind.MissingPath, catalog.bind.FarOrShort, len(catalog.portals), portalSkipped)
 	for _, sample := range stats.Samples {
 		s.trace("npc catalog: 样本 %s", sample)
 	}

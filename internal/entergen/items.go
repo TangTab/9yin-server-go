@@ -65,6 +65,18 @@ func ViewRemoveFrame(viewID, objectIndex uint16) []byte {
 	return msg
 }
 
+// ViewSwapFrame 0x2B 视图行交换：[2B][u16 vid][u16 a][u16 b]（7B，
+// ServerViewChange）。官服整理背包的落位帧；包内 m30 挪到空格官服也只回
+// 这一帧（a=源格，b=空格）。
+func ViewSwapFrame(viewID, a, b uint16) []byte {
+	msg := make([]byte, 7)
+	msg[0] = 0x2B
+	putU16(msg, 1, viewID)
+	putU16(msg, 3, a)
+	putU16(msg, 5, b)
+	return msg
+}
+
 // BagRowRemoveFrames 背包行删行帧组（页清位 + 镜像页清位成对——2433
 // 线 pushBagItemFrames 同款防回归形态；wire 视图号）。
 func BagRowRemoveFrames(view, slot uint16) [][]byte {
@@ -192,21 +204,23 @@ func bagItemViewRow(item rolestate.BagItem) []ViewProperty {
 	if funcPack > 0 {
 		props = append(props, ViewProperty{playerIdx("FuncPack"), Int32Value(int32(funcPack))})
 	}
-	// 装备页行补装备域（2433 bagRowViewAdd 同款：EquipType 必须真值
-	// 否则不渲染；其余缺省 MaxBuild/CurBuild=2、Hardiness 族=100、
-	// ColorLevel=1、Level=0）。
+	// 装备页行补装备域（2433 bagRowViewAdd 同款：EquipType 必须真值否则不渲染；
+	// 其余缺省 Hardiness 族=100、ColorLevel=1、Level=0）。开光位与直列属性 / 套装号按
+	// 官服行形态：不可开光的件不带开光位（equipbuild.go）。
 	if item.ViewID == 2 {
 		colorLevel := item.ColorLevel
 		if colorLevel <= 0 {
 			colorLevel = 1
 		}
-		build, maxBuild, hardiness, maxHardiness := instanceValues(item.ItemTraits)
+		hardiness, maxHardiness := instanceHardiness(item.ItemTraits)
 		blendArt := blendArtOf(item.Blend)
 		props = appendLookSource(props, item.ConfigID, item.Blend, blendArt)
+		props = append(props, ViewProperty{playerIdx("EquipType"), StringValue(item.EquipType)})
+		if static, ok := equipStaticAttrs(item.ConfigID); ok {
+			props = append(props, static...)
+		}
+		props = appendEquipBuildProps(props, equipBuildOf(item.ConfigID, item.ItemTraits))
 		props = append(props,
-			ViewProperty{playerIdx("EquipType"), StringValue(item.EquipType)},
-			ViewProperty{playerIdx("MaxBuildCount"), Int32Value(maxBuild)},
-			ViewProperty{playerIdx("CurBuildCount"), Int32Value(build)},
 			ViewProperty{playerIdx("RecoverFlag"), ByteValue(0)},
 			ViewProperty{playerIdx("ColorLevel"), Int32Value(int32(colorLevel))},
 			ViewProperty{playerIdx("Hardiness"), Int32Value(hardiness)},
@@ -222,11 +236,12 @@ func bagItemViewRow(item rolestate.BagItem) []ViewProperty {
 	return props
 }
 
-// appendAffixEffectProp 装备行的词条位与特效包位：实例词条发 PropBuilt 串；模板有特效包
-// 的发 EffectPackID（官服行同款——带模板值，模板没有就不带；两位各管各的，可以同时带）。
-// 词条本身都在记录行上（itemRecordFrames）；别的件两位都不带。
+// appendAffixEffectProp 装备行的词条位与特效包位：实例自己的词条（模板前缀之外）发 PropBuilt
+// 串；模板有特效包的发 EffectPackID（官服行同款——带模板值，模板没有就不带；两位各管各的，
+// 可以同时带）。词条本身都在记录行上（itemRecordFrames）；别的件两位都不带。
 func appendAffixEffectProp(props []ViewProperty, configID string, traits rolestate.ItemTraits) []ViewProperty {
-	if built := propBuiltOf(traits); built != "" {
+	affixes := equipAffixesOf(configID, traits)
+	if built := propBuiltOf(traits.Built, affixes.extraProps, affixes.extraSkills); built != "" {
 		props = append(props, ViewProperty{playerIdx("PropBuilt"), StringValue(built)})
 	}
 	if fn := equipItems.Load(); fn != nil {
@@ -249,21 +264,24 @@ func itemLevelOf(t rolestate.ItemTraits, catalog int) int {
 	return level
 }
 
-// propBuiltOf 实例词条在行帧上的串（物品行的 PropBuilt）：属性词条 "1,<proppack>;"、
-// 招式词条 "2,<skillpack>;"，按实例里的引用次序。没有词条给空串（不发这个属性，
-// 旧口径的行不变）。⚠️ 形态取自参考服（9yin-go-server2）跑通的客户端显示，官服帧
-// 没有样本——装备系统模型设计书 §6.2 / Q-E9。
-func propBuiltOf(t rolestate.ItemTraits) string {
-	if len(t.Props)+len(t.Skills) == 0 {
-		return ""
-	}
+// propBuiltOf 实例自己的词条在行帧上的串（物品行的 PropBuilt）：开光出来的词条（built，
+// 按开的顺序记好的 "1,<属性包>" / "2,<招式包>"）优先；否则属性词条 "1,<proppack>;"、招式
+// 词条 "2,<skillpack>;"，按实例里的引用次序。模板包不进这个串（它们只在记录行上）。
+func propBuiltOf(built, props, skills []string) string {
 	var b strings.Builder
-	for _, pid := range t.Props {
+	for _, token := range built {
+		b.WriteString(token)
+		b.WriteString(";")
+	}
+	if len(built) > 0 {
+		return b.String()
+	}
+	for _, pid := range props {
 		b.WriteString("1,")
 		b.WriteString(pid)
 		b.WriteString(";")
 	}
-	for _, pid := range t.Skills {
+	for _, pid := range skills {
 		b.WriteString("2,")
 		b.WriteString(pid)
 		b.WriteString(";")
@@ -271,17 +289,9 @@ func propBuiltOf(t rolestate.ItemTraits) string {
 	return b.String()
 }
 
-// instanceValues 实例属性面在行帧上的开光 / 耐久：旧档零值回落旧口径（开光 2 / 2、
-// 耐久 100 / 100）；有上限没当前值按满（新获取的件在入包时写成满）。
-func instanceValues(t rolestate.ItemTraits) (build, maxBuild, hardiness, maxHardiness int32) {
-	maxBuild = int32(t.MaxBuildCount)
-	if maxBuild <= 0 {
-		maxBuild = 2
-	}
-	build = int32(t.BuildCount)
-	if build <= 0 {
-		build = maxBuild
-	}
+// instanceHardiness 实例属性面在行帧上的耐久：旧档零值回落 100 / 100。（开光位不在这里：
+// 模板不可开光的件行上不带，可开光的走 equipBuildOf。）
+func instanceHardiness(t rolestate.ItemTraits) (hardiness, maxHardiness int32) {
 	hardiness, maxHardiness = int32(t.Hardiness), int32(t.MaxHardiness)
 	if hardiness <= 0 {
 		hardiness = 100
@@ -289,7 +299,7 @@ func instanceValues(t rolestate.ItemTraits) (build, maxBuild, hardiness, maxHard
 	if maxHardiness <= 0 {
 		maxHardiness = 100
 	}
-	return build, maxBuild, hardiness, maxHardiness
+	return hardiness, maxHardiness
 }
 
 // itemUIDOf 实例身份合成（2433 itemUID 同形：md5 前 8 字节 hex=16 字符；
@@ -405,7 +415,7 @@ func equipItemViewRow(item rolestate.EquipItem) []ViewProperty {
 		_, _, level = ItemStaticSource(item.ConfigID)
 	}
 	level = itemLevelOf(item.ItemTraits, level)
-	build, maxBuild, hardiness, maxHardiness := instanceValues(item.ItemTraits)
+	hardiness, maxHardiness := instanceHardiness(item.ItemTraits)
 	props := []ViewProperty{
 		{playerIdx("ConfigID"), StringValue(item.ConfigID)},
 		{playerIdx("ItemType"), Int32Value(int32(item.ItemType))},
@@ -417,10 +427,13 @@ func equipItemViewRow(item rolestate.EquipItem) []ViewProperty {
 	// 外观来源段：绑了图纸发 ReplacePack + ReplaceID（梳妆阁列表按 ReplaceID 认图纸），
 	// 否则发装备自己的 ArtPack（官服戴帽抓包的纸娃娃行带 ArtPack=1304）。
 	props = appendLookSource(props, item.ConfigID, item.Blend, blendArtOf(item.Blend))
+	props = append(props, ViewProperty{playerIdx("EquipType"), StringValue(item.EquipType)})
+	// 模板位：直列属性（外防 / 伤害区间）与套装号；开光位（官服纸娃娃行同款）。
+	if static, ok := equipStaticAttrs(item.ConfigID); ok {
+		props = append(props, static...)
+	}
+	props = appendEquipBuildProps(props, equipBuildOf(item.ConfigID, item.ItemTraits))
 	props = append(props,
-		ViewProperty{playerIdx("EquipType"), StringValue(item.EquipType)},
-		ViewProperty{playerIdx("MaxBuildCount"), Int32Value(maxBuild)},
-		ViewProperty{playerIdx("CurBuildCount"), Int32Value(build)},
 		ViewProperty{playerIdx("RecoverFlag"), ByteValue(0)},
 		ViewProperty{playerIdx("ColorLevel"), Int32Value(int32(colorLevel))},
 		ViewProperty{playerIdx("Hardiness"), Int32Value(hardiness)},

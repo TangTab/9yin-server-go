@@ -32,8 +32,8 @@ package gmpanel
 //     正文文本域与附件选行（gm mail config:数量）；
 //   - bot_subpage.mjs「AI 玩家」：套路下拉（gm bot taolus 静默取清单 / 行解析含第 7 列
 //     武器类型 / 空应答补一趟 / 过滤 / 选中填招式框）、内功下拉（gm ngbooks）、gm bot spawn 的选项命令行
-//     （taolu / skills 的 configID 串 / level / neigong / nglevel / hp / dmg）、
-//     状态表（gm bot list 静默重读 / 点行选中 / 切模式 / 清除 / 解散选中）；
+//     （taolu / skills 的 configID 串 / level / neigong / nglevel / hp / dmg / style 分类）、
+//     状态表（gm bot list 静默重读、十二列含分类与旧版十一列 / 点行选中 / 切模式 / 清除 / 解散选中）；
 //   - bag_subpage.mjs「背包」：gm bag <who> 静默读清单（四个分类页的行 + 扩容包）、
 //     分类页 / 关键字筛选、删除（确认框、成组的件可改件数、不可丢弃的件与扩容包、
 //     world 拒收时行还在、弹窗开着时换目标命令仍打原目标）、换目标重读与迟到应答

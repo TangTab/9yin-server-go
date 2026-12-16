@@ -310,39 +310,6 @@ func (s *Server) treasureRebuild(pl *Player, ref *treasureRef) {
 	}
 }
 
-// treasureConsumeFireWash 从背包扣 count 个火浣台（不足时一个都不扣）。
-func (s *Server) treasureConsumeFireWash(pl *Player, count int32) bool {
-	if count <= 0 {
-		return true
-	}
-	st := &pl.roleState
-	total := int32(0)
-	rows := make([]int, 0, 4)
-	for i := range st.BagItems {
-		if strings.EqualFold(st.BagItems[i].ConfigID, treasure.FireWashConfigID) {
-			total += int32(st.BagItems[i].Amount)
-			rows = append(rows, i)
-		}
-	}
-	if total < count {
-		return false
-	}
-	left := count
-	// 从尾行往前扣：删行不影响更小下标。
-	for i := len(rows) - 1; i >= 0 && left > 0; i-- {
-		index := rows[i]
-		take := int32(st.BagItems[index].Amount)
-		if take > left {
-			take = left
-		}
-		wire := int32(entergen.BagViewOf(st.BagItems[index].ViewID))
-		frames := s.consumeItemCountFrame(pl, index, wire, int32(st.BagItems[index].Slot), int(take))
-		s.sendFrames(pl, frames)
-		left -= take
-	}
-	return left <= 0
-}
-
 // ---- C2S 688 ----
 
 // handleTersureCustom CLIENT_CUSTOMMSG_TERSURE（688）：[688, sub, view, index, …]。
@@ -398,7 +365,7 @@ func (s *Server) handleTersureCustom(pl *Player, message entergen.CustomInbound)
 		}
 	}
 	consume := func(count int32) bool {
-		if !s.treasureConsumeFireWash(pl, count) {
+		if !s.consumeItemByConfigID(pl, treasure.FireWashConfigID, int(count)) {
 			return false
 		}
 		rebind()

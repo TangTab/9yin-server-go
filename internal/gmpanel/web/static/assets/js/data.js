@@ -402,20 +402,21 @@
   }
 
   // parseBotList `gm bot <who> list`（场上机器人清单；world bot.go gmBotList）的应答行
-  // → [{name, mode, state, hp, maxHP, target, pos, skills, taolu, ngID, ngName, ngLevel}]。
-  // 行方言：`名|模式|状态|血/上限|目标|坐标(x,z)|可出招数|套路键|内功号|内功名|层/上限`
-  //（性别与生成者一致、不下列；套路 / 内功没配为 -，解析成空串）。按模式位 / 血量位的
-  // 形态认行：world 的「no bots」、面板的错误文本都不成行。纯函数。
+  // → [{name, mode, state, hp, maxHP, target, pos, skills, taolu, ngID, ngName, ngLevel, style}]。
+  // 行方言：`名|模式|状态|血/上限|目标|坐标(x,z)|可出招数|套路键|内功号|内功名|层/上限|分类`
+  //（性别与生成者一致、不下列；套路 / 内功没配为 -，解析成空串；分类是 style= 的值，
+  // 旧版 world 没有第 12 列 → 空串）。按模式位 / 血量位的形态认行：world 的「no bots」、
+  // 面板的错误文本都不成行。纯函数。
   function parseBotList(lines) {
     const out = [];
     for (const raw of lines || []) {
       const f = String(raw).replace(/^>/, "").replace(/\r+$/, "").split("|");
-      if (f.length !== 11 || !/^(follow|assist)$/.test(f[1]) || !/^\d+\/\d+$/.test(f[3])) continue;
+      if ((f.length !== 11 && f.length !== 12) || !/^(follow|assist)$/.test(f[1]) || !/^\d+\/\d+$/.test(f[3])) continue;
       const dash = (s) => (s === "-" ? "" : s);
       out.push({
         name: f[0], mode: f[1], state: f[2], hp: +f[3].split("/")[0], maxHP: +f[3].split("/")[1],
         target: f[4], pos: f[5], skills: /^\d+$/.test(f[6]) ? +f[6] : 0,
-        taolu: dash(f[7]), ngID: dash(f[8]), ngName: dash(f[9]), ngLevel: dash(f[10]),
+        taolu: dash(f[7]), ngID: dash(f[8]), ngName: dash(f[9]), ngLevel: dash(f[10]), style: dash(f[11] || ""),
       });
     }
     return out;

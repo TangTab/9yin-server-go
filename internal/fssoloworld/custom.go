@@ -53,6 +53,7 @@ const (
 	clientCustomMoveItem        int32 = 30
 	clientCustomUseItem         int32 = 31
 	clientCustomDeleteItem      int32 = 34
+	clientCustomArrangeItem     int32 = 36 // 整理背包 [36, 页视图号, begin, end]（itemarrange.go）
 	clientCustomSingleStep      int32 = 972
 	clientCustomHelpStep        int32 = 950
 	clientCustomUseNeiGong      int32 = 215
@@ -206,6 +207,12 @@ func (s *Server) dispatchCustom(pl *Player, message entergen.CustomInbound) {
 		if s.requireRoleState(pl, id) {
 			s.handleDeleteItem(pl, message)
 		}
+	case clientCustomArrangeItem:
+		// msg36 整理背包：页内并堆 + 压紧，0x2B 行交换落位（itemarrange.go，
+		// 官服 资料\队伍.pcapng 逐帧方言）。
+		if s.requireRoleState(pl, id) {
+			s.handleArrangeItem(pl, message)
+		}
 	case clientCustomPickupDropItem:
 		// msg380 怪物掉落箱单格拾取（全部拾取由客户端倒序发 m380，loot.go）。
 		if s.requireRoleState(pl, id) {
@@ -219,6 +226,12 @@ func (s *Server) dispatchCustom(pl *Player, message entergen.CustomInbound) {
 		// 技能洗炼/套路指定/副套路（treasure.go）。
 		if s.requireRoleState(pl, id) {
 			s.handleTersureCustom(pl, message)
+		}
+	case clientCustomBeginQiangHua:
+		// msg861 装备开光（CLIENT_CUSTOMMSG_BEGIN_QIANGHUA，form_enhance →
+		// form_enhance_reduce）：[861, view, index, jobid, itemreduce]（equipbuild.go）。
+		if s.requireRoleState(pl, id) {
+			s.handleBuildCustom(pl, message)
 		}
 	case clientCustomItemExchange:
 		// msg111 火浣台兑换窗（form_huohuan_duihuan → custom_item_exchange）：

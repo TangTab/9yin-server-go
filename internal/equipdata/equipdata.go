@@ -25,6 +25,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/lizhanyin/9yin-server-go/internal/fskit"
 	"github.com/lizhanyin/9yin-server-go/internal/sharedata"
@@ -50,8 +51,14 @@ type Item struct {
 	// Hardiness / MaxHardiness 耐久。
 	Hardiness    int
 	MaxHardiness int
-	// MaxBuildCount 开光上限（IsCanBuild 的件才有；开光玩法后置）。
+	// IsCanBuild 能不能开光（equipment.ini IsCanBuild=1）。官服物品行的 IsCanBuild 是实例位：
+	// 模板可开、且这一件还没开满 / 没被概率掐断才带（build.go）。
+	IsCanBuild bool
+	// MaxBuildCount 开光次数上限（按品质：木 / 铜 2、铁 / 银 4、金 / 玉 6）。
 	MaxBuildCount int
+	// RandomRulePack 模板写死的开光链头（rule/equip_prop_rule.ini 的节号；全树只有 26 件——
+	// 新手练习装与战场装）。其余可开光的件没有这一列，链头按 build.go 的推定口径选。
+	RandomRulePack int
 	// ArtPack 外观包（item/itemartstatic.ini 的节）——模型 / 动作集 / 图标；0＝缺省。
 	ArtPack int
 	// HatArtPack / PlantsArtPack / ShoesArtPack 整套服装（EquipType=Suit / FashionCoat）
@@ -230,6 +237,11 @@ type Catalog struct {
 	// current / duplicate 解析状态：当前的节名、它是否重名节。
 	current   string
 	duplicate bool
+
+	// build 开光规则表的惰性装载状态（Build；第一次用到才读那三张表）。
+	buildMu     sync.Mutex
+	buildLoaded bool
+	build       *BuildTables
 }
 
 // Stats 装载统计。
@@ -346,8 +358,12 @@ func (c *Catalog) onEquipment(section, key, value string) {
 		item.Hardiness = atoi(value)
 	case "MaxHardiness":
 		item.MaxHardiness = atoi(value)
+	case "IsCanBuild":
+		item.IsCanBuild = value == "1"
 	case "MaxBuildCount":
 		item.MaxBuildCount = atoi(value)
+	case "RandomRulePack":
+		item.RandomRulePack = atoi(value)
 	case "ArtPack":
 		item.ArtPack = atoi(value)
 	case "HatArtPack":
@@ -600,6 +616,10 @@ type Worn struct {
 // EquipmentBuffs 已穿装备带来的 buff：每件的特殊效果包（各自生效）＋套装（同一套装
 // 里同一品级凑满件数的那一档）。结果按 ConfigID / Level 排序去重；目录里没有的件不计。
 // 只算「该挂什么」，不碰槽位也不发帧（裁决 Q-E2）。
+//
+// 套装表头注释（rule/taozhuang.ini）：「程序命中是优先级从上到下，上面满足了下面的就不
+// 命中」——同一套装同一品级的多档里取表序上第一档凑够的（现表每个（套装, 品级）只有一档，
+// 结果与逐档累加相同；表改成多档时不会叠挂）。
 func (c *Catalog) EquipmentBuffs(worn []Worn) []BuffRef {
 	if c == nil {
 		return nil
@@ -630,6 +650,7 @@ func (c *Catalog) EquipmentBuffs(worn []Worn) []BuffRef {
 		for _, bonus := range rule.Bonuses {
 			if bonus.Grade == k.grade && n >= bonus.Count {
 				out = append(out, BuffRef{ConfigID: bonus.Buff})
+				break
 			}
 		}
 	}

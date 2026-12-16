@@ -114,7 +114,7 @@ func TestBotTaoluCatalog(t *testing.T) {
 			if strings.HasPrefix(lower, "cs_single_") || strings.HasPrefix(lower, "cs_clone_") {
 				t.Errorf("禁地临时招不该进预设：%s", sk.id)
 			}
-			if def, err := skills.Definition(sk.id, 1); err != nil || botSkillUnusable(def) != sk.reason {
+			if def, err := skills.Definition(sk.id, 1); err != nil || s.botSkillUnusable(def) != sk.reason {
 				t.Errorf("%s 的不出原因与定义不符：preset=%q", sk.id, sk.reason)
 			}
 			if sk.reason == "" {
@@ -599,8 +599,8 @@ func TestBotProfileApply(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.botProfileApply(p, st)
-	if st.HP != 5000 || st.CurHP != 0 {
-		t.Fatalf("血上限白板=%d CurHP=%d，want 5000 / 0（登场满血）", st.HP, st.CurHP)
+	if st.HP != 5000 || st.CurHP != 120 {
+		t.Fatalf("血上限白板=%d CurHP=%d，want 5000 / 120（当前血是登场时归零的，botlogin.go）", st.HP, st.CurHP)
 	}
 	skills := s.skillCatalog()
 	for _, sk := range p.skills {
@@ -658,7 +658,7 @@ func TestBotProfileApply(t *testing.T) {
 }
 
 // TestGmBotSpawnConfigured gm bot spawn 带设置生成：回执、克隆档、生成者档不动、
-// list 的 11 列、机器人不存档；选项错了零生成；sex= 被拒（性别与生成者一致，裁决）。
+// list 的 12 列、机器人不存档；选项错了零生成；sex= 被拒（性别与生成者一致，裁决）。
 func TestGmBotSpawnConfigured(t *testing.T) {
 	f := newCombatFixture(t, 8, nil)
 	bf := botOwnerPrep(t, f)
@@ -723,17 +723,17 @@ func TestGmBotSpawnConfigured(t *testing.T) {
 		t.Fatalf("生成者的档被动了：HP %d→%d 内功 %q→%q 招 %d→%d", ownerHP, f.pl.roleState.HP,
 			ownerNeiGong, f.pl.roleState.CurNeiGong, len(ownerSkills), len(f.pl.roleState.Skills))
 	}
-	// list：11 列。
+	// list：12 列（末列分类，没配 -）。
 	var row []string
 	for _, line := range botLines(botGM(t, s, "bot", "机器人主", "list")) {
 		if strings.HasPrefix(line, "测试打手|") {
 			row = strings.Split(line, "|")
 		}
 	}
-	if len(row) != 11 {
-		t.Fatalf("list 应 11 列：%v", row)
+	if len(row) != 12 {
+		t.Fatalf("list 应 12 列：%v", row)
 	}
-	if row[1] != "follow" || row[6] != "4" || row[7] != "cs_jh_cqgf" || row[8] != "ng_wd_001" || row[9] != meta.Name || !regexp.MustCompile(`^\d+/\d+$`).MatchString(row[10]) {
+	if row[1] != "follow" || row[6] != "4" || row[7] != "cs_jh_cqgf" || row[8] != "ng_wd_001" || row[9] != meta.Name || !regexp.MustCompile(`^\d+/\d+$`).MatchString(row[10]) || row[11] != "-" {
 		t.Fatalf("list 行：%v", row)
 	}
 	if n := bf.saves.Load(); n != 0 {
@@ -774,11 +774,11 @@ func TestGmBotSpawnConfigured(t *testing.T) {
 		}
 		var row []string
 		for _, line := range botLines(botGM(t, s, "bot", "机器人主", "list")) {
-			if fields := strings.Split(line, "|"); len(fields) == 11 && fields[0] == tc[2] {
+			if fields := strings.Split(line, "|"); len(fields) == 12 && fields[0] == tc[2] {
 				row = fields
 			}
 		}
-		if len(row) != 11 || row[7] != "-" {
+		if len(row) != 12 || row[7] != "-" {
 			t.Fatalf("名字 %q 的 list 行：%v", tc[2], row)
 		}
 		args := append([]string{"bot", "机器人主", "dismiss"}, strings.Split(tc[0], "_")...)

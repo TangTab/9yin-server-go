@@ -78,7 +78,8 @@ func TestWearUnequipPanelDelta(t *testing.T) {
 }
 
 // TestGrantItemGeneratesUID 获取时生成 UID（裁决 Q-E7）：两件同模板的装备 ID 不同；
-// 品质 / 开光取模板写进实例；旧档没有 RoleUID 时从已有装备的 UID 前缀回落。
+// 品质 / 耐久取模板写进实例，开光＝次数上限＋链头、已开次数从 0 起（equipbuild.go）；
+// 旧档没有 RoleUID 时从已有装备的 UID 前缀回落。
 func TestGrantItemGeneratesUID(t *testing.T) {
 	f := equipFixture(t)
 	s, pl := f.s, f.pl
@@ -94,8 +95,14 @@ func TestGrantItemGeneratesUID(t *testing.T) {
 	if a.UID == b.UID || !strings.HasPrefix(a.UID, "ROLE9-001-") || !strings.HasPrefix(b.UID, "ROLE9-001-") {
 		t.Errorf("两件新手刀的 UID = %q / %q, want 不同、前缀 ROLE9-001-", a.UID, b.UID)
 	}
-	if a.ColorLevel != 1 || a.BuildCount != 2 || a.MaxBuildCount != 2 {
-		t.Errorf("实例属性面 = %+v, want 品质 1（木）/ 开光 2 / 2", a.ItemTraits)
+	if a.ColorLevel != 1 || a.BuildCount != 0 || a.MaxBuildCount != 2 {
+		t.Errorf("实例属性面 = %+v, want 品质 1（木）/ 开光 0/2（新件没开过）", a.ItemTraits)
+	}
+	// 数据里给木刀配得出链头时新件就带上；配不出（规则表缺席）只有上限。
+	tpl, _ := s.equipCatalogOf().Item("blade_10101")
+	heads := s.equipBuildTables().Heads(tpl)
+	if (a.BuildRule > 0) != (len(heads) > 0) || a.BuildStop {
+		t.Errorf("链头规则 = %d, want %t（可选链头 %d 条）；掐断 = %t, want false", a.BuildRule, len(heads) > 0, len(heads), a.BuildStop)
 	}
 	if len(push) == 0 {
 		t.Error("入包应发行帧")

@@ -19,6 +19,10 @@ package fssoloworld
 //	血量 hp=<N>                血上限白板（同 gm set hp：总血量＝N＋五维推导＋内功加成），
 //	                          登场满血
 //	伤害 dmg=<N>               每击固定伤害（0＝按公式）
+//	分类 style=<attack|defense> 主进攻（格挡少）/ 主防御（格挡多）——bot.go 的架招分支；缺省不格挡
+//
+// AI 可出的招：带伤害包的、运功（落在自己身上的自增益，botYunGong）；锁定 / 冲锋 / 其余无
+// 伤害包的不出。
 
 import (
 	"bytes"
@@ -55,6 +59,7 @@ type botConfig struct {
 	ngLevel int      // 内功层数（0＝缺省：数据满层）
 	hp      int      // 血上限白板（0＝不改）
 	dmg     int      // 每击固定伤害（0＝按公式）
+	style   botStyle // 分类：主进攻 / 主防御（会话态，不落档）
 }
 
 // botProfileSkill 解析完的一招。
@@ -250,7 +255,7 @@ func (s *Server) botTaoluCatalog() *botTaoluCatalog {
 			return strings.HasPrefix(lower, "cs_")
 		}
 		skillNames, taoluNames := s.botPresetNames(catalog, player)
-		built = buildBotTaoluCatalog(catalog, s.useLimitCatalog(), skillNames, taoluNames, player)
+		built = buildBotTaoluCatalog(catalog, s.useLimitCatalog(), skillNames, taoluNames, player, s.botSkillUnusable)
 	}
 	botTaoluMu.Lock()
 	botTaoluCached, botTaoluRoots, botTaoluSkills, botTaoluBooks = built, roots, catalog, order
@@ -378,18 +383,32 @@ func botSkillVariant(id string) bool {
 }
 
 // botSkillUnusable AI 玩家不出这一招的原因（空串＝可出）：锁定技与冲锋要 m220 / m212
-// 申报（M1 不履约），无伤害包的招（架招 / 被动 / 纯 buff）打了没有意义。选招
-// （botLearnSkills）与套路预设（gm bot taolus）同一口径。
-func botSkillUnusable(def skilldata.Definition) string {
+// 申报（M1 不履约）；运功（botYunGong）可出——buff 不在身时优先出；其余无伤害包的招
+// （架招 / 被动 / 没有落点的纯 buff）打了没有意义。选招（botLearnSkills）与套路预设
+// （gm bot taolus）同一口径。
+func (s *Server) botSkillUnusable(def skilldata.Definition) string {
 	switch {
 	case def.Script == skilldata.ScriptLock:
 		return "锁定技"
 	case def.CanRush:
 		return "冲锋技"
-	case def.DamageCalculate == 0:
-		return "无伤害包"
+	case def.DamageCalculate > 0:
+		return ""
 	}
-	return ""
+	if _, ok := s.botYunGong(def); ok {
+		return ""
+	}
+	return "无伤害包"
+}
+
+// botYunGong 运功招与它落在自己身上挂的 buff（selfland.go selfLandBuff：与招式同名的
+// buf_<招式>，带时限的才算）。天马行空那种只在专有表里有效果的换血换蓝不在此列——
+// 满血满蓝时出它反而亏血。
+func (s *Server) botYunGong(def skilldata.Definition) (skilldata.BuffDefinition, bool) {
+	if !selfLandSkill(def) {
+		return skilldata.BuffDefinition{}, false
+	}
+	return s.selfLandBuff(def)
 }
 
 // buildBotTaoluCatalog 建套路预设目录，只收玩家招式：
@@ -404,8 +423,9 @@ func botSkillUnusable(def skilldata.Definition) string {
 //   - 每套带武器类型（各招 UseLimit 声明的兵器归类，botTaoluWeapons），清单按主武器排序
 //     （徒手 → 单刀 → 单剑 → … → 暗器 → 弓箭 …，同类按键）——面板的学习套路下拉按它分组。
 //
-// 索引：套路按键 / 显示名，招式按 ConfigID（不分大小写）/ 显示名。
-func buildBotTaoluCatalog(catalog *skilldata.Catalog, useLimits *skilldata.UseLimitCatalog, skillNames botNames, taoluNames map[string]string, player func(string) bool) *botTaoluCatalog {
+// 索引：套路按键 / 显示名，招式按 ConfigID（不分大小写）/ 显示名。unusable＝AI 不出一招的
+// 原因（botSkillUnusable；测试可换）。
+func buildBotTaoluCatalog(catalog *skilldata.Catalog, useLimits *skilldata.UseLimitCatalog, skillNames botNames, taoluNames map[string]string, player func(string) bool, unusable func(skilldata.Definition) string) *botTaoluCatalog {
 	out := &botTaoluCatalog{
 		byKey: map[string]*botTaolu{}, byName: map[string]*botTaolu{},
 		byID: map[string]string{}, bySkill: map[string][]string{}, skillName: skillNames,
@@ -432,7 +452,7 @@ func buildBotTaoluCatalog(catalog *skilldata.Catalog, useLimits *skilldata.UseLi
 			continue
 		}
 		out.byID[strings.ToLower(id)] = id
-		groups[key] = append(groups[key], botSkillEntry{id: id, name: name, reason: botSkillUnusable(def)})
+		groups[key] = append(groups[key], botSkillEntry{id: id, name: name, reason: unusable(def)})
 	}
 	keys := make([]string, 0, len(groups))
 	for key := range groups {
@@ -674,7 +694,7 @@ func (s *Server) botProfileSkills(catalog *botTaoluCatalog, taolu *botTaolu, exp
 		def, _ := skills.Definition(id, 1)
 		lv, cap := s.botSkillLevelOf(id, level)
 		out = append(out, botProfileSkill{id: id, name: catalog.skillName.of(id),
-			level: lv, cap: cap, unusable: botSkillUnusable(def)})
+			level: lv, cap: cap, unusable: s.botSkillUnusable(def)})
 		seen[id] = true
 		return nil
 	}
@@ -991,7 +1011,6 @@ func (s *Server) botProfileApply(p *botProfile, st *rolestate.RoleState) {
 	}
 	if p.hp > 0 {
 		st.HP = p.hp
-		st.CurHP = 0 // 登场满血（0＝未持久化按满值）
 	}
 }
 

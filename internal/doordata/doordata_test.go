@@ -38,3 +38,52 @@ func TestRouteTableAnchors(t *testing.T) {
 		t.Fatalf("routes = %d scenes = %d, want 113 / 44", RouteCount(), SceneCount())
 	}
 }
+
+// TestPackageIndex 传送包索引：带 TargetScene 的节全在——包括基线路线收不到
+// 的两类（SceneName 为空、MoveTarget 全零）；与基线同包的数据逐字段一致；
+// 目的地路径单反斜杠。
+func TestPackageIndex(t *testing.T) {
+	if PackageCount() != 446 {
+		t.Fatalf("packages = %d, want 446", PackageCount())
+	}
+	// 恶人谷 → 昆仑派：SceneName 为空（基线丢弃）、MoveTarget 全零（触发圆
+	// 取门 NPC 摆放坐标）。
+	p, ok := PackageOf("2198")
+	if !ok || p.TargetConfig != `ini\scene\school24_kunlun` || p.HasTrigger() {
+		t.Fatalf("package 2198 = %+v ok=%v", p, ok)
+	}
+	if p.TargetX != 22.066 || p.TargetY != 13.686 || p.TargetZ != 147.366 || p.TargetOrient != -0.06 {
+		t.Fatalf("package 2198 target = %+v", p)
+	}
+	// 烟雨庄 → 蓬莱岛：SceneName=born03 进了基线但 radius=0，索引里照有目的地。
+	if p, ok := PackageOf("2075"); !ok || p.TargetConfig != `ini\scene\scene16` || p.HasTrigger() {
+		t.Fatalf("package 2075 = %+v ok=%v", p, ok)
+	}
+	// 基线里的每条路线：索引同一包逐字段相同。
+	checked := 0
+	for scene, routes := range routesByScene {
+		for _, r := range routes {
+			p, ok := PackageOf(r.ID)
+			if !ok {
+				t.Errorf("%s route %s missing from package index", scene, r.ID)
+				continue
+			}
+			if p != r.Package {
+				t.Errorf("%s route %s ≠ package: %+v vs %+v", scene, r.ID, p, r.Package)
+			}
+			checked++
+		}
+	}
+	if checked != RouteCount() {
+		t.Fatalf("checked %d routes, want %d", checked, RouteCount())
+	}
+	// 金陵 ↔ 燕京来回包（落点落在回程门圆心的那一对）在索引里。
+	for _, id := range []string{"30", "47"} {
+		if _, ok := PackageOf(id); !ok {
+			t.Errorf("package %s missing", id)
+		}
+	}
+	if _, ok := PackageOf("no-such-package"); ok {
+		t.Error("unknown package should miss")
+	}
+}

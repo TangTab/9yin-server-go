@@ -18,7 +18,7 @@
 // 也会收到，放宽会把这种帧再转一遍，旁观者收到双份。
 //
 // 属性面不走出口（0x10 线上没有属性名）：botTick 每拍从机器人战斗态现算
-// HPRatio / MPRatio / CurSkillID / LogicState，与上次镜像按线型字节 diff
+// HPRatio / MPRatio / CurSkillID / LogicState / InParry，与上次镜像按线型字节 diff
 // （PropWire），变化的经 0x2D（ServerAllPropFrame，与本仓互见外观增量同一条
 // 通道）推给互见对端。编码与建档 / 自己帧同源：比值 Int32、LogicState 字节、
 // CurSkillID 串。
@@ -88,6 +88,9 @@ func (s *Server) botMirrorProps(bot *Player, send bool) {
 	}
 	st := &bot.combat
 	st.mu.Lock()
+	bot.parryMu.Lock()
+	parrying := bot.parrying
+	bot.parryMu.Unlock()
 	var props []entergen.IndexedProperty
 	if st.live.ready {
 		logic, skill := st.live.logic, st.curSkill
@@ -95,6 +98,9 @@ func (s *Server) botMirrorProps(bot *Player, send bool) {
 			entergen.NamedProperty("HPRatio", entergen.Int32Value(hpRatio(st.live.hp, st.live.maxHP))),
 			entergen.NamedProperty("LogicState", entergen.ByteValue(byte(logic))),
 			entergen.NamedProperty("CurSkillID", entergen.StringValue(skill)),
+			// 举架（bot.go 架招分支）：官服对端以带对方对象号的 0x10 收这一位（peermirror.go），
+			// 这里按 0x2D 转——载体不同、落点相同。
+			entergen.NamedProperty("InParry", entergen.Int32Value(int32(btoi(parrying)))),
 			// 倒地态（pvp.go）：重伤 State=hurt_spitout / CantAttack=1，休克 Dead=1。
 			entergen.NamedProperty("Dead", entergen.ByteValue(byte(btoi(st.live.down == logicDied)))),
 			entergen.NamedProperty("CantAttack", entergen.ByteValue(byte(btoi(st.live.down == logicInjury)))),

@@ -3,7 +3,8 @@
 //   - 套路下拉：打开才取清单（gm bot taolus，静默）、头一趟空应答补一趟、输入即过滤、
 //     选中一套把可出的招填进招式框、弹层开着时放开内容卡的裁剪；
 //   - 内功下拉：gm ngbooks 目录、选中带 configID；
-//   - 生成命令行（gm bot <who> spawn …）：模式 / 数量 / 名字（空格转下划线）/ 套路键 /
+//   - 生成命令行（gm bot <who> spawn …）：模式 / 分类 style= / 数量 / 名字（空格转下划线）/
+//     套路键 /
 //     skills= 的 configID 串（招式名按清单换号：先在所选套路里找，重名的原样交给
 //     world）/ 内功与层数 / 血量 / 伤害；非数值不发；
 //   - 状态表：gm bot <who> list 静默重读、点行选中、切模式 / 清除 / 解散选中；
@@ -28,10 +29,11 @@ const TAOLUS = [
   "cs_jh_cqgf|粗浅功夫|3|1|CS_jh_cqgf02:白云盖顶,CS_jh_cqgf04:猛虎推山,CS_jh_cqgf06:拳打脚踢|CS_jh_cqgf01::锁定技",
   "cs_jh_san|江湖散手|1|0|CS_jh_san01:燕子掠波|",
 ];
-// gm bot <who> list 的清单行（bot.go gmBotList 十一列方言）
+// gm bot <who> list 的清单行（bot.go gmBotList 十二列方言；第二行是旧版 world 的十一列——
+// 没有分类；状态列 sit＝打坐）
 const LIST = [
-  "太极剑客|follow|stand|5200/5200|0x0|(100,200)|4|cs_wd_tjj|ng_wd_001|两仪护心功|36/36",
-  "打手二号|assist|walk|300/5200|0xe000200|(101,201)|1|cs_jh_cqgf|-|-|-",
+  "太极剑客|follow|stand|5200/5200|0x0|(100,200)|4|cs_wd_tjj|ng_wd_001|两仪护心功|36/36|defense",
+  "打手二号|assist|sit|300/5200|0xe000200|(101,201)|1|cs_jh_cqgf|-|-|-",
 ];
 // gm ngbooks 的目录行（gmngbooks.go 行方言）
 const NGBOOKS = [
@@ -131,9 +133,9 @@ const click = async (view, label) => {
   eq(S.botWeaponGroups(S.parseBotTaolus(["gm bot taolus: 1 个套路", "cs_wd_tjj|太极剑|1|0|CS_wd_tjj04:燕子掠波|"])), [], "旧版 world 的 6 列清单没有分组");
   eq(S.parseBotList(["gm bot: no bots", "usage: gm bot ...", "echo 不可达"]), [], "非清单行不成行");
   eq(S.parseBotList(LIST), [
-    { name: "太极剑客", mode: "follow", state: "stand", hp: 5200, maxHP: 5200, target: "0x0", pos: "(100,200)", skills: 4, taolu: "cs_wd_tjj", ngID: "ng_wd_001", ngName: "两仪护心功", ngLevel: "36/36" },
-    { name: "打手二号", mode: "assist", state: "walk", hp: 300, maxHP: 5200, target: "0xe000200", pos: "(101,201)", skills: 1, taolu: "cs_jh_cqgf", ngID: "", ngName: "", ngLevel: "" },
-  ], "gm bot list 十一列解析（没配内功的 - 解析成空串）");
+    { name: "太极剑客", mode: "follow", state: "stand", hp: 5200, maxHP: 5200, target: "0x0", pos: "(100,200)", skills: 4, taolu: "cs_wd_tjj", ngID: "ng_wd_001", ngName: "两仪护心功", ngLevel: "36/36", style: "defense" },
+    { name: "打手二号", mode: "assist", state: "sit", hp: 300, maxHP: 5200, target: "0xe000200", pos: "(101,201)", skills: 1, taolu: "cs_jh_cqgf", ngID: "", ngName: "", ngLevel: "", style: "" },
+  ], "gm bot list 十二列解析（没配内功的 - 解析成空串；旧版 world 的十一列没有分类 → 空串）");
 }
 
 /* ---- 1. 首读：清单静默重读；没有机器人时表里给空行提示 ---- */
@@ -142,9 +144,9 @@ const click = async (view, label) => {
   const { view } = await mount("bot", w, appDir, { target: "岳绮丝" });
   eq(gmPosts(w), ["gm bot 岳绮丝 list"], "落页只发一条清单读数（不进应答输出）");
   eq(tableRows(view), [
-    ["太极剑客", "跟随", "站立", "5200 / 5200", "(100,200)", "4", "cs_wd_tjj", "两仪护心功 36/36"],
-    ["打手二号", "陪打", "行走", "300 / 5200", "(101,201)", "1", "cs_jh_cqgf", "-"],
-  ], "状态表（清单还没取时套路显示键）");
+    ["太极剑客", "跟随", "站立", "5200 / 5200", "(100,200)", "4", "cs_wd_tjj", "两仪护心功 36/36", "主防御"],
+    ["打手二号", "陪打", "打坐", "300 / 5200", "(101,201)", "1", "cs_jh_cqgf", "-", "不格挡"],
+  ], "状态表（清单还没取时套路显示键；末列分类，旧版 world 没有这一列＝不格挡）");
   ok(!view.textContent.includes("no bots"), "有机器人时不给提示行");
 
   const w2 = botWorld();
@@ -173,7 +175,9 @@ const click = async (view, label) => {
   const hp = byPlaceholder(view, "血上限白板");
   const dmg = byPlaceholder(view, "每击伤害");
   const modeSel = view.collect("SELECT")[0];
-  for (const el of [taoluIn, ngIn, skillsTa, count, nameIn, level, ngLevel, hp, dmg, modeSel]) ok(el, "表单控件齐备");
+  const styleSel = view.collect("SELECT")[1];
+  for (const el of [taoluIn, ngIn, skillsTa, count, nameIn, level, ngLevel, hp, dmg, modeSel, styleSel]) ok(el, "表单控件齐备");
+  eq(styleSel.value, "", "分类缺省不格挡（不带 style=）");
 
   eq(w.taoluCalls, 0, "没打开下拉不取清单");
   eq(w.posted.filter((l) => l === "gm ngbooks").length, 0, "没打开内功下拉不取目录");
@@ -209,7 +213,7 @@ const click = async (view, label) => {
   eq(w.taoluCalls, 1, "再打开下拉用缓存");
   taoluIn.fire("blur");
 
-  // 数量 / 名字 / 层数 / 内功 / 内功层数 / 血量 / 伤害；招式框手改（全角逗号也认）
+  // 数量 / 名字 / 层数 / 内功 / 内功层数 / 血量 / 伤害 / 分类；招式框手改（全角逗号也认）
   count.value = "3";
   nameIn.value = "剑 客";
   level.value = "5";
@@ -217,12 +221,14 @@ const click = async (view, label) => {
   hp.value = "5000";
   dmg.value = "7";
   modeSel.value = "assist";
+  styleSel.value = "defense";
   skillsTa.value = "燕子掠波，太极剑舞";
   await pick(ngIn, "坐忘", 0);
   eq(ngIn.value, "坐忘功（ng_jh_001）", "内功下拉选中");
   ok(w.posted.includes("gm ngbooks"), "打开内功下拉取目录");
   await click(view, "生成");
-  eq(lastSpawn(w), "gm bot 岳绮丝 spawn mode=assist n=3 name=剑_客 taolu=cs_wd_tjj skills=CS_wd_tjj04,CS_wd_tjj07 neigong=ng_jh_001 level=5 nglevel=12 hp=5000 dmg=7", "生成命令行：全选项");
+  eq(lastSpawn(w), "gm bot 岳绮丝 spawn mode=assist style=defense n=3 name=剑_客 taolu=cs_wd_tjj skills=CS_wd_tjj04,CS_wd_tjj07 neigong=ng_jh_001 level=5 nglevel=12 hp=5000 dmg=7", "生成命令行：全选项（分类紧跟模式）");
+  styleSel.value = ""; // 后面的用例不带分类
 
   // 非数值不发
   let before = gmPosts(w).length;
@@ -280,7 +286,7 @@ const click = async (view, label) => {
   // 套路清单取到后表格里的套路显示名字（键）
   await click(view, "刷新");
   const first = tableRows(view)[0];
-  eq(first.slice(6), ["太极剑（cs_wd_tjj）", "两仪护心功 36/36"], "状态表的套路 / 内功列");
+  eq(first.slice(6), ["太极剑（cs_wd_tjj）", "两仪护心功 36/36", "主防御"], "状态表的套路 / 内功 / 分类列");
 }
 
 /* ---- 3. 无目标不发 ---- */

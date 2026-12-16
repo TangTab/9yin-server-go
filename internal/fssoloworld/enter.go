@@ -340,6 +340,8 @@ func (s *Server) storeLoadEnter(id1 uint32, p []byte) bool {
 	s.originLoginPrepare(pl)
 	// 异宝登录自愈：存量宝物缺权威行重掷一次、战斗轨按权威行对齐（treasure.go）。
 	s.treasureLoginPrepare(pl)
+	// 开光登录自愈：开光上线前入包的可开光件补链头、已开次数归零（equipbuild.go）。
+	s.equipBuildLoginPrepare(pl)
 	// 普攻登录自愈：快捷栏普攻条目改 func/normal_attack、错穿在武器槽的暗器挪到 23 槽
 	//（normalattack.go）。
 	s.normalAttackLoginPrepare(pl)

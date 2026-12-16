@@ -2,8 +2,9 @@ package entergen
 
 // specialweapon_test.go 特殊武器（镇派兵器 / 倚天剑）的物品行：实例没有词条时模板包走
 // 记录行通道（PropModifyPackRec / SkillModifyPackRec，倒序单行帧）、不发 PropBuilt；实例
-// 已烙词条的仍以实例为准。模板的 EffectPackID 不特殊——所有装备行同一条路，在这里一并
-// 钉（appendAffixEffectProp）。
+// 已烙词条的仍以实例为准。特殊武器不另设取面——模板包、招式包、特效包都走所有装备共用
+// 的装备属性取面（EquipItemAttrs），这里连同模板的 EffectPackID 一并钉
+// （appendAffixEffectProp）。
 
 import (
 	"encoding/binary"
@@ -15,22 +16,14 @@ import (
 )
 
 // withSpecialWeapons 登记三把合成的特殊武器（冷月刀 / 倚天剑的模板面，另加一把模板没写
-// 特效包的）与它们的装备属性取面（模板的 EffectPackID 走这里），结束后撤销。
+// 特效包的）的装备属性取面，结束后撤销。
 func withSpecialWeapons(t *testing.T) {
 	t.Helper()
-	SetSpecialWeaponPacks(func(configID string) (SpecialWeaponPacks, bool) {
-		switch configID {
-		case "blade_zp":
-			return SpecialWeaponPacks{Props: []string{"95258", "95259", "95252", "95253"}, Skills: []string{"9659", "9679"}}, true
-		case "sword_ytj":
-			return SpecialWeaponPacks{Props: []string{"95510", "95511", "95512", "95513"}}, true
-		case "blade_plain":
-			return SpecialWeaponPacks{Props: []string{"95258"}}, true
-		}
-		return SpecialWeaponPacks{}, false
+	withEquipItems(t, map[string]EquipItemAttrs{
+		"blade_zp":    {Packs: []string{"95258", "95259", "95252", "95253"}, SkillPacks: []string{"9659", "9679"}, EffectPack: 1715},
+		"sword_ytj":   {Packs: []string{"95510", "95511", "95512", "95513"}, EffectPack: 1029},
+		"blade_plain": {Packs: []string{"95258"}},
 	})
-	withEquipEffectPacks(t, map[string]int{"blade_zp": 1715, "sword_ytj": 1029, "blade_plain": 0})
-	t.Cleanup(func() { SetSpecialWeaponPacks(nil) })
 }
 
 // rowNames 一行属性集里各属性名的值（数值位给数值、串位给串）。
@@ -170,13 +163,15 @@ func TestSpecialWeaponRowsCarryTemplatePacks(t *testing.T) {
 func TestSpecialWeaponInstanceAffixesWin(t *testing.T) {
 	withSpecialWeapons(t)
 	prop, skill := recIndexOf(t, "PropModifyPackRec"), recIndexOf(t, "SkillModifyPackRec")
-	// 实例已烙词条（生成时含模板默认包）：行发 PropBuilt，记录行只发实例词条——与面板的
-	// 「实例权威」同规则，模板包不再叠一份。模板的 EffectPackID 照带：两位各管各的。
+	// 实例已烙词条（生成时含模板默认包前缀，之后才是自己的词条）：记录行只发实例这一份——
+	// 与所有装备同规则（composeAffixes），模板包不再叠一份；行上 PropBuilt 只列前缀之外的
+	// 部分。模板的 EffectPackID 照带：两位各管各的。
 	item := rolestate.BagItem{Slot: 7, ConfigID: "blade_zp", ItemType: 101, EquipType: "Weapon", ViewID: 2,
-		ItemTraits: rolestate.ItemTraits{Props: []string{"62992"}, Skills: []string{"3001"}}}
+		ItemTraits: rolestate.ItemTraits{Props: []string{"95258", "95259", "95252", "95253", "62992"},
+			Skills: []string{"9659", "9679", "3001"}}}
 	nums, strs := rowNames(t, bagItemViewRow(item))
 	if strs["PropBuilt"] != "1,62992;2,3001;" {
-		t.Errorf("PropBuilt = %q, want 实例词条串", strs["PropBuilt"])
+		t.Errorf("PropBuilt = %q, want 只列实例自己的词条", strs["PropBuilt"])
 	}
 	if nums["EffectPackID"] != 1715 {
 		t.Errorf("实例词条在身也带模板的 EffectPackID = %v, want 1715", nums["EffectPackID"])
@@ -185,20 +180,22 @@ func TestSpecialWeaponInstanceAffixesWin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(frames) != 5 {
-		t.Fatalf("帧组 = %d, want 5（3 + 实例的 1 属性 + 1 招式）", len(frames))
+	if len(frames) != 11 {
+		t.Fatalf("帧组 = %d, want 11（3 + 实例的 5 属性 + 3 招式，模板包不叠一份）", len(frames))
 	}
-	if record, value := recordRow(t, frames[3]); record != prop || value != 62992 {
-		t.Errorf("记录帧 3 = (rec %d, %d), want (PropModifyPackRec, 62992)", record, value)
-	}
-	if record, value := recordRow(t, frames[4]); record != skill || value != 3001 {
-		t.Errorf("记录帧 4 = (rec %d, %d), want (SkillModifyPackRec, 3001)", record, value)
+	// 记录行倒序发射：自己的词条 62992 / 3001 在各自一组的最后、所以最先发。
+	for i, want := range map[int]struct {
+		record uint16
+		value  uint32
+	}{3: {prop, 62992}, 4: {prop, 95253}, 7: {prop, 95258}, 8: {skill, 3001}, 10: {skill, 9659}} {
+		if record, value := recordRow(t, frames[i]); record != want.record || value != want.value {
+			t.Errorf("记录帧 %d = (rec %d, %d), want (rec %d, %d)", i, record, value, want.record, want.value)
+		}
 	}
 }
 
-func TestSpecialWeaponRowsNeedHook(t *testing.T) {
-	// 没登记取面 / 不是特殊武器：行与记录行都不带词条面（原行为）。
-	SetSpecialWeaponPacks(nil)
+func TestSpecialWeaponRowsNeedCatalog(t *testing.T) {
+	// 没登记装备属性取面 / 取面不认的件：行与记录行都不带词条面（原行为）。
 	SetEquipItems(nil)
 	for name, props := range map[string][]ViewProperty{
 		"没登记·背包行":  bagItemViewRow(rolestate.BagItem{Slot: 7, ConfigID: "blade_zp", ItemType: 101, EquipType: "Weapon", ViewID: 2}),
@@ -228,13 +225,13 @@ func TestSpecialWeaponRowsNeedHook(t *testing.T) {
 	}
 }
 
-// withEquipEffectPacks 登记装备属性取面：只有模板的特效包这一位有用（这里不测面板），map
-// 里没有的件＝目录里没有。结束后撤销。
-func withEquipEffectPacks(t *testing.T, effect map[string]int) {
+// withEquipItems 登记装备属性取面（这里不测面板，只有模板的包与特效包有用），map 里没有
+// 的件＝目录里没有。结束后撤销。
+func withEquipItems(t *testing.T, items map[string]EquipItemAttrs) {
 	t.Helper()
 	SetEquipItems(func(configID string) (EquipItemAttrs, bool) {
-		pack, ok := effect[configID]
-		return EquipItemAttrs{EffectPack: pack}, ok
+		attrs, ok := items[configID]
+		return attrs, ok
 	})
 	t.Cleanup(func() { SetEquipItems(nil) })
 }
@@ -250,7 +247,7 @@ func TestEquipRowsCarryTemplateEffectPack(t *testing.T) {
 	if nums, _ := rowNames(t, equipItemViewRow(doll)); nums["EffectPackID"] != 0 {
 		t.Errorf("没登记装备属性取面：不该带 EffectPackID，得了 %v", nums["EffectPackID"])
 	}
-	withEquipEffectPacks(t, map[string]int{veil: 16215})
+	withEquipItems(t, map[string]EquipItemAttrs{veil: {EffectPack: 16215}})
 	for name, props := range map[string][]ViewProperty{"背包行": bagItemViewRow(bag), "纸娃娃行": equipItemViewRow(doll)} {
 		nums, strs := rowNames(t, props)
 		if nums["EffectPackID"] != 16215 {

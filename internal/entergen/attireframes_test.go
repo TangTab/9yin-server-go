@@ -358,9 +358,10 @@ func TestEquipmentRowLookSource(t *testing.T) {
 	if props = attireRowProps(t, equipItemViewRow(hat)); props["ArtPack"].Int32 != 1304 || props["ReplaceID"].Text != "" {
 		t.Fatalf("图纸不在目录应按没绑：ArtPack=%v ReplaceID=%v", props["ArtPack"], props["ReplaceID"])
 	}
-	// 纸娃娃行：取面没登记 → 没绑图纸的布衣行零变化（六通用 + 装备域）。
+	// 纸娃娃行：取面没登记 → 没绑图纸的布衣行零变化（六通用 + 装备域 6 位；不可开光的
+	// 件不带开光位——官服行形态）。
 	attireHooks(t, nil, nil, nil, nil)
-	if n := len(equipItemViewRow(worn)); n != 6+8 {
+	if n := len(equipItemViewRow(worn)); n != 6+6 {
 		t.Fatalf("未登记取面的布衣纸娃娃行属性数=%d", n)
 	}
 
