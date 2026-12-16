@@ -29,6 +29,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -97,11 +98,99 @@ func (e botSkillEntry) entry() string {
 	return entry
 }
 
+// botWeapon 套路的武器类型（清单排序与面板分组用）：名与排序号。
+type botWeapon struct {
+	name string
+	rank int32
+}
+
 // botTaolu 一个套路预设（skill_static TaoLu 分组，键取小写）。
 type botTaolu struct {
-	key    string
-	name   string // stringname.idres；没有给键
-	skills []botSkillEntry
+	key     string
+	name    string // stringname.idres；没有给键
+	skills  []botSkillEntry
+	weapons []botWeapon // 武器类型，主武器在前（各招 UseLimit 声明的兵器归类）；使用限制表缺席为 nil
+}
+
+// weaponNames 行协议里的武器类型列（`/` 连接）；没算出来的给空列。
+func (t *botTaolu) weaponNames() string {
+	names := make([]string, 0, len(t.weapons))
+	for _, w := range t.weapons {
+		names = append(names, w.name)
+	}
+	return strings.Join(names, "/")
+}
+
+// weaponRank 主武器的排序号（清单按它排，同类按键）；没算出来武器类型的排最后。
+func (t *botTaolu) weaponRank() int32 {
+	if len(t.weapons) == 0 {
+		return 1 << 30
+	}
+	return t.weapons[0].rank
+}
+
+/* ================= 武器类型 ================= */
+
+// botWeaponNames 武器 ItemType → 武器类型名（ItemTypeList.xml 的 WEAPON_* 族；前九种与
+// equipTmplWeaponNames 同名）。
+var botWeaponNames = map[int32]string{
+	101: "单刀", 102: "单剑", 103: "匕首", 104: "双刀", 105: "双剑", 106: "双刺", 107: "长棍", 108: "短棍",
+	122: "重剑", 123: "拳刃", 124: "笔", 125: "扇", 126: "琴", 129: "长斧",
+}
+
+// botWeaponUnarmed 一招都没声明兵器的套路：徒手。
+const botWeaponUnarmed = "徒手"
+
+// botWeaponType 武器 ItemType → （武器类型名, 排序号）。暗器各亚类（110–117：铁针 / 弹丸 /
+// 飞刀 / 飞镖 / 机括 / 绳索 / 毒虫）并成一类、弓（127）与箭（119）并成一类——分类用不着那么
+// 细；排序号取该类最小的 ItemType。表外的兵器按号命名，不丢。
+func botWeaponType(itemType int32) (string, int32) {
+	switch {
+	case itemType >= 110 && itemType <= 117:
+		return "暗器", 110
+	case itemType == 119 || itemType == 127:
+		return "弓箭", 119
+	}
+	if name := botWeaponNames[itemType]; name != "" {
+		return name, itemType
+	}
+	return "兵器" + strconv.Itoa(int(itemType)), itemType
+}
+
+// botTaoluWeapons 一套套路的武器类型：各招 UseLimit 声明的武器 ItemType 归成类后的并集
+// （一招声明同类多件的只记一次，暗器手法 r=111|112|… 算一招暗器）。主武器在前＝声明的招
+// 最多的一类，一样多取招序在前的先出现的；一招都没声明的＝徒手。useLimits 缺席（数据根缺
+// skill_use_limit.ini）回 nil：这时分不出徒手与没查到，行里给空列。
+func botTaoluWeapons(useLimits *skilldata.UseLimitCatalog, skills []botSkillEntry, limitOf map[string]string) []botWeapon {
+	if useLimits == nil {
+		return nil
+	}
+	counts, ranks := map[string]int{}, map[string]int32{}
+	var order []string // 首见序（招按自然序：平手时招序在前的在前）
+	for _, sk := range skills {
+		hit := map[string]bool{}
+		for _, itemType := range useLimits.NeedWeapons(limitOf[sk.id]) {
+			name, rank := botWeaponType(itemType)
+			if hit[name] {
+				continue
+			}
+			hit[name] = true
+			if counts[name] == 0 {
+				order = append(order, name)
+				ranks[name] = rank
+			}
+			counts[name]++
+		}
+	}
+	if len(order) == 0 {
+		order = append(order, botWeaponUnarmed) // 徒手排最前（排序号 0＝ranks 的零值）
+	}
+	sort.SliceStable(order, func(i, j int) bool { return counts[order[i]] > counts[order[j]] })
+	weapons := make([]botWeapon, 0, len(order))
+	for _, name := range order {
+		weapons = append(weapons, botWeapon{name: name, rank: ranks[name]})
+	}
+	return weapons
 }
 
 // botTaoluCatalog 套路预设目录（进程级缓存）＋招式解析索引。
@@ -161,7 +250,7 @@ func (s *Server) botTaoluCatalog() *botTaoluCatalog {
 			return strings.HasPrefix(lower, "cs_")
 		}
 		skillNames, taoluNames := s.botPresetNames(catalog, player)
-		built = buildBotTaoluCatalog(catalog, skillNames, taoluNames, player)
+		built = buildBotTaoluCatalog(catalog, s.useLimitCatalog(), skillNames, taoluNames, player)
 	}
 	botTaoluMu.Lock()
 	botTaoluCached, botTaoluRoots, botTaoluSkills, botTaoluBooks = built, roots, catalog, order
@@ -311,15 +400,18 @@ func botSkillUnusable(def skilldata.Definition) string {
 //   - 按 skill_static 的 TaoLu 分组（空的按 ConfigID 归组，equipTaoluOfSkill；归组后只剩
 //     ConfigID 首段的——CS_tanshe、CS_action01 这类没有 TaoLu 的散招 / 测试行——不收），
 //     招按自然序排；字表在位时与本招同名的行只留先到的（同招的变体行）；
-//   - AI 一招都出不出的套路不进预设（全是架招 / 被动 / 锁定技的）。
+//   - AI 一招都出不出的套路不进预设（全是架招 / 被动 / 锁定技的）；
+//   - 每套带武器类型（各招 UseLimit 声明的兵器归类，botTaoluWeapons），清单按主武器排序
+//     （徒手 → 单刀 → 单剑 → … → 暗器 → 弓箭 …，同类按键）——面板的学习套路下拉按它分组。
 //
 // 索引：套路按键 / 显示名，招式按 ConfigID（不分大小写）/ 显示名。
-func buildBotTaoluCatalog(catalog *skilldata.Catalog, skillNames botNames, taoluNames map[string]string, player func(string) bool) *botTaoluCatalog {
+func buildBotTaoluCatalog(catalog *skilldata.Catalog, useLimits *skilldata.UseLimitCatalog, skillNames botNames, taoluNames map[string]string, player func(string) bool) *botTaoluCatalog {
 	out := &botTaoluCatalog{
 		byKey: map[string]*botTaolu{}, byName: map[string]*botTaolu{},
 		byID: map[string]string{}, bySkill: map[string][]string{}, skillName: skillNames,
 	}
 	groups := map[string][]botSkillEntry{}
+	limitOf := map[string]string{} // 招 ConfigID → UseLimit 号（没有的不记）
 	for _, id := range catalog.IDs() {
 		if botSkillVariant(id) || !player(id) {
 			continue
@@ -331,6 +423,9 @@ func buildBotTaoluCatalog(catalog *skilldata.Catalog, skillNames botNames, taolu
 		def, err := catalog.Definition(id, 1)
 		if err != nil || def.Script != skilldata.ScriptNormal && def.Script != skilldata.ScriptLock {
 			continue // 内功 / 轻功 / 阵法 / 目录缺行的：m211 施放面不认
+		}
+		if def.UseLimit > 0 {
+			limitOf[id] = strconv.Itoa(def.UseLimit)
 		}
 		key, _ := equipTaoluOfSkill(catalog, nil, id)
 		if key == strings.ToLower(strings.SplitN(id, "_", 2)[0]) {
@@ -366,8 +461,11 @@ func buildBotTaoluCatalog(catalog *skilldata.Catalog, skillNames botNames, taolu
 		if name == "" {
 			name = key
 		}
-		out.taolus = append(out.taolus, botTaolu{key: key, name: name, skills: kept})
+		out.taolus = append(out.taolus, botTaolu{key: key, name: name, skills: kept,
+			weapons: botTaoluWeapons(useLimits, kept, limitOf)})
 	}
+	// 按主武器排序（上面已按键排好：稳定排序，同类里仍是键序）
+	sort.SliceStable(out.taolus, func(i, j int) bool { return out.taolus[i].weaponRank() < out.taolus[j].weaponRank() })
 	for i := range out.taolus { // 切片定了再取地址（追加会让先前的地址失效）
 		t := &out.taolus[i]
 		out.byKey[t.key] = t
@@ -471,10 +569,12 @@ func (c *botTaoluCatalog) skillID(token string, within *botTaolu) (string, []str
 // 行方言（echo 方言，逐行 `>`；面板 echocli 已剥前导）：
 //
 //	gm bot taolus: N 个套路
-//	键|名|可出数|不出数|可出招式|不出的招式
+//	键|名|可出数|不出数|可出招式|不出的招式|武器类型
 //
-// 招式项 `id:名`（不出的带原因 `id:名:原因`），逗号分隔。面板「AI 玩家」子页的
-// 套路下拉按它填，选中一套把可出招式填进招式框（可增删）。
+// 招式项 `id:名`（不出的带原因 `id:名:原因`），逗号分隔。武器类型＝各招 UseLimit 声明的兵器
+// 归类（徒手 / 单刀 / 单剑 / … / 暗器 / 弓箭；多兵器的套路主武器在前，`/` 连接；使用限制表
+// 缺席是空列）；清单按主武器排序。面板「AI 玩家」子页的套路下拉按它填，选中一套把可出招式
+// 填进招式框（可增删）；「武学与修炼」的学习套路下拉按武器类型分组、筛武器。
 func (s *Server) gmBotTaolus(w io.Writer) {
 	catalog := s.botTaoluCatalog()
 	if catalog == nil {
@@ -493,8 +593,8 @@ func (s *Server) gmBotTaolus(w io.Writer) {
 				rest = append(rest, sk.entry())
 			}
 		}
-		fmt.Fprintf(&sb, ">%s|%s|%d|%d|%s|%s\r", t.key, botCleanField(t.name),
-			len(usable), len(rest), strings.Join(usable, ","), strings.Join(rest, ","))
+		fmt.Fprintf(&sb, ">%s|%s|%d|%d|%s|%s|%s\r", t.key, botCleanField(t.name),
+			len(usable), len(rest), strings.Join(usable, ","), strings.Join(rest, ","), t.weaponNames())
 	}
 	fmt.Fprint(w, sb.String(), ">end\r")
 }

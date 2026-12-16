@@ -90,6 +90,10 @@ func (s *Server) addBuff(target script.Handle, buff combatBuff, life time.Durati
 	} else {
 		buff.expireAt = combatNow().Add(life)
 	}
+	if effectType == 3 && timerMS > 0 {
+		// 周期拍的名义时刻从挂载起算（整倍数的那一拍与到期同刻，expireBuff 补发）。
+		buff.periodMS, buff.tickAt = timerMS, combatNow().Add(time.Duration(timerMS)*time.Millisecond)
+	}
 	s.withBuffs(target, func(list *[]combatBuff) {
 		for i := range *list {
 			if (*list)[i].id == buff.id {
@@ -140,6 +144,11 @@ func (s *Server) expireBuff(target script.Handle, buff combatBuff) {
 	if !removed {
 		return
 	}
+	if taken.periodMS > 0 && !taken.tickAt.IsZero() && !taken.tickAt.After(taken.expireAt) {
+		// 末拍与到期同刻（LifeTime 是 EffectTimer 的整倍数——三环套月 1 级 4000 / 1000 的第 4 拍，
+		// 官服那一拍照发再摘）：到期事件排在拍之前出队，不补就少一拍。先发这一拍、再摘。
+		s.buffTickFire(target, taken)
+	}
 	if fn := s.combatLua().vm.Function(buff.lua, "buffer_deactive"); fn != nil && buff.handle != 0 {
 		fn.Call(script.Ref(target), script.Ref(script.Handle{Kind: script.KindHelper, Helper: script.HelperBuffer, ID: buff.handle}))
 	}
@@ -149,18 +158,39 @@ func (s *Server) expireBuff(target script.Handle, buff combatBuff) {
 	s.controlEnded(nil, target, taken) // 受控载体到期：State 复位、NPC 接回决策（control.go）
 }
 
-// buffTick 周期触发（EffectType 3：X 秒内每 EffectTimer 一次）：钩子
-// buffer_timer（计次型返回 0 = 本次不计）→ 持续变化的 HP 增减 → 排下一拍。
+// buffTick 周期触发（EffectType 3：X 秒内每 EffectTimer 一次）：这一拍（buffTickFire）
+// → 名义时刻加一个周期 → 排下一拍。到期与某一拍同刻的那一拍由 expireBuff 补发（到期
+// 事件排在拍之前出队）。
 func (s *Server) buffTick(target script.Handle, buff combatBuff, timerMS int) {
+	var current combatBuff
 	found := false
 	s.withBuffs(target, func(list *[]combatBuff) {
-		for _, current := range *list {
-			found = found || (current.id == buff.id && current.expireAt.Equal(buff.expireAt))
+		for _, item := range *list {
+			if item.id == buff.id && item.expireAt.Equal(buff.expireAt) {
+				current, found = item, true
+			}
 		}
 	})
 	if !found {
 		return
 	}
+	s.buffTickFire(target, current)
+	// 下一拍的名义时刻按上一拍累加：泵的节拍抖动不逐拍累积，整倍数的那一拍才落在到期时刻。
+	current.tickAt = current.tickAt.Add(time.Duration(timerMS) * time.Millisecond)
+	s.withBuffs(target, func(list *[]combatBuff) {
+		for i := range *list {
+			if item := (*list)[i]; item.id == buff.id && item.expireAt.Equal(buff.expireAt) {
+				item.tickAt = current.tickAt
+				(*list)[i] = item
+			}
+		}
+	})
+	s.after(time.Duration(timerMS)*time.Millisecond, func() { s.buffTick(target, buff, timerMS) })
+}
+
+// buffTickFire 周期触发的这一拍（不排下一拍）：钩子 buffer_timer（计次型返回 0 = 本次不计）
+// → 持续变化的 HP 增减 → 每拍的内力增减（selfland.go buffTickMP）。
+func (s *Server) buffTickFire(target script.Handle, buff combatBuff) {
 	counted := true
 	if fn := s.combatLua().vm.Function(buff.lua, "buffer_timer"); fn != nil && buff.handle != 0 {
 		if out, err := fn.Call(script.Ref(target),
@@ -168,11 +198,16 @@ func (s *Server) buffTick(target script.Handle, buff combatBuff, timerMS int) {
 			counted = out[0].Number() != 0
 		}
 	}
-	if counted && buff.dotHP != 0 {
+	if !counted {
+		return
+	}
+	if buff.dotHP != 0 {
 		s.applyDamage(buff.caster, target, script.HitResult{Damage: -buff.dotHP},
 			damageSource{skill: buff.id, class: "Buffer", byBuff: true})
 	}
-	s.after(time.Duration(timerMS)*time.Millisecond, func() { s.buffTick(target, buff, timerMS) })
+	if buff.ccmp != 0 {
+		s.buffTickMP(target, buff)
+	}
 }
 
 // propEffect 记录表里的一条属性效果。

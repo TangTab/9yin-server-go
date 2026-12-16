@@ -253,6 +253,13 @@ func (s *Server) useItemOnce(pl *Player, message entergen.CustomInbound, chain *
 		s.trace("item use: %s 打坐中拒绝 client=%d", item.ConfigID, pl.Conn1)
 		return
 	}
+	// 换装图纸（新背包右键没有收藏确认那一步，直接走通用使用；旧背包走 C2S 685）：图纸
+	// 没有功能包，在「无功能包不受理」之前分流——按收藏受理，不读条，count 件一起收
+	//（attirecollect.go）。
+	if attireCollectible(s.attireCatalogOf(), st.Sex, item.ConfigID) {
+		s.attireCollectCommit(pl, index, view, slot, uses)
+		return
+	}
 	funcPack, hasPack := def.FuncPack()
 	// 新式坐骑道具（mount.go）无功能包也受理：右击只回 m240 弹确认窗，不读条
 	// 不扣件——官服 438.060 / 444.929 两次右击都只此一帧，且不受 20 秒冷却闸

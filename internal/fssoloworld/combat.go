@@ -161,6 +161,14 @@ type combatBuff struct {
 	hits       int
 	// ctrl 受控标记：这项 buff 是命中受控的载体时非 nil（control.go）。
 	ctrl *controlTag
+	// ccmp / ccmpType 每拍的内力增减（BuffDefinition.CCMP / CCMPType；selfland.go buffTickMP）。
+	ccmp     float64
+	ccmpType int
+	// periodMS 周期触发的间隔（EffectType=3 且 EffectTimer>0；0＝非周期），tickAt 下一拍
+	// 的名义时刻（combatbuff.go）：到期与某一拍同刻时那一拍照发——官服三环套月 1 级
+	// 4 秒 4 拍，第 4 拍与摘除同刻（队伍.pcapng 3040.416）。
+	periodMS int
+	tickAt   time.Time
 }
 
 // fightRelation fight_relation_rec 一行：对手对象 → 最近刷新时刻。

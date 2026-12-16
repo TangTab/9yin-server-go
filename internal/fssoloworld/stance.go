@@ -393,6 +393,10 @@ func (s *Server) stackBuff(sink *frameSink, target script.Handle, buff combatBuf
 	if life > 0 {
 		buff.expireAt = combatNow().Add(life)
 	}
+	if def.EffectType == 3 && def.EffectTimerMS > 0 {
+		// 周期拍从头排：名义时刻同 addBuff（整倍数的那一拍与到期同刻，expireBuff 补发）。
+		buff.periodMS, buff.tickAt = def.EffectTimerMS, combatNow().Add(time.Duration(def.EffectTimerMS)*time.Millisecond)
+	}
 	s.withBuffs(target, func(list *[]combatBuff) {
 		for i := range *list {
 			if (*list)[i].id == buff.id {

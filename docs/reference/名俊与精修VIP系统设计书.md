@@ -49,7 +49,7 @@
   | 1 | VIR_STATUS | byte | 0/1 在期标志（UI 刷新只盯这列，见 form_main_player.lua `on_vip_info_rec_change`） |
   | 2 | VIR_VALID_TIME | int64 | 到期时间，**epoch 秒**（form_buyvip_confirm.lua `on_vip_changed`：`valid_time = g_buy_vip_time × 次数 + now`，now 取 `VipModule:GetServerSecond()`；is_week_get_prize 把 PRIZE_TIME 与 GetServerSecond() 同单位比较） |
   | 3 | VIR_FLAG | u16 | 标志位（自动寻路开关用；缺省 0） |
-  | 4 | VIR_TOTAL_TIME | int32 | 累计 VIP 秒数（form_vip_info.lua「累计名俊时间」直接格式化显示） |
+  | 4 | VIR_TOTAL_TIME | int32 | 累计 VIP **天数**（form_vip_info.lua 把它直接填进 ui_vip_alltime「累计时间：N 天」；官服大号包样本 38。~~初稿误记秒~~——2026-12-15 订正，见 §12.6） |
   | 5 | VIR_PRIZE_TIME | int64 | 每周奖励领取时间（不实现，0） |
   | 6 | （无名） | int32 | 引擎内部列，官方列义未知；填 0 |
 
@@ -154,6 +154,7 @@ func (s *RoleState) VipOff(t int32)
 // 型查行，缺行=非 VIP；恒推两行让运行期只改列值即可驱动 UI）。
 // cells = [type(byte), status(byte 0/1), endUnix(int64), 0(u16),
 //          totalSec(int32 封顶), 0(int64), 0(int32)]
+// （col4 单位 2026-12-15 订正为天、存档仍秒经 VipTotalDays 折算——见 §12.6）
 func VipInfoRowFrames(id Identity, st *rolestate.RoleState) ([][]byte, error)
 ```
 
@@ -249,7 +250,8 @@ gm vip <who> <mingjun|jingxiu> <days|off>   开启/续期 N 天；off 直关
 
 - `case "vip":` 进 gmcmd.go 主 switch；usage 行（gmcmd.go:102）追加 `vip`；
 - 读数行样例：
-  `>gm vip xxx: 名俊 end=2027-01-03 12:00:00 剩余=30d0h 累计=2592000s；精修 未开启`；
+  `>gm vip xxx: 名俊 end=2027-01-03 12:00:00 剩余=30d0h 累计=30d；精修 未开启`
+  （「累计=2592000s」为初稿口径，2026-12-15 订正为天——见 §12.6）；
 - days 范围 1..3650（10 年上限）；off 后 Total 保留；
 - 生效即时：VipAddDays/VipOff → vipRepush；
 - `gm state` 快照（gmcmd.go "state" case）补一行 VIP 概览（面板「角色状态」
@@ -322,9 +324,11 @@ if useType == 3 || suitTail != "" {
    VALID_TIME=0 + STATUS=1 组合再试。
 2. **名俊卡无客户端静态行**：名字/描述可显（stringname/desc2 键在），图标列
    推空则格子无图标、品质灰色。右键使用不受影响（m31 是通用入口，不查静态
-   表）。可选优化：grantBagItem 后按 vipCardDays 表补 Photo（挑现成 VIP 系
+   表）。可选优化：grantBagItem 后按天数取 Photo（~~vipCardDays 表~~ 2026-12-15
+   已删——天数全走 CardValue/VipAddDays/名字「N天」，见 §12.6；挑现成 VIP 系
    icon 如 `icon\equip\b_cloth_vip_01.png`——不完美但可见）。
-3. **VIR_TOTAL_TIME 是 int32 列**：累计秒封顶 `math.MaxInt32`（≈68 年）防溢出。
+3. **VIR_TOTAL_TIME 是 int32 列**：存档累计秒封顶 `math.MaxInt32`（≈68 年）防
+   溢出；下发折算天后封顶余量 ≈24855 天（2026-12-15 订正单位，见 §12.6）。
 4. **到期瞬时性**：到期后 UI 不会自动刷新（要等行重推/重登）；官服有到期
    提醒文案族（systeminfo 60308-60313「名俊卡将在今天/明天/后天到期」）——
    一期不做（需每日 tick），留后续。
@@ -442,3 +446,29 @@ if useType == 3 || suitTail != "" {
 实现落地后用户「审核代码」，订正代码七处＋测试覆盖缺口一处、补七条用例（明细在进度 §94「同日审核订正八处」）；
 与本设计书相关的两条：御赐腰牌的门槛在数据形态路径（类树缺席）下原被吞成零应答，已修；
 `VipStatus` 条件面的求值器在 buff 物品、名俊卡两处同用（`itemUseGate`）。
+
+### 12.6 订正（2026-12-15）：VIR_TOTAL_TIME 单位＝天；删 vipCardDays 硬编码表
+
+用户报「下发的名俊累计时间有问题，要折算成天」——取 `资料\大号登陆.pcapng`（tools/pcapdump
+＋ tmp/itemuse_probe/find_rec_frames.py 41）重解 vip_info_rec 行，官服实证：
+
+- 大号名俊行：`01 00 …到期 2017-09-12…、col4＝38`；精修行 `02 00 …到期 2026-08-21…、
+  col4＝0`。客户端 form_vip_info.lua `set_vip_time` 把本列直接填进
+  `ui_vip_alltime＝江湖名俊累计时间：{@0:days} 天`——**单位是「天」，不是秒**。
+- 订正 §2.1 列义表与 §5.1 cells 注释：col4 `totalSec` → `totalDays`；§6.3 读数样例
+  「累计=2592000s」→「累计=30d」。
+- 本仓实现：存档 `rolestate.Vip.Total` 仍是秒（int32 列封顶语义不变、VipAddDays 只按
+  整天累加），下发前经新面 `VipTotalDays(t)`（rolestate/vip.go）折算——行整推
+  （VipInfoRowCells）、运行期改格（VipInfoChangeFrames）、`gm vip` 读数 / off 回执都走它。
+- 顺带订正 §12.2 / vipframes.go 头注的「官服大号包该列（col6）与 VIR_FLAG 同值
+  （38/38）」：大号行值实为 col3 FLAG＝0、col4 TOTAL＝38、col6＝38——col6 与
+  **VIR_TOTAL_TIME** 同值，不是 VIR_FLAG；col6 列义仍未知、仍填 0。
+- `vipCardDays` 硬编码表删除（同条用户诉求「特权不要硬编码」）：官方 ItemUse.xml
+  CardType=0 只有 card_item_001..004 四行、名字都带「N天」，正则兜底（vipDayPattern）
+  已全覆盖；天数来源收敛为 CardValue / VipAddDays / 名字「N天」三档，全走客户端数据，
+  不另立表（改判 TestVipItemDays 的「表里的天数」用例）。
+- 特权配置化裁决：客户端 24 条特权文案（ui_viptype/ui_tequan 族）本就是客户端自己的
+  配置（ini/vip_info.ini＋interface.idres），服务端不下发；服务端已生效的名俊 / 精修特权
+  是各功能点的在期门（历练转化 / 离线修炼 / 采集限次 / NeedVip 任务 / 套装保存 / 条件面）
+  ＋唯一数值常量（非名俊历练转化 70%，form_faculty.lua 同式）——都不适合再立一份会漂移
+  的服务端配置表；将来要调数值走既有 gm ratio 键模式。

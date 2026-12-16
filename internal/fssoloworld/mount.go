@@ -905,6 +905,11 @@ func (s *Server) rideSkillUse(pl *Player, skill string) {
 		st.curSkill = ""
 		st.mu.Unlock()
 	}
+	if !stage {
+		// 上面三条分支的受理簇都带 CurSkillTarget=None：「值变才发」的水印同步清零（下一次
+		// 出招照常重发——下马后再打之前那个目标）。
+		markSkillTarget(pl, 0)
+	}
 	if b.err != nil {
 		s.trace("ride: 961 %s 帧编码失败 client=%d: %v", skill, pl.Conn1, b.err)
 	}
@@ -930,6 +935,7 @@ func (s *Server) rideSkillUse(pl *Player, skill string) {
 				b.prop("CurSkillID", entergen.StringValue(""))
 				b.frames = append(b.frames, s.rideAddBuffFrames(pl, buffRidingSpurt03, rideSpurtLifeMS, 1)...)
 				b.prop("CurSkillTarget", entergen.ObjectValue(0, 0))
+				markSkillTarget(pl, 0)
 				if b.err != nil {
 					s.trace("ride: 冲锋收帧编码失败 client=%d: %v", pl.Conn1, b.err)
 				}

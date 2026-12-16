@@ -1127,6 +1127,98 @@ func TestQingGongPoolRegen(t *testing.T) {
 	}
 }
 
+// 普通池回复按官服形（2026-12-15，12 份官服转储：+5 / +10 回复帧的间隔都是约 3.0 秒，
+// 江湖禁地-暮色 84～104 段每拍 +5、104 起每拍 +10、165 封顶处不足一档）：每 3 秒一拍，按
+// 当前值分档 101 起 +10 / 51..100 +5 / 50 以下 +3，回满到 150＋上限加成（官服样本 165）。
+func TestQingGongNormalPoolRegenOfficial(t *testing.T) {
+	s, pl := qgFixture(t)
+	prev := combatNow
+	clock := time.Now()
+	combatNow = func() time.Time { return clock }
+	t.Cleanup(func() { combatNow = prev })
+	s.CombatPump() // 建生存态（ensureVitals：池置满、节拍首排）
+	step := func(n int) {
+		clock = clock.Add(time.Duration(n) * qgRegenStepMS * time.Millisecond)
+		s.CombatPump()
+	}
+	for _, tc := range []struct{ from, want int }{{97, 102}, {104, 114}, {48, 51}, {146, 150}} {
+		qgSetNormalPool(pl, tc.from)
+		pl.combat.mu.Lock()
+		pl.combat.qgRegenNextAt, pl.combat.qgRegenAcc = clock, 0
+		pl.combat.mu.Unlock()
+		step(qgRegenTickSteps - 1)
+		if got := qgNormalPool(pl); got != tc.from {
+			t.Fatalf("%d：一拍未到就回了 %d", tc.from, got)
+		}
+		step(1)
+		if got := qgNormalPool(pl); got != tc.want {
+			t.Fatalf("%d 一拍后 = %d，要 %d", tc.from, got, tc.want)
+		}
+	}
+
+	// 上限加成（装备 / 心法属性的 MaxQingGongPointAdd；官服样本回满到 165）：回满到 150＋加成，
+	// 加成没了也不把已回的值压下去。
+	pl.panel = map[string]float64{"MaxQingGongPointAdd": 15}
+	qgSetNormalPool(pl, 146)
+	pl.combat.mu.Lock()
+	pl.combat.qgRegenNextAt, pl.combat.qgRegenAcc = clock, 0
+	pl.combat.mu.Unlock()
+	step(2 * qgRegenTickSteps) // 两拍一次结算：146 → 156 → 165
+	if got := qgNormalPool(pl); got != 165 {
+		t.Fatalf("上限加成 15 时两拍后 = %d，要 165", got)
+	}
+	pl.panel = nil
+	step(qgRegenTickSteps)
+	if got := qgNormalPool(pl); got != 165 {
+		t.Fatalf("上限加成没了不该往下压: %d，要 165", got)
+	}
+}
+
+// 秘策「秘策·云行九霄」的两项效果都按它的层数走、没学不算：高阶池上限 150＋20×层（逐层
+// 说明 170 / 190 / 210 / 230 / 250，＝逐层属性包 MaxGJQingGongPointAdd）；打坐每 2 秒额外
+// +（5＋层）（说明「使用打坐调息时高阶轻功值每2秒恢复 6 / 7 / 8 / 9 / 10 点」）。
+func TestQingGongSecretSkillEffects(t *testing.T) {
+	s, pl := qgFixture(t)
+	prev := combatNow
+	clock := time.Now()
+	combatNow = func() time.Time { return clock }
+	t.Cleanup(func() { combatNow = prev })
+	s.CombatPump() // 建生存态
+	st := &pl.roleState
+	const secret = "QG_JH_gjskill_001"
+	var others []string // 夹具缺省学了秘策：去掉它＝没学
+	for _, id := range st.QingGongSkills {
+		if id != secret {
+			others = append(others, id)
+		}
+	}
+	for _, tc := range []struct {
+		level   int32
+		wantMax int32
+		wantGJ  int
+	}{{0, 150, 115}, {1, 170, 116}, {3, 210, 118}, {5, 250, 120}} {
+		st.QingGongSkills, st.QingGongLevel = others, map[string]int32{}
+		if tc.level > 0 {
+			st.QingGongSkills = append(append([]string{}, others...), secret)
+			st.QingGongLevel[secret] = tc.level
+		}
+		if got := s.qgGJMax(st); got != tc.wantMax {
+			t.Fatalf("%d 层的高阶池上限 = %d，要 %d", tc.level, got, tc.wantMax)
+		}
+		// 打坐 2 秒：基础回复 10 ＋ 加成（5＋层）。qgSitNextAt 置成「已到点」＝坐下满 2 秒。
+		qgSetPool(pl, 100)
+		pl.combat.mu.Lock()
+		pl.combat.qgRegenNextAt, pl.combat.qgSitNextAt = clock, clock
+		pl.combat.live.ready, pl.combat.live.logic = true, logicSitcross
+		pl.combat.mu.Unlock()
+		clock = clock.Add(10 * qgRegenStepMS * time.Millisecond)
+		s.CombatPump()
+		if got := qgPoolOf(pl); got != tc.wantGJ {
+			t.Fatalf("%d 层打坐 2 秒后高阶池 = %d，要 %d", tc.level, got, tc.wantGJ)
+		}
+	}
+}
+
 // ---- 3e：御风两段流 ----
 
 func TestYufengTwoStageFlow(t *testing.T) {

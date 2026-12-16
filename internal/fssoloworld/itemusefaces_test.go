@@ -464,17 +464,18 @@ func TestGmVipCommand(t *testing.T) {
 	}
 }
 
-// vipItemDays 的数据面：三档天数来源、金券与未知类 0。
+// vipItemDays 的数据面：天数三来源（CardValue / VipAddDays / 名字「N天」）、金券与
+// 未知类 0——不另立天数表，官方 CardType=0 行（card_item_001..004）名字都带天数。
 func TestVipItemDays(t *testing.T) {
 	def := func(attrs map[string]string) *itemdata.Definition { return useFaceDef(t, attrs) }
 	if got := vipItemDays(def(map[string]string{"ID": "a", "script": "PointItem", "CardType": "0", "Name": "随便"})); got != 0 {
-		t.Fatalf("没登记又没写天数的名俊卡 = %d, want 0", got)
+		t.Fatalf("名字里没写天数的名俊卡 = %d, want 0", got)
 	}
-	if got := vipItemDays(def(map[string]string{"ID": "card_item_003", "script": "pointitem", "CardType": "0", "Name": "名俊卡"})); got != 60 {
-		t.Fatalf("表里的天数 = %d, want 60", got)
+	if got := vipItemDays(def(map[string]string{"ID": "card_item_003", "script": "pointitem", "CardType": "0", "Name": "名俊卡"})); got != 0 {
+		t.Fatalf("名字不带天数的 CardType=0 不该另立表取 60 = %d, want 0", got)
 	}
-	if got := vipItemDays(def(map[string]string{"ID": "b", "script": "PointItem", "CardType": "0", "Name": "名俊卡（45天）"})); got != 45 {
-		t.Fatalf("名字里的天数 = %d, want 45", got)
+	if got := vipItemDays(def(map[string]string{"ID": "card_item_003", "script": "PointItem", "CardType": "0", "Name": "名俊卡（60天）"})); got != 60 {
+		t.Fatalf("名字里的天数 = %d, want 60", got)
 	}
 	if got := vipItemDays(def(map[string]string{"ID": "c", "script": "PointItem", "CardType": "3", "CardValue": "7"})); got != 7 {
 		t.Fatalf("CardValue = %d, want 7", got)

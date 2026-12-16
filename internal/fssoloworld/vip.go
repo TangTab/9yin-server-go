@@ -5,14 +5,16 @@ package fssoloworld
 // VIP 表情 / 聊天脸直接读的两位（0x0D 带、变更时 0x10 推）。帧形与官服对拍见
 // entergen/vipframes.go。设计书：docs/reference/名俊与精修VIP系统设计书.md。
 //
-// 状态只在 rolestate.Vip（两型：到期 epoch 秒 / 累计秒）。到期懒判——判定点现算
+// 状态只在 rolestate.Vip（两型：到期 epoch 秒 / 累计秒——下发经 VipTotalDays 折
+// 天，客户端 ui_vip_alltime 显示「累计时间：N 天」）。到期懒判——判定点现算
 //（历练转化、行的在期位、条件求值），没有到期 tick：到期后客户端 UI 要等下一次行推 /
 // 重登才回落。
 //
 // 名俊卡 / VIP 道具（msg31 使用链的效果面，itemclass.go 按类挂）：
 //
 //	PointItem CardType=0   名俊卡（card_item_001..004）：行上没有天数列，官方天数只在
-//	                       名字 / 描述里（名俊卡（30天）…）→ vipCardDays / 名字里的「N天」
+//	                       名字里（名俊卡（30天）…）→ vipDayPattern 正则取「N天」——
+//	                       官方 ItemUse.xml 该类只有这四张、名字都带天数，不另立表
 //	PointItem CardType=2/3 江湖名俊卡：CardValue 天。CardType=3（御赐名俊腰牌）带
 //	                       UseCondition=18800「非江湖名俊」——已在期拒（m1[1, Desc]）
 //	PointItem CardType=1   金券（加黄金）：未接
@@ -34,13 +36,8 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 )
 
-// vipCardDays 名俊卡（PointItem CardType=0）的天数：行上没有天数列，取官方描述
-// （desc_card_item_00N_0「右击使用后可增加 N 天江湖名俊时间」）。
-var vipCardDays = map[string]int32{
-	"card_item_001": 30, "card_item_002": 15, "card_item_003": 60, "card_item_004": 90,
-}
-
-// vipDayPattern 名字里的天数（「名俊卡（30天）」）：vipCardDays 没登记的同类卡兜底。
+// vipDayPattern 名字里的天数（「名俊卡（30天）」）：CardType=0 的官方行（只有
+// card_item_001..004）不带天数列，名字里都有「N天」——天数全走数据，不另立表。
 var vipDayPattern = regexp.MustCompile(`(\d+)\s*天`)
 
 // vipUse 一次使用加的名俊天数。
@@ -56,9 +53,6 @@ func vipItemDays(def *itemdata.Definition) int32 {
 	case script == "pointitem":
 		switch def.Int("CardType") {
 		case 0:
-			if days := vipCardDays[def.ID()]; days > 0 {
-				return days
-			}
 			if m := vipDayPattern.FindStringSubmatch(def.Str("Name")); m != nil {
 				if n, err := strconv.Atoi(m[1]); err == nil && n > 0 && n <= 3650 {
 					return int32(n)
@@ -129,7 +123,7 @@ func (s *Server) vipActiveOf(st *rolestate.RoleState, vipType int32) bool {
 	return st.VipActive(vipType, combatNow().Unix())
 }
 
-// vipChangeFrames 一型的变更帧：vip_info_rec 改格（到期秒 → 累计秒 → 在期标志）＋玩家
+// vipChangeFrames 一型的变更帧：vip_info_rec 改格（到期秒 → 累计天 → 在期标志）＋玩家
 // 属性位（VipStatus / SuperVipStatus 0/1）。
 func (s *Server) vipChangeFrames(pl *Player, vipType int32) [][]byte {
 	s.condChanged(pl, condSrcVip) // 开通 / 关闭 / 到期都走这里：看名俊的门槛重判
@@ -167,7 +161,8 @@ func (s *Server) vipOff(pl *Player, vipType int32, source string) {
 	s.trace("vip: %s %s 关闭（%s）client=%d", pl.Name, vipTypeName(vipType), source, pl.Conn1)
 }
 
-// vipReadout 一型的读数行：未开启 / 已到期 / 在期（到期时刻、剩余、累计）。
+// vipReadout 一型的读数行：未开启 / 已到期 / 在期（到期时刻、剩余、累计）。累计按
+// 客户端口径显示天数（ui_vip_alltime「累计时间：N 天」）。
 func vipReadout(st *rolestate.RoleState, vipType int32, now int64) string {
 	name := vipTypeName(vipType)
 	end := st.Vip.End[vipType]
@@ -175,11 +170,11 @@ func vipReadout(st *rolestate.RoleState, vipType int32, now int64) string {
 		return name + " 未开启"
 	}
 	if end <= now {
-		return fmt.Sprintf("%s 已到期（%s）累计=%ds", name, time.Unix(end, 0).Format(time.DateTime), st.Vip.Total[vipType])
+		return fmt.Sprintf("%s 已到期（%s）累计=%dd", name, time.Unix(end, 0).Format(time.DateTime), st.VipTotalDays(vipType))
 	}
 	left := time.Duration(end-now) * time.Second
-	return fmt.Sprintf("%s end=%s 剩余=%dd%dh 累计=%ds", name, time.Unix(end, 0).Format(time.DateTime),
-		int(left.Hours())/24, int(left.Hours())%24, st.Vip.Total[vipType])
+	return fmt.Sprintf("%s end=%s 剩余=%dd%dh 累计=%dd", name, time.Unix(end, 0).Format(time.DateTime),
+		int(left.Hours())/24, int(left.Hours())%24, st.VipTotalDays(vipType))
 }
 
 // vipBrief gm state 快照用的紧凑读数（不含空格——面板 parseState 按空格切 key=value 段）。
@@ -224,7 +219,7 @@ func (s *Server) gmVipCommand(nc net.Conn, pl *Player, who string, fields []stri
 	}
 	if strings.EqualFold(fields[3], "off") {
 		s.vipOff(pl, vipType, "gm vip")
-		fmt.Fprintf(nc, ">gm vip: %s %s 已关闭（累计 %ds 保留，saved）\r", pl.Name, vipTypeName(vipType), st.Vip.Total[vipType])
+		fmt.Fprintf(nc, ">gm vip: %s %s 已关闭（累计 %dd 保留，saved）\r", pl.Name, vipTypeName(vipType), st.VipTotalDays(vipType))
 		return
 	}
 	days, err := strconv.Atoi(fields[3])

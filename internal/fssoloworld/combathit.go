@@ -150,6 +150,7 @@ func (s *Server) castEndFrames(pl *Player, def skilldata.Definition, sink *frame
 	}
 	if alsoTarget {
 		sink.priv("CurSkillTarget", entergen.ObjectValue(0, 0))
+		st.curTarget = 0 // 「值变才发」的水印同步清零（下一次受理照常重发）
 	}
 	// 施放期间的自身 buff 随收招摘掉（抓包 738.115：CurSkillID="" → m169 摘
 	// buf_fixed_red → BufferInfo3="" → CantBeSkillLocked=0）。
@@ -214,6 +215,16 @@ func (s *Server) resolveSkillHit(pl *Player, def skilldata.Definition, cast skil
 		}
 		return
 	}
+	if s.landsOnSelf(def, cast) {
+		// 以自己为目标的非伤害普技（三环套月 / 天马行空这一类）：不索敌，末拍落在自己身上
+		// （selfland.go）。受理时已按同一判定排好节拍，招式表没有判定节拍的按 500ms 兜底。
+		if index == len(plan.times) {
+			sink := s.sinkFor(pl)
+			s.selfLandFrame(pl, def, sink)
+			sink.flush()
+		}
+		return
+	}
 
 	players := s.skillPlayerTargets(pl, def, cast)
 	targets := s.skillTargetsLimit(pl, def, cast, hitRoom(def, len(players)))
@@ -221,8 +232,17 @@ func (s *Server) resolveSkillHit(pl *Player, def skilldata.Definition, cast skil
 	stagger := plan.staggers(index)
 	if index == 1 {
 		view, row := skillView(pl, def)
+		count := int32(len(players) + len(targets))
+		// 记下这一行此刻下发的值（自身落点按它判 CurTargetCount 要不要发，selfland.go）；本分支
+		// 照旧每次首击都发——官服是值变才发（队伍.pcapng A 线 31 帧），差一帧冗余，另案。
+		st.mu.Lock()
+		if st.tgtCount == nil {
+			st.tgtCount = map[string]int32{}
+		}
+		st.tgtCount[def.ID] = count
+		st.mu.Unlock()
 		sink.pri(entergen.ObjectPropertyFrame(view, row, 1, []entergen.IndexedProperty{
-			entergen.NamedProperty("CurTargetCount", entergen.Int32Value(int32(len(players)+len(targets))))}))
+			entergen.NamedProperty("CurTargetCount", entergen.Int32Value(count))}))
 	}
 	// 玩家目标：帧直接进主汇（排在 NPC 目标之前）；after 收帧汇冲掉之后才能做的事
 	//（松架 / 摘 buff / 自动起身）。
@@ -251,11 +271,19 @@ func (s *Server) resolveSkillHit(pl *Player, def skilldata.Definition, cast skil
 		}
 	}
 	if len(hit) == 0 && len(struck) == 0 {
-		// 本击无有效命中（目标闪避/已死亡）：施放就此收束，CurSkillID 与
-		// CurSkillTarget 同清（抓包 220.371 / 226.276）。
-		// 没带目标的招只清 CurSkillID（官服 B 线 3153.199：站在休克的人旁边空放
-		// 范围技，3153.575 只有 CurSkillID=""）。
-		s.castEndFrames(pl, def, sink, cast.hasTarget)
+		// 本击无有效命中（目标闪避/已死亡）：非 NoLimit 招施放就此收束，CurSkillID
+		// 与 CurSkillTarget 同清（抓包 220.371 / 226.276）；没带目标的招只清
+		// CurSkillID（官服 B 线 3153.199：站在休克的人旁边空放范围技，3153.575
+		// 只有 CurSkillID=""）。
+		// NoLimit（可移动）招不提前收束（用户 2026-12-15 裁决「空放也锁」；官服
+		// tjj07 七拍全被闪、招没断——pvp.go）：空放/被闪都撑到收招定时器，客户端
+		// 动画期间 canNoLimit 一直在，格挡闸全程有效。空拍也不发下面的 m205 命中
+		// 簇——官服 m205 全部带目标段，零目标形态没有样本，不造新方言。
+		if !def.NoLimit {
+			// 以自己为目标的招没有目标也清 CurSkillTarget（官服自身目标技收招一律清：队伍
+			// 1295.194 / 3036.350 / 3044.395）。
+			s.castEndFrames(pl, def, sink, cast.hasTarget || selfAimCast(def, cast))
+		}
 		sink.flush()
 		for _, run := range after {
 			run()
@@ -303,6 +331,7 @@ func (s *Server) resolveSkillHit(pl *Player, def skilldata.Definition, cast skil
 				landed = append(landed, item.f)
 			}
 			s.emitLockBuff(sink, pl, def, landed)
+			markSkillTarget(pl, 0)
 			sink.priv("CurSkillTarget", entergen.ObjectValue(0, 0))
 			sink.pubCustom(189, sink.playerObject())
 		}

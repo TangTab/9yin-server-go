@@ -660,7 +660,20 @@
           return v;
         };
         // 学习套路：套路下拉与「AI 玩家」同一份预设清单（gm bot taolus，静默取、不进
-        // 控制台；world gmskilllearn.go）。打开才加载、输入即过滤。
+        // 控制台；world gmskilllearn.go）。打开才加载、输入即过滤。清单按武器类型分类：
+        // 每套带 weapons（各招使用限制声明的兵器归类，主武器在前），下拉里同类连着、前面
+        // 插分组头；行首的武器下拉把清单收到一类（多兵器的套路每类都算）——它顶替这一行
+        // 的标签位，整行在 1360 宽的窗口里也摆得下。
+        const weaponSel = h("select", { class: "sel", "aria-label": "武器类型", title: "只列这一类武器的套路", style: "width:148px" }, [h("option", { value: "" }, ["武器：全部"])]);
+        let taolus = [];
+        // 武器下拉的选项：清单里出现过的类型（主武器序＝world 的清单排序）各几套；重取后
+        // 选着的那类没了就回「武器：全部」。旧版 world 的清单没有武器类型列 → 只有「武器：全部」。
+        const fillWeapons = () => {
+          const keep = weaponSel.value;
+          const groups = S.botWeaponGroups(taolus);
+          weaponSel.replaceChildren(h("option", { value: "" }, ["武器：全部"]), ...groups.map((g) => h("option", { value: g.name }, ["武器：" + g.name + "（" + g.count + "）"])));
+          weaponSel.value = groups.some((g) => g.name === keep) ? keep : "";
+        };
         const taoluCombo = UI.combo({
           value: "",
           placeholder: "选套路…（输入名字 / 键过滤）",
@@ -668,16 +681,21 @@
           unit: "个套路", kind: "套路", loading: "加载套路清单…", empty: "（没有套路——数据根缺 ini/Skill）",
           onToggle: popOut,
           onLoad: async (force) => {
-            const taolus = await S.loadBotTaolus(force);
+            taolus = await S.loadBotTaolus(force);
             if (!taolus.length && S.botTaolusError) throw new Error(S.botTaolusError);
+            fillWeapons();
             return taolus.map((t) => ({
               value: t.key,
               label: taoluOptLabel(t),
-              sub: (t.usable.length + t.rest.length) + " 招", // 真人整套都学：可出 + 不出的
-              search: t.key + " " + t.name,
+              sub: (t.weapons.length ? t.weapons.join("/") + " · " : "") + (t.usable.length + t.rest.length) + " 招", // 真人整套都学：可出 + 不出的
+              group: t.weapons[0] || "", // 分组头按主武器
+              weapons: t.weapons,
+              search: t.key + " " + t.name + " " + t.weapons.join(" "),
             }));
           },
+          where: (it) => !weaponSel.value || it.weapons.includes(weaponSel.value),
         });
+        weaponSel.addEventListener("change", () => taoluCombo.refresh());
         taoluCombo.el.style.width = "380px"; // 名字（键）要摆得下
         // 层数框留空＝各招满层
         const level = numInp("层数（空＝满层）", 150);
@@ -697,8 +715,8 @@
           title("grad", "重发视图", h("span", { class: "hint", style: "margin-left:8px" }, ["数据源 = roleState（nx_roles.role_state_json）"])),
           h("div", { class: "frow" }, [h("label", {}, ["视图"]), act("武学 View40", () => need() && send("gm view " + who() + " 40")), act("内功 View43", () => need() && send("gm view " + who() + " 43")), act("轻功 View46", () => need() && send("gm view " + who() + " 46"))]),
           title("sword", "学习套路", h("span", { class: "hint", style: "margin-left:8px" }, ["整套学会：没学的追加招式行，已学的改到指定层"])),
-          h("div", { class: "frow" }, [h("label", {}, ["套路"]), taoluCombo.el, level, act("学会套路", learn, "btn-primary"), act("已学招式", () => need() && send("gm skill " + who() + " list"))]),
-          h("div", { class: "hint" }, ["套路清单与「AI 玩家」同一份（gm bot taolus）；层数留空或 max＝各招满层，超出某招可修炼满层的按满层学；目标须在线，学会即下发并存档。"]),
+          h("div", { class: "frow" }, [weaponSel, taoluCombo.el, level, act("学会套路", learn, "btn-primary"), act("已学招式", () => need() && send("gm skill " + who() + " list"))]),
+          h("div", { class: "hint" }, ["套路清单与「AI 玩家」同一份（gm bot taolus），按武器类型分组（各招使用限制声明的兵器；一招都没声明的算徒手，暗器各亚类并成一类）；行首的武器下拉只看一类（括号里是能用这类武器的套数，多兵器的套路每类都算），输入框里也能按武器名过滤。层数留空或 max＝各招满层，超出某招可修炼满层的按满层学；目标须在线，学会即下发并存档。"]),
           title("plus", "增加资源", h("span", { class: "hint", style: "margin-left:8px" }, ["历练进五级槽起；修为直接加（潜能不动）；真气入账修炼中的经脉"])),
           h("div", { class: "frow" }, [h("label", {}, ["历练"]), lpPts, act("增加历练", () => {
             const v = amountOf(lpPts, "历练点数", 999);

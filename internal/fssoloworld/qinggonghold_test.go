@@ -278,19 +278,24 @@ func TestQingGongHoldShenXing(t *testing.T) {
 		t.Fatalf("两拍后轻功值 = %d，要 126", got)
 	}
 
-	// 普通池在扣点期间不回复（净消耗）。
+	// 普通池在扣点期间照常回复（官服形：每 3 秒一拍、按档 +10）。
 	prev := combatNow
 	clock := time.Now()
 	combatNow = func() time.Time { return clock }
 	t.Cleanup(func() { combatNow = prev })
 	s.CombatPump()
 	pl.combat.mu.Lock()
-	pl.combat.qgRegenNextAt = clock
+	pl.combat.qgRegenNextAt, pl.combat.qgRegenAcc = clock, 0
 	pl.combat.mu.Unlock()
-	clock = clock.Add(5 * qgRegenStepMS * time.Millisecond)
+	clock = clock.Add((qgRegenTickSteps - 1) * qgRegenStepMS * time.Millisecond)
 	s.CombatPump()
 	if got := qgNormalPool(pl); got != 126 {
-		t.Fatalf("按住期间普通池不应回复：轻功值 = %d，要 126", got)
+		t.Fatalf("一拍未到不应回复：轻功值 = %d，要 126", got)
+	}
+	clock = clock.Add(qgRegenStepMS * time.Millisecond)
+	s.CombatPump()
+	if got := qgNormalPool(pl); got != 136 {
+		t.Fatalf("按住期间普通池应照拍 +10：轻功值 = %d，要 136", got)
 	}
 
 	// 松开：m169 摘、提速收回（RunSpeedAdd 0 / 合速度回 3.9）。
@@ -303,19 +308,19 @@ func TestQingGongHoldShenXing(t *testing.T) {
 
 	// 松开之后在途的扣点定时器到点：作废（不再扣点）。
 	frames = qgCapture(t, pl, func() { timers.fire() })
-	if len(frames) != 0 || qgNormalPool(pl) != 126 {
+	if len(frames) != 0 || qgNormalPool(pl) != 136 {
 		t.Fatalf("松开后不应再扣点: %s pool=%d", qgFrameOps(frames), qgNormalPool(pl))
 	}
 
 	// 再按：重新计费。
 	frames = qgCapture(t, pl, func() { s.handleQingGongAction(pl, qgAction("qinggong_8", 1)) })
-	qgWantProp(t, frames, "QingGongPoint", 116)
+	qgWantProp(t, frames, "QingGongPoint", 126)
 	if !s.qgHasBuff(pl, qgTestFast) || link.hold != "qinggong_8" {
 		t.Fatalf("再按应重新受理: hold=%q", link.hold)
 	}
 	// 上一轮在途的扣点定时器（松开时已作废）与本轮的一起到点：只有本轮这一拍扣点。
 	frames = qgCapture(t, pl, func() { timers.fire() })
-	qgWantProp(t, frames, "QingGongPoint", 109)
+	qgWantProp(t, frames, "QingGongPoint", 119)
 
 	// 轻功值见底：扣点拍摘 buff、按住态结束，之后的拍不再排。
 	qgSetNormalPool(pl, 5)
@@ -490,12 +495,12 @@ func TestQingGongHoldDrainReducedToZero(t *testing.T) {
 	}
 	s.CombatPump()
 	pl.combat.mu.Lock()
-	pl.combat.qgRegenNextAt = clock
+	pl.combat.qgRegenNextAt, pl.combat.qgRegenAcc = clock, 0
 	pl.combat.mu.Unlock()
-	clock = clock.Add(5 * qgRegenStepMS * time.Millisecond)
+	clock = clock.Add(qgRegenTickSteps * qgRegenStepMS * time.Millisecond)
 	s.CombatPump()
-	if got := qgNormalPool(pl); got != 145 {
-		t.Fatalf("不扣点的状态在身普通池应照常回复：轻功值 = %d，要 145", got)
+	if got := qgNormalPool(pl); got != 150 {
+		t.Fatalf("不扣点的状态在身普通池应照常回复（3 秒一拍 +10）：轻功值 = %d，要 150", got)
 	}
 	frames = qgCapture(t, pl, func() { s.handleQingGongAction(pl, qgAction("qinggong_8", 0)) })
 	if !qgBuff169(t, frames, qgTestFast, true) || s.qgHasBuff(pl, qgTestFast) || link.hold != "" {
@@ -568,8 +573,8 @@ func qgHasProp(t *testing.T, frames [][]byte, name string) bool {
 // TestQingGongHoldLightBody 轻身术（qinggong_9 缓降）的按住全链路（用户「轻身术无效」：
 // 此前被排除在按住型之外，客户端连发 qinggong_9 1 服务端零应答）：按下扣 Consume＋挂
 // buf_qg_light、帧序按官服（点数帧 → 槽串 → m169 加）、不动速度位；按住期间连发不重复扣；
-// 每拍按它自己的 CCQGP −10；松开摘（m169 摘 → 清槽）、在途的拍作废；轻功值见底状态自动
-// 结束；缓降不在身的松开零应答、不清链。
+// 每拍按它自己的 CCQGP −10；松开摘（m169 摘 → 清槽）、在途的拍作废；空中反复按下 / 松开每次
+// 都重新受理；轻功值见底状态自动结束；缓降不在身的松开零应答、不清链。
 func TestQingGongHoldLightBody(t *testing.T) {
 	s, pl, timers := qgHoldFixture(t)
 	link := qgLinkOf(pl)
@@ -618,13 +623,23 @@ func TestQingGongHoldLightBody(t *testing.T) {
 		t.Fatalf("松开后不应再扣点: %s pool=%d", qgFrameOps(frames), qgNormalPool(pl))
 	}
 
-	// 再按：重新计费；轻功值见底状态自动结束。
-	s.handleQingGongAction(pl, qgAction("qinggong_9", 1))
-	if got := qgNormalPool(pl); got != 120 || link.hold != "qinggong_9" {
-		t.Fatalf("再按应重新受理: pool=%d hold=%q", got, link.hold)
+	// 空中反复「按下 → 松开 → 再按下」：每次按下都重新受理（各扣 10、重挂缓降），松开即摘
+	//（官服 13 段按住各以 −10 起、以松开收）。
+	for i, want := range []int{120, 110, 100} {
+		frames = qgCapture(t, pl, func() { s.handleQingGongAction(pl, qgAction("qinggong_9", 1)) })
+		if !qgBuff169(t, frames, light, false) || !s.qgHasBuff(pl, light) || qgNormalPool(pl) != want {
+			t.Fatalf("第 %d 次再按应重新受理: pool=%d（要 %d）hold=%q %s", i+1, qgNormalPool(pl), want, link.hold, qgFrameOps(frames))
+		}
+		frames = qgCapture(t, pl, func() { s.handleQingGongAction(pl, qgAction("qinggong_9", 0)) })
+		if !qgBuff169(t, frames, light, true) || s.qgHasBuff(pl, light) || link.hold != "" {
+			t.Fatalf("第 %d 次松开应摘缓降: %s hold=%q", i+1, qgFrameOps(frames), link.hold)
+		}
 	}
+
+	// 再按后轻功值见底状态自动结束（前几轮在途的拍作废，只有本轮这一拍扣）。
+	s.handleQingGongAction(pl, qgAction("qinggong_9", 1)) // 100 → 90
 	qgSetNormalPool(pl, 8)
-	frames = qgCapture(t, pl, func() { timers.fireOne() })
+	frames = qgCapture(t, pl, func() { timers.fire() })
 	qgWantProp(t, frames, "QingGongPoint", 0)
 	if !qgBuff169(t, frames, light, true) || s.qgHasBuff(pl, light) || link.hold != "" {
 		t.Fatalf("轻功值耗尽应结束状态: %s hold=%q", qgFrameOps(frames), link.hold)

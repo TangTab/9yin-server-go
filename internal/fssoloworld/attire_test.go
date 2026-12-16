@@ -85,6 +85,12 @@ func attireFixture(t *testing.T) (*Server, *Player) {
 	}
 	s.registerAttire()
 	s.registerEquipPanel()
+	// 真收藏记账下只有收藏过的图纸绑得上：夹具按 gm attire grantall 的口径把本性别图纸全收藏
+	//（收藏记账本身见 attireaccount_test.go）。
+	pl.roleState.AttireCollected = map[string]int32{}
+	for _, id := range s.attireCatalogOf().IDsForSex(1) {
+		pl.roleState.AttireCollected[id] = 1
+	}
 	return s, pl
 }
 
@@ -141,12 +147,13 @@ func TestAttireCatalogAndHooks(t *testing.T) {
 	if ids := catalog.IDsForSex(2); strings.Join(ids, ",") != "Tab_g_cloth0001,Tab_g_helmet0001" {
 		t.Fatalf("女图纸=%v", ids)
 	}
-	// 帧层取面已登记：整推按性别；行帧 / 模型按图纸取外观包。
-	frames, err := entergen.BlendCollectFramesFor(pl.entergenIdentity(), 1)
+	// 帧层取面已登记：整推按性别（OWN 取存档的收藏件数，这里一张没收藏 → 全 0）；行帧 /
+	// 模型按图纸取外观包。
+	frames, err := entergen.BlendCollectFramesFor(pl.entergenIdentity(), 1, nil)
 	if err != nil || attireRecordRows(frames, 179) != 3 {
 		t.Fatalf("男号 blend_collect_rec 行数异常：%v %v", err, frames)
 	}
-	if frames, err := entergen.BlendCollectFramesFor(pl.entergenIdentity(), 2); err != nil || attireRecordRows(frames, 179) != 2 {
+	if frames, err := entergen.BlendCollectFramesFor(pl.entergenIdentity(), 2, nil); err != nil || attireRecordRows(frames, 179) != 2 {
 		t.Fatalf("女号 blend_collect_rec 行数异常：%v", err)
 	}
 	pl.roleState.Equips[0].Blend = "Tab_b_cloth0001"

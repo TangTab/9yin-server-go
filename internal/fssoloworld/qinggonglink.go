@@ -303,6 +303,7 @@ func (s *Server) qgAcceptRush(pl *Player, name string, facing float64, hasFacing
 	b.prop("CurSkillID", entergen.StringValue(name))
 	b.prop("CurIsAirSkill", entergen.ByteValue(2))
 	b.prop("CurSkillTarget", entergen.ObjectValue(b.ident.objectID, b.ident.ownerID))
+	markSkillTarget(pl, uint64(b.ident.objectID)|uint64(b.ident.ownerID)<<32)
 	// 冷却行 36（段 1/2）/ 37（段 3）：0x11 零行 → 0x13×4（col2−col1 恒 1000ms；
 	// 缺它客户端认为空中技能不可用，按空格回落重新腾跃）。
 	b.frames = append(b.frames, s.qgRushCooldownFrames(pl, name, seg)...)
@@ -394,6 +395,7 @@ func (s *Server) qgSegmentEnd(pl *Player, name string) {
 	// BufferInfo 槽串在 m169 之前（addBuff 的本人前导帧序）。
 	b.frames = append(b.frames, s.qgAddBuffFrames(pl, buffQGGliding, glidingBuffMS, 1)...)
 	b.prop("CurSkillTarget", entergen.ObjectValue(0, 0))
+	markSkillTarget(pl, 0)
 	if b.err != nil {
 		s.trace("qinggong: 段结束组编码失败 client=%d: %v", pl.Conn1, b.err)
 		return

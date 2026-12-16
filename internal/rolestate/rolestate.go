@@ -334,6 +334,10 @@ type RoleState struct {
 	// AttireSuits 梳妆阁套装槽（记录表 blend_collect_suit 四行的数据源：
 	// "图纸cfg,图纸cfg,…"，空串＝空槽；精修功能，fssoloworld/attire.go）。
 	AttireSuits [4]string `json:"attireSuits,omitzero"`
+	// AttireCollected 梳妆阁已收藏的图纸（记录表 blend_collect_rec 的 OWNNUM 列：图纸
+	// ConfigID → 收藏件数；没有的图纸＝未收藏）。右键图纸收藏（C2S 685 / msg31）累加；
+	// 拓印得的图纸道具先收藏才入账（fssoloworld/attirecollect.go）。
+	AttireCollected map[string]int32 `json:"attireCollected,omitempty"`
 	// Body 小体格（fssoloworld/bodysize.go）：体型 / 体型值与小体格期间收起的成人
 	// 装备。零值＝没吃过体型药（按性别取常服体型）。全零不落盘。
 	Body BodyState `json:"body,omitzero"`

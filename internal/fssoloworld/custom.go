@@ -63,11 +63,13 @@ const (
 	clientCustomCheckedSelect   int32 = 305 // 返回选择角色 [305, 1 预检|0 确认]（selectreturn.go）
 )
 
-// 梳妆阁（attire.go / attirecollect.go）：保存形象 / 显示档位 / 右键图纸收藏。
+// 梳妆阁（attire.go / attirecollect.go / attirecopy.go）：保存形象 / 显示档位 / 右键图纸
+// 收藏 / 拓印。
 const (
 	clientCustomAttireEquipBlend  int32 = 692
 	clientCustomShowEquipType     int32 = 61
 	clientCustomBeginCollectEquip int32 = 685
+	clientCustomAttireEquipCopy   int32 = 689
 )
 
 // 风物志 / 身份装（card.go / fashion.go）：卡牌穿脱、保存形象、卡牌技能；时装穿脱、激活。
@@ -238,9 +240,15 @@ func (s *Server) dispatchCustom(pl *Player, message entergen.CustomInbound) {
 		}
 	case clientCustomBeginCollectEquip:
 		// msg685 右键换装图纸收藏进梳妆阁（form_bag_func do_equipblend_collect →
-		// custom_equipblend_collect）：校验图纸 + 扣件（attirecollect.go）。
+		// custom_equipblend_collect）：校验图纸 + 扣件 + 记账 + 提示（attirecollect.go）。
 		if s.requireRoleState(pl, id) {
 			s.handleAttireCollectBlueprint(pl, message)
+		}
+	case clientCustomAttireEquipCopy:
+		// msg689 梳妆阁拓印（form_attire_copy → custom_attire_equip_copy_msg）：装备外观
+		// 印成图纸道具，扣官银 / 拓印凭证（attirecopy.go）。
+		if s.requireRoleState(pl, id) {
+			s.handleAttireEquipCopy(pl, message)
 		}
 	case clientCustomCard:
 		// msg180 风物志卡牌（form_card_* → custom_card）：穿 / 脱 / 保存形象 /

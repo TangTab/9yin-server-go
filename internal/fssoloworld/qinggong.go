@@ -93,7 +93,6 @@ const (
 // 两池常量（§八）。
 const (
 	qgPoolBaseMax      = 150 // 两条池的基线上限（0x0D / 物理流同值）
-	qgRegenPerSecond   = 5   // 5 点/秒（官服 vital 695 序列 40→45→…→100 实证）
 	qgRegenStepMS      = 200 // 200ms 步进
 	qgSitBonusPeriodMS = 2000
 	qgSitBonusBase     = 5  // 打坐每 2 秒 +（5＋gjskill_001 层）
@@ -101,6 +100,8 @@ const (
 	qgConsumeEpsilon   = 1e-6
 	// qgRegenMaxSteps 一拍最多结算的步数（长静默后不一次性补满）。
 	qgRegenMaxSteps = 100
+	// qgRegenTickSteps 普通池一拍的步数＝3 秒（官服转储：回复帧间隔约 3.0 秒）。
+	qgRegenTickSteps = 3000 / qgRegenStepMS
 )
 
 // qgEntry228Default 腾跃入场 m228 [19][20][6] 指令组开关（§十四.3 曾默认关：
@@ -474,14 +475,19 @@ func (s *Server) pushQingGongVitals(pl *Player) int {
 	return 1
 }
 
-// qgGJMaxAdd 高阶池上限加成＝秘策（gjskill_001）层 × 20；没学 0（目录里查得到的
-// 实例没学时层是目录初始层，不能直接乘）。
-func (s *Server) qgGJMaxAdd(state *rolestate.RoleState) int32 {
+// qgSecretLevel 秘策（gjskill_001）的当前层，没学 0。高阶池上限加成（层 × 20）与打坐
+// 加成（每 2 秒 ＋层）都从它来。目录里查得到的实例没学时层是目录初始层，不能直接取。
+func qgSecretLevel(state *rolestate.RoleState) int32 {
 	const secretSkill = "QG_JH_gjskill_001"
 	if !qgLearned(state, secretSkill) {
 		return 0
 	}
-	return qgSkillLevelOf(state, secretSkill) * qgGJMaxAddPerLevel
+	return qgSkillLevelOf(state, secretSkill)
+}
+
+// qgGJMaxAdd 高阶池上限加成＝秘策层 × 20（＝逐层属性包 MaxGJQingGongPointAdd）。
+func (s *Server) qgGJMaxAdd(state *rolestate.RoleState) int32 {
+	return qgSecretLevel(state) * qgGJMaxAddPerLevel
 }
 
 // qgGJMax 高阶池上限（150 ＋ 加成）。

@@ -68,9 +68,11 @@
       info: { label: "看行", args: [NUM("view"), NUM("slot")] },
       reroll: { label: "重掷", args: [NUM("view"), NUM("slot")] },
     })] },
-    { name: "attire", usage: "gm attire <who> list | bind <uid> <configID> | unbind <uid>", desc: "梳妆阁图纸：看件 / 绑定 / 解绑", args: [WHO, SUB({
+    { name: "attire", usage: "gm attire <who> list | collect <configID> [n] | grantall | bind <uid> <configID> | unbind <uid>", desc: "梳妆阁图纸：看件 / 收藏 / 全收藏 / 绑定 / 解绑", args: [WHO, SUB({
       list: { label: "看身上的件与图纸", args: [] },
-      bind: { label: "绑图纸（同 692 校验，重推行与外观）", args: [TEXT("件 uid（UniqueID）"), TEXT("图纸 configID")] },
+      collect: { label: "收藏一张（改格 OWN / ACTIVE；存量号补收藏用）", args: [TEXT("图纸 configID"), OPT(NUM("件数 1..9999", 1))] },
+      grantall: { label: "本性别图纸全部收藏（整表重推）", args: [] },
+      bind: { label: "绑图纸（同 692 校验：要收藏过；重推行与外观）", args: [TEXT("件 uid（UniqueID）"), TEXT("图纸 configID")] },
       unbind: { label: "解绑", args: [TEXT("件 uid（UniqueID）")] },
     })] },
     { name: "card", usage: "gm card <who> list | grantall | equip <卡号> | unequip [卡号] | give <卡号> | hair <卡号> | push", desc: "风物志卡牌：看收集 / 一键全收集 / 穿脱 / 发卡牌道具（与服饰分开的头发跟着发图纸）/ 只发头发图纸 / 重推记录表", args: [WHO, SUB({

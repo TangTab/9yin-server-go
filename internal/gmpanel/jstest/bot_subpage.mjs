@@ -112,7 +112,23 @@ const click = async (view, label) => {
     key: "cs_wd_tjj", name: "太极剑",
     usable: [{ id: "CS_wd_tjj04", name: "燕子掠波", reason: "" }],
     rest: [{ id: "CS_wd_tjj01", name: "", reason: "锁定技" }, { id: "CS_wd_tjj02", name: "天马行空", reason: "无伤害包" }],
-  }], "gm bot taolus 行解析（带前导 >、空名、原因）");
+    weapons: [],
+  }], "gm bot taolus 行解析（旧版 world 的 6 列：带前导 >、空名、原因；没有武器类型列 → weapons 空）");
+  // 第 7 列武器类型（world botconfig.go：各招使用限制声明的兵器归类，主武器在前，`/` 连接）
+  const TAOLUS7 = S.parseBotTaolus([
+    "gm bot taolus: 4 个套路",
+    "cs_sl_djgq|太祖长拳|3|1|CS_sl_djgq02:拨草寻蛇|CS_sl_djgq01::锁定技|徒手",
+    "cs_tm_jsc|金蛇刺|1|2|CS_tm_jsc01:金蛇吐信|CS_tm_jsc02::锁定技|匕首/暗器",
+    "cs_wd_tjj|太极剑|1|2|CS_wd_tjj04:燕子掠波|CS_wd_tjj01::锁定技|单剑",
+    "cs_x|没有限制表|1|0|CS_x01:甲||",
+  ]);
+  eq(TAOLUS7.map((t) => t.weapons), [["徒手"], ["匕首", "暗器"], ["单剑"], []], "第 7 列武器类型：`/` 连接、主武器在前；空列 → []");
+  eq(TAOLUS7[2].usable, [{ id: "CS_wd_tjj04", name: "燕子掠波", reason: "" }], "多了第 7 列不影响前 6 列的位置");
+  // 组序＝主武器的首见序（与 world 的清单排序、下拉的分组头同序）；只作副武器出现的类型排在后面
+  eq(S.botWeaponGroups(TAOLUS7), [{ name: "徒手", count: 1 }, { name: "匕首", count: 1 }, { name: "单剑", count: 1 }, { name: "暗器", count: 1 }],
+    "武器类型分组：按主武器序，多兵器的套路每类各记一次，只作副武器的暗器排最后");
+  eq(S.botWeaponGroups([]), [], "空清单没有分组");
+  eq(S.botWeaponGroups(S.parseBotTaolus(["gm bot taolus: 1 个套路", "cs_wd_tjj|太极剑|1|0|CS_wd_tjj04:燕子掠波|"])), [], "旧版 world 的 6 列清单没有分组");
   eq(S.parseBotList(["gm bot: no bots", "usage: gm bot ...", "echo 不可达"]), [], "非清单行不成行");
   eq(S.parseBotList(LIST), [
     { name: "太极剑客", mode: "follow", state: "stand", hp: 5200, maxHP: 5200, target: "0x0", pos: "(100,200)", skills: 4, taolu: "cs_wd_tjj", ngID: "ng_wd_001", ngName: "两仪护心功", ngLevel: "36/36" },

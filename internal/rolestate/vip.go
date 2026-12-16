@@ -17,12 +17,14 @@ const (
 
 	// vipDaySeconds 一天的秒数。
 	vipDaySeconds int64 = 86400
-	// vipTotalCap 累计秒数上限（vip_info_rec 的 VIR_TOTAL_TIME 是 int32 列）。
+	// vipTotalCap 累计秒数上限（存档口径；VipAddDays 只按整天累加，折算天后
+	// 远够 int32 列——见 VipTotalDays）。
 	vipTotalCap int64 = math.MaxInt32
 )
 
 // Vip 名俊 / 精修的玩家状态：End 到期 epoch 秒（0＝从未开启或已直关）；
-// Total 累计开启秒数（关闭不清——客户端「累计名俊时间」的显示源）。
+// Total 累计开启秒数（关闭不清——客户端「累计名俊时间」的显示源；下发折算天，
+// 见 VipTotalDays）。
 type Vip struct {
 	End   [VipTypeCount]int64 `json:"end"`
 	Total [VipTypeCount]int64 `json:"total"`
@@ -54,6 +56,17 @@ func (s *RoleState) VipAddDays(t int32, days int32, nowUnix int64) int64 {
 	s.Vip.End[i] = base + int64(days)*vipDaySeconds
 	s.Vip.Total[i] = min(s.Vip.Total[i]+int64(days)*vipDaySeconds, vipTotalCap)
 	return s.Vip.End[i]
+}
+
+// VipTotalDays 累计开启天数（帧层 / 读数的下发口径）。客户端 form_vip_info.lua
+// set_vip_time 把 vip_info_rec 的 VIR_TOTAL_TIME 直接填进 ui_vip_alltime
+// 「江湖名俊累计时间：{@0:days} 天」——官服大号包该列样本＝38（2017 年到期
+// 的号，38 天）；存档仍是秒（VipAddDays 只按整天累加），取值时折算。
+func (s *RoleState) VipTotalDays(t int32) int64 {
+	if i := vipIndex(t); i >= 0 {
+		return s.Vip.Total[i] / vipDaySeconds
+	}
+	return 0
 }
 
 // VipActive 该 VIP 型此刻是否在期（End > now）；型越界 false。

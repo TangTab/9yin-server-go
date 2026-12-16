@@ -62,6 +62,13 @@ type BuffDefinition struct {
 	// 轻功状态 buff 在身时每 EffectTimer 按它扣（负）／回（正）轻功值——神行
 	// buf_qg_fast L1 是 −7 / 1000ms，轻身 buf_qg_light 是 −10。0＝不碰轻功值。
 	CCQGP float64
+	// CCMP 每拍增减的内力（逐级行；EffectType=3 时每 EffectTimer 一次），正回负扣：
+	// CCMPType=0 定点（buff_yaopinmp0001「每2秒回复内力3」）、1 当前内力的百分比
+	// （buff_tg05_085「损失90%当前内力」）、2 内力上限的百分比（三环套月 buf_CS_wd_tjj03
+	// L1 是 3 / 1000ms：队伍.pcapng 3037.361 起每秒 +⌊331×3%⌋＝9）。0＝不碰内力。
+	// 类型列在静态包行，数值在逐级行。
+	CCMP     float64
+	CCMPType int
 }
 
 type buffKey struct {
@@ -171,6 +178,7 @@ func (c *Catalog) compileBuff(id string, level int) (def BuffDefinition, err err
 	def.LeaveSceneClear = static.flag("LeaveSceneClear")
 	def.EventProcess = static.int("EventProcess", 0)
 	def.LuaScript = static.text("LuaScript")
+	def.CCMPType = static.int("CCMPType", 0)
 
 	// 逐级行：静态行 Min..MaxVarPropNo 内取 Level 相符者。
 	if varPropNo, _, ok := pickVarProp(c.table(fileBuffVar),
@@ -183,6 +191,7 @@ func (c *Catalog) compileBuff(id string, level int) (def BuffDefinition, err err
 		def.HitCount = properties.int("HitCount", 0)
 		def.EffectRange = properties.int("EffectRange", 0)
 		def.CCQGP = properties.float("CCQGP", 0)
+		def.CCMP = properties.float("CCMP", 0)
 		// 事件包逐级行才带（真实树 Buff_VarProp 20,186 行、buff_static 全表
 		// 0 行），静态行的值作回落。
 		def.EventProcess = properties.int("EventProcess", def.EventProcess)

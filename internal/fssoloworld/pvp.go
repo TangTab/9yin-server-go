@@ -841,6 +841,7 @@ func (s *Server) cancelCastLocked(victim *Player, vst *combatState, clearTarget 
 	}
 	if clearTarget {
 		b.prop("CurSkillTarget", entergen.ObjectValue(0, 0))
+		vst.curTarget = 0 // 「值变才发」的水印同步清零（下一次受理照常重发）
 	}
 	if vst.locked {
 		b.prop("CantMove", entergen.ByteValue(0))

@@ -92,7 +92,8 @@ func TestVipInfoRowFramesMatchOfficial(t *testing.T) {
 	}
 }
 
-// 在期行：在期位 1、到期秒 / 累计秒各就各位；过期 / 未开通 0。
+// 在期行：在期位 1、到期秒 / 累计天各就各位；过期 / 未开通 0。累计列按官服口径
+// 发天数（大号包样本 38；ui_vip_alltime 直接显示「N 天」）——存档 2592000s → 30。
 func TestVipInfoRowCellsValues(t *testing.T) {
 	var st rolestate.RoleState
 	now := int64(1_800_000_000)
@@ -101,7 +102,7 @@ func TestVipInfoRowCellsValues(t *testing.T) {
 	if len(cells) != 7 {
 		t.Fatalf("列数 = %d, want 7", len(cells))
 	}
-	if *cells[0].Byte != 1 || *cells[1].Byte != 1 || *cells[2].Int64 != now+86400 || *cells[4].Int != 2592000 {
+	if *cells[0].Byte != 1 || *cells[1].Byte != 1 || *cells[2].Int64 != now+86400 || *cells[4].Int != 30 {
 		t.Fatalf("名俊在期行 = %+v", cells)
 	}
 	expired := VipInfoRowCells(&st, rolestate.VipTypeNormal, now+86400)
@@ -117,8 +118,8 @@ func TestVipInfoRowCellsValues(t *testing.T) {
 	}
 }
 
-// 运行期变更：行号＝型－1，三格各一帧，次序 到期秒 → 累计秒 → 在期标志（标志格最后，
-// 客户端表绑定只认它刷 UI）。
+// 运行期变更：行号＝型－1，三格各一帧，次序 到期秒 → 累计天 → 在期标志（标志格最后，
+// 客户端表绑定只认它刷 UI）。累计格发天数（存档 2592000s → 30 天）。
 func TestVipInfoChangeFrames(t *testing.T) {
 	var st rolestate.RoleState
 	now := int64(1_800_000_000)
@@ -151,7 +152,7 @@ func TestVipInfoChangeFrames(t *testing.T) {
 		}
 		got = append(got, grid{row, col, value})
 	}
-	want := []grid{{0, vipColValidTime, now + 30*86400}, {0, vipColTotalTime, 2592000}, {0, vipColStatus, 1}}
+	want := []grid{{0, vipColValidTime, now + 30*86400}, {0, vipColTotalTime, 30}, {0, vipColStatus, 1}}
 	if !slices.Equal(got, want) {
 		t.Fatalf("改格 = %+v, want %+v", got, want)
 	}

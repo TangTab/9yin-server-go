@@ -352,12 +352,14 @@
   }
 
   // parseBotTaolus `gm bot taolus`（AI 玩家的套路预设；world botconfig.go gmBotTaolus）
-  // 的应答行 → [{key, name, usable:[{id, name}], rest:[{id, name, reason}]}]。行方言
+  // 的应答行 → [{key, name, usable:[{id, name}], rest:[{id, name, reason}], weapons:[…]}]。行方言
   //（面板 echocli 已剥前导 >）：
   //   `gm bot taolus: N 个套路`                    计数头
-  //   `键|名|可出数|不出数|id:名,…|id:名:原因,…`    一行一套
-  // 招式项恒为 `id:名[:原因]`（名 / 原因可空；名里的 | , : 已换成全角）。以计数头为
-  // 界：world 的用法行、面板的错误文本都不成行。纯函数。
+  //   `键|名|可出数|不出数|id:名,…|id:名:原因,…|武器类型`   一行一套
+  // 招式项恒为 `id:名[:原因]`（名 / 原因可空；名里的 | , : 已换成全角）。第 7 列武器类型＝
+  // 各招使用限制声明的兵器归类（徒手 / 单剑 / …，多兵器的主武器在前，`/` 连接）；旧版 world
+  // 只回 6 列、使用限制表缺席回空列——都解析成 weapons: []（面板不分组）。以计数头为界：
+  // world 的用法行、面板的错误文本都不成行。纯函数。
   function parseBotTaolus(lines) {
     const all = (lines || []).map((line) => String(line).replace(/^>/, "").replace(/\r+$/, ""));
     if (!all.some((line) => /^gm bot taolus: \d+ 个套路$/.test(line.trim()))) return [];
@@ -369,9 +371,33 @@
     const out = [];
     for (const line of all) {
       const f = line.split("|");
-      if (f.length !== 6 || !/^[\w.-]+$/.test(f[0]) || !/^\d+$/.test(f[2]) || !/^\d+$/.test(f[3])) continue;
-      out.push({ key: f[0], name: f[1] || f[0], usable: split(f[4]), rest: split(f[5]) });
+      if ((f.length !== 6 && f.length !== 7) || !/^[\w.-]+$/.test(f[0]) || !/^\d+$/.test(f[2]) || !/^\d+$/.test(f[3])) continue;
+      out.push({
+        key: f[0], name: f[1] || f[0], usable: split(f[4]), rest: split(f[5]),
+        weapons: (f[6] || "").split("/").map((w) => w.trim()).filter(Boolean),
+      });
     }
+    return out;
+  }
+
+  // botWeaponGroups 套路清单的武器类型（「学习套路」下拉的武器筛选用）：按清单里的主武器
+  // 首见序（world 已按主武器排序：徒手 → 单刀 → 单剑 → …，与下拉里的分组头同序）列出各套路
+  // 的 weapons 里出现过的类型 → [{name, count}]；只作为副武器出现的类型排在后面。
+  // count＝用到这一类的套路数（多兵器的套路每类各记一次）。清单没有武器类型列（旧版 world）
+  // 回空表。纯函数。
+  function botWeaponGroups(taolus) {
+    const out = [], seen = new Map();
+    const add = (w) => {
+      let g = seen.get(w);
+      if (!g) {
+        g = { name: w, count: 0 };
+        seen.set(w, g);
+        out.push(g);
+      }
+      return g;
+    };
+    for (const t of taolus || []) if (t.weapons && t.weapons[0]) add(t.weapons[0]);
+    for (const t of taolus || []) for (const w of t.weapons || []) add(w).count += 1;
     return out;
   }
 
@@ -593,7 +619,7 @@
     parseCounts, worldShort, alertTypeLabel, groupScenes, parsePos, parseState, parseXAdd, fmtXAdd, parsePanel, statePanelRows, stateCells,
     PROP_CN, LOGIC_CN, PK_CN, levelOf, parseLogLine, fmtLogDT, appendedSince, parseRatioLines, parseLootLine, parseTaoluLines, parseJingmaiInfo, parseCloneList,
     parseNgBookLines, groupNgBooks, ngLevelState, ngAggregate, parseNgLearned,
-    parseBotTaolus, parseBotList, parseBagLines, fmtBagRemain, bagDurability, BAG_PAGE_CN, BAG_QUALITY_CN,
+    parseBotTaolus, botWeaponGroups, parseBotList, parseBagLines, fmtBagRemain, bagDurability, BAG_PAGE_CN, BAG_QUALITY_CN,
     SCENE_PRESETS, ALERT_TYPES,
 
     /* ---- 派生 ---- */
@@ -894,7 +920,7 @@
     },
 
     /* ---- AI 玩家的套路预设（world echo gm bot taolus；无目标玩家） ---- */
-    botTaolus: null, // [{key, name, usable, rest}]（null = 还没取到）
+    botTaolus: null, // [{key, name, usable, rest, weapons}]（null = 还没取到；weapons 按主武器排序）
     botTaolusError: "",
     // loadBotTaolus 清单取一次就常驻（技能产物 + 客户端字表，world 重启前不会变）；
     // 失败只记 botTaolusError、回空表（不抛），下次调用再试。world 冷启动后头一回

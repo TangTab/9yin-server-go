@@ -373,7 +373,7 @@ func (s *Server) reentryReady(pl *Player, pending *sceneSwitchState) {
 	}
 	// 梳妆阁图纸记录表（blend_collect_rec）：玩家对象随 0x0C 重建，就绪簇同位重推
 	//（attire.go；没有图纸目录零帧）。
-	if frames, err := entergen.BlendCollectFramesFor(ctx.Identity, pl.roleState.Sex); err == nil {
+	if frames, err := entergen.BlendCollectFramesFor(ctx.Identity, pl.roleState.Sex, pl.roleState.AttireCollected); err == nil {
 		for _, frame := range frames {
 			s.sendToClient(pl, frame)
 			sent++

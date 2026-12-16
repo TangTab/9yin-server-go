@@ -11,12 +11,14 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
 	"github.com/lizhanyin/9yin-server-go/internal/script"
+	"github.com/lizhanyin/9yin-server-go/internal/skilldata"
 )
 
 // botGM 走 echo 的 GM 命令通道发一条命令，收回全部应答（带 `>` 前缀的原样）。
@@ -164,7 +166,7 @@ func TestBotTaoluCatalog(t *testing.T) {
 	if _, err := s.botProfileOf(botConfig{skills: []string{"猛虎推山"}}); err == nil {
 		t.Fatal("没有字表时不该认得招式名")
 	}
-	// 目录查询的行方言：首行总数、每行 6 列、末行 end。
+	// 目录查询的行方言：首行总数、每行 7 列、末行 end。
 	lines := botLines(botGM(t, s, "bot", "taolus"))
 	if len(lines) != len(c.taolus)+2 || !strings.HasPrefix(lines[0], fmt.Sprintf("gm bot taolus: %d 个套路", len(c.taolus))) {
 		t.Fatalf("gm bot taolus 首行 / 行数：%d 行，首行 %q", len(lines), lines[0])
@@ -173,18 +175,118 @@ func TestBotTaoluCatalog(t *testing.T) {
 		t.Fatalf("末行应为 end：%q", lines[len(lines)-1])
 	}
 	for _, line := range lines[1 : len(lines)-1] {
-		if fields := strings.Split(line, "|"); len(fields) != 6 {
-			t.Errorf("gm bot taolus 的行应 6 列：%q", line)
+		if fields := strings.Split(line, "|"); len(fields) != 7 {
+			t.Errorf("gm bot taolus 的行应 7 列：%q", line)
 		}
 	}
 	if !botHasLinePrefix(lines, "cs_jh_cqgf|cs_jh_cqgf|4|4|CS_jh_cqgf02:,CS_jh_cqgf04:,CS_jh_cqgf06:,CS_jh_cqgf07:|CS_jh_cqgf01::锁定技,CS_jh_cqgf01a::冲锋技,") {
 		t.Fatalf("粗浅功夫的预设行：%q", lines)
+	}
+	// 末列＝武器类型（各招 UseLimit 声明的兵器归类，主武器在前）；清单按主武器排序——
+	// 徒手（粗浅功夫）→ 单刀 → 单剑（太极剑）→ … 匕首（金蛇刺：匕首 6 招、飞镖 1 招）。
+	if !botHasLinePrefix(lines, "cs_jh_cqgf|cs_jh_cqgf|4|4|CS_jh_cqgf02:,CS_jh_cqgf04:,CS_jh_cqgf06:,CS_jh_cqgf07:|") || !botHasLineSuffix(lines, "cs_jh_cqgf|", "|徒手") {
+		t.Errorf("粗浅功夫的预设行（带武器类型列）：%q", lines)
+	}
+	if !botHasLinePrefix(lines, "cs_wd_tjj|cs_wd_tjj|") || c.find("cs_wd_tjj").weaponNames() != "单剑" {
+		t.Errorf("太极剑的武器类型应为单剑：%q", c.find("cs_wd_tjj").weaponNames())
+	}
+	if !botHasLinePrefix(lines, "cs_tm_jsc|cs_tm_jsc|") || c.find("cs_tm_jsc").weaponNames() != "匕首/暗器" {
+		t.Errorf("金蛇刺的武器类型应为主武器匕首在前：%q", c.find("cs_tm_jsc").weaponNames())
+	}
+	at := func(key string) int {
+		for i, line := range lines {
+			if strings.HasPrefix(line, key+"|") {
+				return i
+			}
+		}
+		return -1
+	}
+	if !(at("cs_jh_cqgf") < at("cs_base_pgd") && at("cs_base_pgd") < at("cs_wd_tjj") && at("cs_wd_tjj") < at("cs_tm_jsc")) {
+		t.Errorf("清单应按主武器排序（徒手 → 单刀 → 单剑 → … 匕首）：徒手 %d、单刀 %d、单剑 %d、匕首 %d",
+			at("cs_jh_cqgf"), at("cs_base_pgd"), at("cs_wd_tjj"), at("cs_tm_jsc"))
+	}
+	// 同一类里仍是键序
+	for i := 1; i < len(c.taolus); i++ {
+		if a, b := &c.taolus[i-1], &c.taolus[i]; a.weaponRank() == b.weaponRank() && a.key > b.key {
+			t.Errorf("同类里应按键序：%s 排在 %s 前", b.key, a.key)
+		}
+	}
+}
+
+// TestBotTaoluWeapons 套路的武器类型（botTaoluWeapons）：各招声明归类的并集、主武器在前
+// （招最多的一类，平手取招序在前的）、暗器亚类并成一类且一招只记一次、一招都没声明＝徒手、
+// 使用限制表缺席＝ nil（行里空列）。
+func TestBotTaoluWeapons(t *testing.T) {
+	limits := &skilldata.UseLimitCatalog{ByID: map[string]skilldata.UseLimitPack{
+		"1":   {ID: "1", NeedWeaponTypes: []int32{101}},
+		"2":   {ID: "2", NeedWeaponTypes: []int32{102}},
+		"3":   {ID: "3", NeedWeaponTypes: []int32{103}},
+		"11":  {ID: "11", NeedWeaponTypes: []int32{111, 112, 113, 114, 115}}, // 暗器手法：一招声明五件
+		"130": {ID: "130", NeedWeaponTypes: []int32{130}},                    // 表外的兵器
+		"9":   {ID: "9"},                                                     // 没有武器声明的包（LogicState）
+	}}
+	skills := func(ids ...string) []botSkillEntry {
+		out := make([]botSkillEntry, 0, len(ids))
+		for _, id := range ids {
+			out = append(out, botSkillEntry{id: id})
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name    string
+		skills  []botSkillEntry
+		limitOf map[string]string
+		want    string
+	}{
+		{"一招都没声明＝徒手", skills("a", "b"), nil, "徒手"},
+		{"声明的包里没有武器行＝徒手", skills("a"), map[string]string{"a": "9"}, "徒手"},
+		{"单武器", skills("a", "b", "c"), map[string]string{"a": "2", "b": "2", "c": "2"}, "单剑"},
+		{"主武器＝招最多的一类", skills("a", "b", "c", "d"), map[string]string{"a": "1", "b": "1", "c": "1", "d": "3"}, "单刀/匕首"},
+		{"一样多取招序在前的", skills("a", "b"), map[string]string{"a": "3", "b": "1"}, "匕首/单刀"},
+		{"暗器亚类并成一类、一招只记一次", skills("a", "b", "c"), map[string]string{"a": "11", "b": "2", "c": "11"}, "暗器/单剑"},
+		{"声明五件暗器的那一招比主武器时也只算一招", skills("a", "b", "c", "d"), map[string]string{"a": "11", "b": "2", "c": "2", "d": "2"}, "单剑/暗器"},
+		{"表外的兵器按号命名", skills("a", "b", "c"), map[string]string{"a": "130", "b": "130", "c": "2"}, "兵器130/单剑"},
+	} {
+		got := botTaoluWeapons(limits, tc.skills, tc.limitOf)
+		if names := (&botTaolu{weapons: got}).weaponNames(); names != tc.want {
+			t.Errorf("%s：武器类型=%q，want %q", tc.name, names, tc.want)
+		}
+	}
+	if got := botTaoluWeapons(nil, skills("a"), map[string]string{"a": "2"}); got != nil {
+		t.Errorf("使用限制表缺席应回 nil，got %q", (&botTaolu{weapons: got}).weaponNames())
+	}
+	// 武器类型名与排序号：暗器亚类同一号、弓箭同一号、表外兵器按号。
+	for itemType, want := range map[int32]string{
+		101: "单刀/101", 108: "短棍/108", 111: "暗器/110", 117: "暗器/110", 119: "弓箭/119", 122: "重剑/122",
+		123: "拳刃/123", 124: "笔/124", 125: "扇/125", 126: "琴/126", 127: "弓箭/119", 129: "长斧/129", 130: "兵器130/130",
+	} {
+		name, rank := botWeaponType(itemType)
+		if got := name + "/" + strconv.Itoa(int(rank)); got != want {
+			t.Errorf("botWeaponType(%d)=%s，want %s", itemType, got, want)
+		}
+	}
+	// 徒手的排序号是 0：排在所有兵器前面（清单序见 TestBotTaoluCatalog）
+	if got := botTaoluWeapons(limits, skills("a", "b"), nil); len(got) != 1 || got[0] != (botWeapon{name: botWeaponUnarmed}) {
+		t.Errorf("一招都没声明的应只有徒手一项、排序号 0：%+v", got)
+	}
+	if (&botTaolu{}).weaponRank() != 1<<30 || (&botTaolu{}).weaponNames() != "" {
+		t.Errorf("没算出武器类型的：排序号应排最后、行里空列")
 	}
 }
 
 func botHasLinePrefix(lines []string, prefix string) bool {
 	for _, line := range lines {
 		if strings.HasPrefix(line, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// botHasLineSuffix 有没有一行以 prefix 开头、以 suffix 收尾。
+func botHasLineSuffix(lines []string, prefix, suffix string) bool {
+	for _, line := range lines {
+		if strings.HasPrefix(line, prefix) && strings.HasSuffix(line, suffix) {
 			return true
 		}
 	}

@@ -17,7 +17,8 @@ package gmpanel
 //     总量，行序跟 world 的 panel 段）、旧版 world 只回存档白板时的降级；
 //   - skill_subpage.mjs「武学与修炼」：重发 View40/43/46、内功点数的独立页入口、
 //     gm actratio、学习套路（gm skill learn：套路下拉取 gm bot taolus 清单 / 层数留空＝
-//     满层 / 填错不发、「已学招式」读数）；
+//     满层 / 填错不发、「已学招式」读数；清单按武器类型分类——第 7 列的分组头＋行首
+//     武器下拉筛选＋副标，旧版 world 的 6 列不分组）；
 //   - ngpoint_page.mjs「内功点数」（独立功能，不属于 GM 控制台）：gm ngbooks 目录
 //     首读常驻、按门派 / 势力 / 江湖分组、层数文本框实时算（填错 / 档缺 / 超满层）、
 //     满层 / 清空 / 筛选、载入角色已学内功（gm ngpoint <who> 逐书行）、取不到重试；
@@ -29,8 +30,8 @@ package gmpanel
 //   - item_mail_subpage.mjs「货币与物品」/「邮件」：物品检索分页表（gm items 静默
 //     全量首屏 / 翻页 / 每页行数 / 选中高亮）、发放行在表格上方（gm item）、邮件
 //     正文文本域与附件选行（gm mail config:数量）；
-//   - bot_subpage.mjs「AI 玩家」：套路下拉（gm bot taolus 静默取清单 / 空应答补一趟 /
-//     过滤 / 选中填招式框）、内功下拉（gm ngbooks）、gm bot spawn 的选项命令行
+//   - bot_subpage.mjs「AI 玩家」：套路下拉（gm bot taolus 静默取清单 / 行解析含第 7 列
+//     武器类型 / 空应答补一趟 / 过滤 / 选中填招式框）、内功下拉（gm ngbooks）、gm bot spawn 的选项命令行
 //     （taolu / skills 的 configID 串 / level / neigong / nglevel / hp / dmg）、
 //     状态表（gm bot list 静默重读 / 点行选中 / 切模式 / 清除 / 解散选中）；
 //   - bag_subpage.mjs「背包」：gm bag <who> 静默读清单（四个分类页的行 + 扩容包）、

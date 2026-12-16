@@ -85,7 +85,8 @@ func TestBlendCollectFramesBytes(t *testing.T) {
 	if schema.Index != 179 || !bytes.Equal(schema.ColumnTypes, []byte{7, 3, 3, 1}) {
 		t.Fatalf("blend_collect_rec 官方形态变了：index=%d cols=%v", schema.Index, schema.ColumnTypes)
 	}
-	frames, err := BlendCollectFrames(0x2F05, 0x2F05, []string{"Tab_b_cloth0001", "Tab_b_helmet0001"})
+	owns := map[string]int32{"Tab_b_cloth0001": 1, "Tab_b_helmet0001": 3}
+	frames, err := BlendCollectFrames(0x2F05, 0x2F05, []string{"Tab_b_cloth0001", "Tab_b_helmet0001"}, owns)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +114,7 @@ func TestBlendCollectFramesBytes(t *testing.T) {
 		t.Fatalf("行数=%d", len(rows))
 	}
 	for i, id := range []string{"Tab_b_cloth0001", "Tab_b_helmet0001"} {
-		single, err := RecordAddCellsFrame(0x2F05, 0x2F05, 179, []RecordCell{RecordString(id), RecordInt(1), RecordInt(0), RecordByte(1)})
+		single, err := RecordAddCellsFrame(0x2F05, 0x2F05, 179, []RecordCell{RecordString(id), RecordInt(uint32(owns[id])), RecordInt(0), RecordByte(1)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -121,7 +122,7 @@ func TestBlendCollectFramesBytes(t *testing.T) {
 			t.Fatalf("第 %d 行字节与单行整行加不同：%x vs %x", i, rows[i], single[16:])
 		}
 	}
-	// 线值：窄串（u32 长度含结尾 0）、OWN=1、USED=0、ACTIVE=1。
+	// 线值：窄串（u32 长度含结尾 0）、OWN=收藏件数、USED=0、ACTIVE=1（第 2 行 OWN=3）。
 	want := binary.LittleEndian.AppendUint32(nil, uint32(len("Tab_b_cloth0001")+1))
 	want = append(want, "Tab_b_cloth0001"...)
 	want = append(want, 0)
@@ -131,8 +132,32 @@ func TestBlendCollectFramesBytes(t *testing.T) {
 	if !bytes.Equal(rows[0], want) {
 		t.Fatalf("首行=%x want %x", rows[0], want)
 	}
+	// 第 2 行（帽）OWN=3：串段之后紧跟 OWN 3、USED 0、ACTIVE 1。
+	ln := int(binary.LittleEndian.Uint32(rows[1][:4]))
+	wantTail := binary.LittleEndian.AppendUint32(nil, 3)
+	wantTail = binary.LittleEndian.AppendUint32(wantTail, 0)
+	wantTail = append(wantTail, 1)
+	if tail := rows[1][4+ln:]; !bytes.Equal(tail, wantTail) {
+		t.Fatalf("第 2 行 OWN 段=%x want %x", tail, wantTail)
+	}
+	// 没收藏的图纸（没有条目 / 0 / 负值）：OWN=0 / USED=0 / ACTIVE=0——客户端列表显示「未收集」。
+	noneWant := binary.LittleEndian.AppendUint32(nil, uint32(len("Tab_b_cloth0001")+1))
+	noneWant = append(noneWant, "Tab_b_cloth0001"...)
+	noneWant = append(noneWant, 0)
+	noneWant = binary.LittleEndian.AppendUint32(noneWant, 0)
+	noneWant = binary.LittleEndian.AppendUint32(noneWant, 0)
+	noneWant = append(noneWant, 0)
+	for _, owned := range []map[string]int32{nil, {}, {"Tab_b_cloth0001": 0}, {"Tab_b_cloth0001": -2}} {
+		none, err := BlendCollectFrames(0x2F06, 0x2F06, []string{"Tab_b_cloth0001"}, owned)
+		if err != nil || len(none) != 1 {
+			t.Fatalf("未收藏行 owned=%v：%v %v", owned, err, none)
+		}
+		if got := recordRowBodies(t, none[0], 179); !bytes.Equal(got[0], noneWant) {
+			t.Fatalf("未收藏行 owned=%v：%x want %x", owned, got[0], noneWant)
+		}
+	}
 
-	if empty, err := BlendCollectFrames(1, 1, nil); err != nil || len(empty) != 0 {
+	if empty, err := BlendCollectFrames(1, 1, nil, nil); err != nil || len(empty) != 0 {
 		t.Fatalf("零图纸应零帧：%v %d", err, len(empty))
 	}
 }
@@ -146,7 +171,7 @@ func TestBlendCollectFramesChunking(t *testing.T) {
 	for i := range ids {
 		ids[i] = "Tab_g_cloth" + string(rune('0'+i/100%10)) + string(rune('0'+i/10%10)) + string(rune('0'+i%10))
 	}
-	frames, err := BlendCollectFrames(7, 9, ids)
+	frames, err := BlendCollectFrames(7, 9, ids, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +220,7 @@ func TestBlendCollectClearFrames(t *testing.T) {
 
 func TestBlendCollectFramesForHook(t *testing.T) {
 	identity := Identity{ObjectID: 1, OwnerID: 1}
-	if frames, err := BlendCollectFramesFor(identity, 1); err != nil || frames != nil {
+	if frames, err := BlendCollectFramesFor(identity, 1, nil); err != nil || frames != nil {
 		t.Fatalf("未登记取面应零帧：%v %v", frames, err)
 	}
 	attireHooks(t, nil, nil, nil, func(sex int) []string {
@@ -204,7 +229,7 @@ func TestBlendCollectFramesForHook(t *testing.T) {
 		}
 		return []string{"Tab_b_cloth0001", "Tab_b_helmet0001"}
 	})
-	frames, err := BlendCollectFramesFor(identity, 2)
+	frames, err := BlendCollectFramesFor(identity, 2, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,8 +238,20 @@ func TestBlendCollectFramesForHook(t *testing.T) {
 	if string(rows[0][4:4+ln-1]) != "Tab_g_cloth0001" || len(frames) != 1 {
 		t.Fatalf("女号应只推女图纸：%q %d", rows[0][4:4+ln-1], len(frames))
 	}
-	if frames, err := BlendCollectFramesFor(identity, 1); err != nil || len(recordRowBodies(t, frames[0], 179)) != 2 {
+	if frames, err := BlendCollectFramesFor(identity, 1, nil); err != nil || len(recordRowBodies(t, frames[0], 179)) != 2 {
 		t.Fatalf("男号两行：%v %v", frames, err)
+	}
+	// OWN 取存档、行序＝登记列表的下标：第 2 行（帽）OWN=2，第 1 行（衣）没收藏 0。
+	frames, err = BlendCollectFramesFor(identity, 1, map[string]int32{"Tab_b_helmet0001": 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows = recordRowBodies(t, frames[0], 179)
+	ownOf := func(row []byte) uint32 {
+		return binary.LittleEndian.Uint32(row[4+int(binary.LittleEndian.Uint32(row[:4])):])
+	}
+	if ownOf(rows[1]) != 2 || ownOf(rows[0]) != 0 {
+		t.Fatalf("整推行的 OWN：%x", rows)
 	}
 }
 

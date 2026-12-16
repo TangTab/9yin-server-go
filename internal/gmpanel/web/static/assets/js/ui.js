@@ -270,14 +270,18 @@
   }
 
   /* ---- 可过滤下拉（combobox）：选项懒加载 + 输入过滤 ----
-   * combo({ value, placeholder, title, onLoad(force) → Promise<选项[]>, onChange(value) })
-   *   选项：{ value, label, sub, state, search }。打开下拉才取名单（onLoad；onLoad
+   * combo({ value, placeholder, title, onLoad(force) → Promise<选项[]>, onChange(value), where(item) })
+   *   选项：{ value, label, sub, state, search, group }。打开下拉才取名单（onLoad；onLoad
    *   自己决定缓存），输入即过滤，↑↓ 选、Enter / 点击定、Esc 收起。返回
-   *   { el, value, set(value, label), open(force), reload }。
+   *   { el, value, set(value, label), open(force), reload, refresh }。
    *   缺省措辞是目标角色名单；别的清单给 unit（「共 N <unit>」）、kind（「没有匹配的
    *   <kind>」）、empty、loading 换掉；选项上的 aux=true 不计进「共 N」。onToggle(open)
    *   在弹层开 / 收时各调一次——弹层是绝对定位的，装在会裁剪溢出的容器里时，容器据它
-   *   临时放开裁剪。 */
+   *   临时放开裁剪。
+   *   where(item)＝文本过滤之外的外部筛选（武器类型下拉这类）：只列它成立的选项，提示行的
+   *   计数跟着变（「共 12 / 295 个套路」）；筛选条件变了由调用方调 refresh()，不重取名单。
+   *   group＝选项的分组名：连着同名的选项前插一行不可点的分组头（组名＋本组当前列出几项）；
+   *   输入过滤时不分组头。 */
   function combo(o) {
     const input = h("input", { class: "inp combo-in", type: "text", placeholder: o.placeholder || "", title: o.title || "", autocomplete: "off", spellcheck: "false", role: "combobox", "aria-autocomplete": "list" });
     const meta = h("div", { class: "combo-meta" });
@@ -296,9 +300,15 @@
     let active = -1;
     let seq = 0; // 最新一次加载序：迟到的旧结果丢弃
     let filter = ""; // 过滤词与输入框文本分离：打开时输入框里是已选目标的名字，不算过滤
-    const matches = () => !filter ? items : items.filter((it) => String(it.search || it.label).toLowerCase().includes(filter));
-    // 高亮项对齐当前选中：pick 不改 active，再打开时若沿用旧索引，高亮会落在别的项上（Enter 就选错）
-    const syncActive = () => { active = value ? items.findIndex((it) => it.value === value) : items.length ? 0 : -1; };
+    let countEl = null; // 提示行的计数文字（加载成功后才有；render 按外部筛选的结果写）
+    const pass = (it) => !o.where || o.where(it); // 外部筛选
+    const matches = () => items.filter((it) => pass(it) && (!filter || String(it.search || it.label).toLowerCase().includes(filter)));
+    // 高亮项对齐当前选中：pick 不改 active，再打开时若沿用旧索引，高亮会落在别的项上（Enter 就选错）；
+    // 选中项被筛掉时没有高亮项（Enter 只收起，不换成别的）
+    const syncActive = () => {
+      const rows = matches();
+      active = value ? rows.findIndex((it) => it.value === value) : rows.length ? 0 : -1;
+    };
     const showLabel = () => {
       input.value = value ? label : "";
       input.title = label;
@@ -313,6 +323,7 @@
     };
     const close = () => {
       setOpened(false);
+      filter = ""; // 收起＝清过滤词：之后的外部筛选重列（refresh）不被收起前输入的词带着走
       showLabel();
     };
     const pick = (it) => {
@@ -324,13 +335,34 @@
     function render() {
       const rows = matches();
       if (active >= rows.length) active = rows.length - 1;
-      list.replaceChildren(...(rows.length ? rows.map((it, i) => h("div", {
-        class: "combo-opt" + (i === active ? " on" : "") + (it.value === value ? " sel" : ""),
-        role: "option",
-        title: it.label,
-        onPointerdown: (e) => e.preventDefault(), // 不抢输入框焦点（blur 会收起下拉）
-        onClick: () => pick(it),
-      }, [h("span", { class: "combo-lbl" }, [it.label]), it.sub ? h("span", { class: "combo-sub" }, [it.sub]) : null, it.state ? pstateBadge(it.state) : null])) : [h("div", { class: "combo-empty" }, [filter ? "没有匹配的" + (o.kind || "人") : o.empty || "（名单为空）"])]));
+      const kids = [];
+      let group = null;
+      rows.forEach((it, i) => {
+        // 分组头：没有文本过滤、这一项带分组名且和上一项不同组时插一行；几项＝当前列出的同组项数
+        if (it.group && !filter && it.group !== group) {
+          group = it.group;
+          kids.push(h("div", { class: "combo-head", onPointerdown: (e) => e.preventDefault() }, [
+            h("span", {}, [group]),
+            h("span", { class: "combo-head-n" }, [rows.filter((r) => r.group === group).length + " 项"]),
+          ]));
+        }
+        kids.push(h("div", {
+          // 选中态叫 cur 不叫 sel：裸 .sel / .frow .sel 是原生 <select> 的规则（132px 定宽、
+          // 边框＋箭头背景），combo 装在 .frow 里会被后代选择器命中，选中行被钉成窄条
+          class: "combo-opt" + (i === active ? " on" : "") + (it.value === value ? " cur" : ""),
+          role: "option",
+          title: it.label,
+          onPointerdown: (e) => e.preventDefault(), // 不抢输入框焦点（blur 会收起下拉）
+          onClick: () => pick(it),
+        }, [h("span", { class: "combo-lbl" }, [it.label]), it.sub ? h("span", { class: "combo-sub" }, [it.sub]) : null, it.state ? pstateBadge(it.state) : null]));
+      });
+      list.replaceChildren(...(rows.length ? kids : [h("div", { class: "combo-empty" }, [filter ? "没有匹配的" + (o.kind || "人") : o.empty || "（名单为空）"])]));
+      if (countEl) {
+        // 提示行的计数不含 aux 项；外部筛选筛掉一部分时写「共 几 / 共几」
+        const total = items.filter((it) => !it.aux).length;
+        const shown = o.where ? items.filter((it) => !it.aux && o.where(it)).length : total;
+        countEl.textContent = "共 " + (shown === total ? total : shown + " / " + total) + " " + (o.unit || "人") + " · 输入即过滤";
+      }
       el.setAttribute("aria-expanded", opened ? "true" : "false");
       const on = list.querySelector(".combo-opt.on");
       if (on && opened) { // 高亮行滚进可视区：长名单里选中项常在 260px 视口外
@@ -345,6 +377,7 @@
     async function load(force) {
       const my = ++seq;
       meta.replaceChildren(h("span", { class: "dim" }, [o.loading || "加载名单…"]));
+      countEl = null;
       try {
         items = (await o.onLoad(force)) || [];
       } catch (e) {
@@ -356,8 +389,10 @@
       }
       if (my !== seq) return;
       loadedAt = Date.now();
-      // 提示行的计数不含 aux 项（「不配 / 随机」这类挂在清单头上的固定选项）
-      meta.replaceChildren(h("span", {}, ["共 " + items.filter((it) => !it.aux).length + " " + (o.unit || "人") + " · 输入即过滤"]), metaLink("刷新", () => load(true)));
+      // 提示行的计数不含 aux 项（「不配 / 随机」这类挂在清单头上的固定选项）；文字由 render 写
+      //（外部筛选筛掉一部分时是「共 几 / 共几」）
+      countEl = h("span", {});
+      meta.replaceChildren(countEl, metaLink("刷新", () => load(true)));
       syncActive();
       render();
     }
@@ -376,6 +411,7 @@
       set(v, l) { value = v || ""; label = l || value; showLabel(); },
       open,
       reload() { return load(true); },
+      refresh() { syncActive(); render(); }, // 外部筛选（where）的条件变了：重列，不重取名单
     };
     input.addEventListener("focus", () => open(false));
     input.addEventListener("input", () => {

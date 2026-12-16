@@ -69,6 +69,33 @@ func TestVipTotalCapsAtInt32(t *testing.T) {
 	}
 }
 
+// 下发口径的累计天数（客户端 ui_vip_alltime「累计时间：N 天」直接显示；官服大号
+// 包该列样本 38）：存档秒折算、封顶后仍取整、型越界 0。
+func TestVipTotalDays(t *testing.T) {
+	var st RoleState
+	now := int64(1_800_000_000)
+	if got := st.VipTotalDays(VipTypeNormal); got != 0 {
+		t.Fatalf("未开启累计天数 = %d, want 0", got)
+	}
+	st.VipAddDays(VipTypeNormal, 30, now)
+	st.VipAddDays(VipTypeNormal, 15, now)
+	if got := st.VipTotalDays(VipTypeNormal); got != 45 {
+		t.Fatalf("累计天数 = %d, want 45", got)
+	}
+	if got := st.VipTotalDays(VipTypeJingXiu); got != 0 {
+		t.Fatalf("两型互不影响 = %d, want 0", got)
+	}
+	for i := 0; i < 300; i++ {
+		st.VipAddDays(VipTypeNormal, 3650, now)
+	}
+	if got := st.VipTotalDays(VipTypeNormal); got != math.MaxInt32/86400 {
+		t.Fatalf("封顶后累计天数 = %d, want %d", got, int64(math.MaxInt32/86400))
+	}
+	if got := st.VipTotalDays(0); got != 0 {
+		t.Fatalf("型越界 = %d, want 0", got)
+	}
+}
+
 // 型越界 / 非正天数：不动状态。
 func TestVipRejectsBadInput(t *testing.T) {
 	var st RoleState

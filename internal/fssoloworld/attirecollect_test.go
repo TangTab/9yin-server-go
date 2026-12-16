@@ -1,9 +1,10 @@
 package fssoloworld
 
 // attirecollect_test.go C2S 685 右键换装图纸收藏进梳妆阁（attirecollect.go）：受理与扣件
-// 方言（单件删行对 / 堆叠减堆三元组 / 装备页镜像）、落档在扣件之后、拒绝面（另一性别 /
-// 目录外 / 空格 / 未知页 / 越界 / 畸形 / 角色态未就绪）零应答不动包、性别未填按男、
-// 图纸目录缺席、使用绑定件、分发接线。
+// 方言（单件删行对 / 堆叠减堆三元组 / 装备页镜像）、改格 + 收藏成功提示尾段、落档在扣件
+// 之后、拒绝面（另一性别 / 目录外 / 空格 / 未知页 / 越界 / 畸形 / 角色态未就绪）零应答不动
+// 包、性别未填按男、图纸目录缺席、使用绑定件、分发接线。记账与改格内容、msg31 入口、
+// 692 未收藏拒、GM 见 attireaccount_test.go。
 
 import (
 	"bytes"
@@ -56,7 +57,8 @@ func writeCollectBindTree(t *testing.T) {
 
 // 单件＝删行对（0x19 道具页 + 镜像页 174 清位，与 msg34 / 使用链扣件同方言）；堆叠＝
 // 减堆三元组（0x19 预清 + 0x18 余量行 + 0x19 镜像清位）；装备页（线缆视图 121 → 镜像
-// 176）同方言。受理一次落一次档，档在扣件之后。
+// 176）同方言。每次受理尾段＝OWN / ACTIVE 两个改格帧（0x13）＋ m1 收藏成功提示。受理一次
+// 落一次档，档在扣件之后。
 func TestAttireCollectBlueprint(t *testing.T) {
 	s, pl := attireFixture(t)
 	st := &pl.roleState
@@ -76,11 +78,11 @@ func TestAttireCollectBlueprint(t *testing.T) {
 	}
 	pl.haveRoleState = true
 
-	// 单件：删行对，行消失，落档一次。
+	// 单件：删行对 + 改格两帧 + 提示，行消失，落档一次。
 	frames := attireFramesOf(t, pl, func() { s.dispatchCustom(pl, collectMsg(2, 26)) })
-	if len(frames) != 2 || !bytes.Equal(frames[0], mustHex(t, "1902001a00")) ||
+	if len(frames) != 5 || !bytes.Equal(frames[0], mustHex(t, "1902001a00")) ||
 		!bytes.Equal(frames[1], mustHex(t, "19ae001a00")) {
-		t.Fatalf("单件收藏帧异常: % x", frames)
+		t.Fatalf("单件收藏帧异常: %v", jmText(t, frames))
 	}
 	if len(st.BagItems) != 2 || st.BagItems[0].Slot != 27 || saves != 1 {
 		t.Fatalf("单件收藏后: bag=%+v saves=%d", st.BagItems, saves)
@@ -90,7 +92,7 @@ func TestAttireCollectBlueprint(t *testing.T) {
 	frames = attireFramesOf(t, pl, func() { s.dispatchCustom(pl, collectMsg(2, 27)) })
 	amount, _ := clientdata.PlayerProperty("Amount")
 	needle := binary.LittleEndian.AppendUint32(binary.LittleEndian.AppendUint16(nil, uint16(amount.Index)), 2)
-	if len(frames) != 3 || frames[0][0] != 0x19 || frames[1][0] != 0x18 || frames[2][0] != 0x19 ||
+	if len(frames) != 6 || frames[0][0] != 0x19 || frames[1][0] != 0x18 || frames[2][0] != 0x19 ||
 		!bytes.Equal(frames[0], mustHex(t, "1902001b00")) || !bytes.Equal(frames[2], mustHex(t, "19ae001b00")) ||
 		!bytes.Contains(frames[1], needle) {
 		t.Fatalf("堆叠收藏帧异常: %v", jmText(t, frames))
@@ -101,7 +103,7 @@ func TestAttireCollectBlueprint(t *testing.T) {
 
 	// 装备页：线缆视图 121 → 镜像 176（0xB0）。
 	frames = attireFramesOf(t, pl, func() { s.dispatchCustom(pl, collectMsg(121, 1)) })
-	if len(frames) != 2 || !bytes.Equal(frames[0], mustHex(t, "1979000100")) ||
+	if len(frames) != 5 || !bytes.Equal(frames[0], mustHex(t, "1979000100")) ||
 		!bytes.Equal(frames[1], mustHex(t, "19b0000100")) {
 		t.Fatalf("装备页收藏帧异常: % x", frames)
 	}
@@ -161,12 +163,12 @@ func TestAttireCollectBlueprintSex(t *testing.T) {
 	if got := collect(2, 27); len(got) != 0 {
 		t.Fatalf("女号收男图纸应零应答: %v", jmText(t, got))
 	}
-	if got := collect(2, 26); len(got) != 2 || len(st.BagItems) != 1 || st.BagItems[0].ConfigID != "Tab_b_cloth0001" {
+	if got := collect(2, 26); len(got) != 5 || len(st.BagItems) != 1 || st.BagItems[0].ConfigID != "Tab_b_cloth0001" {
 		t.Fatalf("女号收女图纸应扣件: frames=%v bag=%+v", jmText(t, got), st.BagItems)
 	}
 	// 性别未填：按男——男图纸收。
 	st.Sex = 0
-	if got := collect(2, 27); len(got) != 2 || len(st.BagItems) != 0 {
+	if got := collect(2, 27); len(got) != 5 || len(st.BagItems) != 0 {
 		t.Fatalf("性别未填应收男图纸: frames=%v bag=%+v", jmText(t, got), st.BagItems)
 	}
 	// 图纸目录缺席：目录取面按 nil 处理，谁都不收。
@@ -194,15 +196,15 @@ func TestAttireCollectBlueprintBindOnUse(t *testing.T) {
 		return attireFramesOf(t, pl, func() { s.dispatchCustom(pl, collectMsg(2, slot)) })
 	}
 	got := collect(26)
-	assertJM(t, got, "V2/26{BindStatus=1} | bag- | row2/26 | bag-")
+	assertJM(t, got, "V2/26{BindStatus=1} | bag- | row2/26 | bag- | op13 | op13 | m1(i:2,s:86318,s:Tab_b_cloth0001)")
 	if row := st.BagItems[0]; row.Amount != 1 || row.Bind != 1 {
 		t.Fatalf("收藏后应扣 1 件且已绑: %+v", row)
 	}
 	if value, ok := sentBindStatus(t, got, "Tab_b_cloth0001"); !ok || value != 1 {
 		t.Errorf("余量行帧 BindStatus = %d,%t, want 1", value, ok)
 	}
-	assertJM(t, collect(26), "bag- | bag-")
-	if got := collect(27); len(got) != 2 || got[0][0] != 0x19 {
+	assertJM(t, collect(26), "bag- | bag- | op13 | op13 | m1(i:2,s:86318,s:Tab_b_cloth0001)")
+	if got := collect(27); len(got) != 5 || got[0][0] != 0x19 {
 		t.Fatalf("不绑的图纸不该有同步帧: %v", jmText(t, got))
 	}
 	if len(st.BagItems) != 0 {
@@ -215,6 +217,7 @@ func TestAttireCollectBlueprintSaveAfterConsume(t *testing.T) {
 	s, pl := attireFixture(t)
 	st := &pl.roleState
 	st.BagItems = []rolestate.BagItem{collectRow(1, 26, "Tab_b_cloth0001", 1, 201)}
+	st.AttireCollected = nil // 夹具预置的全收藏清掉：档里的收藏件数就这一张
 	var payload []byte
 	prev := roleSaveObserver
 	roleSaveObserver = func(got []byte) { payload = append([]byte(nil), got...) }
@@ -227,7 +230,9 @@ func TestAttireCollectBlueprintSaveAfterConsume(t *testing.T) {
 	if payload == nil {
 		t.Fatal("收藏应落档")
 	}
-	if strings.Contains(string(payload), "Tab_b_cloth0001") {
-		t.Fatalf("档里不该还有收掉的图纸: %q", payload[:min(len(payload), 300)])
+	// 档里背包不再带着这张图纸（整个背包空了）；收藏件数记在存档里。
+	text := string(payload)
+	if strings.Contains(text, `"bagItems":[{`) || !strings.Contains(text, `"attireCollected":{"Tab_b_cloth0001":1}`) {
+		t.Fatalf("收藏后的档应扣掉图纸行并记收藏件数: %q", payload[:min(len(payload), 400)])
 	}
 }

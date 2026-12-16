@@ -111,6 +111,10 @@ type combatState struct {
 	castSeq   int    // 施放序号（收招定时器防串）
 	locked    bool   // CantMove/CantParry 置位中（锁定义簇 / 冲锋在途）
 	staged    *stagedRush
+
+	// tgtCount 各招上次下发的技能行 CurTargetCount（官服只在值变时发：队伍.pcapng A 线全量 31 帧
+	// 逐一吻合；自身落点用它判「首次」——selfland.go。普通技照旧每次首击都发，只在这里记值）。
+	tgtCount map[string]int32
 	// rushDash 冲锋在途（c61 已发、未落地）：期间的行进上报不回显（moveecho.go）。
 	rushDash bool
 	// rushSync 待发的冲刺同步条目（与下一条本人回显同帧下发）及其兜底单发定时器
@@ -142,6 +146,8 @@ type combatState struct {
 	qgRegenNextAt time.Time
 	qgSitNextAt   time.Time
 	qgNotified    map[string]int
+	// qgRegenAcc 普通池回复的步数累计（满 qgRegenTickSteps 步＝3 秒回一档，官服分档）。
+	qgRegenAcc int
 	// rageRegen 怒气自动回复/秒（gmdebug.go gm rage；0 = 关闭）。
 	rageRegen int
 	// selfBuff 施放期间挂在玩家身上的自身 buff（技能事件包；收招时摘）。
@@ -802,9 +808,11 @@ func (s *Server) planSkillCast(pl *Player, def skilldata.Definition, cast skillC
 		b.prop("CurIsAirSkill", entergen.ByteValue(4))
 	}
 	st.castAir = airCast
-	if stanceIsSelf(def) {
-		// 自身架招以自己为目标（TargetType=2，m211 不带目标）：官服受理簇带 CurSkillTarget=
-		// 自己、判定帧清（初始账号登陆-任务-入门 1037.157 / 1037.686；stance.go）。要选目标的
+	selfAim := !isChannel && selfAimCast(def, cast)
+	if selfAim {
+		// 以自己为目标、不带目标的招（TargetType 含「自己」位；自身架招同理）：官服受理簇带
+		// CurSkillTarget=自己、判定帧清（架招：初始账号登陆-任务-入门 1037.157 / 1037.686，
+		// stance.go；三环套月 / 天马行空：队伍 3035.482 / 3044.255，selfland.go）。要选目标的
 		// 格挡反击打击技（也是 EffectType=3）照常带目标。
 		id := b.playerIdent()
 		b.skillTarget(uint64(id.objectID)|uint64(id.ownerID)<<32, st)
@@ -871,7 +879,7 @@ func (s *Server) planSkillCast(pl *Player, def skilldata.Definition, cast skillC
 	if spec := hitSpecOf(def.ID).selfBuff; spec != nil && !isChannel {
 		s.grantSelfBuffLocked(b, st, pl, *spec)
 	}
-	st.lastTaoLu, st.curSkill, st.curTarget, st.castSkill = def.TaoLu, def.ID, cast.targetKey(), def.ID
+	st.lastTaoLu, st.curSkill, st.castSkill = def.TaoLu, def.ID, def.ID // curTarget 由 skillTarget 维护
 	st.castSeq++
 	seq := st.castSeq
 
@@ -898,13 +906,17 @@ func (s *Server) planSkillCast(pl *Player, def skilldata.Definition, cast skillC
 		b.prop("CantMove", entergen.ByteValue(1))
 		b.prop("CantParry", entergen.Int32Value(1))
 	} else {
-		if !cast.item {
+		if !cast.item && !selfAim {
+			// 自身目标技官服不回显位置（没有 0x1F / m337：队伍 3035.482 / 3044.255 / 1295.029）。
 			b.location(cast.x, cast.y, cast.z, orient)
 			b.custom(337, b.selfValue(), entergen.CustomFloat32(cast.x), entergen.CustomFloat32(cast.y),
 				entergen.CustomFloat32(cast.z), entergen.CustomFloat32(orient), entergen.CustomInt(0))
 		}
 		aim := entergen.CustomObject(0, 0)
-		if cast.hasTarget {
+		switch {
+		case selfAim:
+			aim = b.selfValue() // m20 的目标位是自己（官服同上三处样本）
+		case cast.hasTarget:
 			aim = targetValue(cast.targetKey())
 		}
 		m20 := []entergen.CustomValue{b.selfValue(), entergen.CustomString(action), aim, entergen.CustomInt(0), entergen.CustomFloat32(0)}
@@ -930,10 +942,10 @@ func (s *Server) planSkillCast(pl *Player, def skilldata.Definition, cast skillC
 		// 命中计划在受理帧落地后登记（帧编码失败时不登记）；出招锁至少
 		// 撑到末击（抓包：CurSkillID 在末击帧之后才清）。
 		lastHit := s.scheduleSkillHits(pl, def, cast, action, 0)
-		if lastHit == 0 && stanceIsSelf(def) {
+		if lastHit == 0 && (stanceIsSelf(def) || s.landsOnSelf(def, cast)) {
 			// 招式表没有这个动作的判定节拍、流程包也没写命中时间（带 buff 的架招里 41 个
-			// 如此）：架招没有打击目标，按常见架招的判定时刻（缠身 Hits=500ms）自己排
-			// 一拍——不排的话架招 buff 永远挂不上。
+			// 如此）：架招 / 落在自己身上的招没有打击目标，按常见架招的判定时刻（缠身
+			// Hits=500ms）自己排一拍——不排的话 buff / 效果永远落不上。
 			lastHit = s.scheduleHitPlan(pl, def, cast, hitPlan{times: []time.Duration{stanceFallbackHit}, action: action}, 0)
 		}
 		s.scheduleFinish(pl, def, seq, locked, lastHit)
@@ -962,6 +974,16 @@ func (b *frameBuilder) skillTarget(key uint64, st *combatState) {
 	}
 	st.curTarget = key
 	b.prop("CurSkillTarget", entergen.ObjectValue(uint32(key), uint32(key>>32)))
+}
+
+// markSkillTarget 不经 skillTarget、直接写了 CurSkillTarget 之后调用：把「值变才发」的水印
+// 对齐到客户端此刻的值（坐骑技 / 大轻功段自管的受理簇）。发过 None 不清零的话，下一次对同一
+// 个目标出招会漏发 CurSkillTarget。
+func markSkillTarget(pl *Player, key uint64) {
+	st := &pl.combat
+	st.mu.Lock()
+	st.curTarget = key
+	st.mu.Unlock()
 }
 
 // done 收口：编码失败返回零帧。

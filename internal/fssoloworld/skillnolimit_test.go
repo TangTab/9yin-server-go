@@ -237,3 +237,71 @@ func TestNoLimitSkillResetsCanNoLimit(t *testing.T) {
 		t.Errorf("无施放可打断时不应发帧: %s", strings.Join(trail, " | "))
 	}
 }
+
+// 空放/被闪不收束（用户 2026-12-15 裁决「空放也锁」）＋被打断即刻解锁：
+// NoLimit 拍上无有效命中不清 CurSkillID（空击收束只对非 NoLimit——官服 tjj07
+// 七拍全被闪招没断）；非 NoLimit 招照旧一击空掉就收束（官服 220.371 / 226.276 /
+// B 线 3153.199）。受控/倒地/脚本打断三路共用的 cancelCastLocked 把
+// CurSkillCanNoLimit 复位（被控停下技能要解锁，用户 2026-12-15）。
+func TestNoLimitWhiffKeepsCastAndInterruptUnlocks(t *testing.T) {
+	f := newNoLimitFixture(t)
+	target := testTarget
+	f.cast(t, noLimitSkill, &target)
+	st := &f.pl.combat
+	def, ok := f.s.skillDefinition(f.pl, noLimitSkill)
+	if !ok {
+		t.Fatal("技能定义缺席")
+	}
+	whiff := hitPlan{times: []time.Duration{600 * time.Millisecond, 1200 * time.Millisecond}, action: noLimitSkill, hurt: 2} // 第一拍非末拍：空击分支（末击收束是另一条路）
+	st.mu.Lock()
+	seq := st.castSeq
+	st.mu.Unlock()
+	f.s.resolveSkillHit(f.pl, def, skillCast{}, whiff, 1, seq)
+	if trail := f.take(t); strings.Join(trail, " | ") != "CurTargetCount=0" {
+		t.Fatalf("NoLimit 空拍只应发首拍 CurTargetCount（不发零目标 m205、不收束）: %s", strings.Join(trail, " | "))
+	}
+	if !f.marked() {
+		t.Fatal("NoLimit 招空击不该收束：canNoLimit 应仍在（空放也锁）")
+	}
+	st.mu.Lock()
+	cur := st.curSkill
+	st.mu.Unlock()
+	if cur != noLimitSkill {
+		t.Fatalf("NoLimit 招空击不该清 CurSkillID: %q", cur)
+	}
+
+	// 对照：非 NoLimit 招一击空掉即收束（官服空放方言没改坏）。
+	f.finish(t)
+	f.advance(10 * time.Second)
+	f.cast(t, limitedSkill, nil)
+	limitedDef, ok := f.s.skillDefinition(f.pl, limitedSkill)
+	if !ok {
+		t.Fatal("对照技能定义缺席")
+	}
+	st.mu.Lock()
+	seq = st.castSeq
+	st.mu.Unlock()
+	f.s.resolveSkillHit(f.pl, limitedDef, skillCast{}, hitPlan{times: []time.Duration{600 * time.Millisecond, 1200 * time.Millisecond}, action: limitedSkill, hurt: 2}, 1, seq)
+	if trail := f.take(t); trailIndex(trail, "CurSkillID=") < 0 {
+		t.Fatalf("非 NoLimit 招空击应收束: %s", strings.Join(trail, " | "))
+	}
+
+	// 被控打断（cancelCastLocked 是受控/倒地/脚本三路共用的清法）：
+	// 在途的 NoLimit 施放即刻解锁——CurSkillID="" → CurSkillCanNoLimit=0。
+	f.advance(10 * time.Second)
+	f.cast(t, noLimitSkill, &target)
+	st.mu.Lock()
+	frames, active, _ := f.s.cancelCastLocked(f.pl, st, true)
+	st.mu.Unlock()
+	if !active {
+		t.Fatal("在途施放应能被打断")
+	}
+	f.frames = frames
+	trail := f.take(t)
+	if trailIndex(trail, "CurSkillID=") < 0 || trailIndex(trail, canNoLimitOff) < 0 {
+		t.Fatalf("打断应清 CurSkillID 并复位 CurSkillCanNoLimit: %s", strings.Join(trail, " | "))
+	}
+	if f.marked() {
+		t.Fatal("打断后 canNoLimit 应即刻复位（被控解锁）")
+	}
+}

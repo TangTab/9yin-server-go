@@ -380,7 +380,7 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		//（treasure.go）。
 		s.gmTreasure(pl, nc, fields)
 	case "attire":
-		// 梳妆阁图纸：看件上的图纸 / 手工绑定解绑（attire.go）。
+		// 梳妆阁图纸：看件上的图纸 / 手工收藏 / 全收藏 / 手工绑定解绑（attire.go）。
 		s.gmAttire(pl, nc, fields)
 	case "card":
 		// 风物志卡牌：收集 / 穿戴 / 一键全开 / 发卡牌道具 / 重推记录表（card.go）。

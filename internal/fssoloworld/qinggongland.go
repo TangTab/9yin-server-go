@@ -307,9 +307,9 @@ func (s *Server) qgSelfWaypoint(pl *Player, link *qinggongLink, frame qgMoveFram
 // ---- 两池泵（§八）----
 
 // qingGongPump 两池回复（CombatPump 驱动，50ms 泵上的 200ms 步进）：两条资源
-// 条独立结算（扣错池会让两条同涨同跌）。普通池 +5/秒；高阶池 +5/秒、滑翔
-// buff 在身时 −5/秒（净 −5，真机清单「滑翔每秒 −5」）、打坐每 2 秒额外
-// +（5＋gjskill_001 层）。只发点数单属性帧。
+// 条独立结算（扣错池会让两条同涨同跌）。普通池每 3 秒一拍、按当前值分档 +10 / +5 / +3
+// （官服形）；高阶池 +5/秒、滑翔 buff 在身时 −5/秒（净 −5，真机清单「滑翔每秒 −5」）、
+// 打坐每 2 秒额外 +（5＋gjskill_001 层）。只发点数单属性帧。
 func (s *Server) qingGongPump(now time.Time) {
 	for _, pl := range s.players.Snapshot() {
 		// entryReady＝客户端已发 ClientReady（0x09）：资源条在场才推回复
@@ -361,10 +361,16 @@ func (s *Server) qgPoolStepLocked(pl *Player, st *combatState, now time.Time) []
 			gliding = true
 		}
 	}
-	// 普通池：+5/秒（无滑翔语义）。按住型轻功逐拍扣点期间（神行在身）不回复——状态
-	// 在身＝净消耗，与滑翔中的高阶池同口径（扣点在 qinggonghold.go 的定时拍上）。
-	if st.qinggong < qgPoolBaseMax && pl.qinggong.holdDrain == 0 {
-		st.qinggong = min(st.qinggong+steps*qgRegenPerSecond/5, qgPoolBaseMax)
+	// 普通池：每 3 秒一拍、按当前值分档（qgRegenTier），回满到 150＋上限加成（面板的
+	// MaxQingGongPointAdd，官服样本到 165）就不动，加成没了也不往下压；按住型扣点期间照常回复
+	//（官服疾跑样本：按住 7 秒里照拍两次 +10）。池满时拍照走，只是加不动——拍的时刻不因花点重排。
+	limit := qgPoolBaseMax + int(s.playerPanel(pl)["MaxQingGongPointAdd"])
+	st.qgRegenAcc += steps
+	for st.qgRegenAcc >= qgRegenTickSteps {
+		st.qgRegenAcc -= qgRegenTickSteps
+		if st.qinggong < limit {
+			st.qinggong = min(st.qinggong+qgRegenTier(st.qinggong), limit)
+		}
 	}
 	// 高阶池：滑翔在身净 −5/秒，否则 +5/秒。
 	gjMax := int(s.qgGJMax(&pl.roleState))
@@ -381,7 +387,7 @@ func (s *Server) qgPoolStepLocked(pl *Player, st *combatState, now time.Time) []
 			st.qgSitNextAt = now.Add(qgSitBonusPeriodMS * time.Millisecond)
 		} else if !now.Before(st.qgSitNextAt) {
 			st.qgSitNextAt = st.qgSitNextAt.Add(qgSitBonusPeriodMS * time.Millisecond)
-			bonus := qgSitBonusBase + int(qgSkillLevelOf(&pl.roleState, "QG_JH_gjskill_001"))
+			bonus := qgSitBonusBase + int(qgSecretLevel(&pl.roleState))
 			st.qinggongGJ = min(st.qinggongGJ+bonus, gjMax)
 		}
 	} else {
@@ -405,4 +411,17 @@ func (s *Server) qgPoolStepLocked(pl *Player, st *combatState, now time.Time) []
 		}
 	}
 	return notify
+}
+
+// qgRegenTier 普通池一拍的回复量——官服分档：101 起 +10、51..100 +5、50 以下 +3
+// （12 份官服转储：99 及以下每拍 +5、104 起每拍 +10，间隔都是约 3.0 秒；100～103 的档界
+// 与 50 以下 +3 取自 Java 线的分档表，官服没样本）。
+func qgRegenTier(value int) int {
+	switch {
+	case value >= 101:
+		return 10
+	case value >= 51:
+		return 5
+	}
+	return 3
 }

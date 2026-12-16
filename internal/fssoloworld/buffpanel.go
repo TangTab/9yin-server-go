@@ -49,6 +49,7 @@ func buffStaticOf(buff *combatBuff, def skilldata.BuffDefinition) {
 	buff.staticData, buff.lifeTimeType = def.StaticData, def.LifeTimeType
 	buff.offLineClear, buff.deadClear = def.OffLineClear, def.DeadClear
 	buff.endFightClear, buff.leaveSceneClear = def.EndFightClear, def.LeaveSceneClear
+	buff.ccmp, buff.ccmpType = def.CCMP, def.CCMPType
 }
 
 // ---- 槽位 ----
@@ -366,6 +367,11 @@ func (s *Server) reattachBuffs(pl *Player) {
 				buffStaticOf(&buff, def)
 				buff.offLineClear = !ab.Persistent
 				buff.overlay = def.OverlayCount
+				if def.EffectType == 3 && def.EffectTimerMS > 0 {
+					// 周期型：下一拍的名义时刻从登录起算（到期那拍由 expireBuff 补发）。
+					buff.periodMS = def.EffectTimerMS
+					buff.tickAt = now.Add(time.Duration(def.EffectTimerMS) * time.Millisecond)
+				}
 			}
 		}
 		attach = append(attach, pending{buff: buff, state: ab})
@@ -384,6 +390,13 @@ func (s *Server) reattachBuffs(pl *Player) {
 		life := item.buff.expireAt.Sub(now)
 		target, buff := playerHandle(pl), item.buff
 		s.after(life, func() { s.expireBuff(target, buff) })
+		if buff.periodMS > 0 {
+			// 周期型排回周期拍：只排到期的话，跨登录保留的周期 buff 重登后图标在、每拍的
+			// 效果（回内力等）停了（部署根这类带时限的 946 个）。脚本挂的持续伤害不在此列——
+			// 每拍的数值（dotHP / 脚本对象）不随存档回来，照旧不触发。
+			period := buff.periodMS
+			s.after(time.Duration(period)*time.Millisecond, func() { s.buffTick(target, buff, period) })
+		}
 	}
 	st.mu.Unlock()
 	pl.roleState.Buffs = kept

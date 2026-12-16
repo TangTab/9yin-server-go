@@ -8,7 +8,8 @@
 // 命令行（开通续期 / 关闭 / 读数，vip.go）同；增加资源的 gm livepoint / gm faculty /
 // gm jingmai zhenqi 三条命令行、读数两键与输入校验（留空 / 越界 / 小数不发）同；学习套路的
 // gm skill <who> learn <套路键> [层数|max] 命令行、套路下拉（打开才取 gm bot taolus 清单、
-// 静默；输入即过滤）、「已学招式」读数、没选套路 / 层数填错 / 无目标不发同。环境变量：
+// 静默；输入即过滤）、「已学招式」读数、没选套路 / 层数填错 / 无目标不发同；套路清单按武器
+// 类型分类（第 7 列：分组头＋武器下拉筛选＋副标；旧版 world 的 6 列不分组）。环境变量：
 //
 //	GM_JS_APP=<目录>      含 api.js / ui.js / data.js / shared.js / pages/gm.js（从嵌入资源拷出）
 //
@@ -42,6 +43,11 @@ const comboPop = (input) => input.parent.find((n) => n._class === "combo-pop");
 const comboMeta = (input) => input.parent.find((n) => n._class === "combo-meta");
 const options = (input) => comboList(input).collect("DIV").filter((n) => n._class.split(" ")[0] === "combo-opt");
 const optionLabels = (input) => options(input).map((o) => o.children[0].textContent);
+// subLabels 选项的副标（武器类型 · 招数；没有副标给空）；heads 下拉里的分组头文字（组名＋几项）
+const subLabels = (input) => options(input).map((o) => (o.children[1] ? o.children[1].textContent : ""));
+const heads = (input) => comboList(input).collect("DIV").filter((n) => n._class === "combo-head").map((n) => n.textContent);
+// weaponSel 「学习套路」行的武器类型下拉
+const weaponSel = (view) => view.collect("SELECT").find((n) => n.attrs["aria-label"] === "武器类型");
 // pick(input, 过滤词, 下标)：打开下拉 → 过滤 → 点第 index 项
 const pick = async (input, filter, index) => {
   input.fire("focus");
@@ -212,7 +218,8 @@ await settle();
 assert.equal(w.posted.length, 0, "倍率留空不发");
 
 // ---- 6. 名俊 / 精修：开通续期带型与天数、关闭带型与 off、读数裸命令；天数留空不发 ----
-const [vipSel] = ui.view.collect("SELECT");
+//（「学习套路」行的武器下拉排在会员型下拉前头，会员型按它的选项认）
+const vipSel = ui.view.collect("SELECT").find((s) => s.options.some((o) => o.value === "jingxiu"));
 const vipDays = byPlaceholder(ui.view, "天数");
 assert.ok(vipSel && vipSel.value === "mingjun" && vipDays.value === "30", "会员：缺省名俊 30 天");
 assert.ok(titles.some((t) => t.startsWith("名俊 / 精修")), "分组标题");
@@ -323,6 +330,117 @@ assert.equal(w.posted.length, 0, "天数留空不发");
   await settle();
   ok(comboMeta(oldIn).textContent.includes("world 不认 gm bot taolus"), "清单取不到：提示行给原因：" + comboMeta(oldIn).textContent);
   eq(optionLabels(oldIn), [], "没有可选项");
+  // 旧版 world 的 6 列清单（上面的 TAOLUS，w7b 那套）：没有武器类型——选项不带武器、不分组，
+  // 武器下拉只有「武器：全部」
+  const old6In = byPlaceholder(bare7.view, "选套路");
+  old6In.fire("focus");
+  await settle();
+  eq(weaponSel(bare7.view).options.map((o) => o.value), [""], "旧版 world：武器下拉只有全部武器");
+  eq(heads(old6In), [], "旧版 world：没有分组头");
+  eq(subLabels(old6In), ["4 招", "7 招"], "旧版 world：选项不带武器");
+}
+
+// ---- 7d. 学习套路的武器类型分类（world botconfig.go 的第 7 列）：下拉里同类连着、前面插
+// 分组头（组名＋本组几项）；武器下拉把清单收到一类（多兵器的套路每类都算），提示行计数跟着
+// 变、不重取清单；输入过滤时不分组头、能按武器名过滤；重取清单后选着的武器类型没了回
+// 「武器：全部」 ----
+{
+  const w7d = makeWorld();
+  w7d.taoluCalls = 0;
+  let list = [
+    "gm bot taolus: 4 个套路",
+    "cs_sl_djgq|太祖长拳|3|1|CS_sl_djgq02:拨草寻蛇,CS_sl_djgq03:抢侄问路,CS_sl_djgq04:扎衣取势|CS_sl_djgq01::锁定技|徒手",
+    "cs_tm_jsc|金蛇刺|2|1|CS_tm_jsc01:金蛇吐信,CS_tm_jsc02:拨草寻蛇|CS_tm_jsc03::锁定技|匕首/暗器",
+    "cs_wd_tjj|太极剑|4|3|CS_wd_tjj04:燕子掠波,CS_wd_tjj05:蜻蜓点水,CS_wd_tjj07:太极剑舞,CS_wd_tjj08:燕子惊潭|CS_wd_tjj01:狮子摇头:锁定技,CS_wd_tjj02:天马行空:无伤害包,CS_wd_tjj03:三环套月:无伤害包|单剑",
+    "cs_jh_dgjj|无我剑诀|1|0|CS_jh_dgjj02:挑灯看剑||单剑",
+  ];
+  w7d.answer = (line) => (line === "gm bot taolus" ? (w7d.taoluCalls += 1, list) : ["ok"]);
+  const { view } = await mount("skill", w7d, appDir, { target: "岳绮丝" });
+  const taoluIn = byPlaceholder(view, "选套路");
+  const sel = weaponSel(view);
+  eq(sel.options.map((o) => o.textContent), ["武器：全部"], "清单没取之前武器下拉只有武器：全部");
+  taoluIn.fire("focus");
+  await settle();
+  eq(w7d.taoluCalls, 1, "打开下拉取一次清单");
+  // 组序按主武器的首见序（与分组头同序）：只作副武器出现的「暗器」排在最后，不插在匕首和单剑之间
+  eq(sel.options.map((o) => [o.value, o.textContent]), [["", "武器：全部"], ["徒手", "武器：徒手（1）"], ["匕首", "武器：匕首（1）"], ["单剑", "武器：单剑（2）"], ["暗器", "武器：暗器（1）"]],
+    "武器下拉：清单里出现过的类型各几套（主武器序；多兵器的金蛇刺在匕首、暗器各记一次）");
+  eq(optionLabels(taoluIn), ["太祖长拳（cs_sl_djgq）", "金蛇刺（cs_tm_jsc）", "太极剑（cs_wd_tjj）", "无我剑诀（cs_jh_dgjj）"], "选项照清单序（world 已按主武器排）");
+  eq(subLabels(taoluIn), ["徒手 · 4 招", "匕首/暗器 · 3 招", "单剑 · 7 招", "单剑 · 1 招"], "选项副标：武器类型（主武器在前）＋招数");
+  eq(heads(taoluIn), ["徒手1 项", "匕首1 项", "单剑2 项"], "同类选项前插分组头（组名＋本组几项；按主武器分，金蛇刺归匕首）");
+  ok(comboMeta(taoluIn).textContent.includes("共 4 个套路"), "没筛武器：提示行计数是全量：" + comboMeta(taoluIn).textContent);
+
+  // 武器下拉收到一类：不重取清单，选项与计数跟着变
+  taoluIn.fire("blur");
+  sel.value = "单剑";
+  sel.fire("change");
+  eq(w7d.taoluCalls, 1, "筛武器不重取清单");
+  eq(optionLabels(taoluIn), ["太极剑（cs_wd_tjj）", "无我剑诀（cs_jh_dgjj）"], "单剑：只列单剑套路");
+  eq(heads(taoluIn), ["单剑2 项"], "筛武器后组名照旧");
+  ok(comboMeta(taoluIn).textContent.includes("共 2 / 4 个套路"), "筛过武器的计数：「共 几 / 共几」：" + comboMeta(taoluIn).textContent);
+  sel.value = "暗器";
+  sel.fire("change");
+  eq(optionLabels(taoluIn), ["金蛇刺（cs_tm_jsc）"], "暗器：多兵器的套路在它用到的每一类下都列");
+  eq(heads(taoluIn), ["匕首1 项"], "分组头按主武器，不跟筛选");
+  // 筛着武器学会：发的是选中的那套
+  taoluIn.fire("focus");
+  await settle();
+  await pick(taoluIn, undefined, 0);
+  eq(taoluIn.value, "金蛇刺（cs_tm_jsc）", "筛武器后能选");
+  await button(view, "学会套路").fire("click");
+  await settle();
+  eq(w7d.posted.filter((l) => l.startsWith("gm skill ")), ["gm skill 岳绮丝 learn cs_tm_jsc"], "筛着武器学会：命令带选中的套路键");
+
+  // 输入过滤：能按武器名过滤（进 search 文本）；过滤时不插分组头
+  taoluIn.fire("blur");
+  sel.value = "";
+  sel.fire("change");
+  eq(optionLabels(taoluIn).length, 4, "回全部武器：四套都在");
+  ok(comboMeta(taoluIn).textContent.includes("共 4 个套路"), "回全部武器：计数回全量");
+  taoluIn.value = "暗器";
+  taoluIn.fire("input");
+  eq(optionLabels(taoluIn), ["金蛇刺（cs_tm_jsc）"], "输入武器名也能过滤");
+  eq(heads(taoluIn), [], "输入过滤时不分组头");
+  taoluIn.value = "剑";
+  taoluIn.fire("input");
+  eq(optionLabels(taoluIn), ["太极剑（cs_wd_tjj）", "无我剑诀（cs_jh_dgjj）"], "输入过滤照旧按名字 / 键");
+  eq(heads(taoluIn), [], "输入过滤时不分组头（多组命中也不插）");
+
+  // 选中的套路被武器筛选筛掉：再打开没有高亮项，Enter 只收起、不换成筛出来的别的套路
+  taoluIn.fire("blur");
+  sel.value = "";
+  sel.fire("change");
+  await pick(taoluIn, "太极", 0);
+  eq(taoluIn.value, "太极剑（cs_wd_tjj）", "先选中太极剑（输入框显示名字（键））");
+  sel.value = "暗器";
+  sel.fire("change");
+  eq(optionLabels(taoluIn), ["金蛇刺（cs_tm_jsc）"], "太极剑被暗器筛掉");
+  taoluIn.fire("focus");
+  await settle();
+  taoluIn.fire("keydown", { key: "Enter" });
+  eq(taoluIn.value, "太极剑（cs_wd_tjj）", "Enter 不把选中的换成筛出来的别的套路");
+  ok(comboPop(taoluIn).hidden, "Enter 只收起");
+
+  // 重取清单（刷新）：选着的武器类型没了就回「武器：全部」；选项按新清单重排
+  list = [
+    "gm bot taolus: 2 个套路",
+    "cs_gb_ksbf|哭丧棒法|1|0|CS_gb_ksbf01:杖打狗||短棍",
+    "cs_sl_djgq|太祖长拳|3|1|CS_sl_djgq02:拨草寻蛇|CS_sl_djgq01::锁定技|徒手",
+  ];
+  taoluIn.fire("blur");
+  sel.value = "暗器";
+  sel.fire("change");
+  const refresh = comboMeta(taoluIn).find((n) => n._class === "link");
+  await refresh.fire("click");
+  await settle();
+  eq(w7d.taoluCalls, 2, "刷新重取清单");
+  eq(sel.value, "", "选着的武器类型没了：回全部武器");
+  eq(sel.options.map((o) => [o.value, o.textContent]), [["", "武器：全部"], ["短棍", "武器：短棍（1）"], ["徒手", "武器：徒手（1）"]], "武器下拉按新清单重填");
+  taoluIn.fire("focus"); // 再打开看新清单（打开＝看全量）
+  await settle();
+  eq(w7d.taoluCalls, 2, "再打开用缓存");
+  eq(optionLabels(taoluIn), ["哭丧棒法（cs_gb_ksbf）", "太祖长拳（cs_sl_djgq）"], "选项按新清单");
+  eq(heads(taoluIn), ["短棍1 项", "徒手1 项"], "分组头跟着新清单");
 }
 
 console.log("all assertions passed");

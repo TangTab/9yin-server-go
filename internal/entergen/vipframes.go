@@ -9,14 +9,18 @@ package entergen
 //	1 VIR_STATUS      0/1 在期标志（主面板名俊按钮 / 套装栏的表绑定只盯这列）
 //	2 VIR_VALID_TIME  到期 epoch 秒
 //	3 VIR_FLAG        标志位（自动寻路开关等；未建模，0）
-//	4 VIR_TOTAL_TIME  累计 VIP 秒数（int32 列封顶）
+//	4 VIR_TOTAL_TIME  累计 VIP 天数（客户端 ui_vip_alltime「累计时间：N 天」直接
+//	                  显示本列；官服大号包样本＝38——2017 年到期的号，38 天。存档
+//	                  rolestate.Vip.Total 仍是秒，下发前 VipTotalDays 折算）
 //	5 VIR_PRIZE_TIME  每周奖励领取时间（未建模，0）
-//	6 （无名）        官服大号包该列与 VIR_FLAG 同值（38/38），列义未知，填 0
+//	6 （无名）        官服大号包该列与 VIR_TOTAL_TIME 同值（38/38），列义未知，填 0
 //
 // 官服帧形（资料\初始账号登陆-完整引导-女 17.827 / 初始账号登陆-跳过引导-男 64.556 /
 // 初始账号登陆-任务-入门 59.591 / 大号登陆 68.877，tools/pcapdump 取原始字节）：
 //
-//	整推（重入形态）  一张 0x11 两行整值：[型, 在期, 到期秒, 标志, 累计秒, 领奖时刻, 0]
+//	整推（重入形态）  一张 0x11 两行整值：[型, 在期, 到期秒, 标志, 累计天, 领奖时刻, 0]
+//	                      （大号行值：名俊 01 00 …2017-09-12 到期、累计 38；精修
+//	                       02 00 …2026-08-21 到期、累计 0）
 //	整推（首登形态）  每型：0x11 插零行 → 0x13 [r c0]=型 → 0x13 [r c2]=到期秒
 //	运行期            0x13 单格原位写（官服每帧只写一格）
 //
@@ -42,7 +46,7 @@ const (
 	vipColTotalTime = 4
 )
 
-// VipInfoRowCells 一行 vip_info_rec：(型, 在期, 到期秒, 0, 累计秒, 0, 0)。status 在期
+// VipInfoRowCells 一行 vip_info_rec：(型, 在期, 到期秒, 0, 累计天, 0, 0)。status 在期
 // 才 1；型越界给全零行（不 panic——帧层是登录簇的必经点）。
 func VipInfoRowCells(st *rolestate.RoleState, vipType int32, nowUnix int64) []RecordCell {
 	if vipType <= 0 || vipType >= rolestate.VipTypeCount {
@@ -52,13 +56,12 @@ func VipInfoRowCells(st *rolestate.RoleState, vipType int32, nowUnix int64) []Re
 	if st.VipActive(vipType, nowUnix) {
 		status = 1
 	}
-	index := int(vipType)
 	return []RecordCell{
 		RecordByte(uint32(vipType)),
 		RecordByte(status),
-		RecordInt64(st.Vip.End[index]),
+		RecordInt64(st.Vip.End[vipType]),
 		RecordInt(0),
-		RecordInt(uint32(st.Vip.Total[index])),
+		RecordInt(uint32(st.VipTotalDays(vipType))),
 		RecordInt64(0),
 		RecordInt(0),
 	}
@@ -81,7 +84,7 @@ func VipInfoRowFrames(objectID, ownerID uint32, st *rolestate.RoleState, nowUnix
 
 // VipInfoChangeFrames 运行期某一型变更（开通 / 续期 / 关闭）：登录后两行恒在，只原位
 // 改格——行号＝型－1，三格各一帧 0x13（官服冷却表 / 本表同款「每帧一格」方言）：到期秒 →
-// 累计秒 → 在期标志。标志格最后写：客户端各面板的表绑定（form_main_player /
+// 累计天 → 在期标志。标志格最后写：客户端各面板的表绑定（form_main_player /
 // form_suit_bar / form_wuxue_faculty 的 on_vip_info_rec_change）只认这一格的变化刷
 // UI，刷新时要能从 VipModule 读到新的到期时刻。型越界零帧。
 func VipInfoChangeFrames(objectID, ownerID uint32, st *rolestate.RoleState, vipType int32, nowUnix int64) ([][]byte, error) {
@@ -96,7 +99,7 @@ func VipInfoChangeFrames(objectID, ownerID uint32, st *rolestate.RoleState, vipT
 	var frames [][]byte
 	for _, cell := range []RecordGridCell{
 		GridInt64(vipColValidTime, st.Vip.End[vipType]),
-		GridInt(vipColTotalTime, uint32(st.Vip.Total[vipType])),
+		GridInt(vipColTotalTime, uint32(st.VipTotalDays(vipType))),
 		GridByte(vipColStatus, status),
 	} {
 		frame, err := RecordGridFrame(objectID, ownerID, RecordVipInfo, row, cell)
