@@ -338,6 +338,10 @@ type RoleState struct {
 	// ConfigID → 收藏件数；没有的图纸＝未收藏）。右键图纸收藏（C2S 685 / msg31）累加；
 	// 拓印得的图纸道具先收藏才入账（fssoloworld/attirecollect.go）。
 	AttireCollected map[string]int32 `json:"attireCollected,omitempty"`
+	// AttireCollectStrict 梳妆阁图纸收藏按存档记账（AttireCollected 件数 > 0 才算收藏）；
+	// 建号打标（BuildRoleState）。缺省＝存量号：12-16 之前全解锁、收过什么无从得知，本性别
+	// 图纸一律视为已收藏（AttireOwned）。
+	AttireCollectStrict bool `json:"attireCollectStrict,omitempty"`
 	// Body 小体格（fssoloworld/bodysize.go）：体型 / 体型值与小体格期间收起的成人
 	// 装备。零值＝没吃过体型药（按性别取常服体型）。全零不落盘。
 	Body BodyState `json:"body,omitzero"`
@@ -1668,6 +1672,8 @@ func BuildRoleState(book string, sex int, para string, facultySeed int64) (RoleS
 	guideScene, guidePos := GuideLanding()
 	state.Scene, state.Resource, state.Position = guideScene, GuideScene, guidePos
 	state.Book, state.BirthSection = book, place.Section
+	// 图纸收藏按记账（存量号没有这个标记＝全部视为已收藏，AttireOwned）。
+	state.AttireCollectStrict = true
 	state.BirthScene, state.BirthResource, state.BirthPosition = place.Scene, place.Resource, place.Position
 
 	for _, sk := range starter.Skills.Skill {

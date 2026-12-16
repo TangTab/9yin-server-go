@@ -128,7 +128,7 @@ func SetQingGongPacks(fn QingGongPacksFunc) {
 
 // Registrations 面板各取面的登记情况（诊断 / 测试用）。
 type Registrations struct {
-	NeiGongPacks, NeiGongEquipPacks, FormulaEval, BuffPacks, EquipItems, EquipBuffs, CondEval, EquipLooks, QingGongPacks bool
+	NeiGongPacks, NeiGongEquipPacks, FormulaEval, BuffPacks, EquipItems, CondEval, EquipLooks, QingGongPacks bool
 }
 
 // Registered 面板各取面是否已登记。
@@ -137,7 +137,7 @@ func Registered() Registrations {
 		NeiGongPacks: neiGongPacks.Load() != nil, NeiGongEquipPacks: neiGongEquipPacks.Load() != nil,
 		FormulaEval: formulaEval.Load() != nil,
 		BuffPacks:   buffPacks.Load() != nil, EquipItems: equipItems.Load() != nil,
-		EquipBuffs: equipBuffs.Load() != nil, CondEval: condEval.Load() != nil, EquipLooks: equipLooks.Load() != nil,
+		CondEval: condEval.Load() != nil, EquipLooks: equipLooks.Load() != nil,
 		QingGongPacks: qingGongPacks.Load() != nil,
 	}
 }
@@ -170,8 +170,9 @@ type EquipItemAttrs struct {
 	// EffectPack 模板的 EffectPackID（特殊效果包的节号；0＝没有）。面板不用它，装备行
 	// 按它带 EffectPackID（items.go appendAffixEffectProp）。
 	EffectPack int
-	// Taozhuang 模板的 TaozhuangID（套装的节号；空＝不属于套装）。面板不用它（套装 buff 走
-	// EquipBuffs），装备行按它带 TaoZhuangID——客户端认套装、数件数靠这一位。
+	// Taozhuang 模板的 TaozhuangID（套装的节号；空＝不属于套装）。面板不用它（套装 buff 由
+	// 宿主真挂在 state.Buffs，fssoloworld/equipbuff.go），装备行按它带 TaoZhuangID——客户端认
+	// 套装、数件数靠这一位。
 	Taozhuang string
 }
 
@@ -205,22 +206,6 @@ func SetCondEval(fn CondEvalFunc) {
 		return
 	}
 	condEval.Store(&fn)
-}
-
-// EquipBuffsFunc 已穿装备带来的 buff（装备系统模型设计书 E3）：宿主按装备目录算
-// 「该挂哪些」——特殊效果包（EffectPackID）各自生效、套装（TaozhuangID）凑件数。
-// 它们只做面板来源（属性生效），不发 m169、不占 BufferInfo 槽（裁决 Q-E2）。
-type EquipBuffsFunc func(state rolestate.RoleState) []rolestate.ActiveBuff
-
-var equipBuffs atomic.Pointer[EquipBuffsFunc]
-
-// SetEquipBuffs 登记装备 buff 取面（nil＝撤销）。
-func SetEquipBuffs(fn EquipBuffsFunc) {
-	if fn == nil {
-		equipBuffs.Store(nil)
-		return
-	}
-	equipBuffs.Store(&fn)
 }
 
 // SetFormulaEval 登记属性包公式行的求值回调（nil＝撤销：公式行不计入）。
@@ -310,12 +295,7 @@ func PanelOf(state rolestate.RoleState, book rolestate.NeiGongBook) Panel {
 	for _, equip := range state.Equips {
 		sources = append(sources, equipSource(equip))
 	}
-	if fn := equipBuffs.Load(); fn != nil {
-		for _, buff := range (*fn)(state) { // 套装 / 特效 buff：与身上的 buff 同一条行通路
-			sources = append(sources, buffSource(buff))
-		}
-	}
-	for _, buff := range state.Buffs {
+	for _, buff := range state.Buffs { // 装备带来的套装 / 特效 buff 也在 state.Buffs 里（宿主真挂，fssoloworld/equipbuff.go）
 		sources = append(sources, buffSource(buff))
 	}
 	return Panel{snapshot: attrspace.Compute(panelBase(&state), eval, sources...), bonus: bonus}

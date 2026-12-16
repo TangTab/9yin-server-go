@@ -1,0 +1,618 @@
+package fssoloworld
+
+// bufftrigger_test.go 内功 / 招式事件触发的通用引擎（bufftrigger.go）：五个事件点、三类载体
+// （招式 / 身上的 buff / 运行内功的常驻 buff）、条件、几率、冷却、挂状态与直接回复、Lua 兜底。
+// 夹具同既有用例隔离了产物（npc_test.go newNpcTestServerLogf），这里的行都由 withTriggers 现铺。
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lizhanyin/9yin-server-go/internal/bufftrigger"
+	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+)
+
+// withTriggers 铺一张只有这些行的触发表并换上目录。
+func withTriggers(t *testing.T, rows string) *bufftrigger.Catalog {
+	t.Helper()
+	root := t.TempDir()
+	dir := filepath.Join(root, "ini", "Skill")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, bufftrigger.TriggerFile), []byte("<Object>\n"+rows+"\n</Object>\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cat, err := bufftrigger.Load(root)
+	if err != nil {
+		t.Fatalf("触发表装载: %v", err)
+	}
+	prev := triggersOverride
+	triggersOverride = cat
+	t.Cleanup(func() { triggersOverride = prev })
+	return cat
+}
+
+// fullTriggers 换上仓内完整目录（产物＋订正表）。
+func fullTriggers(t *testing.T) *bufftrigger.Catalog {
+	t.Helper()
+	cat, err := bufftrigger.Load(filepath.Join("..", "..", "testdata"))
+	if err != nil {
+		t.Fatalf("触发表装载: %v", err)
+	}
+	prev := triggersOverride
+	triggersOverride = cat
+	t.Cleanup(func() { triggersOverride = prev })
+	return cat
+}
+
+const (
+	trigFollow  = "buf_CS_tm_jsc05_01"    // 缠身的后续状态：10 秒、不叠层
+	trigCDState = "buf_CS_jz_lyfh04_wj01" // 落尘啸给攻击者的状态：5 秒（这里当冷却状态用）
+)
+
+// neigongOn 让 pl 运行一本常驻 buff 是 buffID（第 level 档）的内功。
+func neigongOn(pl *Player, buffID string, level int) {
+	pl.roleState.NeiGong = []rolestate.NeiGongBook{{ConfigID: "ng_trig_test", BuffID: buffID, BuffLevel: level}}
+	pl.roleState.CurNeiGong = "ng_trig_test"
+}
+
+// carrierOn 给 pl 身上直接放一个载体 buff（不走目录）。
+func carrierOn(f *pvpFixture, pl *Player, id string, level int) {
+	st := &pl.combat
+	st.mu.Lock()
+	f.s.ensureLiveLocked(st, pl)
+	st.live.buffs = append(st.live.buffs, combatBuff{id: id, level: level})
+	st.mu.Unlock()
+}
+
+// buffLevelOf pl 身上 id 这一档的等级（没有 = 0）。
+func buffLevelOf(f *pvpFixture, pl *Player, id string) int {
+	st := &pl.combat
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	f.s.ensureLiveLocked(st, pl)
+	for i := range st.live.buffs {
+		if st.live.buffs[i].id == id {
+			return st.live.buffs[i].level
+		}
+	}
+	return 0
+}
+
+// vitals b 的血与内力。
+func (f *pvpFixture) vitals(pl *Player) (int, int) {
+	hp, _, _ := f.hp(pl)
+	return hp, f.mp(pl)
+}
+
+// strikeDelta 江湖模式下 a 普攻 b 一招（两拍），返回 b 的血 / 内力相对开打前的变化。rows 是
+// 触发表的行（空串＝不装表）；setup 在开打前布景（给 b 挂载体、设血……）。同一布景用空表
+// 跑一遍就是基线。
+func strikeDelta(t *testing.T, rows string, setup func(f *pvpFixture)) (dHP, dMP int) {
+	t.Helper()
+	f := newPvpFixture(t)
+	if rows != "" {
+		withTriggers(t, rows)
+	}
+	f.jianghu(f.a)
+	if setup != nil {
+		setup(f)
+	}
+	hp0, mp0 := f.vitals(f.b)
+	f.cast(f.a, basicAttack, f.b)
+	f.drain()
+	f.pump(1500 * time.Millisecond) // 两拍（467 / 1000 毫秒）都落地
+	hp, mp := f.vitals(f.b)
+	return hp - hp0, mp - mp0
+}
+
+func TestTriggerHitAddsStateToVictim(t *testing.T) {
+	f := newPvpFixture(t)
+	if !f.s.combatLua().skills.BuffExists(trigFollow) {
+		t.Skip("夹具树里没有 " + trigFollow)
+	}
+	withTriggers(t, `<Property ID="zs_normal_00" Event="hit" Target="victim" Add="`+trigFollow+`"/>`)
+	f.jianghu(f.a)
+	a, b, _ := f.strike()
+	at, bt := strings.Join(a, " | "), strings.Join(b, " | ")
+	// 两拍都命中：同一个状态重挂，身上只有它一个，时长 10 秒。
+	if got := f.buffsTextOf(f.b); got != trigFollow+",10s" {
+		t.Fatalf("受击者身上应挂上状态: %q", got)
+	}
+	if got := f.buffsTextOf(f.a); got != "" {
+		t.Fatalf("状态是给受击者的，出招的人不该有: %q", got)
+	}
+	if !strings.Contains(bt, "m169(i:0,s:"+trigFollow+",b,a,s:丁戊己,s:甲乙丙") {
+		t.Fatalf("受击者线路应有状态的挂载帧:\n%s", bt)
+	}
+	if strings.Contains(at, "m169") {
+		t.Fatalf("官服队伍包 2921.347：攻方线路上受击者的状态一帧都没有:\n%s", at)
+	}
+	// AddLevel 没写＝跟载体等级：载体 3 档，挂上去的状态也是 3 档。
+	trigLv := "buf_ng_wd_003_1" // 上清无极功的金丹渡劫（有多档）
+	f = newPvpFixture(t)
+	if !f.s.combatLua().skills.BuffExists(trigLv) {
+		t.Skip("夹具树里没有 " + trigLv)
+	}
+	withTriggers(t, `<Property ID="buf_carrier" Event="hit" Target="victim" Add="`+trigLv+`"/>`)
+	f.jianghu(f.a)
+	carrierOn(f, f.a, "buf_carrier", 3)
+	f.strike()
+	if got := buffLevelOf(f, f.b, trigLv); got != 3 {
+		t.Fatalf("挂上去的状态应跟载体的等级（3）: %d", got)
+	}
+}
+
+// hurtAndDrained 把 pl 的血设到 500/1000、内力设到 20/100（回复才看得出变化）。
+func hurtAndDrained(f *pvpFixture, pl *Player) {
+	f.setHP(pl, 500, 1000)
+	f.setMPBase(pl, 100)
+	f.setMP(pl, 20)
+}
+
+func TestTriggerCarriersAndRestore(t *testing.T) {
+	rows := `
+  <Property ID="buf_carrier" Event="behit" Heal="5%max"/>
+  <Property ID="buf_ng_test" Event="behit" MP="10"/>`
+	setup := func(f *pvpFixture) {
+		carrierOn(f, f.b, "buf_carrier", 1)
+		neigongOn(f.b, "buf_ng_test", 2)
+		hurtAndDrained(f, f.b)
+	}
+	baseHP, baseMP := strikeDelta(t, "", setup)
+	dHP, dMP := strikeDelta(t, rows, setup)
+	// 两拍：每拍回 1000×5%＝50 血、10 内力——身上的 buff 与运行内功的常驻 buff 各一行。
+	if dHP != baseHP+100 || dMP != baseMP+20 {
+		t.Fatalf("身上的 buff 与运行内功的常驻 buff 都该触发：血 %d（基线 %d）内力 %d（基线 %d）", dHP, baseHP, dMP, baseMP)
+	}
+	// 回复帧进受击者自己的汇、排在受击帧之后。
+	f := newPvpFixture(t)
+	withTriggers(t, rows)
+	f.jianghu(f.a)
+	setup(f)
+	f.cast(f.a, basicAttack, f.b)
+	f.drain()
+	f.pump(1500 * time.Millisecond)
+	got := f.joined(f.b)
+	// 受击者自己的汇：每一拍都是「掉血帧 → m24 17 → 回血帧」（回复排在那一击的受击帧之后）。
+	if i, j := strings.LastIndex(got, "m24(b,i:17"), strings.LastIndex(got, "b:HP="); i < 0 || j < i {
+		t.Fatalf("回复帧应排在受击帧之后:\n%s", got)
+	}
+	if n := strings.Count(got, "b:MP="); n != 2 {
+		t.Fatalf("两拍各回一次内力（MP 帧 2 张），实得 %d:\n%s", n, got)
+	}
+	// 载体不在触发表里就不枚举。
+	if dHP, _ := strikeDelta(t, `<Property ID="buf_other" Event="behit" Heal="5%max"/>`, setup); dHP != baseHP {
+		t.Fatalf("别的载体的行不该触发: %d", dHP)
+	}
+	// 行关着的不生效；表里没有的事件不触发。
+	off := `<Property ID="buf_carrier" Event="behit" Heal="5%max" Enabled="0" Why="关"/>
+  <Property ID="buf_carrier" Event="parry" Heal="5%max"/>`
+	if dHP, _ := strikeDelta(t, off, setup); dHP != baseHP {
+		t.Fatalf("关着的行、别的事件不该触发: %d", dHP)
+	}
+}
+
+func TestTriggerConditionsAndChance(t *testing.T) {
+	low := func(f *pvpFixture) {
+		neigongOn(f.b, "buf_ng_test", 1)
+		f.setHP(f.b, 200, 1000)
+		f.setMPBase(f.b, 100)
+	}
+	baseLowHP, _ := strikeDelta(t, "", low)
+	// 气血 900/1000（没到 30%，又不在满血——回了血看得出来）：hp<30 不成立；气血 200/1000：两拍各回 100。
+	hpCond := `<Property ID="buf_ng_test" Event="behit" Cond="hp&lt;30" Heal="100"/>`
+	mid := func(f *pvpFixture) {
+		neigongOn(f.b, "buf_ng_test", 1)
+		f.setHP(f.b, 900, 1000)
+		f.setMPBase(f.b, 100)
+	}
+	baseMidHP, _ := strikeDelta(t, "", mid)
+	if dHP, _ := strikeDelta(t, hpCond, mid); dHP != baseMidHP {
+		t.Fatalf("气血不低于 30%% 不该回血: %d（基线 %d）", dHP, baseMidHP)
+	}
+	if dHP, _ := strikeDelta(t, hpCond, low); dHP != baseLowHP+200 {
+		t.Fatalf("气血低于 30%% 每拍回 100: %d（基线 %d）", dHP, baseLowHP)
+	}
+	// 内力的三个比较：40% 整归「高于」那一句（内丹术的两句互补）。
+	f := newPvpFixture(t)
+	neigongOn(f.b, "buf_ng_test", 1)
+	f.setMPBase(f.b, 100)
+	f.setMP(f.b, 39)
+	if !f.s.triggerCondOK(f.b, bufftrigger.Trigger{Cond: "mp<40"}, triggerEvent{}) || f.s.triggerCondOK(f.b, bufftrigger.Trigger{Cond: "mp>40"}, triggerEvent{}) {
+		t.Fatal("内力 39/100：低于 40 成立、高于 40 不成立")
+	}
+	f.setMP(f.b, 40)
+	if f.s.triggerCondOK(f.b, bufftrigger.Trigger{Cond: "mp<40"}, triggerEvent{}) || !f.s.triggerCondOK(f.b, bufftrigger.Trigger{Cond: "mp>40"}, triggerEvent{}) {
+		t.Fatal("内力 40/100：低于 40 不成立、高于 40 成立")
+	}
+	// 几率：掷点 0.99 对 50% 不中，0.01 中；没掷中不起冷却（下一次照常掷），掷中了才起。
+	roll := triggerChanceRoll
+	t.Cleanup(func() { triggerChanceRoll = roll })
+	chance := `<Property ID="buf_ng_test" Event="behit" Chance="50" Heal="100" CDMS="60000"/>`
+	triggerChanceRoll = func() float64 { return 0.99 }
+	if dHP, _ := strikeDelta(t, chance, low); dHP != baseLowHP {
+		t.Fatalf("没掷中不该回血: %d", dHP)
+	}
+	triggerChanceRoll = func() float64 { return 0.01 }
+	if dHP, _ := strikeDelta(t, chance, low); dHP != baseLowHP+100 { // 第一拍掷中（回 100、起冷却），第二拍在冷却里
+		t.Fatalf("掷中应回血并起冷却: %d", dHP)
+	}
+	// 提了几率没给数值的行（Chance=0）永远不中。
+	triggerChanceRoll = func() float64 { return 0 }
+	unknown := `<Property ID="buf_ng_test" Event="behit" Chance="0" Heal="100" Why="几率没给数值"/>`
+	if dHP, _ := strikeDelta(t, unknown, low); dHP != baseLowHP {
+		t.Fatalf("Chance=0 的行不该触发: %d", dHP)
+	}
+}
+
+func TestTriggerCooldown(t *testing.T) {
+	cooldown := func(f *pvpFixture) {
+		neigongOn(f.b, "buf_ng_test", 1)
+		f.setHP(f.b, 500, 1000)
+	}
+	baseHP, _ := strikeDelta(t, "", cooldown)
+	// 引擎内冷却：CDMS——两拍只回一次。
+	inner := `<Property ID="buf_ng_test" Event="behit" Heal="100" CDMS="4000"/>`
+	if dHP, _ := strikeDelta(t, inner, cooldown); dHP != baseHP+100 {
+		t.Fatalf("CDMS 冷却里第二拍不该触发: %d", dHP)
+	}
+	// 冷却状态：触发后挂上身，在身期间不再触发；到期后再挨打照常触发。
+	f := newPvpFixture(t)
+	if !f.s.combatLua().skills.BuffExists(trigCDState) {
+		t.Skip("夹具树里没有 " + trigCDState)
+	}
+	withTriggers(t, `<Property ID="buf_ng_test" Event="behit" Heal="100" CD="`+trigCDState+`"/>`)
+	f.jianghu(f.a)
+	cooldown(f)
+	hp0, _ := f.vitals(f.b)
+	f.strike()
+	hp, _ := f.vitals(f.b)
+	if hp-hp0 != baseHP+100 {
+		t.Fatalf("冷却状态在身时第二拍不该再触发: %d", hp-hp0)
+	}
+	if !f.s.buffOn(playerHandle(f.b), trigCDState) {
+		t.Fatalf("触发后应挂上冷却状态: %s", f.buffsTextOf(f.b))
+	}
+	f.pump(6 * time.Second)
+	f.drain()
+	hp0, _ = f.vitals(f.b)
+	f.strike()
+	hp, _ = f.vitals(f.b)
+	if hp-hp0 != baseHP+100 {
+		t.Fatalf("冷却过了应再触发: %d", hp-hp0)
+	}
+}
+
+func TestTriggerParryDodgeCast(t *testing.T) {
+	f := newPvpFixture(t)
+	withTriggers(t, `
+  <Property ID="buf_ng_test" Event="behit" MP="10"/>
+  <Property ID="buf_ng_test" Event="parry" MP="20"/>
+  <Property ID="buf_ng_test" Event="dodge" MP="15"/>
+  <Property ID="zs_normal_00" Event="hit" Cond="parried" MP="5"/>
+  <Property ID="zs_normal_00" Event="cast" Heal="7"/>`)
+	neigongOn(f.b, "buf_ng_test", 1)
+	f.jianghu(f.a)
+	hurtAndDrained(f, f.a)
+	hurtAndDrained(f, f.b)
+	// 出招即触发 cast（还没打到人）：行是出招的人的，回他自己的血。
+	f.cast(f.a, basicAttack, f.b)
+	if hp, _ := f.vitals(f.a); hp != 507 {
+		t.Fatalf("出招的 cast 应回出招的人 7 点血: %d", hp)
+	}
+	f.setHP(f.a, 500, 1000)
+	f.setMP(f.a, 20)
+	f.drain()
+	// 招架住两拍：parry ×2（+40），behit 不发（被招架的那一击不算被打中）；攻方的 hit 行
+	// 写了「被招架」才成立（+5×2）。
+	f.stanceParrying(f.b)
+	f.pump(time.Second)
+	if _, mp := f.vitals(f.b); mp != 20+40 {
+		t.Fatalf("招架两拍应 +40 内力: %d", mp)
+	}
+	if _, mp := f.vitals(f.a); mp != 20+10 {
+		t.Fatalf("攻方被招架的 hit 行应 +10 内力: %d", mp)
+	}
+	// 闪避两拍：dodge ×2（+30），parry / behit 都不发。
+	f.pump(2 * time.Second)
+	f.drain()
+	roll := combatRoll
+	t.Cleanup(func() { combatRoll = roll }) // 包级变量：不还原会带进后面的用例
+	combatRoll = func() float64 { return 0 }
+	f.strike()
+	if _, mp := f.vitals(f.b); mp != 20+40+30 {
+		t.Fatalf("闪避两拍应 +30 内力: %d", mp)
+	}
+}
+
+// mpOf / setMPTo 打怪那条链（combatFixture）上玩家内力的读写（pvpFixture 的那两个是它的方法）。
+func mpOf(s *Server, pl *Player) int {
+	st := &pl.combat
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	s.ensureLiveLocked(st, pl)
+	st.ensureVitals(pl)
+	return st.mp
+}
+
+func setMPTo(s *Server, pl *Player, mp int) {
+	st := &pl.combat
+	st.mu.Lock()
+	s.ensureLiveLocked(st, pl)
+	st.ensureVitals(pl)
+	st.mp = clampInt(mp, 0, playerMaxMP(pl))
+	st.live.peerSeen = vitalsBaseline(nil, s.vitalsProps(pl, st))
+	st.mu.Unlock()
+}
+
+// 打怪那条链的两个事件点：我打中怪（combathit.go hitNPC）、怪打中我（combatnpc.go
+// npcResolveHit）——两拍各回一次内力。
+func TestTriggerNpcChain(t *testing.T) {
+	f := newCombatFixture(t, 1, nil)
+	withTriggers(t, `<Property ID="`+basicAttack+`" Event="hit" MP="7"/>`)
+	f.pl.roleState.MP = 100
+	f.s.markPanelSynced(f.pl)
+	setMPTo(f.s, f.pl, 20)
+	f.s.handleSkillCast(f.pl, castMessage(basicAttack, 100, 5, 200, 1.571, f.target(), 101, 5, 200))
+	f.take()
+	got := append(f.pump(2*time.Second), f.pump(time.Second)...)
+	if mp := mpOf(f.s, f.pl); mp != 20+14 {
+		t.Fatalf("打中怪两拍应各回 7 内力: %d\n%s", mp, strings.Join(got, " | "))
+	}
+
+	f = newCombatFixture(t, 1, nil)
+	withTriggers(t, `<Property ID="buf_ng_test" Event="behit" MP="7"/>`)
+	neigongOn(f.pl, "buf_ng_test", 1)
+	f.pl.roleState.MP = 100
+	f.s.markPanelSynced(f.pl)
+	setMPTo(f.s, f.pl, 20)
+	first, second := npcStrikes(t, f)
+	got = append(first, second...)
+	if mp := mpOf(f.s, f.pl); mp != 20+14 {
+		t.Fatalf("被怪打中两下应各回 7 内力: %d\n%s", mp, strings.Join(got, " | "))
+	}
+}
+
+// npcBuffsText 怪身上的状态（逗号隔开）。
+func npcBuffsText(f *combatFixture) string {
+	var out []string
+	f.s.withBuffs(npcHandle(f.monster), func(list *[]combatBuff) {
+		for i := range *list {
+			out = append(out, (*list)[i].id)
+		}
+	})
+	return strings.Join(out, ",")
+}
+
+// 给 NPC 挂状态的两种情形（生效行里 Target=victim 38 行、Target=attacker 96 行，打怪时对手方
+// 就是怪）：我打中怪、怪身上挂上状态；怪打中我、怪身上挂上状态。
+func TestTriggerAddsStateToNpc(t *testing.T) {
+	f := newCombatFixture(t, 1, nil)
+	if !f.s.combatLua().skills.BuffExists(trigFollow) {
+		t.Skip("夹具树里没有 " + trigFollow)
+	}
+	withTriggers(t, `<Property ID="`+basicAttack+`" Event="hit" Target="victim" Add="`+trigFollow+`"/>`)
+	f.s.handleSkillCast(f.pl, castMessage(basicAttack, 100, 5, 200, 1.571, f.target(), 101, 5, 200))
+	f.take()
+	f.pump(2 * time.Second)
+	if got := npcBuffsText(f); got != trigFollow {
+		t.Fatalf("打中怪：怪身上应挂上状态，实得 %q", got)
+	}
+
+	f = newCombatFixture(t, 1, nil)
+	withTriggers(t, `<Property ID="buf_ng_test" Event="behit" Target="attacker" Add="`+trigFollow+`"/>`)
+	neigongOn(f.pl, "buf_ng_test", 1)
+	npcStrikes(t, f)
+	if got := npcBuffsText(f); !strings.Contains(got, trigFollow) {
+		t.Fatalf("被怪打中：怪身上应挂上状态，实得 %q", got)
+	}
+}
+
+func TestTriggerSkipsStanceBuffsOnParry(t *testing.T) {
+	buffs, skills := stanceClassTexts(t)
+	f := newPvpFixture(t)
+	stanceRulesWith(t, f.s, buffs, skills)
+	if !f.s.stanceRulesOf().states["buf_CS_wd_qfjf05"] {
+		t.Skip("夹具文案里没有状态型架招 buf_CS_wd_qfjf05")
+	}
+	withTriggers(t, `<Property ID="buf_CS_wd_qfjf05" Event="parry" MP="99"/>`)
+	f.jianghu(f.a)
+	f.setMPBase(f.b, 1000)
+	f.setMP(f.b, 20)
+	carrierOn(f, f.b, "buf_CS_wd_qfjf05", 1)
+	f.stanceParrying(f.b)
+	f.strike()
+	if _, mp := f.vitals(f.b); mp != 20 {
+		t.Fatalf("架招 buff 的格挡触发归 stance.go，这里不该再发: %d", mp)
+	}
+	// 别的事件照常（先松架，这一招才打得中）。
+	withTriggers(t, `<Property ID="buf_CS_wd_qfjf05" Event="behit" MP="99"/>`)
+	f.pump(2 * time.Second)
+	f.b.parryMu.Lock()
+	f.b.parrying = false
+	f.b.parryMu.Unlock()
+	f.cast(f.a, basicAttack, f.b)
+	f.pump(1500 * time.Millisecond)
+	if _, mp := f.vitals(f.b); mp != 20+198 {
+		t.Fatalf("架招 buff 的 behit 行照常触发: %d", mp)
+	}
+}
+
+func TestTriggerLuaFallback(t *testing.T) {
+	luaFixture(t, map[string]string{"bufftrigger/t1.lua": `function on_trigger(self, carrier, event, other, skill, dealt, parried)
+	nx_custom(self, 777, nx_string("on_trigger:" .. event .. ":" .. skill .. ":" .. nx_string(dealt)))
+end
+`})
+	f := newPvpFixture(t)
+	withTriggers(t, `<Property ID="zs_normal_00" Event="hit" Target="victim" Add="`+trigFollow+`" Lua="bufftrigger/t1.lua"/>`)
+	f.jianghu(f.a)
+	a, _, _ := f.strike()
+	if got := strings.Join(a, " | "); !strings.Contains(got, "m777(s:on_trigger:hit:zs_normal_00:") {
+		t.Fatalf("应调脚本的 on_trigger:\n%s", got)
+	}
+	if got := f.buffsTextOf(f.b); got != "" {
+		t.Fatalf("指向脚本的行不走通用动作（Add 不挂）: %q", got)
+	}
+	// 脚本没有 on_trigger：留痕、不生效。
+	withTriggers(t, `<Property ID="zs_normal_00" Event="hit" Lua="bufftrigger/none.lua" Add="`+trigFollow+`"/>`)
+	f.pump(2 * time.Second)
+	f.strike()
+	if got := f.buffsTextOf(f.b); got != "" {
+		t.Fatalf("没有 on_trigger 的脚本不该挂状态: %q", got)
+	}
+}
+
+func TestTriggerAmountAndCCHPDelta(t *testing.T) {
+	for _, tc := range []struct {
+		amount         string
+		current, limit int
+		want           int
+	}{
+		{"30", 100, 1000, 30}, {"2%max", 100, 331, 6}, {"2%cur", 250, 1000, 5}, {"150%max", 0, 1000, 1500},
+		{"x", 1, 1, 0}, {"-5", 1, 1, 0}, {"0%max", 1, 1, 0},
+	} {
+		if got := triggerAmount(tc.amount, tc.current, tc.limit); got != tc.want {
+			t.Errorf("triggerAmount(%q, %d, %d) = %d, want %d", tc.amount, tc.current, tc.limit, got, tc.want)
+		}
+	}
+	// CCHP 的三种类型（同 CCMP）：定点、当前值的百分比、上限的百分比，符号跟列值。
+	for _, tc := range []struct {
+		cchp float64
+		typ  int
+		hp   int
+		want int
+	}{
+		{5, 0, 999, 5}, {-42, 0, 999, -42}, {5, 1, 250, 12}, {-10, 2, 250, -100}, {30, 2, 250, 300},
+	} {
+		if got := cchpDelta(tc.cchp, tc.typ, tc.hp, 1000); got != tc.want {
+			t.Errorf("cchpDelta(%v, %d, %d) = %d, want %d", tc.cchp, tc.typ, tc.hp, got, tc.want)
+		}
+	}
+}
+
+func TestTriggerProductLoads(t *testing.T) {
+	cat := fullTriggers(t)
+	total, _, missing := cat.Count()
+	if missing {
+		t.Skip("仓内还没有 Buff_Trigger.xml（go run ./tools/datagen bufftrigger）")
+	}
+	if total == 0 {
+		t.Fatal("产物是空的")
+	}
+	// 产物里的行：挂的状态 / 冷却状态在 buff 目录里都有着，关着的行都写了原因。
+	skills := newPvpFixture(t).s.combatLua().skills
+	if skills == nil {
+		t.Skip("技能构建产物缺席")
+	}
+	seen := map[string]bool{}
+	enabled := 0
+	cat.Each(func(r bufftrigger.Trigger) bool {
+		seen[r.ID] = true
+		if r.Event == "*" { // 等级标记：不是行
+			return true
+		}
+		if !r.Enabled && r.Why == "" {
+			t.Errorf("%s 的 %s 行关着但没写原因", r.ID, r.Event)
+		}
+		if r.Enabled {
+			enabled++
+			if r.Add == "" && r.Heal == "" && r.MP == "" && r.Lua == "" {
+				t.Errorf("%s 的 %s 行开着却什么也不做", r.ID, r.Event)
+			}
+		}
+		for _, id := range []string{r.Add, r.CD} {
+			if id != "" && !skills.BuffExists(id) {
+				t.Errorf("%s 的行引用了 buff 目录里没有的 %s", r.ID, id)
+			}
+		}
+		return true
+	})
+	if len(seen) < 10 {
+		t.Fatalf("载体只有 %d 个，产物不像全量", len(seen))
+	}
+	// 生效的行要落在几百条这一档（内功回复 / 招架叠层这类描述明确的）；载体里要有武当的内功。
+	if enabled < 300 || enabled > 1500 {
+		t.Fatalf("生效行 %d 不在预期范围", enabled)
+	}
+	for _, id := range []string{"buf_ng_wd_002", "buf_ng_wd_003", "buf_ng_th_001", "CS_jh_hyjf08"} {
+		if !seen[id] {
+			t.Errorf("产物里没有 %s 的行", id)
+		}
+	}
+	// 内丹术 1 档：内力不足 40% 时打中回 2% 内力，几率 12；附加伤害那一句关着。
+	rows := cat.All("buf_ng_wd_002", 1)
+	var heal, extra *bufftrigger.Trigger
+	for i := range rows {
+		switch {
+		case rows[i].MP != "":
+			heal = &rows[i]
+		case rows[i].Why != "":
+			extra = &rows[i]
+		}
+	}
+	if heal == nil || !heal.Enabled || heal.Chance != 12 || heal.Cond != "mp<40" || heal.MP != "2%max" {
+		t.Errorf("内丹术 1 档的回复行不对: %+v", rows)
+	}
+	if extra == nil || extra.Enabled || extra.Cond != "mp>40" {
+		t.Errorf("内丹术 1 档的附加伤害行应关着、条件是内力高于 40%%: %+v", rows)
+	}
+	// 上清无极功 2 档：气血低于 30% 被打，挂金丹渡劫，冷却挂丹气过盛、150 秒。
+	if rows := cat.All("buf_ng_wd_003", 2); len(rows) != 1 || !rows[0].Enabled || rows[0].Cond != "hp<30" ||
+		rows[0].Add != "buf_ng_wd_003_1" || rows[0].CD != "buf_ng_wd_003_cd" || rows[0].CDMS != 150000 {
+		t.Errorf("上清无极功 2 档的行不对: %+v", rows)
+	}
+}
+
+// crit 机器条件：这一击是暴击才成立（hit / behit 两个事件点都带这一位）。
+func TestTriggerCritCond(t *testing.T) {
+	f := newPvpFixture(t)
+	row := bufftrigger.Trigger{Cond: "crit"}
+	if f.s.triggerCondOK(f.a, row, triggerEvent{}) {
+		t.Fatal("不是暴击不该成立")
+	}
+	if !f.s.triggerCondOK(f.a, row, triggerEvent{crit: true}) {
+		t.Fatal("暴击应成立")
+	}
+	// 「只对玩家」：对手是玩家才成立。
+	row = bufftrigger.Trigger{Cond: "player"}
+	if f.s.triggerCondOK(f.a, row, triggerEvent{}) || !f.s.triggerCondOK(f.a, row, triggerEvent{other: playerHandle(f.b)}) {
+		t.Fatal("player 条件只认对手是玩家")
+	}
+}
+
+// 产物端到端（真表 + 真目录）：内丹术 1 档内力不足 40% 时打中回 2% 内力（几率 12，这里掷中）；
+// 上清无极功 2 档气血低于 30% 被打，挂金丹渡劫、冷却挂丹气过盛。
+func TestTriggerProductEndToEnd(t *testing.T) {
+	f := newPvpFixture(t)
+	if !f.s.combatLua().skills.BuffExists("buf_ng_wd_003_1") || !f.s.combatLua().skills.BuffExists("buf_ng_wd_003_cd") {
+		t.Skip("夹具树里没有上清无极功的后续状态")
+	}
+	cat := fullTriggers(t)
+	if _, _, missing := cat.Count(); missing {
+		t.Skip("仓内还没有 Buff_Trigger.xml（go run ./tools/datagen bufftrigger）")
+	}
+	f.jianghu(f.a)
+	neigongOn(f.a, "buf_ng_wd_002", 1)
+	neigongOn(f.b, "buf_ng_wd_003", 2)
+	f.setMPBase(f.a, 100)
+	f.setMP(f.a, 20)
+	f.setHP(f.b, 250, 1000)
+	roll := triggerChanceRoll
+	triggerChanceRoll = func() float64 { return 0 } // 几率必中
+	t.Cleanup(func() { triggerChanceRoll = roll })
+	f.cast(f.a, basicAttack, f.b)
+	f.drain()
+	f.pump(1500 * time.Millisecond)
+	if _, mp := f.vitals(f.a); mp <= 20 {
+		t.Fatalf("内丹术：内力不足 40%% 时打中应回内力: %d", mp)
+	}
+	got := f.buffsTextOf(f.b)
+	if !strings.Contains(got, "buf_ng_wd_003_1,") || !strings.Contains(got, "buf_ng_wd_003_cd,") {
+		t.Fatalf("上清无极功：气血低于 30%% 被打应挂金丹渡劫与丹气过盛: %q", got)
+	}
+}

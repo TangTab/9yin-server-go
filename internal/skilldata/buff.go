@@ -69,6 +69,12 @@ type BuffDefinition struct {
 	// 类型列在静态包行，数值在逐级行。
 	CCMP     float64
 	CCMPType int
+	// CCHP 每拍增减的气血（逐级行；EffectType=3 时每 EffectTimer 一次），正回负扣——
+	// 周期回血（上清无极功 buf_ng_wd_003_1 金丹渡劫 L1 是 5 / 1000ms，6 秒回 30% 上限）
+	// 与持续伤害都在这一列。CCHPType 的三个取值同 CCMPType（0 定点 / 1 当前值的百分比 /
+	// 2 上限的百分比）。0＝不碰气血。
+	CCHP     float64
+	CCHPType int
 }
 
 type buffKey struct {
@@ -179,6 +185,7 @@ func (c *Catalog) compileBuff(id string, level int) (def BuffDefinition, err err
 	def.EventProcess = static.int("EventProcess", 0)
 	def.LuaScript = static.text("LuaScript")
 	def.CCMPType = static.int("CCMPType", 0)
+	def.CCHPType = static.int("CCHPType", 0)
 
 	// 逐级行：静态行 Min..MaxVarPropNo 内取 Level 相符者。
 	if varPropNo, _, ok := pickVarProp(c.table(fileBuffVar),
@@ -192,6 +199,7 @@ func (c *Catalog) compileBuff(id string, level int) (def BuffDefinition, err err
 		def.EffectRange = properties.int("EffectRange", 0)
 		def.CCQGP = properties.float("CCQGP", 0)
 		def.CCMP = properties.float("CCMP", 0)
+		def.CCHP = properties.float("CCHP", 0)
 		// 事件包逐级行才带（真实树 Buff_VarProp 20,186 行、buff_static 全表
 		// 0 行），静态行的值作回落。
 		def.EventProcess = properties.int("EventProcess", def.EventProcess)

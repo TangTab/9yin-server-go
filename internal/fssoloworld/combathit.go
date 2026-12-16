@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lizhanyin/9yin-server-go/internal/bufftrigger"
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/skilldata"
 
@@ -639,11 +640,18 @@ func (s *Server) hitNPC(pl *Player, def skilldata.Definition, f *npcFighter, hur
 		if spec.deathMark {
 			sink.pubCustom(24, sink.npcValue(f), entergen.CustomInt(13))
 		}
-		// 兵录：击杀按手持武器行记一次进度（升级即 0x13 原位写，binglu.go）。
+	// 兵录：击杀按手持武器行记一次进度（升级即 0x13 原位写，binglu.go）。
 		s.bingluKillProgress(pl, sink)
 		s.afterNpcDeath(f, pl)
 		s.taskKillProgress(pl, f, sink) // 任务杀怪步记进度（taskobjective.go）
 	}
+	// 事件触发（bufftrigger.go）：攻方的 hit，帧排在本击的命中簇之后；目标已死的不再给它挂状态。
+	other := npcHandle(f)
+	if killed {
+		other = script.NullHandle
+	}
+	s.fireTriggers(sink, triggerEvent{event: bufftrigger.EventHit, owner: pl, other: other, skill: def.ID,
+		dealt: dealt, crit: result.Crit})
 	if hook := s.combatLua().vm.Function(def.LuaScript, "skill_after_hit"); hook != nil {
 		hook.Call(script.Ref(playerHandle(pl)),
 			script.Ref(script.Handle{Kind: script.KindHelper, Helper: script.HelperSkill, ID: skillObj}),

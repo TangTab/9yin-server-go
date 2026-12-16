@@ -86,7 +86,7 @@ func TestBlendCollectFramesBytes(t *testing.T) {
 		t.Fatalf("blend_collect_rec 官方形态变了：index=%d cols=%v", schema.Index, schema.ColumnTypes)
 	}
 	owns := map[string]int32{"Tab_b_cloth0001": 1, "Tab_b_helmet0001": 3}
-	frames, err := BlendCollectFrames(0x2F05, 0x2F05, []string{"Tab_b_cloth0001", "Tab_b_helmet0001"}, owns)
+	frames, err := BlendCollectFrames(0x2F05, 0x2F05, []string{"Tab_b_cloth0001", "Tab_b_helmet0001"}, ownOfMap(owns))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestBlendCollectFramesBytes(t *testing.T) {
 	if tail := rows[1][4+ln:]; !bytes.Equal(tail, wantTail) {
 		t.Fatalf("第 2 行 OWN 段=%x want %x", tail, wantTail)
 	}
-	// 没收藏的图纸（没有条目 / 0 / 负值）：OWN=0 / USED=0 / ACTIVE=0——客户端列表显示「未收集」。
+	// 没收藏的图纸（取面 nil / 没有条目 / 0 / 负值）：OWN=0 / USED=0 / ACTIVE=0——客户端列表显示「未收集」。
 	noneWant := binary.LittleEndian.AppendUint32(nil, uint32(len("Tab_b_cloth0001")+1))
 	noneWant = append(noneWant, "Tab_b_cloth0001"...)
 	noneWant = append(noneWant, 0)
@@ -148,13 +148,21 @@ func TestBlendCollectFramesBytes(t *testing.T) {
 	noneWant = binary.LittleEndian.AppendUint32(noneWant, 0)
 	noneWant = append(noneWant, 0)
 	for _, owned := range []map[string]int32{nil, {}, {"Tab_b_cloth0001": 0}, {"Tab_b_cloth0001": -2}} {
-		none, err := BlendCollectFrames(0x2F06, 0x2F06, []string{"Tab_b_cloth0001"}, owned)
+		none, err := BlendCollectFrames(0x2F06, 0x2F06, []string{"Tab_b_cloth0001"}, ownOfMap(owned))
 		if err != nil || len(none) != 1 {
 			t.Fatalf("未收藏行 owned=%v：%v %v", owned, err, none)
 		}
 		if got := recordRowBodies(t, none[0], 179); !bytes.Equal(got[0], noneWant) {
 			t.Fatalf("未收藏行 owned=%v：%x want %x", owned, got[0], noneWant)
 		}
+	}
+	// 取面 nil（没带收藏件数）：同样 OWN=0 / ACTIVE=0。
+	none, err := BlendCollectFrames(0x2F06, 0x2F06, []string{"Tab_b_cloth0001"}, nil)
+	if err != nil || len(none) != 1 {
+		t.Fatalf("取面 nil：%v %v", err, none)
+	}
+	if got := recordRowBodies(t, none[0], 179); !bytes.Equal(got[0], noneWant) {
+		t.Fatalf("取面 nil：%x want %x", got[0], noneWant)
 	}
 
 	if empty, err := BlendCollectFrames(1, 1, nil, nil); err != nil || len(empty) != 0 {
@@ -242,7 +250,7 @@ func TestBlendCollectFramesForHook(t *testing.T) {
 		t.Fatalf("男号两行：%v %v", frames, err)
 	}
 	// OWN 取存档、行序＝登记列表的下标：第 2 行（帽）OWN=2，第 1 行（衣）没收藏 0。
-	frames, err = BlendCollectFramesFor(identity, 1, map[string]int32{"Tab_b_helmet0001": 2})
+	frames, err = BlendCollectFramesFor(identity, 1, ownOfMap(map[string]int32{"Tab_b_helmet0001": 2}))
 	if err != nil {
 		t.Fatal(err)
 	}

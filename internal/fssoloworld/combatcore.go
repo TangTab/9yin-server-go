@@ -108,6 +108,13 @@ func (s *Server) ensureLiveLocked(st *combatState, pl *Player) {
 	if st.live.ready {
 		return
 	}
+	s.initLiveLocked(st, pl)
+}
+
+// initLiveLocked 生存态初值按当前面板与存档持久值写（当前血：存档值钳上限，0＝满值；招架
+// 取满；buff 列表保留）。登录链在 buff 都挂完之后按它再取一次（enter.go storeLoadEnter）：
+// 挂套装 / 特效 buff 之前 withBuffs 已按没有它们的面板建过一次。
+func (s *Server) initLiveLocked(st *combatState, pl *Player) {
 	// 系数层是属性分量，无装备书也生效（零书=纯系数，书分量缺席）。
 	maxHP := int(entergen.DerivedMaxHP(pl.roleState, derefBookOrZero(runningBookOf(&pl.roleState))))
 	if maxHP <= 0 {
@@ -121,9 +128,9 @@ func (s *Server) ensureLiveLocked(st *combatState, pl *Player) {
 	if maxSP <= 0 {
 		maxSP = 50
 	}
-	st.live = playerLive{ready: true, hp: hp, maxHP: maxHP, maxSP: maxSP,
-		parry: int(s.parryValueTotal(pl)), logic: logicNormal, hitHP: maxHP,
-		hpShown: hpRatio(hp, maxHP), hitShown: hpRatio(maxHP, maxHP)}
+	st.live.ready, st.live.hp, st.live.maxHP, st.live.maxSP = true, hp, maxHP, maxSP
+	st.live.parry, st.live.logic, st.live.hitHP = int(s.parryValueTotal(pl)), logicNormal, maxHP
+	st.live.hpShown, st.live.hitShown = hpRatio(hp, maxHP), hpRatio(maxHP, maxHP)
 	// 公共生存值的镜像基线从这一刻起算（peermirror.go：建档帧已带过血蓝比值，之后变了
 	// 才推 0x2D）。
 	st.live.peerSeen = vitalsBaseline(nil, s.vitalsProps(pl, st))

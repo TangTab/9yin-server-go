@@ -18,6 +18,7 @@ package fssoloworld
 // 之后还对施放者发 600 SKILL_BEGIN 命令（命令驱动的 buff，luabuff.go）。
 
 import (
+	"github.com/lizhanyin/9yin-server-go/internal/bufftrigger"
 	"github.com/lizhanyin/9yin-server-go/internal/script"
 	"github.com/lizhanyin/9yin-server-go/internal/skilldata"
 )
@@ -97,6 +98,10 @@ func (s *Server) skillLuaPrepare(pl *Player, def skilldata.Definition, cast skil
 	s.skillLuaCall(pl, aux, skill, "skill_prepare", extra...)
 	s.skillLuaCall(pl, aux, skill, "skill_after_prepare", extra...)
 	s.fireBuffCommand(playerHandle(pl), cmdSkillBegin, playerHandle(pl), 0, 0)
+	// 事件触发（bufftrigger.go）：出招的 cast，与 600 SKILL_BEGIN 同刻；帧走自己的汇。
+	sink := s.sinkFor(pl)
+	s.fireTriggers(sink, triggerEvent{event: bufftrigger.EventCast, owner: pl, other: target, skill: def.ID})
+	sink.flush()
 }
 
 // skillLuaFinish 自然收招（broken=false）/ 被打断（true）：skill_finish / skill_break

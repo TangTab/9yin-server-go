@@ -613,23 +613,20 @@ type Worn struct {
 	ConfigID string
 }
 
-// EquipmentBuffs 已穿装备带来的 buff：每件的特殊效果包（各自生效）＋套装（同一套装
-// 里同一品级凑满件数的那一档）。结果按 ConfigID / Level 排序去重；目录里没有的件不计。
-// 只算「该挂什么」，不碰槽位也不发帧（裁决 Q-E2）。
+// EquipmentBuffs 已穿装备带来的 buff：每件的特殊效果包（各自生效）＋套装。结果按
+// ConfigID / Level 排序去重；目录里没有的件不计。只算「该挂什么」，挂载在宿主
+// （fssoloworld/equipbuff.go）。
 //
-// 套装表头注释（rule/taozhuang.ini）：「程序命中是优先级从上到下，上面满足了下面的就不
-// 命中」——同一套装同一品级的多档里取表序上第一档凑够的（现表每个（套装, 品级）只有一档，
-// 结果与逐档累加相同；表改成多档时不会叠挂）。
+// 套装表头注释（rule/taozhuang.ini）：「程序命中是优先级从上到上，上面满足了下面的就不
+// 命中，高层套装填在上面」——每套按表序取第一档：品级**不低于该档**的件数够了就命中
+// （2026-12-17 裁决；此前按同品级精确数，混穿与表里没行的高品级件凑齐也不触发）。例：
+// 10004 的 5 件 5 品＋1 件 6 品 → 5 品档；8 品件凑齐 → 落到 7 品档。品级口径没有帧样本。
 func (c *Catalog) EquipmentBuffs(worn []Worn) []BuffRef {
 	if c == nil {
 		return nil
 	}
 	var out []BuffRef
-	type key struct {
-		set   string
-		grade int
-	}
-	counts := map[key]int{}
+	sets := map[string]map[int]int{} // 套装 → 品级 → 件数
 	for _, w := range worn {
 		item, ok := c.Item(w.ConfigID)
 		if !ok {
@@ -639,16 +636,27 @@ func (c *Catalog) EquipmentBuffs(worn []Worn) []BuffRef {
 			out = append(out, pack.Buffs...)
 		}
 		if item.TaozhuangID != "" {
-			counts[key{item.TaozhuangID, item.Grade()}]++
+			byGrade := sets[item.TaozhuangID]
+			if byGrade == nil {
+				byGrade = map[int]int{}
+				sets[item.TaozhuangID] = byGrade
+			}
+			byGrade[item.Grade()]++
 		}
 	}
-	for k, n := range counts {
-		rule, ok := c.sets[k.set]
+	for set, byGrade := range sets {
+		rule, ok := c.sets[set]
 		if !ok {
 			continue
 		}
 		for _, bonus := range rule.Bonuses {
-			if bonus.Grade == k.grade && n >= bonus.Count {
+			n := 0
+			for grade, count := range byGrade {
+				if grade >= bonus.Grade {
+					n += count
+				}
+			}
+			if n >= bonus.Count {
 				out = append(out, BuffRef{ConfigID: bonus.Buff})
 				break
 			}

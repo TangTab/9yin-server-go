@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lizhanyin/9yin-server-go/internal/bufftrigger"
 	"github.com/lizhanyin/9yin-server-go/internal/npcfeed"
 	"github.com/lizhanyin/9yin-server-go/internal/reactor"
 )
@@ -64,6 +65,11 @@ func newNpcTestServerLogf(t *testing.T, logf func(format string, args ...any)) *
 	roll := triggerRoll
 	triggerRoll = func(n int) int { return n - 1 }
 	t.Cleanup(func() { triggerRoll = roll })
+	// 内功 / 招式的事件触发表（bufftrigger.go）：既有用例不装按描述生成的产物——它们断言
+	// 的是抓包帧序。要验产物的用例自己换（bufftrigger_test.go 的 withTriggers / fullTriggers）。
+	triggers := triggersOverride
+	triggersOverride = bufftrigger.Empty()
+	t.Cleanup(func() { triggersOverride = triggers })
 	return s
 }
 

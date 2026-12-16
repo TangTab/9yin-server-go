@@ -115,6 +115,8 @@ type combatState struct {
 	// tgtCount 各招上次下发的技能行 CurTargetCount（官服只在值变时发：队伍.pcapng A 线全量 31 帧
 	// 逐一吻合；自身落点用它判「首次」——selfland.go。普通技照旧每次首击都发，只在这里记值）。
 	tgtCount map[string]int32
+	// trigCD 事件触发的引擎内冷却（bufftrigger.go）：行键 → 可再触发的时刻。st.mu 护。
+	trigCD map[string]time.Time
 	// rushDash 冲锋在途（c61 已发、未落地）：期间的行进上报不回显（moveecho.go）。
 	rushDash bool
 	// rushSync 待发的冲刺同步条目（与下一条本人回显同帧下发）及其兜底单发定时器

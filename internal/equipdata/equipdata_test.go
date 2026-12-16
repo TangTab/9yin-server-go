@@ -141,8 +141,8 @@ func TestClassification(t *testing.T) {
 	}
 }
 
-// TestEquipmentBuffs 特殊效果包各自生效；套装按「同一套装同一品级」凑件数；排序去重
-// （裁决 Q-E2：只算该挂什么，不发帧）。
+// TestEquipmentBuffs 特殊效果包各自生效；套装按「品级不低于该档」凑件数、表序取第一档
+// （2026-12-17 裁决：混穿也凑、高品级件落到低一档）；排序去重（只算该挂什么，挂载在宿主）。
 func TestEquipmentBuffs(t *testing.T) {
 	c, err := Load(writeTree(t, map[string]string{
 		"share/item/equipment.ini": "" +
@@ -150,6 +150,9 @@ func TestEquipmentBuffs(t *testing.T) {
 			"[r5]\nEquipType=Fingerring\nItemType=162\nLevel=51\nTaozhuangID=10001\n" +
 			"[n5]\nEquipType=Necklace\nItemType=161\nLevel=51\nTaozhuangID=10001\nEffectPackID=1041\n" +
 			"[r6]\nEquipType=Fingerring\nItemType=162\nLevel=61\nTaozhuangID=10001\n" +
+			"[w7]\nEquipType=Weapon\nItemType=129\nLevel=71\nTaozhuangID=10001\n" +
+			"[r7]\nEquipType=Fingerring\nItemType=162\nLevel=71\nTaozhuangID=10001\n" +
+			"[n7]\nEquipType=Necklace\nItemType=161\nLevel=71\nTaozhuangID=10001\n" +
 			"[cloth]\nEquipType=Cloth\nItemType=141\n",
 		"share/rule/taozhuang.ini":                 "[10001]\nr=7,3,eqp_wt1_01m\nr=6,3,eqp_wt1_01n\nr=5,3,eqp_t1_01\n",
 		"share/rule/equip_special_effect_pack.ini": "[1041]\nEquipAddBuff=eqp_ImmStun,4;eqp_hel_01,3\n",
@@ -166,7 +169,14 @@ func TestEquipmentBuffs(t *testing.T) {
 		{"两件 5 品：套装还没凑够", []Worn{{"w5"}, {"r5"}}, []BuffRef{{"eqp_ImmStun", 4}, {"eqp_hel_01", 3}}},
 		{"三件 5 品：凑齐 → 套装 buff；重复的特效去重", []Worn{{"w5"}, {"r5"}, {"n5"}},
 			[]BuffRef{{"eqp_ImmStun", 4}, {"eqp_hel_01", 3}, {"eqp_t1_01", 0}}}, // 按 ConfigID 排序
-		{"5 品两件＋6 品一件：按品级分开数，都没凑齐", []Worn{{"w5"}, {"r5"}, {"r6"}}, []BuffRef{{"eqp_ImmStun", 4}, {"eqp_hel_01", 3}}},
+		{"5 品两件＋6 品一件：不低于 5 品的够 3 件 → 5 品档", []Worn{{"w5"}, {"r5"}, {"r6"}},
+			[]BuffRef{{"eqp_ImmStun", 4}, {"eqp_hel_01", 3}, {"eqp_t1_01", 0}}},
+		{"7 品武器＋两枚 6 品戒指：不低于 6 品的够 3 件 → 6 品档", []Worn{{"w7"}, {"r6"}, {"r6"}},
+			[]BuffRef{{"eqp_wt1_01n", 0}}},
+		{"三件 7 品：自上而下取第一档（下面两档也够数，不叠）", []Worn{{"w7"}, {"r7"}, {"n7"}},
+			[]BuffRef{{"eqp_wt1_01m", 0}}},
+		{"7 品一件＋5 品两件：只够 5 品档", []Worn{{"w7"}, {"r5"}, {"n5"}},
+			[]BuffRef{{"eqp_ImmStun", 4}, {"eqp_hel_01", 3}, {"eqp_t1_01", 0}}},
 		{"目录里没有的件与无关的件不计", []Worn{{"nope"}, {"cloth"}}, nil},
 		{"空", nil, nil},
 	} {

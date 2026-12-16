@@ -10,6 +10,11 @@ import (
 	"testing"
 )
 
+// ownOfMap 存档收藏件数表 → 整推用的取面（没有的 0）。
+func ownOfMap(owned map[string]int32) func(string) int32 {
+	return func(configID string) int32 { return owned[configID] }
+}
+
 func TestBlendCollectRowOf(t *testing.T) {
 	attireHooks(t, nil, nil, nil, func(sex int) []string {
 		if sex == 2 {

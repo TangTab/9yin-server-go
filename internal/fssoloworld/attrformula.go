@@ -93,7 +93,6 @@ func registerAttrSources(s *Server, catalog *neigongdata.Catalog) {
 		registerBuffPacks(nil)
 		resetBuffCatalog()
 		entergen.SetEquipItems(nil)
-		entergen.SetEquipBuffs(nil)
 		entergen.SetCondEval(nil)
 		entergen.SetEquipLooks(nil)
 		entergen.SetItemArtPack(nil)

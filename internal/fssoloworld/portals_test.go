@@ -272,10 +272,52 @@ func TestCheckPortalHysteresisNoBounce(t *testing.T) {
 	}
 }
 
+// TestClickDoorTransfers 点击门对象（op0x07）：有传送包就传送、不登记对话
+// 菜单；关门只选中（不开菜单、不传送）。门按摆放点种进场景目录——真机
+// 2026-12-17：人就站在门模型处，触发圆心在 10 米外，只有点击这条路能用。
+func TestClickDoorTransfers(t *testing.T) {
+	f := withCompanion(t)
+	s, pl := f.s, f.pl
+	pinSceneBorn03(t, pl)
+	pl.npcScene = "born03"
+	door := func(objectID uint32, attrs map[string]string) npcfeed.Spawn {
+		return npcfeed.Spawn{ObjectID: objectID, OwnerID: objectID + 5, ConfigID: "DoorNpc00004",
+			Script: "Door", X: 882.466, Y: 56.709, Z: 717.338, Template: attrs}
+	}
+	open := door(0x777, map[string]string{"DoorPackageID": "4", "IsClose": "0"})
+	closed := door(0x888, map[string]string{"DoorPackageID": "4", "IsClose": "1"})
+	resetNpcCatalog(t)
+	npcCatalogMu.Lock()
+	npcCatalogCache["born03"] = &npcCatalog{dir: "born03", spawns: []npcfeed.Spawn{open, closed}}
+	npcCatalogMu.Unlock()
+
+	s.handleNPCObjectRequest(pl, npcObjectRequest{ObjectID: closed.ObjectID, OwnerID: closed.OwnerID})
+	if pl.roleState.Resource != "born03" || s.sceneSwitchInFlight(pl) {
+		t.Fatalf("closed door transferred: resource=%s switching=%v", pl.roleState.Resource, s.sceneSwitchInFlight(pl))
+	}
+
+	prevGap := sceneSwitchGap
+	sceneSwitchGap = time.Millisecond
+	t.Cleanup(func() { sceneSwitchGap = prevGap })
+	s.handleNPCObjectRequest(pl, npcObjectRequest{ObjectID: open.ObjectID, OwnerID: open.OwnerID})
+	npcMenuMu.Lock()
+	menu := npcMenuState[pl.Conn1]
+	npcMenuMu.Unlock()
+	if menu != nil || pl.roleState.Resource != "city02" || !s.sceneSwitchInFlight(pl) || pl.portalArmed {
+		t.Fatalf("door click did not transfer: menu=%v resource=%s switching=%v armed=%v",
+			menu, pl.roleState.Resource, s.sceneSwitchInFlight(pl), pl.portalArmed)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for s.sceneSwitchInFlight(pl) && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+}
+
 // TestPortalRoutesRealRoot 真数据根对拍（NINEYIN_PORTAL_ROOT 指部署根 Res；未设
 // skip）：场景目录装载时摆放在场景里的 Door NPC 出走近路线。恶人谷 → 昆仑派
 //（2198，MoveTarget 全零）的圆心是门自己的摆放坐标、半径取模板 SpringRange；
-// 燕京三个关门（27 / 28 / 29，传送门开关 IsClose=1）不出路线。
+// 燕京三个关门（27 / 28 / 29，传送门开关 IsClose=1）不出路线。点击烟雨庄
+//「前往苏州」门（DoorNpc00004，模板包号 4）即传送。
 func TestPortalRoutesRealRoot(t *testing.T) {
 	root := strings.TrimSpace(os.Getenv("NINEYIN_PORTAL_ROOT"))
 	if root == "" {
@@ -285,7 +327,7 @@ func TestPortalRoutesRealRoot(t *testing.T) {
 	npcfeed.ResetStore()
 	t.Cleanup(npcfeed.ResetStore)
 	t.Setenv("NINEYIN_DATA_ROOT", root)
-	s, _ := newCustomTestServer(t)
+	s, pl := newCustomTestServer(t)
 	resetNpcCatalog(t)
 
 	byID := func(dir string) map[string]portalRoute {
@@ -348,5 +390,28 @@ func TestPortalRoutesRealRoot(t *testing.T) {
 	}
 	if r, ok := byID("city03_jinling")["47"]; !ok || !portalHit(r.target.TargetX, r.target.TargetZ, back.triggerX, back.triggerZ, back.radius) {
 		t.Fatalf("金陵 → 燕京 47 的落点应落在燕京回金陵门 30 的触发圆里：47=%+v ok=%v 30=%+v", r, ok, back)
+	}
+
+	// 点击烟雨庄「前往苏州」门（DoorNpc00004，模板包号 4）即传送。
+	pl.npcScene = "born03_yanyuzhuang"
+	var doorSpawn npcfeed.Spawn
+	for _, sp := range s.sceneNPCCatalog("born03_yanyuzhuang").spawns {
+		if sp.ConfigID == "DoorNpc00004" {
+			doorSpawn = sp
+		}
+	}
+	if doorSpawn.ObjectID == 0 {
+		t.Fatal("烟雨庄目录里没有 DoorNpc00004")
+	}
+	prevGap := sceneSwitchGap
+	sceneSwitchGap = time.Millisecond
+	t.Cleanup(func() { sceneSwitchGap = prevGap })
+	s.handleNPCObjectRequest(pl, npcObjectRequest{ObjectID: doorSpawn.ObjectID, OwnerID: doorSpawn.OwnerID})
+	if pl.roleState.Resource != "city02" || !s.sceneSwitchInFlight(pl) {
+		t.Fatalf("点击 DoorNpc00004 没有传去苏州：resource=%s switching=%v", pl.roleState.Resource, s.sceneSwitchInFlight(pl))
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for s.sceneSwitchInFlight(pl) && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
 	}
 }

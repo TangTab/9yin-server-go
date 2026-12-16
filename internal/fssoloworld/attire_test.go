@@ -85,8 +85,9 @@ func attireFixture(t *testing.T) (*Server, *Player) {
 	}
 	s.registerAttire()
 	s.registerEquipPanel()
-	// 真收藏记账下只有收藏过的图纸绑得上：夹具按 gm attire grantall 的口径把本性别图纸全收藏
-	//（收藏记账本身见 attireaccount_test.go）。
+	// 记账的号只有收藏过的图纸绑得上：夹具是记账的号（建号打标），按 gm attire grantall 的
+	// 口径把本性别图纸全收藏（收藏记账与存量号口径见 attireaccount_test.go / attirewear_test.go）。
+	pl.roleState.AttireCollectStrict = true
 	pl.roleState.AttireCollected = map[string]int32{}
 	for _, id := range s.attireCatalogOf().IDsForSex(1) {
 		pl.roleState.AttireCollected[id] = 1

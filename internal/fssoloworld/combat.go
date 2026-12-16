@@ -152,6 +152,9 @@ type combatBuff struct {
 	endFightClear   bool   // 脱战清除
 	leaveSceneClear bool   // 离场清除
 	slot            int    // 玩家身上的 BufferInfo 槽号（0＝没有分到）
+	// equip 装备给的（套装凑件 / 单件特效包，equipbuff.go）：穿脱对账时摘挂，不吃清除标志、
+	// 不存档（taozhuang.ini 表头：那张表不保存）。
+	equip bool
 	// overlay 叠加上限（逐级行 OverlayCount；0＝不叠层），stacks 当前层数（不叠层的恒 0）：
 	// 叠层 buff 在身时再挂层数 +1 到上限、到期刷新，属性包与技能参数包按层数放大
 	//（格挡触发的后续 buff，stance.go）。
@@ -169,6 +172,9 @@ type combatBuff struct {
 	// ccmp / ccmpType 每拍的内力增减（BuffDefinition.CCMP / CCMPType；selfland.go buffTickMP）。
 	ccmp     float64
 	ccmpType int
+	// cchp / cchpType 每拍的气血增减（BuffDefinition.CCHP / CCHPType；combatbuff.go buffTickFire）。
+	cchp     float64
+	cchpType int
 	// periodMS 周期触发的间隔（EffectType=3 且 EffectTimer>0；0＝非周期），tickAt 下一拍
 	// 的名义时刻（combatbuff.go）：到期与某一拍同刻时那一拍照发——官服三环套月 1 级
 	// 4 秒 4 拍，第 4 拍与摘除同刻（队伍.pcapng 3040.416）。

@@ -66,6 +66,7 @@ func TestAttireCollectBlueprint(t *testing.T) {
 	prev := roleSaveObserver
 	roleSaveObserver = func([]byte) { saves++ }
 	t.Cleanup(func() { roleSaveObserver = prev })
+	st.Equips = nil // 身上不穿件：只看记账帧序（收藏即用见 attirewear_test.go）
 	st.BagItems = []rolestate.BagItem{
 		collectRow(1, 26, "Tab_b_cloth0001", 1, 201),
 		collectRow(1, 27, "Tab_b_helmet0001", 3, 202),
@@ -154,8 +155,9 @@ func TestAttireCollectBlueprintSex(t *testing.T) {
 	collect := func(view, slot int32) [][]byte {
 		return attireFramesOf(t, pl, func() { s.dispatchCustom(pl, collectMsg(view, slot)) })
 	}
-	// 女号：女图纸收，男图纸拒。
+	// 女号：女图纸收，男图纸拒（身上不穿件：不触发收藏即用）。
 	st.Sex = 2
+	st.Equips = nil
 	st.BagItems = []rolestate.BagItem{
 		collectRow(1, 26, "Tab_g_cloth0001", 1, 201),
 		collectRow(1, 27, "Tab_b_cloth0001", 1, 202),
@@ -186,6 +188,7 @@ func TestAttireCollectBlueprintBindOnUse(t *testing.T) {
 		t.Fatalf("夹具 Tab_b_cloth0001 绑定类型 = %d, want 使用绑定 3（物品树没换上？）", got)
 	}
 	st := &pl.roleState
+	st.Equips = nil // 身上不穿件：只看记账帧序
 	st.BagItems = []rolestate.BagItem{
 		collectRow(1, 26, "Tab_b_cloth0001", 2, 201),
 		collectRow(1, 27, "Tab_b_helmet0001", 1, 202),

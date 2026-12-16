@@ -322,6 +322,13 @@ func (k *frameSink) rotateAfter(mark, follow int) {
 // 没有时长的挂不了——挂上就是永久的。效果（属性包 / 技能参数包）由通用通路带出，叠层按
 // 层数放大。
 func (s *Server) grantFollowUpBuff(sink *frameSink, target script.Handle, id string, level int, caster script.Handle) int {
+	return s.grantFollowUpBuffFor(sink, target, id, level, caster, 0)
+}
+
+// grantFollowUpBuffFor 同 grantFollowUpBuff；durMS > 0 覆写时长（事件触发表的 DurMS 列，
+// bufftrigger.go），0 取逐级行 LifeTime。
+func (s *Server) grantFollowUpBuffFor(sink *frameSink, target script.Handle, id string, level int, caster script.Handle,
+	durMS int) int {
 	lua := s.combatLua()
 	if lua.skills == nil {
 		return 0
@@ -334,7 +341,10 @@ func (s *Server) grantFollowUpBuff(sink *frameSink, target script.Handle, id str
 	if !rollBuffRatio(def.EffectRatio) {
 		return 0
 	}
-	life := time.Duration(def.LifeTimeMS) * time.Millisecond
+	life := time.Duration(durMS) * time.Millisecond
+	if life <= 0 {
+		life = time.Duration(def.LifeTimeMS) * time.Millisecond
+	}
 	if life == 0 {
 		if def.OverlayCount == 0 {
 			s.trace("stance follow-up buff %s: 逐级行没有 LifeTime、也不叠层，挂不了", id)

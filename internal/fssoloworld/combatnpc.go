@@ -26,6 +26,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lizhanyin/9yin-server-go/internal/bufftrigger"
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/npcfeed"
 	"github.com/lizhanyin/9yin-server-go/internal/skilldata"
@@ -441,6 +442,15 @@ func (s *Server) npcResolveHit(f *npcFighter, seq int, ref npcSkillRef, plan hit
 			}
 		}
 	}
+	// 事件触发（bufftrigger.go）：受击玩家的 dodge / behit / parry（架招 buff 的格挡触发已在上面）。
+	event := bufftrigger.EventBeHit
+	if result.Miss {
+		event = bufftrigger.EventDodge
+	} else if result.Parried {
+		event = bufftrigger.EventParry
+	}
+	s.fireTriggers(sink, triggerEvent{event: event, owner: pl, other: npcHandle(f), skill: ref.def.ID,
+		dealt: int(result.Damage), parried: result.Parried, crit: result.Crit})
 	sink.pubCustom(205, sink.npcValue(f), entergen.CustomString(ref.def.ID), sink.playerObject())
 
 	// 末击收招：NPC.State=""（追击过来时）→ CurSkillID="" →

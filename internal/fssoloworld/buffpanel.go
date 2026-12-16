@@ -50,6 +50,7 @@ func buffStaticOf(buff *combatBuff, def skilldata.BuffDefinition) {
 	buff.offLineClear, buff.deadClear = def.OffLineClear, def.DeadClear
 	buff.endFightClear, buff.leaveSceneClear = def.EndFightClear, def.LeaveSceneClear
 	buff.ccmp, buff.ccmpType = def.CCMP, def.CCMPType
+	buff.cchp, buff.cchpType = def.CCHP, def.CCHPType
 }
 
 // ---- 槽位 ----
@@ -194,7 +195,7 @@ func (s *Server) syncPanelBuffs(pl *Player) {
 		}
 		out = append(out, rolestate.ActiveBuff{ConfigID: b.id, Level: b.level, StaticData: b.staticData,
 			Category: b.category, Caster: b.casterName, ExpireAt: unixMilli(b.expireAt), LifeTimeType: b.lifeTimeType,
-			Persistent: !b.offLineClear, LuaScript: b.lua, Slot: b.slot, ScriptRows: b.scriptRows, Stacks: b.stacks})
+			Persistent: !b.offLineClear && !b.equip, LuaScript: b.lua, Slot: b.slot, ScriptRows: b.scriptRows, Stacks: b.stacks})
 	}
 	st.mu.Unlock()
 	pl.roleState.Buffs = out
@@ -285,7 +286,8 @@ func (s *Server) deliverBuffCluster(target script.Handle, m169 []byte, own [][]b
 // ---- 清除标志 ----
 
 // detachPlayerBuffsWhere 按条件摘玩家身上的通用 buff（清除标志驱动：脱战清
-// EndFightClear、离场清 LeaveSceneClear），逐个发摘除簇。状态机自管的 buff 不碰。
+// EndFightClear、离场清 LeaveSceneClear），逐个发摘除簇。状态机自管的 buff、装备给的
+// buff（equipbuff.go 对账摘）不碰。
 func (s *Server) detachPlayerBuffsWhere(pl *Player, match func(combatBuff) bool) {
 	target := playerHandle(pl)
 	st := &pl.combat
@@ -294,7 +296,7 @@ func (s *Server) detachPlayerBuffsWhere(pl *Player, match func(combatBuff) bool)
 		st.mu.Lock()
 		s.ensureLiveLocked(st, pl)
 		for i := range st.live.buffs {
-			if b := st.live.buffs[i]; match(b) && !st.isSelfBuff(b.id) {
+			if b := st.live.buffs[i]; match(b) && !st.isSelfBuff(b.id) && !b.equip {
 				taken := b
 				removed = &taken
 				st.live.buffs = append(st.live.buffs[:i], st.live.buffs[i+1:]...)

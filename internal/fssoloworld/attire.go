@@ -12,9 +12,10 @@ package fssoloworld
 //   - C2S 61 [61, type] 显示档位（人物面板 门派装 / 时装 / 江湖装）落档；
 //   - GM attire list | collect | grantall | bind | unbind。
 //
-// 收藏记账口径：只有收藏过的图纸（RoleState.AttireCollected 件数 > 0；右键收藏走
-// attirecollect.go）才绑得上——blend_collect_rec 的 OWNNUM 就是这份存档，692 与 GM bind
-// 同一道闸。保存仍不扣银子 / 火浣布（参考服跑通、官服无样本的免费口径，没改）。套装路径
+// 收藏记账口径：只有收藏过的图纸（RoleState.AttireOwned > 0——记账的号按存档
+// AttireCollected、存量号一律视为收藏；右键收藏走 attirecollect.go，收藏即用也走这里的
+// 绑定链）才绑得上——blend_collect_rec 的 OWNNUM 就是同一个面，692 与 GM bind 同一道闸。
+// 保存仍不扣银子 / 火浣布（参考服跑通、官服无样本的免费口径，没改）。套装路径
 //（use_type 3、"…;index;flag" 尾段、blend_collect_suit）是精修功能：精修在期才受理（四槽
 // 存 RoleState.AttireSuits；非精修留痕不受理）——设计书
 // docs/reference/名俊与精修VIP系统设计书.md §6.4。
@@ -204,7 +205,7 @@ func setAttireRefBlend(st *rolestate.RoleState, ref attireItemRef, cfg string) {
 }
 
 // attireBind 把图纸 cfg 绑到 uid 那件上（cfg 空＝解绑）：图纸在目录里、性别相符、收藏过
-// （RoleState.AttireCollected 件数 > 0）、有本性别模型（外观包在 itemartstatic 里）、件在
+// （RoleState.AttireOwned > 0）、有本性别模型（外观包在 itemartstatic 里）、件在
 // 身上 / 背包装备页、部位相符（帽图纸只能绑帽位上的件）。返回件的位置与值是否改了。
 func (s *Server) attireBind(st *rolestate.RoleState, uid, cfg string) (attireItemRef, bool, error) {
 	ref, ok := attireItemByUID(st, uid)
@@ -227,7 +228,7 @@ func (s *Server) attireBind(st *rolestate.RoleState, uid, cfg string) (attireIte
 		if bp.Sex != sex {
 			return attireItemRef{}, false, fmt.Errorf("图纸 %s 性别不符", cfg)
 		}
-		if st.AttireCollected[cfg] <= 0 {
+		if st.AttireOwned(cfg) <= 0 {
 			return attireItemRef{}, false, fmt.Errorf("图纸 %s 未收藏", cfg)
 		}
 		if look, ok := s.equipCatalogOf().Look(bp.ArtPack); !ok || look.Model(sex) == "" {
@@ -608,8 +609,9 @@ func (s *Server) attireRepushPreclear(pl *Player) {
 // ---- GM ----
 
 // gmAttire gm attire <who> list | collect <图纸ConfigID> [件数] | grantall | bind <uid> <cfg> |
-// unbind <uid>：看件上的图纸 / 手工收藏（存量号补收藏；与右键收藏同一条记账链）/ 本性别
-// 图纸全部收藏（整表重推）/ 手工绑定（走与 692 同一套校验与重推）。
+// unbind <uid>：看件上的图纸与记账口径 / 手工收藏（记账的号补收藏；存量号本就全部视为
+// 已收藏；与右键收藏同一条记账链，但不落到件上）/ 本性别图纸全部收藏（整表重推）/ 手工
+// 绑定（走与 692 同一套校验与重推）。
 func (s *Server) gmAttire(pl *Player, nc net.Conn, fields []string) {
 	usage := ">usage: gm attire <who> list | collect <图纸ConfigID> [件数] | grantall | bind <uid> <图纸ConfigID> | unbind <uid>\r"
 	if len(fields) < 3 {
@@ -624,7 +626,8 @@ func (s *Server) gmAttire(pl *Player, nc net.Conn, fields []string) {
 			fmt.Fprint(nc, ">gm attire: 图纸目录不可用（数据根缺 share/item/tool_item.ini 的 Tab_ 节）\r")
 			return
 		}
-		fmt.Fprintf(nc, ">gm attire: %s 图纸 %d 张（本性别 %d，已收藏 %d）%s\r", pl.Name, catalog.Len(), s.attireCollectRows(st.Sex), attireCollectedCount(st), catalog.Source())
+		fmt.Fprintf(nc, ">gm attire: %s 图纸 %d 张（本性别 %d，已收藏 %d；%s）%s\r", pl.Name, catalog.Len(), s.attireCollectRows(st.Sex),
+			attireCollectedCount(catalog, st), attireAccountingName(st), catalog.Source())
 		for i := range st.Equips {
 			e := &st.Equips[i]
 			fmt.Fprintf(nc, ">  身上 槽 %-2d %-22s %-8s itemType=%-4d uid=%s blend=%q\r", e.Slot, e.ConfigID, e.EquipType, e.ItemType, entergen.ItemUIDOf(e.UID, e.Seq, e.Slot), e.Blend)
@@ -661,7 +664,7 @@ func (s *Server) gmAttire(pl *Player, nc net.Conn, fields []string) {
 		}
 		s.sendFrames(pl, s.attireCollectAdd(pl, cfg, add))
 		s.sendRoleSave(pl)
-		fmt.Fprintf(nc, ">gm attire collect: %s 收藏 %s ×%d（OWN=%d，已改格，saved）\r", pl.Name, cfg, add, st.AttireCollected[cfg])
+		fmt.Fprintf(nc, ">gm attire collect: %s 收藏 %s ×%d（OWN=%d，已改格，saved）\r", pl.Name, cfg, add, st.AttireOwned(cfg))
 	case "grantall":
 		catalog := s.attireCatalogOf()
 		if catalog == nil {
@@ -682,7 +685,7 @@ func (s *Server) gmAttire(pl *Player, nc net.Conn, fields []string) {
 		// 整表重推（一张一张改格要两千多帧）：先清再推，gm flush 同款（attireRepushPreclear）。
 		s.attireRepushPreclear(pl)
 		id := pl.entergenIdentity()
-		frames, err := entergen.BlendCollectFramesFor(id, st.Sex, st.AttireCollected)
+		frames, err := entergen.BlendCollectFramesFor(id, st.Sex, st.AttireOwned)
 		if err != nil {
 			s.trace("attire: grantall 整推编码失败 client=%d: %v", pl.Conn1, err)
 		}

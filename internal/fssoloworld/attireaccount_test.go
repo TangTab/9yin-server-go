@@ -58,6 +58,7 @@ func TestAttireCollectAccounting(t *testing.T) {
 	s, pl := attireFixture(t)
 	st := &pl.roleState
 	st.AttireCollected = nil
+	st.Equips = nil // 身上不穿件：只看记账帧序（收藏即用见 attirewear_test.go）
 	st.BagItems = []rolestate.BagItem{
 		collectRow(1, 26, "Tab_b_cloth0001", 3, 201),
 		collectRow(1, 27, "Tab_b_helmet0001", 1, 202),
@@ -121,6 +122,7 @@ func attireRealBlueprintFixture(t *testing.T) (*Server, *Player, string) {
 	}
 	st := &pl.roleState
 	st.AttireCollected = nil
+	st.Equips = nil // 身上不穿件：只看记账帧序（收藏即用走 msg31 见 attirewear_test.go）
 	resetAttireCatalog()
 	s.registerAttire()
 	return s, pl, root
@@ -248,7 +250,8 @@ func attireOwnRows(t *testing.T, frames [][]byte) []ownRow {
 }
 
 // 登录就绪簇与切图重入的 blend_collect_rec 整推按存档记 OWN：收藏过的行 OWN=件数 / ACTIVE=1，
-// 没收藏的行 OWN=0 / ACTIVE=0；行序不变（本性别图纸一张一行）；空存档全 0。
+// 没收藏的行 OWN=0 / ACTIVE=0；行序不变（本性别图纸一张一行）；空存档全 0。存量号（没打
+// 记账标记）一律 OWN=1，记过件的按件数。
 func TestAttireCollectedPush(t *testing.T) {
 	s, pl := attireFixture(t)
 	st := &pl.roleState
@@ -272,10 +275,20 @@ func TestAttireCollectedPush(t *testing.T) {
 	}
 	check(frames, "登录", want)
 	check(attireFramesOf(t, pl, func() { s.reentryReady(pl, &sceneSwitchState{source: "attire-test"}) }), "切图", want)
-	// 一张没收藏：全 0（存量号的登录形态）。
+	// 记账的号一张没收藏：全 0。
 	st.AttireCollected = nil
 	want = []ownRow{{"Tab_b_cloth0001", 0, 0, 0}, {"Tab_b_helmet0001", 0, 0, 0}, {"Tab_b_shoes0001", 0, 0, 0}}
 	check(attireFramesOf(t, pl, func() { s.reentryReady(pl, &sceneSwitchState{source: "attire-test"}) }), "切图（空存档）", want)
+	// 存量号：本性别图纸一律 OWN=1，记过件的按件数（登录与切图同形）。
+	st.AttireCollectStrict = false
+	st.AttireCollected = map[string]int32{"Tab_b_helmet0001": 2}
+	want = []ownRow{{"Tab_b_cloth0001", 1, 0, 1}, {"Tab_b_helmet0001", 2, 0, 1}, {"Tab_b_shoes0001", 1, 0, 1}}
+	frames, err = entergen.ReadyFrames(s.enterContext(pl, false), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(frames, "登录（存量号）", want)
+	check(attireFramesOf(t, pl, func() { s.reentryReady(pl, &sceneSwitchState{source: "attire-test"}) }), "切图（存量号）", want)
 }
 
 // GM：collect 记账 + 改格 + 落档（件数可给、只收本号性别的目录内图纸）；grantall 本性别全部
@@ -319,6 +332,10 @@ func TestGmAttireCollectGrantAll(t *testing.T) {
 			t.Fatalf("%v 应回「不在目录」：%s", args, out)
 		}
 	}
+	// 记账的号：只有帽收藏过 → 已收藏 1。
+	if _, out = run("list"); !strings.Contains(out, "本性别 3，已收藏 1；按收藏记账") {
+		t.Fatalf("记账的号 list=%s", out)
+	}
 	// grantall：本性别 3 张（帽已有 5 不动）→ 清表 3 帧（行 2/1/0）+ 整推一帧；另一性别不记。
 	frames, out = run("grantall")
 	var ops []byte
@@ -343,15 +360,20 @@ func TestGmAttireCollectGrantAll(t *testing.T) {
 			}
 		}
 	}
-	if st.AttireCollected["Tab_g_cloth0001"] != 0 || attireCollectedCount(st) != 3 {
+	if st.AttireCollected["Tab_g_cloth0001"] != 0 || attireCollectedCount(s.attireCatalogOf(), st) != 3 {
 		t.Fatalf("grantall 后存档=%v", st.AttireCollected)
 	}
 	// 再来一次：没有新的，照样整表重推。
 	if frames, out = run("grantall"); !strings.Contains(out, "新收藏 0 张") || len(frames) != 4 {
 		t.Fatalf("重复 grantall：out=%s frames=%d", out, len(frames))
 	}
-	if _, out = run("list"); !strings.Contains(out, "图纸 5 张（本性别 3，已收藏 3）") {
+	if _, out = run("list"); !strings.Contains(out, "图纸 5 张（本性别 3，已收藏 3；按收藏记账）") {
 		t.Fatalf("list=%s", out)
+	}
+	// 存量号：没记过件的也算已收藏（本性别全部），list 报存量号口径。
+	st.AttireCollected, st.AttireCollectStrict = nil, false
+	if _, out = run("list"); !strings.Contains(out, "已收藏 3；存量号·全部视为已收藏") {
+		t.Fatalf("存量号 list=%s", out)
 	}
 	if bytes.Contains(nc.Bytes(), []byte("grantall")) { // usage 行带新子命令
 		t.Fatal("usage 不该在 list 输出里")

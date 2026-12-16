@@ -334,6 +334,11 @@ func (s *Server) handleNPCObjectRequest(pl *Player, req npcObjectRequest) bool {
 		s.trace("npc interact: %s (%s) 战斗类仅选中", spawn.ConfigID, spawn.Script)
 		return true
 	}
+	// 传送门（Door）：点门即传送，不走对话菜单（portals.go clickDoor）。
+	if strings.EqualFold(strings.TrimSpace(spawn.Script), "Door") {
+		s.clickDoor(pl, spawn)
+		return true
+	}
 	// 副本入口门（CloneDoor，模板 script 直通；M0 已核）：弹副本菜单
 	//（cloneentry.go 214），不走对话菜单。
 	if strings.EqualFold(spawn.Script, "CloneDoor") {

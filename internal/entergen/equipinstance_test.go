@@ -24,7 +24,7 @@ func newRealEquipHost(t *testing.T) (*realNeiGongHost, *equipdata.Catalog) {
 	if err != nil {
 		t.Skipf("数据根装不了装备目录: %v", err)
 	}
-	t.Cleanup(func() { SetEquipItems(nil); SetEquipBuffs(nil); SetEquipLooks(nil) })
+	t.Cleanup(func() { SetEquipItems(nil); SetEquipLooks(nil) })
 	SetEquipLooks(func(configID string, sex int) (EquipLook, bool) {
 		look, ok := catalog.LookOf(configID, sex)
 		if !ok {
@@ -127,9 +127,9 @@ func TestEquipmentSourceInPanel(t *testing.T) {
 	}
 }
 
-// TestEquipmentBuffsInPanel 套装 / 特效 buff 作为面板来源（裁决 Q-E2：只让属性生效）：
-// 套装 10004 的 5 品凑 6 件挂 eqp_blink_2c（招架上限 +1000），少一件不挂；每件装备的
-// 特效包各自生效。
+// TestEquipmentBuffsInPanel 套装 / 特效 buff 是身上的普通 buff（宿主真挂，
+// fssoloworld/equipbuff.go；2026-12-17 改 Q-E2）：state.Buffs 里有 eqp_blink_2c（套装
+// 10004 的 5 品凑 6 件）时它给招架上限 +1000，摘掉就没有。真实数据锚点。
 func TestEquipmentBuffsInPanel(t *testing.T) {
 	h, catalog := newRealEquipHost(t)
 	var set []string
@@ -142,21 +142,6 @@ func TestEquipmentBuffsInPanel(t *testing.T) {
 	if len(set) < 6 {
 		t.Skipf("套装 10004 的 5 品件不足 6 件（%d）", len(set))
 	}
-	armed := true // 取面开关：关掉时同样的六件不算套装 buff
-	SetEquipBuffs(func(state rolestate.RoleState) []rolestate.ActiveBuff {
-		if !armed {
-			return nil
-		}
-		worn := make([]equipdata.Worn, 0, len(state.Equips))
-		for _, equip := range state.Equips {
-			worn = append(worn, equipdata.Worn{ConfigID: equip.ConfigID})
-		}
-		var out []rolestate.ActiveBuff
-		for _, ref := range catalog.EquipmentBuffs(worn) {
-			out = append(out, rolestate.ActiveBuff{ConfigID: ref.ConfigID, Level: max(ref.Level, 1)})
-		}
-		return out
-	})
 	book := rolestate.NeiGongBook{ConfigID: "ng_jh_001"}
 	id := attrspace.SourceID{Kind: attrspace.KindBuff, Key: "eqp_blink_2c"}
 	has := func(sn *attrspace.Snapshot) bool {
@@ -168,18 +153,12 @@ func TestEquipmentBuffsInPanel(t *testing.T) {
 		return false
 	}
 	st := h.buffState()
-	st.Equips = wornEquips(set[:5]...)
-	five := PanelOf(st, book).Snapshot()
-	if has(five) {
-		t.Error("5 件没凑够 6 件，不该挂套装 buff")
-	}
 	st.Equips = wornEquips(set[:6]...)
-	armed = false
 	plain := PanelOf(st, book).Snapshot()
-	armed = true
+	st.Buffs = append(st.Buffs, rolestate.ActiveBuff{ConfigID: "eqp_blink_2c", Level: 1})
 	six := PanelOf(st, book).Snapshot()
 	if !has(six) || has(plain) {
-		t.Fatalf("6 件应挂 eqp_blink_2c；来源 = %v / %v", six.Sources(), plain.Sources())
+		t.Fatalf("挂着 eqp_blink_2c 应有它的来源、摘掉没有；来源 = %v / %v", six.Sources(), plain.Sources())
 	}
 	if v, ok := six.Part(id, "MaxParryAdd"); !ok || v != 1000 {
 		t.Errorf("eqp_blink_2c 的 MaxParryAdd = %g,%t, want 1000,true", v, ok)
@@ -203,11 +182,6 @@ func TestEquipmentBuffsInPanel(t *testing.T) {
 	if got := six.Add("MaxParry") - plain.Add("MaxParry"); got != want {
 		t.Errorf("套装 buff 给招架上限加成位带来 %g, want %g（直加 1000；六件里 mode 1 招架上限行合计 %g%% 以它为基数）",
 			got, want, p*100)
-	}
-	// 没登记取面：套装 buff 不进面板。
-	SetEquipBuffs(nil)
-	if has(PanelOf(st, book).Snapshot()) {
-		t.Error("撤销取面后不该再有套装 buff 来源")
 	}
 }
 

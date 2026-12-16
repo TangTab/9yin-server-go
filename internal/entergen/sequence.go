@@ -268,8 +268,9 @@ func ReadyFrames(ctx Context, now time.Time) ([][]byte, error) {
 		frames = append(frames, wuji...)
 	}
 	// 梳妆阁图纸表 blend_collect_rec（attireframes.go）：本性别全部图纸一行一张、
-	// OWNNUM＝收藏件数——记录行族之后；宿主没登记图纸目录零帧。
-	if blend, err := BlendCollectFramesFor(ctx.Identity, ctx.State.Sex, ctx.State.AttireCollected); err != nil {
+	// OWNNUM＝收藏件数（RoleState.AttireOwned：记账的号按存档、存量号一律 1）——记录行族
+	// 之后；宿主没登记图纸目录零帧。
+	if blend, err := BlendCollectFramesFor(ctx.Identity, ctx.State.Sex, ctx.State.AttireOwned); err != nil {
 		return nil, err
 	} else {
 		frames = append(frames, blend...)

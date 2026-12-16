@@ -7,8 +7,8 @@ package fssoloworld
 //
 //	固定属性   每件已穿装备一个来源——直列落 X 位（外防、武器区间），属性包的修改行
 //	           交给容器（模板 @PropModifyPackRec＋实例词条 Props，重复引用按次数累加）
-//	套装 / 特效  catalog.EquipmentBuffs：特效包各自生效、套装按「同一套装同一品级」凑件数
-//	           → 作为面板来源的 buff（走 M3 的 buff 行通路；裁决 Q-E2：不发 m169、不占槽）
+//	套装 / 特效  catalog.EquipmentBuffs：特效包各自生效、套装按品级不低于该档凑件数
+//	           → 真挂在玩家身上（equipbuff.go；2026-12-17 裁决，改 Q-E2）
 //	招式加成   @SkillModifyPackRec（模板＋实例词条 Skills）→ skillpack 行；不进属性容器，
 //	           出招时按招式现查（裁决 Q-E8：不同招式分开、同一招式累加）
 //	破防       数据里就是 AIPhyDefAdd 族，走普通属性包行，照常下发（用户 2026-11-30）
@@ -47,8 +47,10 @@ func (s *Server) ensurePanelBaseline(pl *Player) {
 // 招式加成不进面板、挂在 View40 技能行上，另推变化的 (行, 参数)（skillparam.go）；
 // 手持武器 / 暗器变了，使用限制跟着变的技能行另推 CanUse（skillrows.go View40、
 // normalattack.go View41）。穿脱主链（equip.go）已在外观帧之前推过 CanUse 差分，
-// 这里再调一次只处理别的入口（梳妆阁、宝物）与残留。
+// 这里再调一次只处理别的入口（梳妆阁、宝物）与残留。先按身上的装备对账套装 / 特效
+// buff（equipbuff.go：挂 / 摘簇自己带属性位与槽串帧）。
 func (s *Server) pushEquipPanel(pl *Player) {
+	s.syncEquipBuffs(pl, true)
 	s.pushEquipCanUse(pl)
 	s.sendFrames(pl, s.panelDeltaFrames(pl, false))
 	s.sendFrames(pl, s.skillParamDeltaFrames(pl))
@@ -123,7 +125,6 @@ func resetEquipCatalog() {
 func (s *Server) registerEquipPanel() {
 	if s.equipCatalogOf() == nil {
 		entergen.SetEquipItems(nil)
-		entergen.SetEquipBuffs(nil)
 		entergen.SetCondEval(nil)
 		entergen.SetEquipLooks(nil)
 		entergen.SetItemArtPack(nil)
@@ -147,22 +148,6 @@ func (s *Server) registerEquipPanel() {
 	})
 	// 装备行的开光位（equipbuild.go）。
 	entergen.SetEquipBuild(s.equipBuildRowOf)
-	entergen.SetEquipBuffs(func(state rolestate.RoleState) []rolestate.ActiveBuff {
-		worn := make([]equipdata.Worn, 0, len(state.Equips))
-		for _, equip := range state.Equips {
-			worn = append(worn, equipdata.Worn{ConfigID: equip.ConfigID})
-		}
-		refs := equipCatalogCached.EquipmentBuffs(worn)
-		out := make([]rolestate.ActiveBuff, 0, len(refs))
-		for _, ref := range refs {
-			level := ref.Level
-			if level < 1 {
-				level = 1
-			}
-			out = append(out, rolestate.ActiveBuff{ConfigID: ref.ConfigID, Level: level})
-		}
-		return out
-	})
 	evaluator := condEvalCached
 	entergen.SetCondEval(func(id string, state rolestate.RoleState) bool {
 		// 统一取值面（condview.go）只带存档的那一份：登记面给不到玩家会话。

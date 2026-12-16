@@ -10,6 +10,7 @@
 //	skill   技能配置 ini/Skill
 //	action  招式判定节拍 ini/Action
 //	hiteffect 命中控制效果 ini/Skill/Skill_HitEffect.xml
+//	bufftrigger 内功 / 招式事件触发 ini/Skill/Buff_Trigger.xml
 //	propflag 属性同步标志 property_flags.xml
 //
 // 2026-11-25 起只有 item / skill 必须构建（模型重建）。NPC、任务域、任务文案、
@@ -25,7 +26,7 @@
 //	-client  客户端资源解压根（含 share/、text/、lua64/），参数传入
 //	-heijin  黑金参考资源根（层文件 h001.rep 所在目录），缺省仓内
 //	         testdata/references
-//	-data    服务端数据根（ini/Skill 产物与 share/modifypack；hiteffect 用），
+//	-data    服务端数据根（ini/Skill 产物与 share/modifypack；hiteffect / bufftrigger 用），
 //	         缺省同 -out
 //
 // 各构建器的输入在两类根下的位置见对应子包的文件头说明。
@@ -40,6 +41,7 @@ import (
 
 	"github.com/lizhanyin/9yin-server-go/internal/mpq/res"
 	"github.com/lizhanyin/9yin-server-go/tools/datagen/action"
+	"github.com/lizhanyin/9yin-server-go/tools/datagen/bufftrigger"
 	"github.com/lizhanyin/9yin-server-go/tools/datagen/hiteffect"
 	"github.com/lizhanyin/9yin-server-go/tools/datagen/item"
 	"github.com/lizhanyin/9yin-server-go/tools/datagen/npc"
@@ -75,6 +77,7 @@ var builders = []builder{
 	{"skill", "技能配置 ini/Skill", buildSkill},
 	{"action", "招式判定节拍 ini/Action", buildAction},
 	{"hiteffect", "命中控制效果 ini/Skill/Skill_HitEffect.xml", buildHitEffect},
+	{"bufftrigger", "内功 / 招式事件触发 ini/Skill/Buff_Trigger.xml", buildBuffTrigger},
 	{"propflag", "属性同步标志 property_flags.xml", buildPropFlag},
 }
 
@@ -83,7 +86,7 @@ func main() {
 	client := flag.String("client", defaultClientDirectory, "客户端资源解压根（含 share/、text/、lua64/）")
 	heijin := flag.String("heijin", "", "黑金参考资源根（层文件 h001.rep 所在目录）；缺省 <仓库>/testdata/references，显式置空则不用黑金样本")
 	out := flag.String("out", "", "输出根：生成物先以散文件落在这里；缺省 <仓库>/testdata")
-	data := flag.String("data", "", "服务端数据根（hiteffect 读 ini/Skill 产物与 share/modifypack）；缺省同 -out")
+	data := flag.String("data", "", "服务端数据根（hiteffect / bufftrigger 读 ini/Skill 产物与 share/modifypack）；缺省同 -out")
 	verify := flag.Bool("verify", true, "生成后用服务端装载器回读校验")
 	args := reorderArgs(os.Args[1:])
 	if err := flag.CommandLine.Parse(args); err != nil {
@@ -291,6 +294,19 @@ func buildHitEffect(in inputs) error {
 		Out:        in.Out,
 		ReportPath: filepath.Join(in.Repo, "artifacts", "local", "hiteffectgen-report.json"),
 		AuditPath:  filepath.Join(in.Repo, "artifacts", "local", "hiteffectgen-audit.tsv"),
+		Verify:     in.Verify,
+	})
+}
+
+// buildBuffTrigger ini/Skill/Buff_Trigger.xml：按状态描述（客户端 text/chineses）与招式配置
+// （伤害计算行）生成内功 / 招式的事件触发。技能 / buff 产物与命中控制表取自数据根（-data）。
+func buildBuffTrigger(in inputs) error {
+	return bufftrigger.Run(bufftrigger.Options{
+		Client:     in.Client,
+		Data:       in.Data,
+		Out:        in.Out,
+		ReportPath: filepath.Join(in.Repo, "artifacts", "local", "bufftriggergen-report.json"),
+		AuditPath:  filepath.Join(in.Repo, "artifacts", "local", "bufftriggergen-audit.tsv"),
 		Verify:     in.Verify,
 	})
 }

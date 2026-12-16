@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/lizhanyin/9yin-server-go/internal/bufftrigger"
 	"github.com/lizhanyin/9yin-server-go/internal/eventbus"
 	"github.com/lizhanyin/9yin-server-go/internal/placedata"
 	"github.com/lizhanyin/9yin-server-go/internal/reactor"
@@ -277,6 +278,8 @@ func (s *Server) Start() error {
 	}
 
 	if !s.opt.ManualTick {
+		// 触发表（2.4 MB）开服时读完：不然第一次命中才装载，事件循环要停几十毫秒
+		bufftrigger.LoadDefault()
 		s.ticker = time.NewTicker(tickInterval())
 		go s.tickLoop()
 		if combatEnabled() {

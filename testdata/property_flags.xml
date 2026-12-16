@@ -31,6 +31,7 @@
 	<Property name="AirRushDist" type="5" realtime="1"/>
 	<Property name="AirRushDistAdd" type="5" realtime="1"/>
 	<Property name="AirRushSpeed" type="5" realtime="1"/>
+	<Property name="AirRushSpeedAdd" type="5" realtime="1"/>
 	<Property name="AssistantValue" type="3" realtime="1"/>
 	<Property name="AutoSelectObject" type="9" realtime="1"/>
 	<Property name="AutoTrace" type="3" realtime="1"/>
@@ -148,9 +149,11 @@
 	<Property name="JujDefAdd" type="3" realtime="1"/>
 	<Property name="JujFinalDamageAdd" type="3" realtime="1"/>
 	<Property name="JumpSpeed" type="5" realtime="1"/>
+	<Property name="JumpSpeedAdd" type="5" realtime="1"/>
 	<Property name="JumpTimes" type="1" realtime="1"/>
 	<Property name="KarmaUpperLimit" type="3" realtime="1"/>
 	<Property name="LandRushDist" type="5" realtime="1"/>
+	<Property name="LandRushDistAdd" type="5" realtime="1"/>
 	<Property name="LandRushSpeed" type="5" realtime="1"/>
 	<Property name="LastAttackerNpc" type="7" realtime="1"/>
 	<Property name="LastChuShiTime" type="3" realtime="1"/>
@@ -217,6 +220,7 @@
 	<Property name="MaxQingGongPoint" type="3" realtime="1"/>
 	<Property name="MaxQingGongPointAdd" type="3" realtime="1"/>
 	<Property name="MaxSP" type="3" realtime="1"/>
+	<Property name="MaxSPAdd" type="3" realtime="1"/>
 	<Property name="MaxShotDamage" type="3" realtime="1"/>
 	<Property name="MaxWuJiPoint" type="3" realtime="1"/>
 	<Property name="MeleePower" type="3" realtime="1"/>

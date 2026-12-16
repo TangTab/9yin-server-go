@@ -378,16 +378,24 @@ func (s *Server) storeLoadEnter(id1 uint32, p []byte) bool {
 		//（golden 帧内嵌固定身份，其后实时帧须同源）。
 		prevIdent := pl.wireIdent()
 		s.assignPlayerIdent(pl)
-		// 生存态随进场建起（vitalsync.go）：当前血蓝取存档持久值（0＝满值），与下面
-		// 进场帧下发的当前值同口径。此后换书 / 经脉抬上限时才有「当前值」可保留；
-		// 不建的话要等首次进战斗才建，那之前抬过上限的号打坐没有东西可回。
-		st := &pl.combat
-		st.mu.Lock()
-		s.ensureVitalsLocked(st, pl)
-		st.mu.Unlock()
 		// 存档里跨登录保留的 buff 重挂（OffLineClear=0，裁决 Q3）：下面的进场帧整推
 		// 里带上它们的属性位、槽串与登录 m169。
 		s.reattachBuffs(pl)
+		// 装备带来的 buff（套装 / 特效）按身上的装备对账挂上（equipbuff.go）：进场帧整推里
+		// 同样带上它们的属性位、槽串与登录 m169。
+		s.syncEquipBuffs(pl, false)
+		// 生存态随进场建起（vitalsync.go）：当前血蓝取存档持久值（0＝满值），与下面
+		// 进场帧下发的当前值同口径。此后换书 / 经脉抬上限时才有「当前值」可保留；
+		// 不建的话要等首次进战斗才建，那之前抬过上限的号打坐没有东西可回。要建在 buff
+		// 都挂完之后：上面两步里 withBuffs 已按挂套装 buff 之前的面板建过一次，这里按完整
+		// 面板重取（否则上限里没有套装那部分，穿套装的号登录血条只剩一成）。
+		pl.panel = nil
+		st := &pl.combat
+		st.mu.Lock()
+		s.initLiveLocked(st, pl)
+		st.mpReady = false
+		st.ensureVitals(pl)
+		st.mu.Unlock()
 		ctx := s.enterContext(pl, true)
 		frames, err := entergen.PreReadyFrames(ctx, time.Now())
 		if err != nil {

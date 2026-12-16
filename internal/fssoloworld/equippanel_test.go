@@ -6,6 +6,7 @@ package fssoloworld
 
 import (
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
@@ -33,7 +34,7 @@ func equipFixture(t *testing.T) *combatFixture {
 	reg := entergen.Registered()
 	reg.QingGongPacks = false
 	if reg != (entergen.Registrations{NeiGongPacks: true, NeiGongEquipPacks: true, FormulaEval: true,
-		BuffPacks: true, EquipItems: true, EquipBuffs: true, CondEval: true, EquipLooks: true}) {
+		BuffPacks: true, EquipItems: true, CondEval: true, EquipLooks: true}) {
 		t.Fatalf("面板取面没登记全: %+v", reg)
 	}
 	if f.s.equipCatalogOf() == nil {
@@ -183,8 +184,9 @@ func TestEquippedSkillBonus(t *testing.T) {
 	}
 }
 
-// TestSetBuffThroughHost 套装 buff 经宿主登记进面板（裁决 Q-E2：不发 m169、不占槽）：
-// 套装 10004 的 5 品凑 6 件 → eqp_blink_2c → 招架上限加成 +1000。
+// TestSetBuffThroughHost 套装 buff 真挂在玩家身上（2026-12-17 裁决，改 Q-E2）：套装 10004 的
+// 5 品凑 6 件 → eqp_blink_2c → 招架上限加成 +1000，少一件没有；凑齐走宿主的推面板路径时
+// 属性位 → BufferInfoN 槽串 → m169 挂。
 func TestSetBuffThroughHost(t *testing.T) {
 	f := equipFixture(t)
 	s, pl := f.s, f.pl
@@ -196,27 +198,39 @@ func TestSetBuffThroughHost(t *testing.T) {
 		}
 		return true
 	})
+	// 取名字序的前 6 件（护腕 / 鞋自带 +100 招架上限，不在其列）：凑齐后的招架上限加成位＝1000。
+	sort.Strings(set)
 	if len(set) < 6 {
 		t.Skipf("套装 10004 的 5 品件不足 6 件（%d）", len(set))
 	}
 	book := derefBookOrZero(runningBookOf(&pl.roleState))
-	panelOf := func(n int) *attrspace.Snapshot {
+	wear := func(n int) *attrspace.Snapshot {
 		pl.roleState.Equips = nil
 		for i, id := range set[:n] {
 			pl.roleState.Equips = append(pl.roleState.Equips, rolestate.EquipItem{Slot: 20 + i, ConfigID: id})
 		}
+		s.syncEquipBuffs(pl, false)
 		return entergen.PanelOf(pl.roleState, book).Snapshot()
 	}
 	id := attrspace.SourceID{Kind: attrspace.KindBuff, Key: "eqp_blink_2c"}
-	if _, ok := panelOf(5).Part(id, "MaxParryAdd"); ok {
+	if _, ok := wear(5).Part(id, "MaxParryAdd"); ok {
 		t.Error("5 件没凑够，不该有套装 buff")
 	}
-	six := panelOf(6)
+	six := wear(6)
 	if v, ok := six.Part(id, "MaxParryAdd"); !ok || v != 1000 {
 		t.Errorf("6 件的套装 buff 分量 = %g,%t, want 1000,true；来源 = %v", v, ok, six.Sources())
 	}
-	if got := buffText(f); len(got) != 0 {
-		t.Errorf("套装 buff 只进面板，不该发帧: %v", got)
+	// 凑齐第 6 件走宿主的推面板路径：属性位 → 槽串（eqp_blink_2c 的静态号 7237＝0x1C45）→ m169 挂。
+	wear(5)
+	s.markPanelSynced(pl)
+	buffText(f)
+	pl.roleState.Equips = append(pl.roleState.Equips, rolestate.EquipItem{Slot: 25, ConfigID: set[5]})
+	s.pushEquipPanel(pl)
+	got := strings.Join(buffText(f), " | ")
+	for _, want := range []string{"me:MaxParryAdd=1000", "me:BufferInfo", "=1C45,1,1,1,", "m169(i:0,s:eqp_blink_2c,me,me,"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("凑齐 6 件应推 %q: %v", want, got)
+		}
 	}
 }
 

@@ -6,10 +6,11 @@ package entergen
 //
 // 官方 0x0A 表：blend_collect_rec＝下标 179，列型 [7 3 3 1]（窄串 / int32 / int32 /
 // byte）＝ConfigID / OWNNUM / USEDNUM / ACTIVE（参考服真机跑通的填法；官服无帧样本）。
-// 真收藏记账：OWN＝该图纸的收藏件数、USED=0、ACTIVE＝OWN>0；本性别的那一半（Tab_b_ 男 /
-// Tab_g_ 女）一张一行恒推，没收藏的行 OWN=0——客户端列表据此显示「未收集」
-//（form_attire_jianghu_item：AttireItemActive 读 OWN>0，格上的件数读 OWNNUM）。收藏后
-// BlendCollectGridFrames 改格，列表绑了这张表的刷新回调会自己重刷。
+// OWN＝该图纸的收藏件数（取面 rolestate.RoleState.AttireOwned：记账的号按存档、存量号本性别
+// 图纸一律 1 件——12-16 之前的全解锁口径）、USED=0、ACTIVE＝OWN>0；本性别的那一半（Tab_b_ 男 /
+// Tab_g_ 女）一张一行恒推，OWN=0 的行客户端列表显示「未收集」（form_attire_jianghu_item：
+// AttireItemActive 读 OWN>0，格上的件数读 OWNNUM）。收藏后 BlendCollectGridFrames 改格，
+// 列表绑了这张表的刷新回调会自己重刷。
 //
 // blend_collect_suit＝下标 180，列型 [7]（窄串）＝"图纸cfg,图纸cfg,…"（客户端
 // form_attire_jianghu.lua QueryRecord(row, 0) 按逗号拆；行 0..3 对应套装下拉 1..4）。
@@ -45,16 +46,16 @@ func SetBlendCollectIDs(fn BlendCollectIDsFunc) {
 const blendCollectRowsPerFrame = 64
 
 // BlendCollectFrames blend_collect_rec 整推帧组（零图纸零帧）：configIDs 一行一张，
-// (ConfigID, OWN, 0, ACTIVE)——OWN＝owned[ConfigID]（收藏件数，没有＝0；blendCollectRow），
+// (ConfigID, OWN, 0, ACTIVE)——OWN＝own(ConfigID)（收藏件数；取面 nil＝0；blendCollectRow），
 // 按官方 schema 列型写满；每帧至多 64 行、行号接续。只往刚建好的玩家对象上推
 // （登录 / 0x0C 清场之后）；活对象上重放要先 BlendCollectClearFrames。
-func BlendCollectFrames(objectID, ownerID uint32, configIDs []string, owned map[string]int32) ([][]byte, error) {
+func BlendCollectFrames(objectID, ownerID uint32, configIDs []string, own func(string) int32) ([][]byte, error) {
 	frames := make([][]byte, 0, (len(configIDs)+blendCollectRowsPerFrame-1)/blendCollectRowsPerFrame)
 	rows := make([][]RecordCell, 0, blendCollectRowsPerFrame)
 	for start := 0; start < len(configIDs); start += blendCollectRowsPerFrame {
 		rows = rows[:0]
 		for _, id := range configIDs[start:min(start+blendCollectRowsPerFrame, len(configIDs))] {
-			rows = append(rows, blendCollectRow(id, owned[id]))
+			rows = append(rows, blendCollectRow(id, attireOwnOf(own, id)))
 		}
 		frame, err := RecordAddCellsRowsFrame(objectID, ownerID, RecordBlendCollect, start, rows)
 		if err != nil {
@@ -63,6 +64,14 @@ func BlendCollectFrames(objectID, ownerID uint32, configIDs []string, owned map[
 		frames = append(frames, frame)
 	}
 	return frames, nil
+}
+
+// attireOwnOf 整推的收藏件数取面（nil＝0）。
+func attireOwnOf(own func(string) int32, configID string) int32 {
+	if own == nil {
+		return 0
+	}
+	return own(configID)
 }
 
 // RecordBlendCollect blend_collect_rec 的记录下标（编码期 panic 暴露错绑）。
@@ -92,13 +101,13 @@ func BlendCollectClearFrames(objectID, ownerID uint32, rows int) [][]byte {
 }
 
 // BlendCollectFramesFor 就绪簇 / 切图重入用的整推：没有登记目录或本性别没有图纸
-// 时零帧。owned＝存档的收藏件数（RoleState.AttireCollected；nil＝一张没收藏）。
-func BlendCollectFramesFor(identity Identity, sex int, owned map[string]int32) ([][]byte, error) {
+// 时零帧。own＝收藏件数取面（RoleState.AttireOwned；nil＝一张没收藏）。
+func BlendCollectFramesFor(identity Identity, sex int, own func(string) int32) ([][]byte, error) {
 	fn := blendCollectIDs.Load()
 	if fn == nil {
 		return nil, nil
 	}
-	return BlendCollectFrames(identity.ObjectID, identity.OwnerID, (*fn)(sex), owned)
+	return BlendCollectFrames(identity.ObjectID, identity.OwnerID, (*fn)(sex), own)
 }
 
 // BlendCollectRowOf 图纸 configID 在整推里的行号（＝登记的本性别图纸列表里的下标，
@@ -117,7 +126,8 @@ func BlendCollectRowOf(sex int, configID string) (int, bool) {
 }
 
 // BlendCollectGridFrames 收藏后的改格帧：第 row 行的第 1 格 OWNNUM（int32）与第 3 格
-// ACTIVE（byte），官服方言一帧一格。两格都发：OWN 是列表认的那格，ACTIVE 把行写一致
+// ACTIVE（byte），官服方言一帧一格；own＝改后的收藏件数（RoleState.AttireOwned）。两格都发：
+// OWN 是列表认的那格，ACTIVE 把行写一致
 // （列表的刷新回调对第 3 格的变化不重刷，form_attire_jianghu_item on_table_rec_changed）。
 func BlendCollectGridFrames(objectID, ownerID uint32, row int, own int32) ([][]byte, error) {
 	if row < 0 || row > 0xFFFF {

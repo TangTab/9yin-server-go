@@ -19,10 +19,16 @@ type luaObjectRegistry struct {
 	ctx script.Handle
 	// buffCmdDepth 命令驱动 buff 触发的嵌套深度（luabuff.go；只在事件循环上用）。
 	buffCmdDepth int
+	// triggerDepth 事件触发引擎的嵌套深度（bufftrigger.go；只在事件循环上用）：行上的动作
+	// 调到脚本、脚本又打出一次命中时，嵌套里的那一次不再枚举。
+	triggerDepth int
 }
 
 // inBuffCmd 当前是否嵌套在命令驱动的 buff 触发里。
 func (r *luaObjectRegistry) inBuffCmd() bool { return r.buffCmdDepth > 0 }
+
+// inTrigger 当前是否嵌套在事件触发的动作里。
+func (r *luaObjectRegistry) inTrigger() bool { return r.triggerDepth > 0 }
 
 // register 登记一个对象，返回句柄（ID 由调用方在 combatMu 下取号）。
 func (r *luaObjectRegistry) register(h script.Handle, obj script.Object) script.Handle {

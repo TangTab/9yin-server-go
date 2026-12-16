@@ -19,7 +19,8 @@ package fssoloworld
 // 武装。金陵 → 燕京（包 47）的落点正是燕京回金陵门（包 30）的圆心，没有
 // 这道闸，场景加载过 2s 冷却后第一个位置包就把人送回去。
 //
-// 门点击路径（op0x07 门对象直接传送）待 NPC 交互域并行工作落地后接线。
+// 门点击路径（op0x07）＝npcinteract.go 的 Door 分支 → clickDoor：点门即传，
+// 关门 / 没有传送包的门只选中。
 
 import (
 	"strconv"
@@ -162,16 +163,38 @@ func (s *Server) checkPortal(pl *Player, pos [4]float64) {
 		return
 	}
 	pl.portalCoolAt = now.Add(portalCooldown)
-	from := pl.roleState.Resource
+	_ = s.usePortal(pl, hit.target, "portal")
+}
+
+// usePortal 按传送包传送（走近触发与点击门共用）：同场景仅 0x1F、跨场景走完整
+// 重入序列（transferPlayer）；成功后解除迟滞武装——落点常是对向门的圆心
+// （见文件头迟滞）。失败已留痕，调用方不必再报。
+func (s *Server) usePortal(pl *Player, pkg doordata.Package, how string) error {
 	dest := sceneDestination{
-		Config:   hit.target.TargetConfig,
-		Resource: doordata.ResourceOfConfig(hit.target.TargetConfig),
-		Position: [4]float64{hit.target.TargetX, hit.target.TargetY, hit.target.TargetZ, hit.target.TargetOrient},
+		Config:   pkg.TargetConfig,
+		Resource: doordata.ResourceOfConfig(pkg.TargetConfig),
+		Position: [4]float64{pkg.TargetX, pkg.TargetY, pkg.TargetZ, pkg.TargetOrient},
 	}
-	if err := s.transferPlayer(pl, dest, "portal:"+hit.id); err != nil {
-		s.trace("portal %s transfer failed client=%d: %v", hit.id, pl.Conn1, err)
-		return
+	from := pl.roleState.Resource
+	if err := s.transferPlayer(pl, dest, how+":"+pkg.ID); err != nil {
+		s.trace("portal %s transfer failed client=%d: %v", pkg.ID, pl.Conn1, err)
+		return err
 	}
 	pl.portalArmed = false
-	s.trace("portal %s client=%d %s → %s", hit.id, pl.Conn1, from, dest.Resource)
+	s.trace("portal %s client=%d %s → %s", pkg.ID, pl.Conn1, from, dest.Resource)
+	return nil
+}
+
+// clickDoor 点击门对象（op0x07，npcinteract.go）：有传送包且没关门就传送——
+// 门不走对话菜单（参考仓 portalRoute 同构）；关门 / 没有传送包的门只选中。
+// shortcut: 不判模板 ConditionID（传送门通过的条件包，带包号的门里一半有，
+// 多是 200055＝函数门 220 取反）——参考仓与走近路径同样不判；官服判不判、
+// 极性哪边都没有帧证据，定了再补。
+func (s *Server) clickDoor(pl *Player, spawn npcfeed.Spawn) {
+	pkg, ok := doordata.PackageOf(strings.TrimSpace(spawn.Template["DoorPackageID"]))
+	if !ok || strings.TrimSpace(spawn.Template["IsClose"]) == "1" {
+		s.sendSelectTargetFrames(pl, spawn.ObjectID, spawn.OwnerID)
+		return
+	}
+	_ = s.usePortal(pl, pkg, "door")
 }

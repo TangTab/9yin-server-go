@@ -524,8 +524,9 @@ func TestGmBuild(t *testing.T) {
 	}
 }
 
-// TestSetBuffGoldJade 套装 buff 对金 / 玉品质同样生效（同一套装同一品级凑满件数 → 面板有
-// 该 buff 的那一份；差一件没有），行上带 TaoZhuangID（客户端认套装靠它）。真实 share 树。
+// TestSetBuffGoldJade 套装 buff 对金 / 玉品质同样生效（同一套装品级不低于该档凑满件数 →
+// 真挂在身上 → 面板有该 buff 的那一份；差一件没有），行上带 TaoZhuangID（客户端认套装靠它）。
+// 真实 share 树。
 func TestSetBuffGoldJade(t *testing.T) {
 	f := equipFixture(t)
 	s, pl := f.s, f.pl
@@ -589,6 +590,7 @@ func TestSetBuffGoldJade(t *testing.T) {
 			for i := range members[:n] {
 				pl.roleState.Equips = append(pl.roleState.Equips, rolestate.EquipItem{Slot: 20 + i, ConfigID: members[i].ConfigID})
 			}
+			s.syncEquipBuffs(pl, false)
 			return entergen.PanelOf(pl.roleState, book).Snapshot()
 		}
 		id := attrspace.SourceID{Kind: attrspace.KindBuff, Key: bonus.Buff}

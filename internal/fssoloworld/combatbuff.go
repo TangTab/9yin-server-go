@@ -20,6 +20,7 @@ package fssoloworld
 // withBuffs 内短暂持有；调 Lua 钩子与落帧都在锁外。
 
 import (
+	"math"
 	"time"
 
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
@@ -205,9 +206,56 @@ func (s *Server) buffTickFire(target script.Handle, buff combatBuff) {
 		s.applyDamage(buff.caster, target, script.HitResult{Damage: -buff.dotHP},
 			damageSource{skill: buff.id, class: "Buffer", byBuff: true})
 	}
+	// 逐级行的 CCHP（周期回血 / 持续伤害；正回负扣）——数据驱动的 buff 没有 Lua 的
+	// ContinuePropertyRec，dotHP 只有脚本挂的 buff 才有。
+	if buff.cchp != 0 {
+		if hp, maxHP, ok := s.buffVitalsOf(target); ok {
+			if delta := cchpDelta(buff.cchp, buff.cchpType, hp, maxHP); delta != 0 {
+				s.applyDamage(buff.caster, target, script.HitResult{Damage: float64(-delta)},
+					damageSource{skill: buff.id, class: "Buffer", byBuff: true})
+			}
+		}
+	}
 	if buff.ccmp != 0 {
 		s.buffTickMP(target, buff)
 	}
+}
+
+// buffVitalsOf 目标当前的气血与上限（倒地的、已不在的没有）。
+func (s *Server) buffVitalsOf(target script.Handle) (hp, maxHP int, ok bool) {
+	switch target.Kind {
+	case script.KindNPC:
+		if f := s.fighterByHandle(target.ID); f != nil {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if !f.dead {
+				return f.hp, f.maxHPLocked(), true
+			}
+		}
+	case script.KindPlayer:
+		if pl := s.playerByKey(target.ID); pl != nil && pl.State == PlOnline {
+			st := &pl.combat
+			st.mu.Lock()
+			defer st.mu.Unlock()
+			s.ensureLiveLocked(st, pl)
+			if st.live.down == 0 {
+				return st.live.hp, st.live.maxHP, true
+			}
+		}
+	}
+	return 0, 0, false
+}
+
+// cchpDelta 一拍的气血增减（向下取整、带符号）：CCHPType=0 定点、1 当前气血的百分比、
+// 2 气血上限的百分比。
+func cchpDelta(cchp float64, cchpType, hp, maxHP int) int {
+	switch cchpType {
+	case 1:
+		return int(math.Copysign(math.Floor(math.Abs(cchp)/100*float64(hp)), cchp))
+	case 2:
+		return int(math.Copysign(math.Floor(math.Abs(cchp)/100*float64(maxHP)), cchp))
+	}
+	return int(cchp)
 }
 
 // propEffect 记录表里的一条属性效果。
