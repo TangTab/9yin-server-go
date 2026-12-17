@@ -368,7 +368,7 @@ func (s *Server) bodyScaleRedelay(pl *Player) {
 	if bodyType < bodydata.TypeLoli || bodyType > bodydata.TypeBurly || scale <= 0 {
 		return
 	}
-	time.AfterFunc(bodyScaleRedelay, func() {
+	s.afterReal(bodyScaleRedelay, func() {
 		s.onEventLoop(func() {
 			if s.stopped.Load() || pl.State != PlOnline {
 				return

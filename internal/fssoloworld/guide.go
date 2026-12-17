@@ -337,7 +337,7 @@ func (s *Server) guideBeginSingle(pl *Player) {
 	}
 	s.sendRoleSave(pl)
 	// 定时器协程上不碰玩家状态：投回事件循环（serialize.go）。
-	time.AfterFunc(guideStartDelay, func() {
+	s.afterReal(guideStartDelay, func() {
 		s.onEventLoop(func() {
 			if pl.State != PlOnline || !guideSceneOf(pl) {
 				return

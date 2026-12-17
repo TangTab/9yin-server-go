@@ -1,6 +1,7 @@
 package fssoloworld
 
 import (
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -157,5 +158,23 @@ func TestMaterializeDelayDefault(t *testing.T) {
 	t.Setenv("NINEYIN_NPC_DEFER_MS", " 250 ")
 	if got := npcMaterializeDelay(); got != 250*time.Millisecond {
 		t.Fatalf("下限 250 应得 250ms，得到 %s", got)
+	}
+}
+
+// TestStopCancelsRealTimers 真实时钟定时器的回调拿着 Server 和玩家（30s 物化兜底、
+// 选靶看门狗）：停服不撤销，整台 Server 连同 Lua 宿主（约 80MB）被钉到到点，世界包
+// 测试内存随之堆高（server.go afterReal）。
+func TestStopCancelsRealTimers(t *testing.T) {
+	s := newNpcTestServer(t)
+	s.npcMaterializeArm(materializePlayer(s, 59))
+	var fired atomic.Bool
+	s.afterReal(20*time.Millisecond, func() { fired.Store(true) })
+	s.Stop()
+	if n := len(s.realTimers); n != 0 {
+		t.Fatalf("停服后仍有 %d 个在途真实时钟定时器：回调拿着 Server，整台被钉到到点", n)
+	}
+	time.Sleep(60 * time.Millisecond)
+	if fired.Load() {
+		t.Fatal("停服后真实时钟定时器仍到点")
 	}
 }

@@ -7,6 +7,8 @@ package fssoloworld
 import (
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -467,6 +469,70 @@ end
 	}
 }
 
+// dmgArgRe 兜底脚本上报的附加伤害帧：m777(s:<event>=<damage>:<damage_type>)。
+var dmgArgRe = regexp.MustCompile(`m777\(s:(hit|behit)=([0-9.]+):([0-9]+)\)`)
+
+// 伤害动作行（Calc）：引擎按那一条伤害计算行走招式命中的同一条结算，把伤害与伤害系传给
+// on_trigger 的第 8、9 位；随 exe 带的 extra_damage.lua 把它打给对手方（hit：受击者，
+// behit：攻击者；class "Buffer"），脚本根里有同名文件时以文件为准。
+func TestTriggerExtraDamage(t *testing.T) {
+	const calc = 33613 // 取次花丛附加柔伤害 L1：1307,JujDamage,16
+	rows := `
+  <Property ID="buf_exd" Event="hit" Target="victim" Lua="` + bufftrigger.ExtraDamageLua + `" Calc="` + strconv.Itoa(calc) + `"/>
+  <Property ID="buf_exd" Event="behit" Target="attacker" Lua="` + bufftrigger.ExtraDamageLua + `" Calc="` + strconv.Itoa(calc) + `"/>`
+	setup := func(f *pvpFixture) {
+		if e := f.s.combatLua().skills.DamageCalculate(calc); len(e) != 1 || e[0].DamageType != 2 {
+			t.Skipf("夹具产物里没有伤害计算行 %d", calc)
+		}
+		carrierOn(f, f.a, "buf_exd", 1)
+	}
+	// 随 exe 的脚本：出招的人带着载体，受击者多掉两拍各一份的附加伤害。
+	baseHP, _ := strikeDelta(t, "", setup)
+	dHP, _ := strikeDelta(t, rows, setup)
+	if dHP >= baseHP {
+		t.Fatalf("命中时该多打附加伤害: %d（基线 %d）", dHP, baseHP)
+	}
+
+	// 脚本根里的同名文件优先：记下引擎传进来的数，照样打出去。
+	luaFixture(t, map[string]string{bufftrigger.ExtraDamageLua: `function on_trigger(self, carrier, event, other, skill, dealt, parried, damage, damage_type)
+	nx_custom(self, 777, nx_string(event .. "=" .. nx_string(damage) .. ":" .. nx_string(damage_type)))
+	if damage > 0 and nx_exists(other) then nx_damage(self, other, damage, damage_type) end
+end
+`})
+	f := newPvpFixture(t)
+	withTriggers(t, rows)
+	f.jianghu(f.a)
+	carrierOn(f, f.a, "buf_exd", 1)
+	carrierOn(f, f.b, "buf_exd", 1) // 受击的人也带：behit 的那一份打回出招的人
+	f.cast(f.a, basicAttack, f.b)
+	f.drain()
+	f.pump(1500 * time.Millisecond)
+	a, b := f.take(f.a), f.take(f.b)
+	sums := map[string]float64{}
+	for _, line := range [][]string{a, b} {
+		for _, m := range dmgArgRe.FindAllStringSubmatch(strings.Join(line, " | "), -1) {
+			if m[3] != "2" {
+				t.Errorf("伤害系该是柔（2）: %s", m[0])
+			}
+			v, _ := strconv.ParseFloat(m[2], 64)
+			if v <= 0 {
+				t.Errorf("附加伤害该是正数: %s", m[0])
+			}
+			sums[m[1]] += v
+		}
+	}
+	if sums["hit"] == 0 || sums["behit"] == 0 {
+		t.Fatalf("hit 与 behit 两行都该带伤害调脚本:\n%s\n%s", strings.Join(a, " | "), strings.Join(b, " | "))
+	}
+	// 打出去的数就是传进来的数：受击者多掉的血 = hit 的两份。
+	if got := float64(baseHP - dHP); got != sums["hit"] {
+		t.Fatalf("受击者多掉 %.0f，脚本收到 hit 共 %.0f", got, sums["hit"])
+	}
+	if at, bt := strings.Join(a, " | "), strings.Join(b, " | "); !strings.Contains(bt, "s:Buffer,s:丁戊己,s:甲乙丙") || !strings.Contains(at, "s:Buffer,s:甲乙丙,s:丁戊己") {
+		t.Fatalf("附加伤害是 class \"Buffer\" 的伤害帧，各打在受击方线路上:\n%s\n%s", at, bt)
+	}
+}
+
 func TestTriggerAmountAndCCHPDelta(t *testing.T) {
 	for _, tc := range []struct {
 		amount         string
@@ -544,22 +610,24 @@ func TestTriggerProductLoads(t *testing.T) {
 			t.Errorf("产物里没有 %s 的行", id)
 		}
 	}
-	// 内丹术 1 档：内力不足 40% 时打中回 2% 内力，几率 12；附加伤害那一句关着。
+	// 内丹术 1 档：内力不足 40% 时打中回 2% 内力，几率 12；内力高于 40% 的附加伤害接上了伤害
+	// 计算行 6204（内丹术伤害1：454,NegDamage,0.02——描述的「内力值 2%」对得上实参），4 秒冷却。
 	rows := cat.All("buf_ng_wd_002", 1)
 	var heal, extra *bufftrigger.Trigger
 	for i := range rows {
 		switch {
 		case rows[i].MP != "":
 			heal = &rows[i]
-		case rows[i].Why != "":
+		case rows[i].Calc != 0:
 			extra = &rows[i]
 		}
 	}
 	if heal == nil || !heal.Enabled || heal.Chance != 12 || heal.Cond != "mp<40" || heal.MP != "2%max" {
 		t.Errorf("内丹术 1 档的回复行不对: %+v", rows)
 	}
-	if extra == nil || extra.Enabled || extra.Cond != "mp>40" {
-		t.Errorf("内丹术 1 档的附加伤害行应关着、条件是内力高于 40%%: %+v", rows)
+	if extra == nil || !extra.Enabled || extra.Cond != "mp>40" || extra.Target != "victim" ||
+		extra.Calc != 6204 || extra.Lua != bufftrigger.ExtraDamageLua || extra.CDMS != 4000 {
+		t.Errorf("内丹术 1 档的附加伤害行应开着：接伤害计算行 6204、条件是内力高于 40%%、4 秒冷却: %+v", rows)
 	}
 	// 上清无极功 2 档：气血低于 30% 被打，挂金丹渡劫，冷却挂丹气过盛、150 秒。
 	if rows := cat.All("buf_ng_wd_003", 2); len(rows) != 1 || !rows[0].Enabled || rows[0].Cond != "hp<30" ||
@@ -582,6 +650,96 @@ func TestTriggerCritCond(t *testing.T) {
 	row = bufftrigger.Trigger{Cond: "player"}
 	if f.s.triggerCondOK(f.a, row, triggerEvent{}) || !f.s.triggerCondOK(f.a, row, triggerEvent{other: playerHandle(f.b)}) {
 		t.Fatal("player 条件只认对手是玩家")
+	}
+}
+
+// dmg / buff 两个条件与计次（Count）：dmg:N 只认这一招的伤害系（被打是打来的那一击；怪打人的
+// 那条链也带）；buff:状态号 只认自身带着它；Count=N 是条件成立的事件计满 N 次才执行一次、执行后归零。
+func TestTriggerDmgBuffCount(t *testing.T) {
+	f := newPvpFixture(t)
+	ok := func(cond string, ev triggerEvent) bool {
+		return f.s.triggerCondOK(f.b, bufftrigger.Trigger{Cond: cond}, ev)
+	}
+	if !ok(bufftrigger.CondDmg+"0", triggerEvent{dmg: 0}) || ok(bufftrigger.CondDmg+"1", triggerEvent{dmg: 0}) || !ok(bufftrigger.CondDmg+"4", triggerEvent{dmg: 4}) {
+		t.Fatal("dmg:N 只认这一招的伤害系")
+	}
+	carrierOn(f, f.b, "buf_cs_test_x", 1)
+	if !ok(bufftrigger.CondBuff+"buf_cs_test_x", triggerEvent{}) || ok(bufftrigger.CondBuff+"buf_cs_test_y", triggerEvent{}) {
+		t.Fatal("buff:状态号 只认自身带着它")
+	}
+
+	// 被玩家的普攻（外功）打中：dmg:0 成立、dmg:1 不成立。
+	set := func(f *pvpFixture) {
+		neigongOn(f.b, "buf_ng_test", 1)
+		f.setHP(f.b, 500, 1000)
+	}
+	base, _ := strikeDelta(t, "", set)
+	if dHP, _ := strikeDelta(t, `<Property ID="buf_ng_test" Event="behit" Cond="dmg:0" Heal="100"/>`, set); dHP != base+200 {
+		t.Fatalf("外功那一击：dmg:0 应成立，两拍各回 100: %d（基线 %d）", dHP, base)
+	}
+	if dHP, _ := strikeDelta(t, `<Property ID="buf_ng_test" Event="behit" Cond="dmg:1" Heal="100"/>`, set); dHP != base {
+		t.Fatalf("外功那一击不该过 dmg:1: %d（基线 %d）", dHP, base)
+	}
+	// 自身带着条件点名的状态才回血。
+	withState := func(f *pvpFixture) {
+		set(f)
+		carrierOn(f, f.b, "buf_cs_test_x", 1)
+	}
+	row := `<Property ID="buf_ng_test" Event="behit" Cond="buff:buf_cs_test_x" Heal="100"/>`
+	if dHP, _ := strikeDelta(t, row, withState); dHP != base+200 {
+		t.Fatalf("带着状态：buff: 应成立: %d（基线 %d）", dHP, base)
+	}
+	if dHP, _ := strikeDelta(t, row, set); dHP != base {
+		t.Fatalf("没带状态不该过 buff:: %d（基线 %d）", dHP, base)
+	}
+	// 计次：一轮两拍。Count=2 第二拍计满回一次；Count=3 两拍不够。
+	for _, tc := range []struct {
+		count, heal int
+	}{{2, 100}, {3, 0}} {
+		row := `<Property ID="buf_ng_test" Event="behit" Count="` + strconv.Itoa(tc.count) + `" Heal="100"/>`
+		if dHP, _ := strikeDelta(t, row, set); dHP != base+tc.heal {
+			t.Fatalf("Count=%d 两拍应回 %d: %d（基线 %d）", tc.count, tc.heal, dHP, base)
+		}
+	}
+	// 两轮四拍、Count=3：第 3 拍计满回 100 并归零，第 4 拍重新计到 1——只回一次。
+	fourBeats := func(rows string) int {
+		f := newPvpFixture(t)
+		if rows != "" {
+			withTriggers(t, rows)
+		}
+		f.jianghu(f.a)
+		set(f)
+		hp0, _ := f.vitals(f.b)
+		for i := 0; i < 2; i++ {
+			f.pump(time.Second) // 过了普攻的组内公共冷却再出下一招
+			f.cast(f.a, basicAttack, f.b)
+			f.drain()
+			f.pump(1500 * time.Millisecond)
+		}
+		hp, _ := f.vitals(f.b)
+		return hp - hp0
+	}
+	if got, want := fourBeats(`<Property ID="buf_ng_test" Event="behit" Count="3" Heal="100"/>`), fourBeats("")+100; got != want {
+		t.Fatalf("四拍 Count=3 应只回一次 100: %d（基线 +100 应为 %d）", got, want)
+	}
+}
+
+// 怪打人那条链（combatnpc.go npcResolveHit）也带伤害系：怪的外功一击过 dmg:0、不过 dmg:1。
+func TestTriggerNpcDmgCond(t *testing.T) {
+	for _, tc := range []struct {
+		cond string
+		want int
+	}{{"0", 14}, {"1", 0}} {
+		f := newCombatFixture(t, 1, nil)
+		withTriggers(t, `<Property ID="buf_ng_test" Event="behit" Cond="dmg:`+tc.cond+`" MP="7"/>`)
+		neigongOn(f.pl, "buf_ng_test", 1)
+		f.pl.roleState.MP = 100
+		f.s.markPanelSynced(f.pl)
+		setMPTo(f.s, f.pl, 20)
+		npcStrikes(t, f)
+		if mp := mpOf(f.s, f.pl); mp != 20+tc.want {
+			t.Fatalf("怪的外功一击 dmg:%s 应 +%d 内力: %d", tc.cond, tc.want, mp-20)
+		}
 	}
 }
 

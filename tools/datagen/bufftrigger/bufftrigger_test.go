@@ -9,6 +9,7 @@ import (
 
 	tables "github.com/lizhanyin/9yin-server-go/internal/bufftrigger"
 	"github.com/lizhanyin/9yin-server-go/internal/skilldata"
+	"github.com/lizhanyin/9yin-server-go/internal/skilldesc"
 )
 
 // bufftrigger_test.go 生成器：状态描述 → 行（挂哪个状态、冷却状态、逐级 / 全等级）、配置来的
@@ -251,6 +252,57 @@ func TestSoleStateAndCooldown(t *testing.T) {
 	}
 }
 
+// 三个新列：条件点名的自身状态对成 buff:<状态号>（对不上的按原文关着）；触发短语上的计次落
+// Count；打来的那一击的伤害系落 dmg:N。Count 要进产物、回读也对得上。
+func TestCondStateCountAndDmg(t *testing.T) {
+	g, defs := fixture(t)
+	defs["buf_cond"], defs["buf_cond_1"] = fakeBuff{visible: true, event: 21}, fakeBuff{life: 8000, visible: true}
+	defs["buf_cnt"], defs["buf_dmg"] = fakeBuff{visible: true, event: 22}, fakeBuff{visible: true, event: 23}
+	g.ids = append(g.ids, "buf_cond", "buf_cond_1", "buf_cnt", "buf_dmg")
+	for _, id := range []string{"buf_cond", "buf_cond_1", "buf_cnt", "buf_dmg"} {
+		g.known[id] = true
+	}
+	g.names["buf_cond_1"] = "天"
+	g.descs["buf_cond"] = map[int]string{
+		1: `<font color="#f9fc00">条件</font><br/>自身处于“天”时，招架成功则获得“金丹渡劫”状态`,
+		2: `<font color="#f9fc00">条件</font><br/>处于“不存在”状态时受到攻击，回复自身5%内力`,
+	}
+	g.descs["buf_cnt"] = map[int]string{1: `<font color="#f9fc00">计</font><br/>7次出招后，则进入“中毒”状态（回气时间24秒）`}
+	g.descs["buf_dmg"] = map[int]string{1: `<font color="#f9fc00">伤害系</font><br/>被刚伤害攻击时，回复1000点气血（90秒内只能触发一次）`}
+	rows, _ := g.build()
+	got := rowsOf(rows, "buf_cond")
+	if len(got) != 4 { // 逐级不同：每级一行标记一行触发
+		t.Fatalf("应 2 级各一行标记一行触发，得 %d: %+v", len(got), got)
+	}
+	if r := got[1]; !r.Enabled || r.Event != "parry" || r.Cond != tables.CondBuff+"buf_cond_1" || r.Add != "buf_ng_t_001_1" || r.Why != "" {
+		t.Errorf("条件点名的自身状态对成 buff:，效果状态照挂: %+v", r)
+	}
+	if r := got[3]; r.Enabled || r.Event != "behit" || r.Why != "带条件：自身存在“不存在”" || r.MP != "5%max" {
+		t.Errorf("对不上的按原文关着: %+v", r)
+	}
+	if got := rowsOf(rows, "buf_cnt"); len(got) != 1 || !got[0].Enabled || got[0].Count != 7 || got[0].Event != "cast" || got[0].Add != "buf_shared_01" {
+		t.Errorf("计次落 Count: %+v", got)
+	}
+	if got := rowsOf(rows, "buf_dmg"); len(got) != 1 || !got[0].Enabled || got[0].Cond != tables.CondDmg+"1" || got[0].Heal != "1000" || got[0].CDMS != 90000 {
+		t.Errorf("伤害系落 dmg:1: %+v", got)
+	}
+	// 渲染 → 服务端装载器回读：Count 带出来了。
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "ini", "Skill"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "ini", "Skill", tables.TriggerFile), render(rowsOf(rows, "buf_cnt")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cat, err := tables.Load(root)
+	if err != nil {
+		t.Fatalf("回读: %v", err)
+	}
+	if back := cat.For("buf_cnt", 1, "cast"); len(back) != 1 || !sameRow(back[0], rowsOf(rows, "buf_cnt")[0]) {
+		t.Errorf("回读的行与生成的不符: %+v", back)
+	}
+}
+
 // 配置来的招式行：伤害行点名的开着；各等级相同的落一行；同名状态关着写明原因。
 func TestConfigSkillRows(t *testing.T) {
 	g, _ := fixture(t)
@@ -347,5 +399,164 @@ func TestStateWanted(t *testing.T) {
 		if got := stateWanted(tc.clause); got != tc.want {
 			t.Errorf("stateWanted(%q) = %v, want %v", tc.clause, got, tc.want)
 		}
+	}
+}
+
+// ---- 伤害动作 ----
+
+// damageCodes：自己的 ID、去掉 mind_ / buf_ 前缀的、族里上一级的；再往上（门派那种两段的短码）
+// 不要。记号要整个对上。
+func TestDamageCodes(t *testing.T) {
+	for _, tc := range []struct {
+		carrier string
+		want    string
+	}{
+		{"buf_ng_bh_001_01", "buf_ng_bh_001_01 ng_bh_001_01 buf_ng_bh_001 ng_bh_001"},
+		{"mind_buf_ng_wd_002", "buf_ng_wd_002 ng_wd_002"},
+		{"buff_parry0103", "buff_parry0103 parry0103"},
+	} {
+		if got := strings.Join(damageCodes(tc.carrier), " "); got != tc.want {
+			t.Errorf("%s: %q != %q", tc.carrier, got, tc.want)
+		}
+	}
+	if !tokenIn("buf_CS_sl_djgq05-造成x点刚性伤害", "buf_CS_sl_djgq05") || tokenIn("buf_a_1", "buf_a") {
+		t.Error("记号前后不能是字母数字下划线")
+	}
+}
+
+// commentLevel：「伤害1」「等级1」「Lv1」「1级」；没写是 0；尾巴上的招式码（-wx_jh_xl06）不当等级；
+// 回血这类不是伤害的不取（-1）。
+func TestCommentLevel(t *testing.T) {
+	for comment, want := range map[string]int{
+		"内丹术伤害1": 1, "【天心剑诀】取次花丛附加柔伤害L1": 1, "[五仙教]蛊神诀附加伤害 等级1": 1,
+		"青壁何天诀-附加伤害Lv1": 1, "buf_x 12级": 12, "附加40点外功伤害-wx_jh_xl06": 0,
+		"buf_CS_sl_djgq05-造成x点刚性伤害": 0, "buf_x回血1": -1, "buf_x减免伤害1": 1,
+	} {
+		if got := commentLevel(comment); got != want {
+			t.Errorf("%q: %d != %d", comment, got, want)
+		}
+	}
+}
+
+// damageCalc：按注释点名（ID 或显示名）、等级、伤害系 / 点数找；只按显示名对上的要描述里有伤害系
+// 或点数可核；同一等级恰有一条才算，其次没写等级的恰有一条；对不上、撞车都是 0。
+func TestDamageCalc(t *testing.T) {
+	g, _ := fixture(t)
+	g.names["buf_cs_qc"], g.names["buf_ng_wd_002"] = "取次花丛", "内丹术"
+	g.calcs = []damageRef{
+		{33613, "【天心剑诀】取次花丛附加柔伤害L1", skilldata.DamageEntry{DamageType: 2, Args: []string{"16"}}},
+		{33614, "【天心剑诀】取次花丛附加柔伤害L2", skilldata.DamageEntry{DamageType: 2, Args: []string{"18"}}},
+		{6204, "内丹术伤害1", skilldata.DamageEntry{DamageType: 3, Args: []string{"0.02"}}},
+		{2400, "buf_CS_sl_djgq05-造成x点刚性伤害", skilldata.DamageEntry{DamageType: 1, Args: []string{"0.5"}}},
+		{9001, "buf_CS_sl_djgq05回血1", skilldata.DamageEntry{}},
+	}
+	for _, tc := range []struct {
+		carrier string
+		level   int
+		spec    skilldesc.DamageSpec
+		want    int
+	}{
+		{"buf_cs_qc", 1, skilldesc.DamageSpec{Type: 2, Points: "16"}, 33613}, // 显示名 + 伤害系、点数都对上
+		{"buf_cs_qc", 2, skilldesc.DamageSpec{Type: 2}, 33614},
+		{"buf_cs_qc", 3, skilldesc.DamageSpec{Type: 2}, 0},                          // 没有这一级的
+		{"buf_cs_qc", 1, skilldesc.DamageSpec{Type: 0, Points: "16"}, 0},            // 伤害系不对
+		{"buf_cs_qc", 1, skilldesc.DamageSpec{Type: 2, Points: "99"}, 0},            // 点数不对
+		{"buf_ng_wd_002", 1, skilldesc.DamageSpec{Type: -1}, 0},                     // 只按显示名对上、描述没写可核的
+		{"buf_ng_wd_002", 1, skilldesc.DamageSpec{Type: -1, Percent: "2"}, 6204},    // 「内力值 2% 的伤害」对实参 0.02
+		{"buf_ng_wd_002", 1, skilldesc.DamageSpec{Type: -1, Percent: "3"}, 0},       // 百分比对不上
+		{"buf_CS_sl_djgq05", 1, skilldesc.DamageSpec{Type: 1, Points: "0.5"}, 2400}, // 按 ID：回血那行不取
+		{"mind_buf_CS_sl_djgq05", 7, skilldesc.DamageSpec{Type: -1}, 2400},          // mind_ 的孪生按去掉前缀的 ID
+	} {
+		if got, _ := g.damageCalc(tc.carrier, tc.level, tc.spec); got != tc.want {
+			t.Errorf("%s L%d %+v: %d != %d", tc.carrier, tc.level, tc.spec, got, tc.want)
+		}
+	}
+	// 同一级有两条点名的：撞车不取。
+	g.calcs = append(g.calcs, damageRef{33699, "取次花丛附加柔伤害L1", skilldata.DamageEntry{DamageType: 2, Args: []string{"16"}}})
+	if got, _ := g.damageCalc("buf_cs_qc", 1, skilldesc.DamageSpec{Type: 2, Points: "16"}); got != 0 {
+		t.Errorf("撞车: %d", got)
+	}
+	// 注释点的是族里上一级的码：上一级不是状态就是它的；上一级自己就是状态时由它接，这里不接。
+	g.calcs = []damageRef{{29536, "附加x点刚伤害-CS_ab_zf L10", skilldata.DamageEntry{DamageType: 1}}}
+	spec := skilldesc.DamageSpec{Type: 1}
+	if got, other := g.damageCalc("buf_CS_ab_zf_01", 10, spec); got != 29536 || other {
+		t.Errorf("上一级不是状态: %d %v", got, other)
+	}
+	g.known["buf_CS_ab_zf"] = true
+	if got, other := g.damageCalc("buf_CS_ab_zf_01", 10, spec); got != 0 || !other {
+		t.Errorf("上一级自己是状态: %d %v", got, other)
+	}
+	if got, other := g.damageCalc("buf_CS_ab_zf", 10, spec); got != 29536 || other {
+		t.Errorf("上一级自己接: %d %v", got, other)
+	}
+}
+
+// 伤害动作落行（描述 → 解析器 → 行 → 产物 → 装载器）：真是「事件一发生就造成一次伤害」、对得上伤害
+// 计算行的开着（Calc + 兜底脚本）；对不上的关着写「伤害计算行对不上」；不是伤害动作的改判原因
+// （持续伤害…）；行上还挂着状态的不接。别的关行原因照留。
+func TestDamageRows(t *testing.T) {
+	g, defs := fixture(t)
+	g.calcs = []damageRef{
+		{33613, "【天心剑诀】取次花丛附加柔伤害L1", skilldata.DamageEntry{DamageType: 2, Args: []string{"16"}}},
+		{2400, "buf_CS_sl_djgq05-造成x点刚性伤害", skilldata.DamageEntry{DamageType: 1, Args: []string{"0.5"}}},
+	}
+	for id, name := range map[string]string{"buf_cs_qc": "取次花丛", "buf_CS_sl_djgq05": "镇骨钳", "buf_win": "毒伤", "buf_none": "铁指", "buf_both": "穿针"} {
+		defs[id] = fakeBuff{visible: true, event: 21}
+		g.known[id] = true
+		g.names[id] = name
+	}
+	g.descs["buf_cs_qc"] = map[int]string{1: `<font color="#f9fc00">取次花丛</font><br/>攻击时附加16点柔伤害（受近身威力和内功威力加成）`}
+	g.descs["buf_CS_sl_djgq05"] = map[int]string{1: `<font color="#f9fc00">镇骨钳</font><br/>招架成功时，令对手受到刚性伤害`}
+	g.descs["buf_win"] = map[int]string{1: `<font color="#f9fc00">毒伤</font><br/>受到攻击时额外附加30%伤害，持续20秒`}
+	g.descs["buf_none"] = map[int]string{1: `<font color="#f9fc00">铁指</font><br/>成功招架，对目标造成伤害`}
+	g.descs["buf_both"] = map[int]string{1: `<font color="#f9fc00">穿针</font><br/>攻击时使目标陷入“迟缓”状态，并对其造成16点柔伤害`}
+	defs["buf_slow"], g.known["buf_slow"], g.names["buf_slow"] = fakeBuff{life: 5000, visible: true}, true, "迟缓"
+	g.byName["迟缓"] = append(g.byName["迟缓"], "buf_slow")
+	rows, stats := g.build()
+
+	qc := rowsOf(rows, "buf_cs_qc")
+	if len(qc) != 1 || qc[0].Calc != 33613 || qc[0].Lua != tables.ExtraDamageLua || !qc[0].Enabled || qc[0].Why != "" || qc[0].Event != "hit" || qc[0].Target != "victim" {
+		t.Fatalf("对上伤害计算行的开着: %+v", qc)
+	}
+	if zg := rowsOf(rows, "buf_CS_sl_djgq05"); len(zg) != 1 || zg[0].Calc != 2400 || !zg[0].Enabled || zg[0].Event != "parry" || zg[0].Target != "attacker" {
+		t.Fatalf("招架的反击伤害（打给攻击者）: %+v", zg)
+	}
+	win := rowsOf(rows, "buf_win")
+	if len(win) == 0 {
+		t.Fatal("一段时间里才生效的那句没入表")
+	}
+	for _, r := range win {
+		if r.Enabled || !strings.HasPrefix(r.Why, skilldesc.DamageWindow) || r.Calc != 0 {
+			t.Fatalf("一段时间里才生效的改判、不接: %+v", win)
+		}
+	}
+	if none := rowsOf(rows, "buf_none"); len(none) != 1 || none[0].Enabled || none[0].Why != whyNoCalc || none[0].Calc != 0 {
+		t.Fatalf("对不上的关着: %+v", none)
+	}
+	if both := rowsOf(rows, "buf_both"); len(both) != 1 || both[0].Enabled || both[0].Why != whyStateDamage || both[0].Add != "buf_slow" {
+		t.Fatalf("又挂状态又伤害的不接: %+v", both)
+	}
+	if stats.lookup["伤害计算行（按注释对上）"] != 2 || stats.lookup["伤害行改判："+skilldesc.DamageWindow] != len(win) {
+		t.Errorf("状态落点统计: %v", stats.lookup)
+	}
+
+	// 产物带着 Calc，装载器回读得到。
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "ini", "Skill"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	data := render(rows)
+	if err := os.WriteFile(filepath.Join(root, "ini", "Skill", tables.TriggerFile), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cat, err := tables.LoadProduct(root)
+	if err != nil {
+		t.Fatalf("回读: %v\n%s", err, data)
+	}
+	if all := cat.All("buf_cs_qc", 1); len(all) != 1 || all[0].Calc != 33613 || all[0].Lua != tables.ExtraDamageLua {
+		t.Fatalf("回读的行: %+v", all)
+	}
+	if !strings.Contains(string(data), `Lua="bufftrigger/extra_damage.lua" Calc="2400"`) {
+		t.Errorf("产物缺 Calc: %s", data)
 	}
 }

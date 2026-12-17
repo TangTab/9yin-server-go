@@ -198,7 +198,7 @@ func (s *Server) npcMaterializeArm(pl *Player) {
 	npcPendingMu.Lock()
 	npcPendingSet[pl.Conn1] = &npcPending{pl: pl, notBefore: notBefore}
 	npcPendingMu.Unlock()
-	time.AfterFunc(30*time.Second, func() { s.npcMaterializeFallback(pl) })
+	s.afterReal(30*time.Second, func() { s.npcMaterializeFallback(pl) })
 }
 
 // npcMaterializeFallback 30s 兜底：挂账还是这个玩家的、玩家还在线且仍在册才物化
@@ -245,7 +245,7 @@ func (s *Server) npcMaterializeOnActivity(pl *Player) {
 		p.timer = true
 		npcPendingMu.Unlock()
 		if due {
-			time.AfterFunc(wait, func() { s.onEventLoop(func() { s.npcMaterializeDue(p) }) })
+			s.afterReal(wait, func() { s.onEventLoop(func() { s.npcMaterializeDue(p) }) })
 		}
 		return
 	}
@@ -800,7 +800,7 @@ func (s *Server) handleNPCSelectTarget(pl *Player, message entergen.CustomInboun
 		// m26 看门狗：5s 后解锁（官服 m25 恒 0.4~4.6s 配对；经 entry 转发，
 		// 玩家离线由 entry 丢弃，安全）。冲锋暂存中不发——暂停归暂存链
 		// 所有，由落地/取消/超时解除；此处抢发会让客户端提前脱离暂存。
-		time.AfterFunc(npcSelectWatchdog, func() {
+		s.afterReal(npcSelectWatchdog, func() {
 			pl.combat.mu.Lock()
 			staged := pl.combat.staged != nil
 			pl.combat.mu.Unlock()

@@ -88,9 +88,9 @@ func TestParseBuffTriggersEvents(t *testing.T) {
 		{"攻击命中时有15%几率使目标陷入“中毒”状态，持续8秒", []BuffTrigger{{Event: "hit", Chance: 15, State: "中毒", Quoted: true, Target: "attacker"}}},
 		// 周期、计次、直接控制、带条件。
 		{"每秒恢复自身0.5%最大气血值", []BuffTrigger{{Chance: 100, Target: "self", Why: "周期效果（数据里的周期型 buff 管）"}}},
-		{"出招3次后下一招伤害提高50%", []BuffTrigger{{Event: "cast", Chance: 100, Target: "self", Why: "计次（「N次后」）没做"}}},
+		{"出招3次后下一招伤害提高50%", []BuffTrigger{{Event: "cast", Chance: 100, Count: 3, Target: "self", Why: "挂哪个状态定不了"}}}, // 计次摘掉了，效果还是没有状态可挂
 		{"攻击时有10%几率将目标击晕2秒", []BuffTrigger{{Event: "hit", Chance: 10, Target: "attacker", Why: "直接控制（没点名的状态可挂）"}}},
-		{"处于“月魄”状态时受到攻击，回复自身5%内力", []BuffTrigger{{Event: "behit", Chance: 100, CondRaw: "处于“月魄”状态", Target: "self", MP: "5%max", Why: "带条件：处于“月魄”状态"}}},
+		{"处于“月魄”状态时受到攻击，回复自身5%内力", []BuffTrigger{{Event: "behit", Chance: 100, CondState: "月魄", Target: "self", MP: "5%max"}}}, // 自身的状态是条件：生成器对状态号
 		// 「当前内力值的 5%」是当前值的百分比。
 		{"被攻击时回复自身当前内力值的5%", []BuffTrigger{{Event: "behit", Chance: 100, Target: "self", MP: "5%cur"}}},
 		// 清除状态的句子不是挂状态；「N 秒内不再受击才回复」是延时条件；「每秒回复」不是一次性回复。
@@ -98,7 +98,7 @@ func TestParseBuffTriggersEvents(t *testing.T) {
 		{"7秒内不再次遭受攻击，则恢复气血最大值的4%，内力最大值的3%", []BuffTrigger{{Event: "behit", Chance: 100, Target: "self", Why: "「一段时间里没再…才触发」没做"}}},
 		{"攻击时使目标每秒回复最大血量2%", []BuffTrigger{{Event: "hit", Chance: 100, Target: "self", Why: "周期效果（由状态带）"}}},
 		// 被打中带限定（只对某一类攻击）是条件；条件写在触发短语后面的照取；带消耗的关着。
-		{"被外功伤害攻击时，回复2000点气血（70秒内只能触发一次）", []BuffTrigger{{Event: "behit", Chance: 100, CondRaw: "被外功伤害", CDMS: 70000, Target: "self", Heal: "2000", Why: "带条件：被外功伤害"}}},
+		{"被外功伤害攻击时，回复2000点气血（70秒内只能触发一次）", []BuffTrigger{{Event: "behit", Chance: 100, Cond: "dmg:0", CDMS: 70000, Target: "self", Heal: "2000"}}},
 		{"被攻击时，如果血量低于40%，全属性增加200点，持续60秒", []BuffTrigger{{Event: "behit", Chance: 100, Cond: "hp<40", Target: "self", Why: "挂哪个状态定不了"}}},
 		{"被攻击时，如果血量低于40%，扣除当前50%的血量，全属性增加200点，持续60秒", []BuffTrigger{{Event: "behit", Chance: 100, Cond: "hp<40", Target: "self", Why: "带消耗（扣血 / 耗内力 / 扣层数）没做"}}},
 		{"受到攻击时，有10%的几率恢复自身4%的气血。（每5秒仅生效一次）", []BuffTrigger{{Event: "behit", Chance: 10, CDMS: 5000, Target: "self", Heal: "4%max"}}},
@@ -119,7 +119,7 @@ func TestParseBuffTriggersEvents(t *testing.T) {
 		{"攻击时，有50%几率造成额外60%+603点柔伤害，使其在3秒内移动速度降低40%并且无法施展轻功，25秒冷却", []BuffTrigger{{Event: "hit", Chance: 50, CDMS: 25000, Target: "attacker", Why: "附加伤害没做"}}},
 		{"倒行逆练，招架时，受击恢复自身36点内力(受内功威力加成)，累计8次后进入25秒冷却", []BuffTrigger{{Event: "parry", Chance: 100, CDMS: 25000, Target: "self", Why: "计次（「N次后」）没做"}}},
 		{"目标每次运气出招或者施展轻功时都会损失气血，持续30秒，最多叠加4层", []BuffTrigger{{Event: "cast", Chance: 100, Target: "self", Why: "说的是目标（身上状态）的行为，不是载体自己的触发"}}},
-		{"招架时若自身存在“寂灭”，则每次招架为自身回复1.3%自身最大气血值的生命", []BuffTrigger{{Event: "parry", Chance: 100, CondRaw: "自身存在“寂灭”", Target: "self", Heal: "1.3%max", Why: "带条件：自身存在“寂灭”"}}},
+		{"招架时若自身存在“寂灭”，则每次招架为自身回复1.3%自身最大气血值的生命", []BuffTrigger{{Event: "parry", Chance: 100, CondState: "寂灭", Target: "self", Heal: "1.3%max"}}},
 		{"格挡敌人攻击后，令敌人获得效果“厉鬼欺身”", []BuffTrigger{{Event: "parry", Chance: 100, State: "厉鬼欺身", Quoted: true, Target: "attacker"}}},
 		{"下次攻击必定造成目标持续流血", []BuffTrigger{{Event: "hit", Chance: 100, CondRaw: "下次", Target: "attacker", Why: "带条件：下次"}}},
 		// 回复只给自己；暴击在 hit 上是机器条件、在被打那头关着；攻击带限定是条件；按倍数 / 伤害比例的
@@ -153,6 +153,24 @@ func TestParseBuffTriggersEvents(t *testing.T) {
 		{"格挡成功时为敌方添加一层\"天命昭昭\"状态", []BuffTrigger{{Event: "parry", Chance: 100, State: "天命昭昭", Quoted: true, Target: "attacker"}}},
 		// 一句里两个状态各归各：对象只看点名的那一个所在的从句（这里取第一个「穿针」，给自己）。
 		{"格挡成功，为自身添加“穿针”状态，同时为敌方添加“引线”状态", []BuffTrigger{{Event: "parry", Chance: 100, State: "穿针", Quoted: true, Target: "self"}}},
+		// 打来的那一击的伤害系是机器条件（dmg:0 外功 / 1 刚 / 2 柔 / 3 阴 / 4 阳）。
+		{"被刚伤害攻击时，回复1000点气血（90秒内只能触发一次）", []BuffTrigger{{Event: "behit", Chance: 100, Cond: "dmg:1", CDMS: 90000, Target: "self", Heal: "1000"}}},
+		{"被柔伤害攻击时，回复200点内力（70秒内只能触发一次）", []BuffTrigger{{Event: "behit", Chance: 100, Cond: "dmg:2", CDMS: 70000, Target: "self", MP: "200"}}},
+		{"被阳伤害攻击时，回复100点气血（80秒内只能触发一次）", []BuffTrigger{{Event: "behit", Chance: 100, Cond: "dmg:4", CDMS: 80000, Target: "self", Heal: "100"}}},
+		// 计次只认触发短语上紧挨着的「N次」：次数在后的、在前的、汉字数字的都认；时间窗里的、
+		// 接下来几次的、按次数进冷却的都不是计次。
+		{"招架成功6次，为自身添加“引火”", []BuffTrigger{{Event: "parry", Chance: 100, Count: 6, State: "引火", Quoted: true, Target: "self"}}},
+		{"招架成功三次后，给攻击者添加“易绾”状态", []BuffTrigger{{Event: "parry", Chance: 100, Count: 3, State: "易绾", Quoted: true, Target: "attacker"}}},
+		{"7次出招后，则进入“大轮明王”身状态（回气时间24秒）", []BuffTrigger{{Event: "cast", Chance: 100, Count: 7, CDMS: 24000, State: "大轮明王", Quoted: true, Target: "self"}}},
+		{"下3次回复受到伤害50%的气血", []BuffTrigger{{Event: "behit", Chance: 100, Target: "self", Why: "计次（「N次后」）没做"}}},
+		{"攻击时，每击吸取100点气血(受内功威力加成)，累计6次后进入25秒冷却", []BuffTrigger{{Event: "hit", Chance: 100, CDMS: 25000, Target: "self", Why: "计次（「N次后」）没做"}}},
+		{"15秒内格挡身攻击15次则为自身添加“笑胜星华”状态", []BuffTrigger{{Event: "parry", Chance: 100, State: "笑胜星华", Quoted: true, Target: "self", Why: "计次（「N次后」）没做"}}},
+		// 自身的状态是条件；「被身中“香瘴”的目标攻击」说的是对手方，照旧留原文。
+		{"自身处于“天”时，招架成功则获得“仁剑”", []BuffTrigger{{Event: "parry", Chance: 100, CondState: "天", State: "仁剑", Quoted: true, Target: "self"}}},
+		{"被身中“香瘴”的目标攻击时，回复50点气血", []BuffTrigger{{Event: "behit", Chance: 100, CondRaw: "身中“香瘴”", Target: "self", Heal: "50", Why: "带条件：身中“香瘴”"}}},
+		// 同句里还点着它的（要消耗掉）、「处于“X”状态的敌方」（说的是对手方）都不当自身的条件。
+		{"存在“祖灵庇佑”时自身气血低于20%被攻击时则消耗所有“祖灵庇佑”恢复50%最大气血", []BuffTrigger{{Event: "behit", Chance: 100, Cond: "hp<20", CondRaw: "存在“祖灵庇佑”", Target: "self", Heal: "50%max", Why: "带条件：存在“祖灵庇佑”"}}},
+		{"处于“沧海”状态的敌方被攻击时，均能为攻击者回复少许内力", []BuffTrigger{{Event: "behit", Chance: 100, CondRaw: "处于“沧海”状态的敌方", Target: "attacker", Why: "带条件：处于“沧海”状态的敌方"}}},
 	}
 	for _, tc := range cases {
 		got := ParseBuffTriggers(tc.text, "")

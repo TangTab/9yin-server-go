@@ -45,6 +45,11 @@ const (
 	EventDodge = "dodge" // 我闪避开了别人的攻击
 )
 
+// ExtraDamageLua 伤害动作行的兜底脚本（行上 Calc 非零）：引擎随 exe 带一份，脚本根里有
+// 同名文件时以它为准。引擎先把伤害算好（triggerDamage），再调 on_trigger(self, carrier,
+// event, other, skill, dealt, parried, damage, damage_type)，脚本 nx_damage 打出去。
+const ExtraDamageLua = "bufftrigger/extra_damage.lua"
+
 // 机器可判的条件（Trigger.Cond，逗号分隔）。表里写了这里没有的词，装载时报错——
 // 表达不了的条件写进 Why 关着行，或改走 Lua。
 const (
@@ -55,6 +60,8 @@ const (
 	CondHPBelow   = "hp<"       // 自身气血低于 N%：hp<30
 	CondMPBelow   = "mp<"       // 自身内力低于 N%
 	CondMPAbove   = "mp>"       // 自身内力高于 N%
+	CondDmg       = "dmg:"      // 这一击的伤害系：dmg:0 外功 / 1 刚 / 2 柔 / 3 阴 / 4 阳（被打是打来的那一击，打人是自己这一招的）
+	CondBuff      = "buff:"     // 自身带着某个状态：buff:buf_xxx
 )
 
 // Trigger 一行（Buff_Trigger.xml / Buff_Trigger_Override.xml）。
@@ -75,7 +82,9 @@ type Trigger struct {
 	MP           string // 直接回内力：同上
 	CD           string // 冷却状态：在身期间这一行不再触发（时长取它逐级行的 LifeTime）
 	CDMS         int    // 冷却毫秒（没写 CD 时的引擎内冷却）
+	Count        int    // 满 N 次才执行（条件成立的事件每来一次计一次，执行后归零）；0 = 每次都判
 	Lua          string // 兜底脚本（非空时调 on_trigger，不走通用动作）
+	Calc         int    // 伤害计算行（Skill_DamageCalculate 的行号：公式号、伤害系、实参都在那一行）；引擎按招式命中的同一条结算，把伤害传给 on_trigger
 	Source       string // desc 生成 / manual 人工
 	Word, Clause string // 依据原文
 
@@ -365,7 +374,7 @@ func parseTrigger(r map[string]string, override bool) (Trigger, error) {
 	for _, item := range []struct {
 		name string
 		to   *int
-	}{{"Level", &t.Level}, {"AddLevel", &t.AddLevel}, {"DurMS", &t.DurMS}, {"CDMS", &t.CDMS}} {
+	}{{"Level", &t.Level}, {"AddLevel", &t.AddLevel}, {"DurMS", &t.DurMS}, {"CDMS", &t.CDMS}, {"Count", &t.Count}, {"Calc", &t.Calc}} {
 		if *item.to, err = nonNegative(r[item.name], item.name); err != nil {
 			return t, err
 		}
@@ -418,7 +427,11 @@ func knownCond(cond string) bool {
 			return err == nil
 		}
 	}
-	return false
+	if rest, ok := strings.CutPrefix(cond, CondDmg); ok {
+		n, err := strconv.Atoi(rest)
+		return err == nil && n >= 0 && n <= 4
+	}
+	return strings.HasPrefix(cond, CondBuff) && len(cond) > len(CondBuff)
 }
 
 // validAmount 直接回复的写法：N 点，或 N%max（上限的百分比）、N%cur（当前值的百分比）。

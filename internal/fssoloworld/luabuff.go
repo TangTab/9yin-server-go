@@ -150,7 +150,7 @@ func (s *Server) countBuffEvent(target script.Handle, buff combatBuff) {
 
 // expireBuffSoon 计满到期：下一拍摘（不在命令分发里同步摘，避免遍历中改表）。
 func (s *Server) expireBuffSoon(target script.Handle, buff combatBuff) {
-	time.AfterFunc(time.Millisecond, func() {
+	s.afterReal(time.Millisecond, func() {
 		s.onEventLoop(func() { s.expireBuff(target, buff) })
 	})
 }

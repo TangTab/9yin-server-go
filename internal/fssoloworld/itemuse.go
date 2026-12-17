@@ -507,7 +507,7 @@ func (s *Server) useItemOnce(pl *Player, message entergen.CustomInbound, chain *
 	pl.itemUseMu.Unlock()
 	// 定时器协程上不碰玩家状态（脚本物品的 on_use 更要回事件循环跑）：投回
 	// 事件循环（serialize.go；事件循环没在跑时就地执行）。
-	time.AfterFunc(time.Duration(funcPack.PrepareTimeMS)*time.Millisecond, func() {
+	s.afterReal(time.Duration(funcPack.PrepareTimeMS)*time.Millisecond, func() {
 		s.onEventLoop(func() { s.finishItemUse(pl, flow) })
 	})
 }

@@ -299,7 +299,7 @@ func (s *Server) cloneEnterFromClientOpt(pl *Player, def *clonedata.Definition, 
 	state := &cloneFlowState{def: def, level: level, resume: resume, source: source, at: time.Now()}
 	pl.cloneFlow = state
 	s.trace("clone flow: %s 档%d 读条 %s client=%d", def.Dir, level, cloneFlowDuration, pl.Conn1)
-	time.AfterFunc(cloneFlowDuration, func() {
+	s.afterReal(cloneFlowDuration, func() {
 		s.onEventLoop(func() {
 			if pl.cloneFlow != state {
 				return // 已被断线 / 后续请求摘除

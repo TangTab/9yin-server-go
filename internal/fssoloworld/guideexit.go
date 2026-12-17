@@ -42,7 +42,6 @@ package fssoloworld
 
 import (
 	"strings"
-	"time"
 
 	"github.com/lizhanyin/9yin-server-go/internal/taskdata"
 )
@@ -157,7 +156,7 @@ func (s *Server) guideFinish(pl *Player, task taskdata.Task) {
 // 831.365）。链尾交掉与断线重登的就绪收尾共用。
 func (s *Server) guideEndSchedule(pl *Player) {
 	// 定时器协程上不碰玩家状态：投回事件循环（serialize.go）。
-	time.AfterFunc(npcTaskMovieDelay, func() {
+	s.afterReal(npcTaskMovieDelay, func() {
 		s.onEventLoop(func() { s.guideEndDue(pl) })
 	})
 }

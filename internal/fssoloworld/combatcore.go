@@ -14,6 +14,7 @@ import (
 
 	"github.com/lizhanyin/9yin-server-go/internal/actiondata"
 	"github.com/lizhanyin/9yin-server-go/internal/attrspace"
+	"github.com/lizhanyin/9yin-server-go/internal/bufftrigger"
 	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/mpq/res"
@@ -57,6 +58,12 @@ func (s *Server) combatLua() *combatLua {
 		lua := &combatLua{skills: s.skillCatalog(), logf: s.trace}
 		root := combatLuaRoot()
 		lua.vm = script.New(&combatWorld{s: s}, script.Options{LuaDir: root, Logf: s.trace})
+		// 伤害动作的兜底脚本随 exe 走（bufftrigger.go）；脚本根里有同名文件时以它为准。
+		if !lua.vm.Has(bufftrigger.ExtraDamageLua) {
+			if err := lua.vm.RunFileSource(bufftrigger.ExtraDamageLua, extraDamageSource); err != nil {
+				s.trace("combat: 兜底脚本 %s 装载失败: %v", bufftrigger.ExtraDamageLua, err)
+			}
+		}
 		var specs []script.FormulaSpec
 		var untranslatable []int
 		if lua.skills != nil {

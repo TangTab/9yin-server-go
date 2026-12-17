@@ -69,7 +69,7 @@ def category(why):
     head = why.split("；")[0].strip()
     if head.startswith("招式的同名状态"):
         return "same", ""
-    if head.startswith(("附加伤害", "直接造成伤害")):
+    if head.startswith(("附加伤害", "直接造成伤害", "伤害计算行")):
         return "dmg", ""
     for prefix, label in CATEGORIES:
         if head.startswith(prefix):
@@ -113,7 +113,8 @@ def side_notes(why, section):
     return "（另：%s）" % "；".join(keep) if keep else ""
 
 
-def read_product(path):
+def read_rows(path, closed=True):
+    """产物里的行（等级标记不算）。closed：只取关着的；否则全取（开着、带 Calc 的伤害动作行另成一表）。"""
     rows = []
     with io.open(path, encoding="utf-8") as f:
         for line in f:
@@ -121,7 +122,7 @@ def read_product(path):
             if not m:
                 continue
             r = OrderedDict((k, html.unescape(v)) for k, v in ATTR.findall(m.group(1)))
-            if r.get("Event") == "*" or r.get("Enabled") == "1":
+            if r.get("Event") == "*" or closed and r.get("Enabled") == "1":
                 continue
             rows.append(r)
     return rows
@@ -261,7 +262,8 @@ def main():
     ap.add_argument("--out", default=DEFAULT_OUT)
     opt = ap.parse_args()
 
-    rows = read_product(opt.product)
+    rows = read_rows(opt.product)
+    wired = [r for r in read_rows(opt.product, False) if r.get("Enabled") == "1" and r.get("Calc")]
     owner, neigong_anchor, skill_taolu, taolu_code = read_reference(opt.reference)
 
     def skill_key(cid, source):
@@ -276,21 +278,22 @@ def main():
 
     # 合成：除等级外全同的几行并成一行。
     merged, index = [], {}
-    for r in rows:
-        key = tuple((k, v) for k, v in r.items() if k != "Level")
+    for r, live in [(r, False) for r in rows] + [(r, True) for r in wired]:
+        key = tuple((k, v) for k, v in r.items() if k != "Level") + (live,)
         if key in index:
             merged[index[key]]["levels"].append(int(r.get("Level") or 0))
         else:
             index[key] = len(merged)
-            merged.append({"r": r, "levels": [int(r.get("Level") or 0)]})
+            merged.append({"r": r, "levels": [int(r.get("Level") or 0)], "live": live})
 
     tables = OrderedDict()  # (节, 类, 表) → [(排序键, 渲染行)]
     counts = {}  # (节, 类, 表) → 产物行数
     for item in merged:
         r, levels = item["r"], sorted(item["levels"])
         cid, source, why = r["ID"], r.get("Source", ""), r.get("Why", "")
-        section, label = category(why)
+        section, label = ("dmg", "wired") if item["live"] else category(why)
         tag, side = level_label(levels), side_notes(why, section)
+        calc = "［伤害计算行 %s］" % r["Calc"] if r.get("Calc") else ""
         skill = skill_key(cid, source)
         if skill is not None:
             taolu = taolu_of(skill, skill_taolu, taolu_code)
@@ -301,14 +304,14 @@ def main():
                     names.merged(names.buff_desc.get(buff_id), names.buff(buff_id)) or "（文本表里没有）",
                     names.merged(names.skill_desc.get(skill), sname) or "（文本表里没有）")
             else:
-                desc = tag + clean(r.get("Clause", "")) + side
+                desc = tag + clean(r.get("Clause", "")) + calc + side
             table = "套路在册的招式" if taolu else "没归套路的技能"
             sort = taolu + (skill,) if taolu else (skill,)
             line = ["%s(%s)" % taolu if taolu else "（没归套路）",
                     "%s(%s)" % (sname, skill) if sname else skill,
                     "%s(%s)" % (names.buff(buff_id) or "—", buff_id), one_line(desc)]
         else:
-            desc = tag + clean(r.get("Clause", "")) + side
+            desc = tag + clean(r.get("Clause", "")) + calc + side
             ng = neigong_of(cid, owner, neigong_anchor)
             if ng:
                 table, sort = "neigong", (ng, cid)
@@ -364,12 +367,13 @@ def main():
             by_label[l] = by_label.get(l, 0) + c
     order = sorted(by_label, key=lambda l: -by_label[l])
     n_same = counts.get(("same", "", "套路在册的招式"), 0) + counts.get(("same", "", "没归套路的技能"), 0)
-    n_dmg = sum(c for (s, _, _), c in counts.items() if s == "dmg")
+    n_wired = sum(c for (s, l, _), c in counts.items() if s == "dmg" and l == "wired")
+    n_dmg = sum(c for (s, l, _), c in counts.items() if s == "dmg" and l != "wired")
 
     w("## 目录")
     w("")
     w("- [一、待裁决：招式的同名状态行（%d 行）](#same)——给目标还是给自己" % n_same)
-    w("- [二、没做：附加 / 直接伤害（%d 行）](#dmg)——描述是写清楚的" % n_dmg)
+    w("- [二、附加 / 直接伤害：已接上伤害计算行开着 %d 行，对不上关着 %d 行](#dmg)" % (n_wired, n_dmg))
     w("- [三、没做 / 没验证：其余关着的行（%d 行，按原因）](#rest)" % sum(by_label.values()))
     for i, label in enumerate(order, 1):
         w("  - [3.%d %s（%d 行）](#c3-%d)" % (i, label, by_label[label], i))
@@ -387,18 +391,33 @@ def main():
     table("套路在册的招式", SK, ("same", "", "套路在册的招式"))
     table("没归套路的技能（NPC / 副本 / 活动等）", SK, ("same", "", "没归套路的技能"))
 
-    n_dmg = sum(c for (s, _, _), c in counts.items() if s == "dmg")
     w('<a id="dmg"></a>')
     w("")
-    w("## 二、没做：附加 / 直接伤害（%d 行）——描述是写清楚的" % n_dmg)
+    w("## 二、附加 / 直接伤害：已接上伤害计算行开着 %d 行，对不上关着 %d 行" % (n_wired, n_dmg))
     w("")
-    w("几率、条件、数值描述里都有（内丹术 4 档「攻击附加当前内力值 4% 的伤害」这类），缺的是「附加 / 直接伤害」"
-      "这个动作本身——引擎的动作只有挂状态、回复、冷却。要做就在引擎加一类伤害动作（表里加列），或行上写 `Lua=` 走脚本。")
+    w("描述是「事件一发生，就对对手方造成一次伤害」的行，引擎已有这类动作：行上 `Calc`＝伤害计算行"
+      "（`Skill_DamageCalculate` 的行号，公式号、伤害系、实参都在那一行）、`Lua`＝`bufftrigger/extra_damage.lua`——"
+      "引擎按那一行走招式命中的同一条结算（`Skill_Formula` 的公式 × 公式引擎）算出伤害，传给脚本的 `on_trigger`，"
+      "脚本 `nx_damage` 打给对手方。")
     w("")
-    table("内功", NG, ("dmg", "", "neigong"))
-    table("招式", SK, ("dmg", "", "套路在册的招式"))
-    table("招式（没归套路的技能）", SK, ("dmg", "", "没归套路的技能"))
-    table("其他来源", OT, ("dmg", "", "other"))
+    w("开着的是伤害计算行的设计注释点得名、并且对得上的：注释里有载体的 ID / 显示名，写了等级的等于载体等级，"
+      "描述里的伤害系 / 点数 / 百分比跟那一行对得上（`tools/datagen/bufftrigger` 的 damageCalc）。")
+    w("")
+    table("已接上·内功", NG, ("dmg", "wired", "neigong"))
+    table("已接上·招式", SK, ("dmg", "wired", "套路在册的招式"))
+    table("已接上·招式（没归套路的技能）", SK, ("dmg", "wired", "没归套路的技能"))
+    table("已接上·其他来源", OT, ("dmg", "wired", "other"))
+    w("还关着的是真伤害动作、但对不上伤害计算行的：官服的链（EventProcess → 伤害计算行号）拿不到，"
+      "只有带设计注释的伤害计算行能找；几条候选分不出哪条的、只有显示名对上而描述里没有可核的数的，都不取。"
+      "裁定了在 `Buff_Trigger_Override.xml` 同键写一行、带 `Calc`（`Lua` 照写 `bufftrigger/extra_damage.lua`）。"
+      "「点的是族里上一级的状态」是防重复——由上一级接，两个都接、同时在身会打两份。"
+      "不是伤害动作的（受到伤害增减、持续伤害、一段时间里才生效、下一击、出招时附加、落在自己或一片范围…）"
+      "已改判到第三节各自的原因下；关着的行里已经对上伤害计算行的，描述末尾标着行号。")
+    w("")
+    table("对不上·内功", NG, ("dmg", "", "neigong"))
+    table("对不上·招式", SK, ("dmg", "", "套路在册的招式"))
+    table("对不上·招式（没归套路的技能）", SK, ("dmg", "", "没归套路的技能"))
+    table("对不上·其他来源", OT, ("dmg", "", "other"))
 
     w('<a id="rest"></a>')
     w("")
@@ -423,6 +442,8 @@ def main():
     w("- 产物是按描述文本重建的，没有官服帧可对拍；真机表现按设计书 §十 逐条看。")
     w("- 挂上去的状态自己的效果（盾、真气护体替血）不在这一层——行只管「事件 → 挂状态 / 回复 / 冷却」。")
     w("- 官服规则没有对拍来源：几率、条件是否与官服一致，逐条要等数值或帧样本。")
+    w("- 伤害动作的数值走本服的公式引擎（与招式命中同一条结算），没有官服帧可对拍；附加伤害自己再掷一遍"
+      "命中 / 暴击 / 招架（公式引擎的结算管线），官服是不是单独掷点没有样本。")
 
     with io.open(opt.out, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(out) + "\n")

@@ -155,6 +155,11 @@ func TestParseErrors(t *testing.T) {
 		"标记不能开":      `<Property ID="buf_a" Level="2" Event="*" Enabled="1"/>`,
 		"Chance 负数":  `<Property ID="buf_a" Event="hit" Chance="-1" Add="buf_b"/>`,
 		"Level 非整数":  `<Property ID="buf_a" Event="hit" Level="x" Add="buf_b"/>`,
+		"Calc 非整数":   `<Property ID="buf_a" Event="hit" Lua="bufftrigger/x.lua" Calc="3198a"/>`,
+		"伤害系越界":      `<Property ID="buf_a" Event="behit" Cond="dmg:5" Heal="10"/>`,
+		"伤害系不是数":     `<Property ID="buf_a" Event="behit" Cond="dmg:刚" Heal="10"/>`,
+		"状态条件没写状态":   `<Property ID="buf_a" Event="behit" Cond="buff:" Heal="10"/>`,
+		"Count 负数":   `<Property ID="buf_a" Event="behit" Count="-3" Heal="10"/>`,
 	}
 	for name, row := range cases {
 		cat, err := Load(writeTables(t, "<Object>"+row+"</Object>", ""))
@@ -182,6 +187,15 @@ func TestMissingProductIsNotEmptyError(t *testing.T) {
 	}
 	if got := empty.For("buf_a", 1, EventCast); len(got) != 1 {
 		t.Fatalf("订正行应生效: %+v", got)
+	}
+}
+
+// 新列：伤害系与自身状态两个条件词、计次。
+func TestDmgBuffCondAndCount(t *testing.T) {
+	cat := mustLoad(t, `<Object><Property ID="buf_a" Event="behit" Cond="dmg:1,buff:buf_x" Count="3" Heal="10"/></Object>`, "")
+	row := cat.For("buf_a", 1, EventBeHit)[0]
+	if row.Count != 3 || row.CondList()[0] != CondDmg+"1" || row.CondList()[1] != CondBuff+"buf_x" {
+		t.Errorf("伤害系 / 状态条件与计次没读出来: %+v", row)
 	}
 }
 
@@ -328,5 +342,29 @@ func TestLoadErrReported(t *testing.T) {
 	cat := LoadDefault()
 	if !cat.Has("buf_a") || LoadErr() != nil {
 		t.Fatalf("表好了之后重读应当有行、没有错: has=%v err=%v", cat.Has("buf_a"), LoadErr())
+	}
+}
+
+// 伤害动作行：Calc 指伤害计算行、Lua 指兜底脚本——两列都进取行面；订正表里同键的行照样顶替
+// （要开产物里关着的伤害行，订正行得把 Calc / Lua 一起写上：这里有的以这里为准）。
+func TestCalcDamageRow(t *testing.T) {
+	cat := mustLoad(t, `<Object>
+  <Property ID="buf_d" Level="1" Event="hit" Enabled="0" Why="几率没给数值" Lua="bufftrigger/extra_damage.lua" Calc="33613" Source="desc"/>
+  <Property ID="buf_d" Level="2" Event="hit" Enabled="0" Why="几率没给数值" Lua="bufftrigger/extra_damage.lua" Calc="33614" Source="desc"/>
+</Object>`, "")
+	if rows := cat.For("buf_d", 1, EventHit); len(rows) != 0 {
+		t.Fatalf("关着的伤害行不在取行面: %+v", rows)
+	}
+	for level, calc := range map[int]int{1: 33613, 2: 33614} {
+		if all := cat.All("buf_d", level); len(all) != 1 || all[0].Calc != calc || all[0].Lua != "bufftrigger/extra_damage.lua" {
+			t.Fatalf("%d 级的 Calc / Lua 没读进来: %+v", level, all)
+		}
+	}
+
+	cat = mustLoad(t, `<Object>
+  <Property ID="buf_d" Level="1" Event="hit" Enabled="0" Why="几率没给数值" Lua="bufftrigger/extra_damage.lua" Calc="33613"/>
+</Object>`, `<Object><Property ID="buf_d" Level="1" Event="hit" Chance="30" Lua="bufftrigger/extra_damage.lua" Calc="33613"/></Object>`)
+	if rows := cat.For("buf_d", 1, EventHit); len(rows) != 1 || rows[0].Chance != 30 || rows[0].Calc != 33613 {
+		t.Fatalf("订正开行后 Calc / Lua 以订正为准: %+v", rows)
 	}
 }

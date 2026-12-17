@@ -36,8 +36,12 @@ type BuffTrigger struct {
 	Target  string // 效果给谁：self（缺省）/ attacker（对手方；hit 时是受击者）
 	Heal    string // 直接回血：N / N%max / N%cur
 	MP      string // 直接回内力：同上
-	Clause  string // 这一句的原文（去标签）
-	Why     string // 不该生效的原因；空 = 可入表
+	Count   int    // 满 N 次才执行（「招架成功15次后」「7次出招后」）：0 = 每次都判
+	// CondState 条件点名的自身状态（「若自身存在“寂灭”」「处于“天”时」）：引号里的名字，生成器对成
+	// buff:<状态号>；对不上按原文关着
+	CondState string
+	Clause    string // 这一句的原文（去标签）
+	Why       string // 不该生效的原因；空 = 可入表
 }
 
 const (
@@ -80,11 +84,18 @@ var (
 	bdBehitRe    = regexp.MustCompile(`(?:被|受到|遭受)[^，。；，]{0,12}(?:攻击|击中|命中|伤害|暴击|会心|剑击)|受[^，。；，]{1,4}攻击|受击|被打`)
 	behitPlainRe = regexp.MustCompile(`^(?:被|受到|遭受)(?:任意)?(?:攻击|命中|击中|伤害|暴击|会心|剑击)|^受(?:任意)?攻击|^受击|^被打`)
 	counterRe    = regexp.MustCompile(`[二两三四五六七八九十\d]次|[一二两三四五六七八九十]{2,}次`)
-	periodicRe   = regexp.MustCompile(`每(?:隔)?[一二两三四五六七八九十\d]+秒|每秒`)
-	cdMSRe       = regexp.MustCompile(`([一二两三四五六七八九十\d]+)\s*秒(?:内)?\s*(?:冷却|最多(?:只能)?触发一次|只能触发一次|仅(?:可)?(?:生效|触发)一次|无法(?:再次)?触发|不能(?:再次)?触发|不会再触发|的?(?:回气|调息)(?:时间)?|CD)|(?:回气|调息|冷却)(?:时间)?\s*([一二两三四五六七八九十\d]+)\s*秒|触发间隔\s*([一二两三四五六七八九十\d]+)\s*秒|每\s*([一二两三四五六七八九十\d]+)\s*秒(?:才|仅|只)`)
-	chanceRe     = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*[%％]\s*(?:的)?\s*(?:几率|概率|机会)`)
-	bdChanceAny  = regexp.MustCompile(`几率|概率|机会|有可能`)
-	killRe       = regexp.MustCompile(`击杀|击败|攻克|杀死|击毙|致死`)
+	// 计次只认两种：触发短语开头紧跟的「N次」（「招架成功15次后」「受到5次攻击后被击倒」），或紧挨在
+	// 触发短语前面的（「7次出招后」）。别的「N次」不是计次——「15秒内格挡15次」是时间窗、「每受击6次」
+	// 是周期、「下3次攻击」是接下来的几次、「累计6次后进入冷却」是按次数进冷却。
+	countGateAfterRe = regexp.MustCompile(`^(?:成功)?(?:受到|遭受|被|受击|招架|格挡|闪避|出招|攻击|击中|命中)(?:成功|身|对方|敌人|攻击)?([一二两三四五六七八九十\d]+)次`)
+	countNumRe       = regexp.MustCompile(`^[一二两三四五六七八九十\d]+次$`)
+	// 「被刚伤害攻击时」：打来的那一击的伤害系是机器条件；「内功伤害」没有对应的系，不算。
+	typedDmgRe  = regexp.MustCompile(`(外功|刚|柔|阴|阳)伤害`)
+	periodicRe  = regexp.MustCompile(`每(?:隔)?[一二两三四五六七八九十\d]+秒|每秒`)
+	cdMSRe      = regexp.MustCompile(`([一二两三四五六七八九十\d]+)\s*秒(?:内)?\s*(?:冷却|最多(?:只能)?触发一次|只能触发一次|仅(?:可)?(?:生效|触发)一次|无法(?:再次)?触发|不能(?:再次)?触发|不会再触发|的?(?:回气|调息)(?:时间)?|CD)|(?:回气|调息|冷却)(?:时间)?\s*([一二两三四五六七八九十\d]+)\s*秒|触发间隔\s*([一二两三四五六七八九十\d]+)\s*秒|每\s*([一二两三四五六七八九十\d]+)\s*秒(?:才|仅|只)`)
+	chanceRe    = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*[%％]\s*(?:的)?\s*(?:几率|概率|机会)`)
+	bdChanceAny = regexp.MustCompile(`几率|概率|机会|有可能`)
+	killRe      = regexp.MustCompile(`击杀|击败|攻克|杀死|击毙|致死`)
 	// 冷却写分钟的（「调息1分钟」）。
 	cdMinRe     = regexp.MustCompile(`([一二两三四五六七八九十\d]+)\s*分(?:钟)?`)
 	hpBelowRe   = regexp.MustCompile(`(?:气血|血量|生命)(?:值)?(?:低于|少于|不足|小于|<)\s*(\d+(?:\.\d+)?)\s*[%％]`)
@@ -213,16 +224,29 @@ func classifyBuffTrigger(t BuffTrigger) []BuffTrigger {
 		}
 		return []BuffTrigger{t}
 	}
+	// 计次：触发短语上紧挨着的「N次」摘掉，后面照常判（条件、效果都过关才开）。
+	body, at, t.Count = countGate(body, at)
 	t.Event = eventAt(body, at)
 	if otherSubjectRe.MatchString(body[:at]) {
 		t.Why = "说的是目标（身上状态）的行为，不是载体自己的触发"
 		return []BuffTrigger{t}
 	}
 	t.Cond, t.CondRaw = buffConds(body[:at])
-	// 句中的「若自身存在“寂灭”」：引号里的状态是条件，不是要挂的。
-	if m := selfCondRe.FindString(body); m != "" {
-		t.State, t.Quoted = "", false
-		t.CondRaw = joinCond(t.CondRaw, m)
+	// 句中的「若自身存在“寂灭”」「处于“天”时」：引号里的状态是自身的条件，不是要挂的——记下名字，
+	// 生成器对成 buff:<状态号>；点名了别的状态做效果的（「处于“天”时，招架成功则获得“仁剑”」）
+	// 留着。「被身中“香瘴”的目标攻击」说的是对手方，照旧留原文。
+	if loc := selfCondRe.FindStringIndex(body); loc != nil {
+		name, m := quoteInside(body[loc[0]:loc[1]]), body[loc[0]:loc[1]]
+		// 只当单纯的条件：同句里还点着它的（「存在“祖灵庇佑”时…消耗所有“祖灵庇佑”」）是消耗，
+		// 后面接着「状态的敌方」的说的是对手方。
+		if selfStated(body[:loc[0]], m) && strings.Count(body, "“"+name+"”") == 1 && !strings.HasPrefix(body[loc[1]:], "状态的") {
+			if t.CondState = name; t.State == t.CondState {
+				t.State, t.Quoted = "", false
+			}
+		} else {
+			t.State, t.Quoted = "", false
+			t.CondRaw = joinCond(t.CondRaw, m)
+		}
 	}
 	for _, m := range condMidRe.FindAllString(body, -1) {
 		if strings.Contains(t.CondRaw, m) {
@@ -270,7 +294,12 @@ func classifyBuffTrigger(t BuffTrigger) []BuffTrigger {
 		}
 	}
 	if m := dmgTypeRe.FindString(effect[:min(len(effect), 30)]); m != "" {
-		t.CondRaw = joinCond(t.CondRaw, m)
+		// 「被刚伤害攻击时」：打来的那一击的伤害系是机器条件。
+		if w := typedDmgRe.FindStringSubmatch(m); w != nil && t.Event == buffEventBeHit {
+			t.Cond = joinCond(t.Cond, "dmg:"+strconv.Itoa(bdDamageType[w[1]]))
+		} else {
+			t.CondRaw = joinCond(t.CondRaw, m)
+		}
 	}
 	// 条件写在触发短语后面的（「被攻击时，如果血量低于40%，…」）：「如果 / 若 / 当」起头的从句。
 	var leads []string
@@ -370,6 +399,10 @@ func classifyBuffTrigger(t BuffTrigger) []BuffTrigger {
 // finalize 收口：带条件、几率没给数值的关着（原因与别的并写）；没点名状态、也没有直接
 // 回复的写明效果定不了。
 func finalize(t BuffTrigger) []BuffTrigger {
+	t.Cond = strings.ReplaceAll(t.Cond, "，", ",") // joinCond 并机器条件用的是全角逗号，表里只认半角
+	if t.CondState != "" {
+		t.CondRaw = withoutClause(t.CondRaw, "“"+t.CondState+"”")
+	}
 	var parts []string
 	if t.Why != "" {
 		parts = append(parts, t.Why)
@@ -385,6 +418,52 @@ func finalize(t BuffTrigger) []BuffTrigger {
 		t.Why = effectWhy(t.Clause)
 	}
 	return []BuffTrigger{t}
+}
+
+// countGate 触发短语上紧挨着的计次，摘掉「N次」后的句子、触发短语在它里面的位置与次数：句首
+// 触发短语后面跟的（「招架成功15次后」「受到5次攻击后被击倒」），或紧挨在触发短语前面的
+// （「7次出招后」，前面只能有它）。不是计次原样返回——别的「N次」由 counterRe 照旧关着。
+func countGate(s string, at int) (string, int, int) {
+	if at > 0 {
+		if !countNumRe.MatchString(s[:at]) {
+			return s, at, 0
+		}
+		return s[at:], 0, countOf(strings.TrimSuffix(s[:at], "次"))
+	}
+	loc := countGateAfterRe.FindStringSubmatchIndex(s)
+	if loc == nil {
+		return s, at, 0
+	}
+	return s[:loc[2]] + s[loc[3]:], at, countOf(s[loc[2]:loc[3]])
+}
+
+// selfStated 「存在 / 处于“X”」说的是自身：带着自身 / 自己 / 本人，或前面没有别的主语（句首、
+// 「若」「当」起头）。
+func selfStated(prefix, m string) bool {
+	if strings.HasPrefix(m, "自身") || strings.HasPrefix(m, "自己") || strings.HasPrefix(m, "本人") {
+		return true
+	}
+	return strings.Trim(prefix, "若如果当一旦时后则的，, ") == ""
+}
+
+// quoteInside 「…“名字”」里引号中的那一段。
+func quoteInside(s string) string {
+	i, j := strings.Index(s, "“"), strings.LastIndex(s, "”")
+	if i < 0 || j < i {
+		return ""
+	}
+	return s[i+len("“") : j]
+}
+
+// withoutClause 原文条件里去掉含 name 的那一段（「若自身存在“X”」已经成了机器条件，不再留原文）。
+func withoutClause(raw, name string) string {
+	var kept []string
+	for _, part := range strings.Split(raw, "，") {
+		if !strings.Contains(part, name) {
+			kept = append(kept, part)
+		}
+	}
+	return strings.Join(kept, "，")
 }
 
 // unsupportedWhy 表达不了的效果：盾、附加 / 反弹 / 直接伤害。点名了状态的，属性 / 控制由那个

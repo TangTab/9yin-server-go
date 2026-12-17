@@ -152,7 +152,7 @@ func (s *Server) transferPlayer(pl *Player, dest sceneDestination, source string
 	// 间隙仍是异步等待（旧 stage 清理窗口）；等完后的进场簇要读 roleState
 	//（enterContext / CustomizingFrame），投回事件循环做——不在切图协程上
 	// 与消息处理无锁并发（serialize.go）。时序不变：仍是「间隙之后」。
-	time.AfterFunc(sceneSwitchGap, func() {
+	s.afterReal(sceneSwitchGap, func() {
 		s.onEventLoop(func() {
 			pl.sceneSwitchMu.Lock()
 			current := pl.sceneSwitch
@@ -218,7 +218,7 @@ func (s *Server) transferPlayer(pl *Player, dest sceneDestination, source string
 			pl.sceneSwitchMu.Lock()
 			state.awaitReady = true
 			pl.sceneSwitchMu.Unlock()
-			time.AfterFunc(sceneSwitchTimeout, func() {
+			s.afterReal(sceneSwitchTimeout, func() {
 				pl.sceneSwitchMu.Lock()
 				stale := pl.sceneSwitch == state
 				if stale {

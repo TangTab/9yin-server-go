@@ -541,7 +541,7 @@ func (s *Server) npcTaskScheduleMovie(pl *Player, task taskdata.Task) {
 	}
 	movie, taskID := task.AcceptMovie, uint32(task.ID)
 	// 定时器协程上不碰玩家状态：投回事件循环（serialize.go）。
-	time.AfterFunc(npcTaskMovieDelay, func() {
+	s.afterReal(npcTaskMovieDelay, func() {
 		s.onEventLoop(func() {
 			if pl.State != PlOnline {
 				return
@@ -985,7 +985,7 @@ func (s *Server) npcTaskScheduleStub(pl *Player, taskID uint32) {
 	pl.taskStubSeq[taskID]++
 	seq := pl.taskStubSeq[taskID]
 	// 定时器协程上不碰玩家状态：投回事件循环（serialize.go）。
-	time.AfterFunc(npcTaskStubInterval, func() {
+	s.afterReal(npcTaskStubInterval, func() {
 		s.onEventLoop(func() { s.npcTaskStubFire(pl, taskID, seq) })
 	})
 }
@@ -1216,7 +1216,7 @@ func (s *Server) npcTaskEnterScene(pl *Player) {
 		return
 	}
 	// 定时器协程上不碰玩家状态：投回事件循环（serialize.go）。
-	time.AfterFunc(npcTaskGuideRootDelay, func() {
+	s.afterReal(npcTaskGuideRootDelay, func() {
 		s.onEventLoop(func() {
 			if pl.State != PlOnline {
 				return

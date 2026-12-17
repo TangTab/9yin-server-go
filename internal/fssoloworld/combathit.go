@@ -651,7 +651,7 @@ func (s *Server) hitNPC(pl *Player, def skilldata.Definition, f *npcFighter, hur
 		other = script.NullHandle
 	}
 	s.fireTriggers(sink, triggerEvent{event: bufftrigger.EventHit, owner: pl, other: other, skill: def.ID,
-		dealt: dealt, crit: result.Crit})
+		dealt: dealt, crit: result.Crit, dmg: def.DamageType})
 	if hook := s.combatLua().vm.Function(def.LuaScript, "skill_after_hit"); hook != nil {
 		hook.Call(script.Ref(playerHandle(pl)),
 			script.Ref(script.Handle{Kind: script.KindHelper, Helper: script.HelperSkill, ID: skillObj}),

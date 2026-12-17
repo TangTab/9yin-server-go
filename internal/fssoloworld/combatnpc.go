@@ -450,7 +450,7 @@ func (s *Server) npcResolveHit(f *npcFighter, seq int, ref npcSkillRef, plan hit
 		event = bufftrigger.EventParry
 	}
 	s.fireTriggers(sink, triggerEvent{event: event, owner: pl, other: npcHandle(f), skill: ref.def.ID,
-		dealt: int(result.Damage), parried: result.Parried, crit: result.Crit})
+		dealt: int(result.Damage), parried: result.Parried, crit: result.Crit, dmg: ref.def.DamageType})
 	sink.pubCustom(205, sink.npcValue(f), entergen.CustomString(ref.def.ID), sink.playerObject())
 
 	// 末击收招：NPC.State=""（追击过来时）→ CurSkillID="" →

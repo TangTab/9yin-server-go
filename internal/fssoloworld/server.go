@@ -89,6 +89,10 @@ type Server struct {
 	ticker   *time.Ticker
 	tickDone chan struct{}
 
+	// realTimers 在途的真实时钟定时器（afterReal；realMu 保护）。零值可用。
+	realMu     sync.Mutex
+	realTimers map[*time.Timer]struct{}
+
 	watchStop chan struct{} // 发现监督器停口（startDiscoveryWatch 建）
 	watchOnce sync.Once
 
@@ -298,6 +302,22 @@ func (s *Server) Stop() {
 		s.stopped.Store(true)
 		s.offlineFlushAll() // 离线化身全部存档下场（offlineavatar.go）
 		s.cloneStopTimers() // 副本实例的 CloneUseTime 心跳定时器撤销（cloneforms.go）
+		s.realStop()        // 在途的真实时钟定时器撤销（afterReal）
+		// npcCatalogCache 是进程级的，本服建过的战斗体经属性求值回调（attrFormulaEval）
+		// 引用本服：停服不从目录摘掉，本服连同 Lua 宿主（约 80MB）就被目录缓存永久钉住。
+		s.combatMu.Lock()
+		fighters := make([]*npcFighter, 0, len(s.fighters))
+		for _, f := range s.fighters {
+			fighters = append(fighters, f)
+		}
+		s.combatMu.Unlock()
+		for _, f := range fighters {
+			if f.catalog != nil {
+				f.catalog.combatMu.Lock()
+				delete(f.catalog.combat, f.spawn.ObjectID)
+				f.catalog.combatMu.Unlock()
+			}
+		}
 		s.watchOnce.Do(func() {
 			if s.watchStop != nil {
 				close(s.watchStop)
@@ -317,6 +337,36 @@ func (s *Server) Stop() {
 			s.r.Stop()
 		}
 	})
+}
+
+// afterReal 真实时钟定时器（不走战斗队列）；拿 s 或玩家的延时回调一律走这里。
+// 回调持着 Server，不记句柄的话停服后定时器仍把整台 Server 连同 Lua 宿主（约
+// 80MB）钉到到点——30s 物化兜底、3 分钟任务影像超时、测试里调到 1 小时的选靶
+// 看门狗都这样把世界包测试内存堆高。到点自动销账，realStop（Stop）撤销在途的。
+func (s *Server) afterReal(d time.Duration, run func()) {
+	s.realMu.Lock()
+	defer s.realMu.Unlock()
+	if s.realTimers == nil {
+		s.realTimers = map[*time.Timer]struct{}{}
+	}
+	var t *time.Timer
+	t = time.AfterFunc(d, func() {
+		s.realMu.Lock() // d 为 0 时回调先于本函数返回启动：锁保证它读到已赋值的 t
+		delete(s.realTimers, t)
+		s.realMu.Unlock()
+		run()
+	})
+	s.realTimers[t] = struct{}{}
+}
+
+// realStop 撤销在途的真实时钟定时器（Stop）。
+func (s *Server) realStop() {
+	s.realMu.Lock()
+	defer s.realMu.Unlock()
+	for t := range s.realTimers {
+		t.Stop()
+	}
+	s.realTimers = nil
 }
 
 // Tick 手动驱动一次 TimerCheck（ManualTick 模式）。

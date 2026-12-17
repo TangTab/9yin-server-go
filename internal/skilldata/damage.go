@@ -122,6 +122,25 @@ func (c *Catalog) Formulas() []Formula {
 	return out
 }
 
+// DamageCalcComments 伤害计算包里带设计注释的行：行号 → Comment。官服把「哪个 buff 的
+// 事件走哪条伤害行」放在服务端专有的 EventProcess 表里，客户端树拿不到；注释是唯一
+// 点得名的线索（「内丹术伤害1」「附加7点刚伤害-CS_sl_djgq05」）。产物缺席返回空表。
+func (c *Catalog) DamageCalcComments() map[int]string {
+	out := map[int]string{}
+	for _, id := range c.table(fileDamageCalculate).ids() {
+		row, ok := c.table(fileDamageCalculate).lookup(id)
+		if !ok {
+			continue
+		}
+		if n, err := strconv.Atoi(id); err == nil {
+			if comment := strings.TrimSpace(row.text("Comment")); comment != "" {
+				out[n] = comment
+			}
+		}
+	}
+	return out
+}
+
 // LuaBody 把公式表达式转译为 Lua 函数体（求值环境 PV/R/Q/MIN/MAX 由引擎
 // 注入）：
 //

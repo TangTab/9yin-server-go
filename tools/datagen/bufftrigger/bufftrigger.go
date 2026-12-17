@@ -20,6 +20,14 @@
 //	               挂那个状态；招式的同名状态（buf_<招式>）伤害行没点名的入表但关着——它是给
 //	               目标还是给自己的，配置里看不出来，确认后在订正表里开。
 //
+// 伤害动作（解析器记成「附加 / 直接伤害没做」的行）：只有真是「事件一发生就对对手方造成一次
+// 伤害」的才算（skilldesc.DamageAction；持续伤害、受到伤害增减、一段时间里才生效的改判原因）。
+// 对得上伤害计算行的开着：Skill_DamageCalculate 带设计注释的行按载体的 ID / 显示名、等级找，
+// 描述写了伤害系 / 点数 / 百分比的还要跟那一行对得上，行号写进 Calc、Lua 写兜底脚本——引擎按
+// 招式命中的同一条结算算出伤害，交给脚本打出去（fssoloworld/bufftrigger.go）。对不上、或行上
+// 还挂着状态的照样关着；注释点的是族里上一级的状态时由上一级接，下级关着写明（两个都接会
+// 打两份）。
+//
 // 等级：各等级行都一样的落一行 Level=0；不同的逐级落行，每个等级先落一行 Event="*" 的标记
 // （这一等级只认自己的行）。描述里没有触发词的（属性、被动、周期）只进审计表；判不出的
 // （盾、附加伤害、计次、带条件、几率没给数值）照样入表但关着，Why 写明原因。
@@ -141,6 +149,18 @@ func Run(opt Options) error {
 			}
 			return true
 		})
+	}
+	// 带注释的伤害计算行：事件触发的「伤害动作」按注释找自己那条（damageCalc）。
+	comments := skills.DamageCalcComments()
+	ids := make([]int, 0, len(comments))
+	for id := range comments {
+		ids = append(ids, id)
+	}
+	sort.Ints(ids)
+	for _, id := range ids {
+		if entries := skills.DamageCalculate(id); len(entries) > 0 {
+			g.calcs = append(g.calcs, damageRef{calc: id, comment: comments[id], entry: entries[0]})
+		}
 	}
 	g.parseText(raw)
 
@@ -324,6 +344,7 @@ type gen struct {
 	eventful func(id string, levels int) bool // 逐级行带 EventProcess
 	config   func(yield func(skill string, level int, rows []configRow))
 	familyOf map[string][]string
+	calcs    []damageRef // 带设计注释的伤害计算行（行号升序；Run 里接真实数据根，单测直接喂）
 	audit    []auditLine
 }
 
@@ -464,7 +485,7 @@ func (g *gen) carrierRows(carrier string, level int, text string, stats *buildSt
 // row 一处触发 → 产物行：定挂哪个状态、冷却状态；定不了的关着写原因。
 func (g *gen) row(carrier string, level int, t skilldesc.BuffTrigger, stats *buildStats) tables.Trigger {
 	row := tables.Trigger{ID: carrier, Level: level, Event: t.Event, Enabled: true, Cond: t.Cond, Target: skilldesc.TargetSelf,
-		Chance: max(t.Chance, 0), Heal: t.Heal, MP: t.MP, CDMS: t.CDMS, Source: "desc", Word: t.State, Clause: t.Clause}
+		Chance: max(t.Chance, 0), Heal: t.Heal, MP: t.MP, CDMS: t.CDMS, Count: t.Count, Source: "desc", Word: t.State, Clause: t.Clause}
 	if t.Target == skilldesc.TargetAttacker {
 		row.Target = skilldesc.TargetAttacker // hit 的对手方是受击者
 		if t.Event == "hit" {
@@ -485,6 +506,18 @@ func (g *gen) row(carrier string, level int, t skilldesc.BuffTrigger, stats *bui
 			stats.lookup["族内唯一候选状态"]++
 		}
 	}
+	if t.CondState != "" {
+		// 「若自身存在“X”」：条件点名的状态对成 buff:<状态号>；对不上的按原文关着。
+		if id, w := g.resolveState(carrier, t.CondState, true, level); w == "" {
+			if row.Cond == "" {
+				row.Cond = tables.CondBuff + id
+			} else {
+				row.Cond += "," + tables.CondBuff + id
+			}
+		} else {
+			why = joinWhy(why, "带条件：自身存在“"+t.CondState+"”")
+		}
+	}
 	if row.Add != "" && why == "" {
 		// 挂得上的才开：引擎不挂没有时长、又不叠层的状态（挂上就是永久的），开着只是每次事件留一行痕。
 		if def, ok := g.defOf(row.Add, max(row.AddLevel, level)); ok && def.LifeTimeMS == 0 && def.OverlayCount == 0 {
@@ -493,6 +526,9 @@ func (g *gen) row(carrier string, level int, t skilldesc.BuffTrigger, stats *bui
 	}
 	if t.CDMS > 0 {
 		row.CD = g.cdOf(carrier, level, t.CDMS)
+	}
+	if head := damageHead(why); head != "" {
+		why = replaceHead(why, g.damageRow(&row, carrier, level, t, stats))
 	}
 	row.Why, row.Enabled = why, why == ""
 	if !row.Enabled {
@@ -702,6 +738,222 @@ func (g *gen) cdOf(carrier string, level, cdms int) string {
 	return ""
 }
 
+// ---- 伤害动作 ----
+
+const (
+	// whyNoCalc 是伤害动作、但对不上伤害计算行。
+	whyNoCalc = "伤害计算行对不上"
+	// whyStateDamage 行上挂着状态：伤害归那个状态带；一行里又挂状态又结算，表不表达。
+	whyStateDamage = "带着状态：伤害由那个状态带（又挂状态又结算，表不表达）"
+	// whyNamedOther 伤害计算行点名的码是族里上一级的状态，由它接（两个都接，同时在身打两份）。
+	whyNamedOther = "伤害计算行点的是族里上一级的状态，由它接（两个都接会打两份）"
+)
+
+// damageRef 一条带设计注释的伤害计算行（Skill_DamageCalculate 的 r 列第一条：公式号、伤害系、实参）。
+type damageRef struct {
+	calc    int
+	comment string
+	entry   skilldata.DamageEntry
+}
+
+// damageHead 关行原因的头一段是解析器那两句「伤害没做」时的那一句；空 = 不是。
+func damageHead(why string) string {
+	head, _, _ := strings.Cut(why, "；")
+	if head == "附加伤害没做" || head == "直接造成伤害没做" {
+		return head
+	}
+	return ""
+}
+
+// replaceHead 把「；」连起来原因的头一段换成 head。
+func replaceHead(why, head string) string {
+	_, rest, _ := strings.Cut(why, "；")
+	if head == "" {
+		return rest
+	}
+	if rest == "" {
+		return head
+	}
+	return head + "；" + rest
+}
+
+// damageRow 解析器记成「附加 / 直接伤害没做」的行怎么落：
+//   - 不是「事件一发生就对对手方造成一次伤害」的（持续伤害、受到伤害增减、一段时间里才生效…）
+//     改判，原因换成那一种（skilldesc.DamageAction）；
+//   - 是的：行上挂着状态的不接（伤害归那个状态带）；其余按伤害计算行的注释找自己那条——
+//     对上了写 Calc 与兜底脚本、去掉这条原因（别的关行原因照留），对不上换成「伤害计算行对不上」。
+func (g *gen) damageRow(row *tables.Trigger, carrier string, level int, t skilldesc.BuffTrigger, stats *buildStats) string {
+	spec, why := skilldesc.DamageAction(t)
+	if why != "" {
+		stats.lookup["伤害行改判："+why]++
+		return why
+	}
+	if row.Add != "" {
+		return whyStateDamage
+	}
+	calc, other := g.damageCalc(carrier, level, spec)
+	if calc > 0 {
+		// 伤害打给对手方：hit 是受击者，被打 / 招架住的是攻击者（句子里没点名的也照此写明）。
+		row.Calc, row.Lua, row.Target = calc, tables.ExtraDamageLua, skilldesc.TargetVictim
+		if t.Event != tables.EventHit {
+			row.Target = skilldesc.TargetAttacker
+		}
+		stats.lookup["伤害计算行（按注释对上）"]++
+		return ""
+	}
+	if other {
+		return whyNamedOther
+	}
+	return whyNoCalc
+}
+
+var (
+	// 等级写法：「等级1」「Lv1 / L1」「…伤害1」「1级」。小写 l 单独带数字不算（注释尾巴上的招式码
+	// 「-wx_jh_xl06」）。
+	dcLevelRe   = regexp.MustCompile(`(?:等级|[Ll][Vv]|L|伤害)[\s:：-]*(\d{1,2})(?:[^0-9]|$)|(\d{1,2})\s*级`)
+	dcNotHurtRe = regexp.MustCompile(`回血|回蓝|回复|恢复|治疗|怒气|修为|经验|吸蓝|减伤|减免|护盾|耐力|耐久|防御|内防|命中|轻功`)
+)
+
+// damageCalc 这一行走哪条伤害计算行：官服的链（EventProcess 行 → 伤害计算行号）拿不到，
+// 只有伤害计算行的设计注释点得名——注释里有载体的 ID（自己的、族里上一级的）或显示名；
+// 注释写了等级的要等于载体等级；描述写了伤害系 / 点数 / 百分比的，还要跟那一行的伤害系 /
+// 实参对得上。同一等级恰有一条才算，其次注释没写等级的恰有一条才算；都没有、或有几条返回 0。
+// 对不上、且有伤害计算行点的是族里上一级的状态时 other 为真（whyNamedOther）。
+func (g *gen) damageCalc(carrier string, level int, spec skilldesc.DamageSpec) (calc int, other bool) {
+	var leveled, plain []int
+	for _, ref := range g.calcs {
+		byID, ok, namedOther := g.damageNamed(ref.comment, carrier)
+		other = other || namedOther
+		// 只按显示名对上的要描述里有伤害系 / 点数 / 百分比可核（两个字的显示名太容易撞）。
+		if !ok || !byID && !spec.Checkable() || !damageAgrees(ref, spec) {
+			continue
+		}
+		switch commentLevel(ref.comment) {
+		case level:
+			leveled = append(leveled, ref.calc)
+		case 0:
+			plain = append(plain, ref.calc)
+		}
+	}
+	if len(leveled) == 1 {
+		return leveled[0], false
+	}
+	if len(leveled) == 0 && len(plain) == 1 {
+		return plain[0], false
+	}
+	return 0, other
+}
+
+// damageNamed 伤害计算行的注释点没点名这个载体：按 ID（byID）或显示名。注释点名的码若是
+// 表里别的状态（族里上一级 buf_xxx 自己就是状态），那是它的，不算到这个载体头上——两个都接，
+// 同时在身就打两份；namedOther 为真说明有这样的码被跳过了。
+func (g *gen) damageNamed(comment, carrier string) (byID, ok, namedOther bool) {
+	codes := damageCodes(carrier)
+	own := min(2, len(codes)) // 自己的两种写法；其后是族里上一级的
+	for _, code := range codes[:own] {
+		if tokenIn(comment, code) {
+			return true, true, false
+		}
+	}
+	for _, code := range codes[own:] {
+		if tokenIn(comment, code) {
+			if g.known["buf_"+strings.TrimPrefix(code, "buf_")] || g.known["mind_buf_"+strings.TrimPrefix(code, "buf_")] {
+				namedOther = true
+			} else {
+				return true, true, false
+			}
+		}
+	}
+	for _, code := range codes {
+		if name := g.names[code]; len([]rune(name)) >= 2 && strings.Contains(comment, name) {
+			return false, true, false
+		}
+	}
+	return false, false, namedOther
+}
+
+// damageCodes 载体在伤害计算行的注释里可能出现的写法，长在前：自己的 ID、去掉 mind_ 的、族里
+// 上一级的 ID（buf_ng_bh_001_01 → buf_ng_bh_001）；带 buf_ / buff_ 前缀的另给去掉前缀的写法
+// （招式的状态 buf_CS_x_y_01 → CS_x_y）。再往上就只剩门派那种两段的短码，不要。
+func damageCodes(carrier string) []string {
+	var out []string
+	for c := strings.TrimPrefix(carrier, "mind_"); ; {
+		out = append(out, c)
+		switch {
+		case strings.HasPrefix(c, "buf_"):
+			out = append(out, c[4:])
+		case strings.HasPrefix(c, "buff_"):
+			out = append(out, c[5:])
+		}
+		i := strings.LastIndex(c, "_")
+		need := 2
+		if strings.HasPrefix(c, "buf_") || strings.HasPrefix(c, "buff_") {
+			need = 3
+		}
+		if i < 0 || strings.Count(c[:i], "_") < need {
+			return out
+		}
+		c = c[:i]
+	}
+}
+
+// tokenIn code 在 s 里作为一个完整的记号出现（前后不是字母数字下划线）。
+func tokenIn(s, code string) bool {
+	for at := 0; ; {
+		i := strings.Index(s[at:], code)
+		if i < 0 {
+			return false
+		}
+		i += at
+		if (i == 0 || !isWordByte(s[i-1])) && (i+len(code) == len(s) || !isWordByte(s[i+len(code)])) {
+			return true
+		}
+		at = i + 1
+	}
+}
+
+func isWordByte(b byte) bool {
+	return b == '_' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
+}
+
+// commentLevel 注释里的等级（「等级1」「1级」「Lv1」「…伤害1」）；没写是 0。说的是回血、
+// 怒气这类不是伤害的，等级当 -1（不取）。
+func commentLevel(comment string) int {
+	if dcNotHurtRe.MatchString(comment) && !strings.Contains(comment, "伤害") {
+		return -1
+	}
+	m := dcLevelRe.FindStringSubmatch(comment)
+	if m == nil {
+		return 0
+	}
+	if m[2] != "" {
+		m[1] = m[2]
+	}
+	level, _ := strconv.Atoi(m[1])
+	return level
+}
+
+// damageAgrees 描述里的伤害系 / 点数 / 百分比跟伤害计算行对得上（没写的不核）。
+func damageAgrees(ref damageRef, spec skilldesc.DamageSpec) bool {
+	if spec.Type >= 0 && spec.Type != ref.entry.DamageType {
+		return false
+	}
+	if spec.Points == "" && spec.Percent == "" {
+		return true
+	}
+	for _, arg := range ref.entry.Args[:min(3, len(ref.entry.Args))] {
+		if a, err1 := strconv.ParseFloat(arg, 64); err1 == nil {
+			if b, err2 := strconv.ParseFloat(spec.Points, 64); err2 == nil && a == b {
+				return true
+			}
+			if b, err2 := strconv.ParseFloat(spec.Percent, 64); err2 == nil && a == b/100 { // 「N%…伤害」对实参的小数
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // configRows 配置里招式一个等级 → 状态：伤害计算行带 buff 实参的；同名状态关着。
 func configRows(skills *skilldata.Catalog, g *gen, skill string, level int) []configRow {
 	def, err := skills.Definition(skill, level)
@@ -787,11 +1039,12 @@ func sameRows(perLevel map[int][]tables.Trigger, levels []int) bool {
 // auditTSV 全量解析结果（含不入表的行）→ TSV，载体字典序、等级升序。
 func (g *gen) auditTSV() []byte {
 	var sb strings.Builder
-	sb.WriteString("carrier\tlevel\tevent\tchance\tcond\tcond_raw\tcd_ms\tstate\tadd\tcd\ttarget\theal\tmp\twhy\tclause\n")
+	sb.WriteString("carrier\tlevel\tevent\tchance\tcond\tcond_raw\tcd_ms\tstate\tadd\tcd\ttarget\theal\tmp\twhy\tclause\tcalc\trow_why\n")
 	for _, a := range g.audit {
 		t, row := a.t, a.row
-		fmt.Fprintf(&sb, "%s\t%d\t%s\t%d\t%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", a.carrier, a.level, t.Event, t.Chance,
-			t.Cond, oneLine(t.CondRaw), t.CDMS, t.State, row.Add, row.CD, row.Target, row.Heal, row.MP, oneLine(t.Why), oneLine(t.Clause))
+		fmt.Fprintf(&sb, "%s\t%d\t%s\t%d\t%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\n", a.carrier, a.level, t.Event, t.Chance,
+			t.Cond, oneLine(t.CondRaw), t.CDMS, t.State, row.Add, row.CD, row.Target, row.Heal, row.MP, oneLine(t.Why), oneLine(t.Clause),
+			row.Calc, oneLine(row.Why))
 	}
 	return []byte(sb.String())
 }
@@ -804,12 +1057,16 @@ func render(rows []tables.Trigger) []byte {
 	sb.WriteString("    Event      hit 我打中 / behit 我被打中 / parry 我招架住 / dodge 我闪避开 / cast 我出招；\n")
 	sb.WriteString("               Event=\"*\" Enabled=\"0\" = 等级标记（这一等级只认自己的行）\n")
 	sb.WriteString("    Enabled    1 生效 / 0 关着（Why 写原因）；Chance 几率（百分比，缺省 100；0 = 提了没给数值）\n")
-	sb.WriteString("    Cond       机器条件，逗号分隔：hp<30 / mp<40 / mp>40 / unparried / parried / player / crit（我打人的那一击暴击）\n")
+	sb.WriteString("    Cond       机器条件，逗号分隔：hp<30 / mp<40 / mp>40 / unparried / parried / player / crit（我打人的那一击暴击）/\n")
+	sb.WriteString("               dmg:N（这一招的伤害系：0 外功 1 刚 2 柔 3 阴 4 阳）/ buff:状态号（自身带着它）\n")
 	sb.WriteString("    Target     self 自己（缺省）/ victim 受击者（hit 的对手方）/ attacker 攻击者\n")
 	sb.WriteString("    Add        挂的状态（AddLevel 0 = 跟载体等级；DurMS 0 = 状态逐级行的时长）；一行只挂一个\n")
 	sb.WriteString("    Heal MP    直接回复：N 点 / N%max / N%cur\n")
 	sb.WriteString("    CD CDMS    冷却：CD 冷却状态（在身期间不再触发，时长取它逐级行的 LifeTime）；CDMS 引擎内冷却毫秒\n")
+	sb.WriteString("    Count      满 N 次才执行（条件成立的事件每来一次计一次，执行后归零）；不写 = 每次都判\n")
 	sb.WriteString("    Lua        兜底脚本（非空时不走上面的动作，调脚本的 on_trigger）\n")
+	sb.WriteString("    Calc       伤害计算行（Skill_DamageCalculate 的行号）：引擎按招式命中的同一条结算，把伤害传给 on_trigger；\n")
+	sb.WriteString("               对得上的是按伤害计算行的设计注释找的（tools/datagen bufftrigger 的 damageCalc）\n")
 	sb.WriteString("    Source     desc 状态描述 / config 伤害计算行 / config-name 同名状态（关着待确认）\n")
 	sb.WriteString("    Word Clause 依据原文\n-->\n")
 	sb.WriteString("<Object>\n")
@@ -860,8 +1117,14 @@ func render(rows []tables.Trigger) []byte {
 		if r.CDMS != 0 {
 			fmt.Fprintf(&sb, " CDMS=\"%d\"", r.CDMS)
 		}
+		if r.Count != 0 {
+			fmt.Fprintf(&sb, " Count=\"%d\"", r.Count)
+		}
 		if r.Lua != "" {
 			sb.WriteString(` Lua="` + escape(r.Lua) + `"`)
+		}
+		if r.Calc != 0 {
+			fmt.Fprintf(&sb, " Calc=\"%d\"", r.Calc)
 		}
 		fmt.Fprintf(&sb, " Source=%q Word=%q Clause=%q/>\n", r.Source, escape(r.Word), escape(r.Clause))
 	}

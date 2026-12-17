@@ -100,7 +100,7 @@ func (s *Server) skillLuaPrepare(pl *Player, def skilldata.Definition, cast skil
 	s.fireBuffCommand(playerHandle(pl), cmdSkillBegin, playerHandle(pl), 0, 0)
 	// 事件触发（bufftrigger.go）：出招的 cast，与 600 SKILL_BEGIN 同刻；帧走自己的汇。
 	sink := s.sinkFor(pl)
-	s.fireTriggers(sink, triggerEvent{event: bufftrigger.EventCast, owner: pl, other: target, skill: def.ID})
+	s.fireTriggers(sink, triggerEvent{event: bufftrigger.EventCast, owner: pl, other: target, skill: def.ID, dmg: def.DamageType})
 	sink.flush()
 }
 

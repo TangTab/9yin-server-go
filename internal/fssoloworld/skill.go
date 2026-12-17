@@ -117,6 +117,8 @@ type combatState struct {
 	tgtCount map[string]int32
 	// trigCD 事件触发的引擎内冷却（bufftrigger.go）：行键 → 可再触发的时刻。st.mu 护。
 	trigCD map[string]time.Time
+	// trigCount 事件触发的计次（Count=N 的行）：行键 → 已计几次。st.mu 护。
+	trigCount map[string]int
 	// rushDash 冲锋在途（c61 已发、未落地）：期间的行进上报不回显（moveecho.go）。
 	rushDash bool
 	// rushSync 待发的冲刺同步条目（与下一条本人回显同帧下发）及其兜底单发定时器

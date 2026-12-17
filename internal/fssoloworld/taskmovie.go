@@ -113,7 +113,7 @@ func (s *Server) npcTaskStartMovie(pl *Player, task taskdata.Task) {
 	s.sendToClient(pl, frame)
 	s.trace("npc task movie: 任务 %d 影像 %d 开始 client=%d", task.ID, task.AcceptMovie, pl.Conn1)
 	if delay := npcTaskMovieRepushDelay(); delay > 0 {
-		time.AfterFunc(delay, func() {
+		s.afterReal(delay, func() {
 			if pl.State != PlOnline {
 				return
 			}
@@ -127,7 +127,7 @@ func (s *Server) npcTaskStartMovie(pl *Player, task taskdata.Task) {
 // 定时器协程上不碰玩家状态：投回事件循环（serialize.go）。调用方持 taskMu、
 // 刚置好 pl.taskMovie。
 func (s *Server) npcTaskMovieArmTimeout(pl *Player, movie int) {
-	time.AfterFunc(npcTaskMovieTimeout, func() {
+	s.afterReal(npcTaskMovieTimeout, func() {
 		s.onEventLoop(func() {
 			if pl.State != PlOnline {
 				return

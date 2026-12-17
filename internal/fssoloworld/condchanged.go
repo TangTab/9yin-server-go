@@ -225,7 +225,7 @@ func (s *Server) condChanged(pl *Player, sources ...string) {
 		return // 事件循环没起（测试基建的 ManualTick 形态）：不排定时器，用例自己调 condRefresh
 	}
 	// 定时器协程上不碰玩家状态：到点投回事件循环（serialize.go）。
-	time.AfterFunc(condChangedDelay, func() {
+	s.afterReal(condChangedDelay, func() {
 		r.Post(func() {
 			if pl.State != PlOnline {
 				pl.npcMu.Lock()

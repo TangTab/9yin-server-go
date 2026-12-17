@@ -610,10 +610,10 @@ func (s *Server) hitPlayer(pl *Player, def skilldata.Definition, victim *Player,
 			sink.exitSitFrames(victim)
 		}
 		// 受击者闪避开了（bufftrigger.go）：本汇冲掉之后用他自己的汇发。
-		other, skill := playerHandle(pl), def.ID
+		other, skill, dmg := playerHandle(pl), def.ID, def.DamageType
 		*after = append(*after, func() {
 			own := s.sinkFor(victim)
-			s.fireTriggers(own, triggerEvent{event: bufftrigger.EventDodge, owner: victim, other: other, skill: skill})
+			s.fireTriggers(own, triggerEvent{event: bufftrigger.EventDodge, owner: victim, other: other, skill: skill, dmg: dmg})
 			own.flush()
 		})
 		*after = append(*after, func() { s.releaseParryIfExhausted(victim) })
@@ -775,17 +775,18 @@ func (s *Server) hitPlayer(pl *Player, def skilldata.Definition, victim *Player,
 	// 事件触发（bufftrigger.go）：攻方的 hit 排在本汇末尾；受击者的 behit / parry 等本汇冲掉之后
 	// 用他自己的汇发（直接回复的帧才排在他的受击帧之后）。倒地的受击者不再当载体。
 	s.fireTriggers(sink, triggerEvent{event: bufftrigger.EventHit, owner: pl, other: playerHandle(victim),
-		skill: def.ID, dealt: lost, parried: result.Parried, crit: result.Crit})
+		skill: def.ID, dealt: lost, parried: result.Parried, crit: result.Crit, dmg: def.DamageType})
 	if fell == 0 {
 		event := bufftrigger.EventBeHit
 		if result.Parried {
 			event = bufftrigger.EventParry
 		}
-		other, skill, dealt, parried, crit := playerHandle(pl), def.ID, lost, result.Parried, result.Crit
+		other, skill, dmg := playerHandle(pl), def.ID, def.DamageType
+		dealt, parried, crit := lost, result.Parried, result.Crit
 		*after = append(*after, func() {
 			own := s.sinkFor(victim)
 			s.fireTriggers(own, triggerEvent{event: event, owner: victim, other: other, skill: skill,
-				dealt: dealt, parried: parried, crit: crit})
+				dealt: dealt, parried: parried, crit: crit, dmg: dmg})
 			own.flush()
 		})
 	}

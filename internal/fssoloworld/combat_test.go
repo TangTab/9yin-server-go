@@ -369,3 +369,24 @@ func (f *combatFixture) hp() int {
 	defer f.monster.mu.Unlock()
 	return f.monster.hp
 }
+
+// TestStopDetachesCatalogFighters 场景目录在进程级缓存里，目录持有的战斗体经属性
+// 求值回调引用建它的 Server：停服不摘掉，Server 连同 Lua 宿主（约 80MB）被永久
+// 钉住——每个战斗用例一台，世界包测试内存随之线性膨胀（server.go Stop）。
+func TestStopDetachesCatalogFighters(t *testing.T) {
+	f := newCombatFixture(t, 3, nil)
+	c := f.monster.catalog
+	id := f.monster.spawn.ObjectID
+	c.combatMu.Lock()
+	_, held := c.combat[id]
+	c.combatMu.Unlock()
+	if !held {
+		t.Fatal("夹具的战斗体不在场景目录里（前提变了，本用例失去意义）")
+	}
+	f.s.Stop()
+	c.combatMu.Lock()
+	defer c.combatMu.Unlock()
+	if _, held := c.combat[id]; held {
+		t.Fatal("停服后进程级目录缓存仍持有战斗体：Server 会被永久钉住")
+	}
+}

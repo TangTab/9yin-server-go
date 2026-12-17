@@ -19,14 +19,19 @@ package fssoloworld
 // 载体：身上挂着的 buff（combatBuff）、运行内功的常驻 buff（书上的 BuffID × BufferLevel，
 // 它不是真 combatBuff）、hit / cast 时的这一招（招式自己的行：命中所挂的状态等）。
 //
-// 一行的次序：条件 → 冷却 → 几率 → 动作 → 起冷却。几率没掷中不起冷却。
+// 一行的次序：条件 → 冷却 → 计次 → 几率 → 动作 → 起冷却。几率没掷中不起冷却。计次（Count）
+// 记的是条件成立的事件次数，计满那一次才掷几率，没掷中这一轮就过去了（计数已归零）。
 //
-// Lua 兜底：行写 Lua= 时不走通用动作，调脚本的 on_trigger（triggerLua）。
+// Lua 兜底：行写 Lua= 时不走通用动作，调脚本的 on_trigger（triggerLua）。行上还写了
+// Calc 的（伤害动作）先把伤害算好（triggerDamage：按那一条伤害计算行走招式命中的同一条
+// 结算），连同伤害系传给脚本；随 exe 带的 bufftrigger/extra_damage.lua 把它打给对手方。
 //
 // 锁：本文件的函数都在事件循环上、各战斗锁之外调（行上的动作会调 Lua 钩子）；
-// st.mu 内只动战斗列表与冷却表。
+// st.mu 内只动战斗列表、冷却表与计数表。
 
 import (
+	_ "embed"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,6 +42,12 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/script"
 	"github.com/lizhanyin/9yin-server-go/internal/skilldesc"
 )
+
+// extraDamageSource 伤害动作的兜底脚本（bufftrigger.ExtraDamageLua）的随 exe 份；脚本根里
+// 有同名文件时以文件为准（combatLua 建宿主时装）。
+//
+//go:embed lua/bufftrigger/extra_damage.lua
+var extraDamageSource string
 
 // triggersOverride 测试缝：非 nil 时触发目录直接用它（不读数据根）。
 var triggersOverride *bufftrigger.Catalog
@@ -73,6 +84,8 @@ type triggerEvent struct {
 	dealt   int    // 这一击的实际掉血
 	parried bool
 	crit    bool
+	dmg     int // 这一招（自己的或对手的）的伤害系：0 外功 / 1 刚 / 2 柔 / 3 阴 / 4 阳。shortcut: 取招式静态包的
+	// DamageType，不跟伤害计算包里逐行的伤害系——多段异系的招按整招算，要对拍出官服按段判再改
 }
 
 // triggerCarrier 一个载体：ID 与它的等级（buff 的档 / 招式的等级）。buff 为真是身上的 buff
@@ -98,7 +111,7 @@ func (s *Server) fireTriggers(sink *frameSink, ev triggerEvent) {
 	defer func() { s.luaObjs.triggerDepth-- }()
 	for _, c := range carriers {
 		for _, t := range cat.For(c.id, c.level, ev.event) {
-			if !s.triggerCondOK(pl, t, ev) || s.triggerCooling(pl, c.id, t) {
+			if !s.triggerCondOK(pl, t, ev) || s.triggerCooling(pl, c.id, t) || !s.triggerCounted(pl, c.id, t) {
 				continue
 			}
 			if t.Chance < 100 && triggerChanceRoll()*100 >= float64(t.Chance) {
@@ -173,6 +186,14 @@ func (s *Server) triggerCondOK(pl *Player, t bufftrigger.Trigger, ev triggerEven
 			if !ev.crit {
 				return false
 			}
+		case strings.HasPrefix(cond, bufftrigger.CondDmg):
+			if strconv.Itoa(ev.dmg) != cond[len(bufftrigger.CondDmg):] {
+				return false
+			}
+		case strings.HasPrefix(cond, bufftrigger.CondBuff):
+			if !s.buffOn(playerHandle(pl), cond[len(bufftrigger.CondBuff):]) {
+				return false
+			}
 		default:
 			// hp<N / mp<N / mp>N：「低于、不足」是小于，「高于」是不小于——内丹术的「不足 40%」
 			// 与「高于 40%」互补，40% 整归后一句。
@@ -217,6 +238,28 @@ func (s *Server) triggerCooling(pl *Player, carrier string, t bufftrigger.Trigge
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	return combatNow().Before(st.trigCD[triggerCDKey(carrier, t)])
+}
+
+// triggerCounted 计次（Count=N）：满 N 次才执行，执行后归零；Count=0 的每次都执行。
+// shortcut: 计数按载体 + 行记在内存里，不存档、载体摘掉再挂上也不归零，官服若按 buff 自己的
+// Counter 走（重挂归零）再改成跟 buff 走。
+func (s *Server) triggerCounted(pl *Player, carrier string, t bufftrigger.Trigger) bool {
+	if t.Count <= 0 {
+		return true
+	}
+	st := &pl.combat
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	s.ensureLiveLocked(st, pl)
+	if st.trigCount == nil {
+		st.trigCount = map[string]int{}
+	}
+	key := triggerCDKey(carrier, t)
+	if st.trigCount[key]++; st.trigCount[key] < t.Count {
+		return false
+	}
+	st.trigCount[key] = 0
+	return true
 }
 
 // triggerArmCooldown 触发过了：冷却状态挂上身（官服的做法，「丹气过盛」这类图标就是它），
@@ -364,10 +407,11 @@ func triggerAmount(amount string, current, limit int) int {
 	return n
 }
 
-// triggerLua 行指向兜底脚本：on_trigger(self, carrier, event, other, skill, dealt, parried)——
-// self 载体所在的人、carrier 载体对象（buff 对象或技能对象）、other 对手方、skill 对手的
-// 招（hit / cast 是自己这一招）、dealt 这一击的掉血、parried 是否被招架住。语境玩家是
-// self（脚本里 nx_* 的施法者）。脚本出错只留痕。
+// triggerLua 行指向兜底脚本：on_trigger(self, carrier, event, other, skill, dealt, parried,
+// damage, damage_type)——self 载体所在的人、carrier 载体对象（buff 对象或技能对象）、other
+// 对手方、skill 对手的招（hit / cast 是自己这一招）、dealt 这一击的掉血、parried 是否被
+// 招架住；行上写了 Calc 的 damage / damage_type 是按那条伤害计算行结算出的附加伤害与伤害
+// 系（triggerDamage），没写是 0。语境玩家是 self（脚本里 nx_* 的施法者）。脚本出错只留痕。
 func (s *Server) triggerLua(ev triggerEvent, t bufftrigger.Trigger, c triggerCarrier) {
 	lua := s.combatLua()
 	if lua == nil || lua.vm == nil {
@@ -377,6 +421,12 @@ func (s *Server) triggerLua(ev triggerEvent, t bufftrigger.Trigger, c triggerCar
 	if fn == nil {
 		s.trace("combat: 兜底脚本 %s 没有 on_trigger（%s 的 %s）", t.Lua, c.id, t.Event)
 		return
+	}
+	// 伤害要在进脚本之前算好：公式引擎与脚本同一把 VM 锁，回调里再调引擎会自锁。
+	var damage float64
+	var damageType int
+	if t.Calc != 0 {
+		damage, damageType = s.triggerDamage(lua, ev, t.Calc)
 	}
 	self := playerHandle(ev.owner)
 	carrier := script.NullHandle
@@ -388,9 +438,59 @@ func (s *Server) triggerLua(ev triggerEvent, t bufftrigger.Trigger, c triggerCar
 	prev := s.luaObjs.context()
 	s.luaObjs.setContext(self)
 	_, err := fn.Call(script.Ref(self), script.Ref(carrier), script.String(t.Event), script.Ref(ev.other),
-		script.String(ev.skill), script.Int(int64(ev.dealt)), script.Bool(ev.parried))
+		script.String(ev.skill), script.Int(int64(ev.dealt)), script.Bool(ev.parried),
+		script.Float(damage), script.Int(int64(damageType)))
 	s.luaObjs.setContext(prev)
 	if err != nil {
 		s.trace("combat: 兜底脚本 %s on_trigger 出错 client=%d: %v", t.Lua, ev.owner.Conn1, err)
 	}
+}
+
+// triggerDamage 伤害动作行（行上的 Calc）的附加伤害与伤害系：攻方是载体所在的人、守方是
+// 对手方，走招式命中的同一条结算（combathit.go rollHitOn 的行循环：伤害计算行 × 公式
+// 引擎，引擎回退的行走 Go 面板）。算的是一次附加伤害：不除段数，不吃兵录 / 娃娃位；hit
+// 那一击被招架住的按招架算。没接数据、对手方不在、这一下未中都是 0（脚本拿到 0 不打）。
+// 只能在事件循环上、各战斗锁之外调（要拿 VM 锁）。
+func (s *Server) triggerDamage(lua *combatLua, ev triggerEvent, calc int) (damage float64, damageType int) {
+	if lua.skills == nil {
+		return 0, 0
+	}
+	entries := lua.skills.DamageCalculate(calc)
+	target, tpos := s.fighterView(ev.other)
+	if len(entries) == 0 || target == nil {
+		return 0, 0
+	}
+	opos := ev.owner.roleState.Position
+	ctx := s.hitContext(playerCombatProps(ev.owner, s), target, 1, 1,
+		math.Hypot(opos[0]-tpos[0], opos[2]-tpos[2]), ev.event == bufftrigger.EventHit && ev.parried)
+	for _, entry := range entries {
+		damageType = entry.DamageType
+		ctx.FormulaID, ctx.Params = entry.Formula, entry.Args
+		applyDamageType(&ctx, entry.DamageType)
+		result := lua.engine.CalcHit(ctx)
+		if result.Miss {
+			return 0, damageType
+		}
+		if result.Fallback {
+			damage += legacyDamage(ctx.Attacker, entry, 1)
+			continue
+		}
+		damage += result.Damage
+	}
+	return damage, damageType
+}
+
+// fighterView 一个战斗体（玩家 / NPC）的战斗属性视图与位置；不在的是 nil。
+func (s *Server) fighterView(h script.Handle) (map[string]float64, [4]float64) {
+	switch h.Kind {
+	case script.KindPlayer:
+		if pl := s.playerByKey(h.ID); pl != nil {
+			return playerCombatProps(pl, s), pl.roleState.Position
+		}
+	case script.KindNPC:
+		if f := s.fighterByHandle(h.ID); f != nil {
+			return f.combatProps(), f.pos
+		}
+	}
+	return nil, [4]float64{}
 }

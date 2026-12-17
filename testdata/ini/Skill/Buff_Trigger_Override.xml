@@ -4,10 +4,10 @@
 
       · 同一载体、同一等级、同一事件、同一对象、同一状态的行，这里有的以这里为准（改行 / 开行 / 关行）；
         Level=0 的订正行顶替同键的各等级行（各自保留等级）；
-      · 这里多出来的是加行（生成器按描述解析不出来的：盾、附加伤害、计次这类，改走 Lua=）；
+      · 这里多出来的是加行（生成器按描述解析不出来的：盾、计次这类，改走 Lua=）；
       · Event="*" 且 Enabled="0"：这个载体（Level=0 是全部等级）的生成行整批关掉。
 
-    生成器关着的行多半是「几率没给数值」（描述只写了「有几率」）、带条件、计次、盾、附加伤害——
+    生成器关着的行多半是「几率没给数值」（描述只写了「有几率」）、带条件、计次、盾、伤害计算行对不上——
     查到官服数值或规则后在这里补：
 
       ID Level      载体：状态的 ConfigID（内功 / 套路状态）或招式的 ConfigID；等级（0 = 全部等级）
@@ -20,15 +20,24 @@
       Heal MP       直接回复：N 点 / N%max / N%cur（只给载体自己）
       CD CDMS       冷却状态（在身期间不再触发，时长取它逐级行的 LifeTime）；引擎内冷却毫秒
       Lua           兜底脚本（相对脚本根，如 bufftrigger/liangyi.lua）：写了就不走上面的动作，调脚本的
-                    on_trigger(self, carrier, event, other, skill, dealt, parried)——self 载体所在的人、
-                    carrier 载体对象（buff 对象或技能对象）、other 对手方、skill 对手的招（hit / cast
-                    是自己这一招）、dealt 这一击的掉血、parried 是否被招架住。宿主扩展同 on_hit。
+                    on_trigger(self, carrier, event, other, skill, dealt, parried, damage, damage_type)——
+                    self 载体所在的人、carrier 载体对象（buff 对象或技能对象）、other 对手方、skill 对手的招
+                    （hit / cast 是自己这一招）、dealt 这一击的掉血、parried 是否被招架住；damage /
+                    damage_type 是行上写了 Calc 时引擎算好的附加伤害与伤害系（0 外功 1 刚 2 柔 3 阴 4 阳），
+                    没写是 0。宿主扩展同 on_hit。
+      Calc          伤害动作：Skill_DamageCalculate 的行号（公式号、伤害系、实参都在那一行）。引擎按它走
+                    招式命中的同一条结算算出伤害，传给 Lua 的 on_trigger；Lua 写 bufftrigger/extra_damage.lua
+                    （随 exe 带一份）就是打给对手方。「伤害计算行对不上」的行查到了该走哪条，在这里写。
       Why           关着的原因；Source manual；Word Clause 依据原文
 
     例：齐天真罡「号令天下 / 谁与争锋」的描述只写「有几率」，官服几率查到后补上即开（两个族内状态
     生成器已经对上，行是按等级落的，这里写 Level=0 一行顶替全部等级）：
     <Property ID="buf_ng_wd_005" Event="hit" Target="self" Add="buf_ng_wd_005_02" Chance="20"
               Source="manual" Word="号令天下" Clause="攻击时有几率提高自身30%所有招式伤害"/>
+    例：伤害动作行接伤害计算行（同键顶替产物那一行；别的关行原因照留就还是关着）：
+    <Property ID="buf_xxx" Level="3" Event="hit" Target="victim" Enabled="0" Chance="20"
+              Lua="bufftrigger/extra_damage.lua" Calc="12345"
+              Source="manual" Why="几率没给数值" Clause="攻击时有几率造成额外20点刚伤害"/>
 -->
 <Object>
 </Object>
