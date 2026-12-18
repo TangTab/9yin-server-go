@@ -17,10 +17,11 @@ package fssoloworld
 
 import (
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 )
 
 // parryDrainRatioPerSecond 战斗中持架每秒扣掉的格挡值，占格挡值上限的比例。
-const parryDrainRatioPerSecond = 0.01
+var parryDrainRatioPerSecond = rule.Float("FightAttribute", "ParryDrainRatioPerSecond", "Value", 0.01, "战斗中持架每秒扣掉的招架值（上限的 1%）")
 
 // parryValue 当前格挡值（生存态没建＝满值）。
 func (s *Server) parryValue(pl *Player) int32 {

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Loot.xml 由 tools/rulegen 按代码登记生成：改取值直接改、重启生效；只补缺的键、不改已有取值。
+     一行一个参数：Value＝数值，MS＝时长（毫秒）。代码缺省见登记处（internal/rule 的调用点）。 -->
+<Object>
+	<Property ID="CorpseLootKeep" MS="60000" desc="带掉落物尸体的缺省停留时长（对齐 tiaozhan.txt 59.1–60.3s 实证）"/>
+	<Property ID="OpenMaxDistance" Value="4.5" desc="点击尸体开箱的最大交互距离（米；超距回 m1[1,&#34;8932&#34;]）"/>
+	<Property ID="MoveCloseThreshold" Value="0.3" desc="开箱期间位移超过此阈值自动关箱（米）"/>
+	<Property ID="LootAttempts" Value="3" desc="箱内物兜底档的连掷上限（概率全未中就再来一次）"/>
+	<Property ID="GMNearDefault" Value="60" desc="gm chest near 的缺省半径（米）"/>
+</Object>

@@ -37,6 +37,7 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/jingmai"
 	"github.com/lizhanyin/9yin-server-go/internal/jingmaidata"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 )
 
 // C2S 自定义消息号与子令。
@@ -55,17 +56,17 @@ const (
 	tonicCapitalSilver     int32 = 1
 	tonicCapitalSilverCard int32 = 2
 	tonicCapitalBindCard   int32 = 4
+)
 
+var (
 	// tonicUseMax 一次服用件数上限（客户端按持有量与余额限制，这里是防畸形）。
-	tonicUseMax = 1000
-
+	tonicUseMax = rule.Int("Jingmai", "TonicUseMax", "Value", 1000, "一次服用件数上限（客户端按持有量与余额限制，这里是防畸形）")
 	// jingMaiSaveInterval 修炼进度的存档节流（每秒结算只改进度，整档落库
 	// 按此间隔；升层 / 停修 / 激活 / 珍宝等离散动作不受节流）。
-	jingMaiSaveInterval = 30 * time.Second
-
+	jingMaiSaveInterval = rule.Duration("Jingmai", "SaveInterval", "MS", 30*time.Second, "修炼进度的存档节流（每秒结算只改进度，整档落库按此间隔；升层 / 停修 / 激活 / 珍宝等离散动作不受节流）")
 	// jingMaiTickBatch 修炼入账的批量大点数（攒满才入账并推帧；43 真气/分
 	// ≈ 每 14 秒一批）。
-	jingMaiTickBatch = 10
+	jingMaiTickBatch = rule.Int("Jingmai", "TickBatch", "Value", 10, "修炼入账的批量大点数（攒满才入账并推帧；43 真气/分≈ 每 14 秒一批）")
 )
 
 var (
@@ -470,7 +471,7 @@ func (s *Server) handleUseTonic(pl *Player, message entergen.CustomInbound) {
 	capital, okCapital := message.Values[3].ExactInt32()
 	count, okCount := message.Values[4].ExactInt32()
 	item := strings.TrimSpace(message.Values[2].Text)
-	if !okSub || !okCapital || !okCount || sub != tonicSubUse || item == "" || count < 1 || count > tonicUseMax {
+	if !okSub || !okCapital || !okCount || sub != tonicSubUse || item == "" || count < 1 || count > int32(tonicUseMax) {
 		s.trace("tonic use: 越界 sub=%d capital=%d count=%d item=%s client=%d", sub, capital, count, item, pl.Conn1)
 		return
 	}

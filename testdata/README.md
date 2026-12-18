@@ -231,6 +231,28 @@ item_prop_modify_static/item_seed_static.xml` + `ItemTypeList.xml`；22 文件�
 用途：里程碑 7（persist）的建库 DDL 与 `nx_chunks` blob 逆向的表结构
 参照（FsSql.pdb 挂符号后交叉验证）。快照只含 DDL，不含表内数据。
 
+## ini/rule/ — 规则表（服务端写死参数的配置面，2026-12-17）
+
+数据根 `ini/rule/*.xml` 是规则表：服务端里原先写死的玩法参数（速度 / 距离 / 时长 / 冷却 /
+上限 / 系数）从这里读，官服同格式（`<Object><Property ID=".." ..="/>`，UTF-8 或 GBK）。读它的代码在
+`internal/rule`：取值口是包级变量初始化里的一次调用
+`rule.Float("RoleSpeed", "RunSpeed", "Value", 3.9, "跑步速度")`——**代码里的缺省＝接线前写死的值**，
+表缺席 / 缺行 / 缺列 / 坏值一律回缺省，所以改表才生效、删表回到老行为。时长列写毫秒（列名 `MS`）。
+
+- 落位沿用官服文件名：`RoleSpeed.xml`（角色速度族）、`FightAttribute.xml`、`pk.xml`、`chat.xml`、
+  `post.xml`；官服没有的按系统另起（`Bot` / `Companion` / `Npc` / `QingGong` / …，文件头带 `tools/rulegen` 记号）。
+- **目录里的官服原档是黑金 2014 年的数值，与本服不同**（`RoleSpeed.xml` 原档 跑 5 / 走 1.5 / 跳 4.5，本服
+  3.9 / 1.28 / 8；`post.xml` 原档信箱 100，本服 50）：被代码读的那几行已改成本服现行值，没被读的原样留着。
+- 维护：改取值直接改 XML、重启生效；代码里加了 / 改了登记之后跑 `go run ./tools/rulegen -write`（补缺的键，
+  只追加、不改已有取值）/ `-desc`（刷说明）/ 不带参数对账（不干净 exit 1）。
+  `internal/fssoloworld/rule_table_test.go` 把仓内表与代码登记对账（键缺 / 值坏 / 多余）。
+- **测试不读表**：`go test` 编出的二进制固定走代码缺省（`internal/rule` 对 `<包>.test` 关了候选序；显式给
+  `NINEYIN_DATA_ROOT` 的照读），所以改表里的取值不会让测试变红。
+- **换 exe 必须同时跑 `deploy.bat`**：数据根里现成的官服 `ini/rule`（2014 年的数值：跑 5 / 走 1.5 / 跳 4.5、
+  信箱 100）也会被读，只换 exe 不镜像就静默吃那几个值。世界进程启动头几行是对账结果：没读到表 / 键缺 /
+  值坏 / `[异于缺省]`（表值与代码缺省不同的键）都在那里。
+- `SencePathMap.xml` / `condition.xml` / `condition_formula.xml` 不是合法 XML（黑金宽松解析），服务端解不动、不读。
+
 ## captures/ — 原服抓包与 golden 用例
 
 `cmd/probe` 对原服抓包的落盘位置。约定：

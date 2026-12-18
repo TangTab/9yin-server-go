@@ -458,7 +458,8 @@ func TestFreshManProtectToPeers(t *testing.T) {
 	a.roleState.NeiGong[0].Level = rolestate.FreshManZuoWangLevel - 1
 	a.roleState.FreshManSettled = true
 	s.freshManLoginPrepare(a)
-	c := presenceJoin(s, 11, "Gamma", presenceIDC, [4]float64{50, 0, 60, 3})
+	// 丙丁都放在甲的视口内（缺省 50 米；原 (50, 0, 60) 离甲 56.6 米，2026-12-18 互见加视口后不再建档）。
+	c := presenceJoin(s, 11, "Gamma", presenceIDC, [4]float64{40, 0, 50, 3})
 	toC := cardCapture(t, c, func() { s.presenceEnter(c) })
 	builds := presenceBuildsOf(toC, presenceIDA)
 	if len(builds) != 1 {
@@ -481,7 +482,7 @@ func TestFreshManProtectToPeers(t *testing.T) {
 		t.Fatalf("乙应收甲的一帧只带 FreshManProtect=0 的 0x2D：%x", toB)
 	}
 	// 再进视口的人：建档里已经没有这一项。
-	d := presenceJoin(s, 12, "Delta", wireIdent{objectID: 0x0E000104, ownerID: 0x1004}, [4]float64{50, 0, 60, 4})
+	d := presenceJoin(s, 12, "Delta", wireIdent{objectID: 0x0E000104, ownerID: 0x1004}, [4]float64{38, 0, 52, 4})
 	toD := cardCapture(t, d, func() { s.presenceEnter(d) })
 	builds = presenceBuildsOf(toD, presenceIDA)
 	if len(builds) != 1 {

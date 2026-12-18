@@ -19,6 +19,7 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/offlinedata"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 )
 
 // offlineShadowState 化身会话态（内存，不落库——重启即失效，A2）。
@@ -60,13 +61,13 @@ func offlineMax() int {
 }
 
 // offlineSaveInterval 化身周期存档间隔。
-const offlineSaveInterval = 5 * time.Minute
+var offlineSaveInterval = rule.Duration("Offline", "SaveInterval", "MS", 5*time.Minute, "离线化身的存档间隔")
 
 // offlinePointStep 打工奖励点步进（表里「每 5 分钟」）。
-const offlinePointStep = 5 * time.Minute
+var offlinePointStep = rule.Duration("Offline", "PointStep", "MS", 5*time.Minute, "离线历练点数的结算步长")
 
-// offlineLiveStep 历练转化步进（faculty.go livepointStepSeconds 同款 100s）。
-const offlineLiveStep = 100 * time.Second
+// offlineLiveStep 历练转化步进：与在线同用一个键（Faculty 的 LivepointStepSeconds）。
+var offlineLiveStep = time.Duration(livepointStepSeconds) * time.Second
 
 // ---- 下线登记（playerLeave 尾调用；事件循环） ----
 
@@ -531,7 +532,7 @@ func (s *Server) shadowTick(shadow *Player, now time.Time) {
 }
 
 // shadowWalkSpeed 化身步行速度（与外观基值 WalkSpeed 一致量级）。
-const shadowWalkSpeed = float32(3.9)
+var shadowWalkSpeed = rule.Float32("RoleSpeed", "ShadowWalkSpeed", "Value", float32(3.9), "离线化身行走速度（米/秒）")
 
 // shadowAccrue 奖励点（每 5 分钟 +表值，钳上限）＋历练槽转化（100s 一拍，
 // 只转化不累积——设计书 §6.6）。
@@ -542,7 +543,7 @@ func (s *Server) shadowAccrue(shadow *Player, off *rolestate.OfflineState, now t
 		if off.PointAt == 0 {
 			off.PointAt = now.Unix()
 		}
-		for steps := int(now.Sub(time.Unix(off.PointAt, 0)) / offlinePointStep); steps > 0; steps-- {
+		for steps := stepsOf(now.Sub(time.Unix(off.PointAt, 0)), offlinePointStep); steps > 0; steps-- {
 			off.PointAt += int64(offlinePointStep / time.Second)
 			if off.Points < int64(cfg.JobPointMax) {
 				off.Points += int64(cfg.JobPoint)
@@ -559,7 +560,7 @@ func (s *Server) shadowAccrue(shadow *Player, off *rolestate.OfflineState, now t
 	if sh.lastLive.IsZero() {
 		sh.lastLive = now
 	}
-	for steps := int(now.Sub(sh.lastLive) / offlineLiveStep); steps > 0; steps-- {
+	for steps := stepsOf(now.Sub(sh.lastLive), offlineLiveStep); steps > 0; steps-- {
 		sh.lastLive = sh.lastLive.Add(offlineLiveStep)
 		convertLivepoint(&shadow.roleState)
 	}

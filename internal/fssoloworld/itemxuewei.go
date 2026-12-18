@@ -4,8 +4,9 @@ package fssoloworld
 // 「穴位-<穴名>N」；目录 jingmaidata.XueWeiItem、规则 jingmai.UseXueWeiItem）。
 //
 // 客户端右键走通用 msg31（功能包 136：读条 3800ms、动作 xl_ng_succeed_02），
-// 经脉界面里没有开穴动作。状态在受理时落定（修为 −CostFac、打通穴位 / 升融汇
-// 重），效果帧排进读条尾段、扣件之前：
+// 经脉界面里没有开穴动作。状态在读条结束那一段落定（读完才落定：修为 −CostFac、
+// 打通穴位 / 升融汇重；读条中途走动 / 腾空＝打断、什么都不落），效果帧排在读条
+// 尾段、扣件之前：
 //
 //	0x10 玩家 Faculty=<余额>            修为余额单帧（演武扣修为同形）
 //	0x18 View44 追加行                   开穴件：穴位行（ConfigID/ItemType=1004/
@@ -160,7 +161,8 @@ func xueWeiSummary(use *jingmai.XueWeiItemUse) string {
 
 // gmJingMaiItem gm jingmai item <who> <穴位道具ID> [give]：与客户端右键（msg31）
 // 走同一条受理链——读条 3800ms，效果帧在读条结束那一段。give＝先发一件（纯测试
-// 用）。回执给出预检结论（拒因）或落账后的读数。
+// 用）。回执给出预检结论（拒因）或受理结果：受理只起读条（读完才落定），落账后的
+// 修为 / 穴位数 / 融汇重按预检结果推给，武技点给的是受理前的读数。
 func (s *Server) gmJingMaiItem(nc net.Conn, pl *Player, sys *jingmai.System, who string, fields []string) {
 	const usage = ">usage: gm jingmai item <who> <穴位道具ID> [give]\r"
 	if len(fields) < 4 {
@@ -199,7 +201,7 @@ func (s *Server) gmJingMaiItem(nc net.Conn, pl *Player, sys *jingmai.System, who
 	}
 	bagRow := st.BagItems[index]
 	use, checkErr := sys.CheckXueWeiItem(st, item)
-	facultyBefore, xueWeiBefore, ronghuiBefore := st.Faculty, len(st.JingMaiState.XueWei), jingmai.RonghuiLevelOf(st, x.XueWei)
+	facultyBefore, xueWeiBefore := st.Faculty, len(st.JingMaiState.XueWei)
 	view := int32(entergen.BagViewOf(bagRow.ViewID))
 	s.handleUseItem(pl, entergen.CustomInbound{Values: []entergen.CustomInboundValue{
 		{Type: 2, Int32: 31}, {Type: 2, Int32: view}, {Type: 2, Int32: int32(bagRow.Slot)}, {Type: 2, Int32: 1},
@@ -208,13 +210,20 @@ func (s *Server) gmJingMaiItem(nc net.Conn, pl *Player, sys *jingmai.System, who
 		fmt.Fprintf(nc, ">gm jingmai item %s: %s（%s → %s）预检不过，未受理：%v\r", who, item, x.Name, x.XueWei, checkErr)
 		return
 	}
-	ronghui := jingmai.RonghuiLevelOf(st, x.XueWei)
-	if st.Faculty == facultyBefore && len(st.JingMaiState.XueWei) == xueWeiBefore && ronghui == ronghuiBefore {
-		fmt.Fprintf(nc, ">gm jingmai item %s: %s 未落账（看服务日志 item use 行）\r", who, item)
+	// 受理＝读条流在身（状态要等读条结束才落定）；没起读条就是没受理（移动 / 腾空闸、
+	// 读条进行中等，看服务日志 item use 行）。
+	if !pl.itemUseBusy() {
+		fmt.Fprintf(nc, ">gm jingmai item %s: %s 未受理（看服务日志 item use 行）\r", who, item)
 		return
 	}
+	// 落账后的读数按预检结果推：修为 −Cost、开穴 +1 穴（融汇 1 重）、升重件到第 Raise 重。
+	facultyAfter := facultyBefore - int32(use.Cost)
+	xueWeiAfter, ronghuiAfter := xueWeiBefore, use.Raise
+	if use.Open {
+		xueWeiAfter, ronghuiAfter = xueWeiBefore+1, 1
+	}
 	max, cur := sys.WuJiPointsOf(st)
-	fmt.Fprintf(nc, ">gm jingmai item %s: %s（%s → %s）%s 读条 3800ms 后下发；修为 %d→%d 穴位 %d 融汇 %d 武技点 %d/%d\r",
-		who, item, x.Name, x.XueWei, xueWeiSummary(&use), facultyBefore, st.Faculty,
-		len(st.JingMaiState.XueWei), ronghui, cur, max)
+	fmt.Fprintf(nc, ">gm jingmai item %s: %s（%s → %s）%s 已受理，读条 3800ms 后下发；修为 %d→%d 穴位 %d 融汇 %d 武技点 %d/%d（受理前）\r",
+		who, item, x.Name, x.XueWei, xueWeiSummary(&use), facultyBefore, facultyAfter,
+		xueWeiAfter, ronghuiAfter, cur, max)
 }

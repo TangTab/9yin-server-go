@@ -482,8 +482,8 @@ func TestUseItemBatchReadBarScriptVoidMidway(t *testing.T) {
 	}
 }
 
-// 读条的礼盒连用：一件一条读条流，每件受理即开包落账、读条结束补发这一件的入包帧与
-// 扣件帧，然后紧接着起下一件；背包放不下的那一件不起读条、不扣，连续使用停。
+// 读条的礼盒连用：一件一条读条流，每件读完才开包落账（读条结束段：入包帧 + 扣件帧），
+// 然后紧接着起下一件；背包放不下的那一件不起读条、不扣，连续使用停。
 func TestUseItemBatchBoxReadBarChains(t *testing.T) {
 	boxProduct(t)
 	withBoxTable(t, boxTestTable)
@@ -507,26 +507,26 @@ func TestUseItemBatchBoxReadBarChains(t *testing.T) {
 	seedBoxes(0, 3)
 	f.s.dispatchCustom(f.pl, useMsg(2, 3, 3))
 	assertOpcodes(t, f.take(), acceptFlow)
-	if got := amounts(st); got["gift_a"] != 2 || got["gift_b"] != 1 || got["box_fixed"] != 2 {
-		t.Fatalf("第 1 件受理即开包落账、扣 1: %v", got)
+	if got := amounts(st); got["box_fixed"] != 3 || len(got) != 1 {
+		t.Fatalf("第 1 件受理只起读条、不落账: %v", got)
 	}
 	f.finish(t)
 	assertOpcodes(t, f.take(), endFlow+openUnit+openUnit+openUnit+acceptFlow)
-	if got := amounts(st); got["gift_a"] != 4 || got["gift_b"] != 2 || got["box_fixed"] != 1 {
-		t.Fatalf("第 2 件受理即开包落账、扣 1: %v", got)
+	if got := amounts(st); got["gift_a"] != 2 || got["gift_b"] != 1 || got["box_fixed"] != 2 {
+		t.Fatalf("第 1 件读完开包落账、扣 1: %v", got)
 	}
 	if !f.busy() {
 		t.Fatal("第 2 条读条应进行中")
 	}
 	f.finish(t)
 	assertOpcodes(t, f.take(), endFlow+openUnit+openUnit+openUnit+acceptFlow)
-	if got := amounts(st); got["gift_a"] != 6 || got["gift_b"] != 3 || got["box_fixed"] != 0 {
-		t.Fatalf("第 3 件受理即开包落账、扣掉最后一只箱: %v", got)
+	if got := amounts(st); got["gift_a"] != 4 || got["gift_b"] != 2 || got["box_fixed"] != 1 {
+		t.Fatalf("第 2 件读完开包落账、扣 1: %v", got)
 	}
 	f.finish(t)
 	assertOpcodes(t, f.take(), endFlow+openUnit+openUnit+deletePair)
 	if got := amounts(st); len(got) != 2 || got["gift_a"] != 6 || got["gift_b"] != 3 {
-		t.Fatalf("三箱开完: %v", got)
+		t.Fatalf("第 3 件读完开包落账、扣掉最后一只箱: %v", got)
 	}
 	if f.busy() {
 		t.Fatal("用完应清读条态")
@@ -547,7 +547,8 @@ func TestUseItemBatchBoxReadBarChains(t *testing.T) {
 		t.Fatal("停了就不该再有读条")
 	}
 
-	// 读条期间行没了（丢掉 / 挪走）：这一条读完就停，不再起下一条。
+	// 读条期间行没了（丢掉）：这一条读完什么都不落（读完才落定，行已不在背包＝作废），
+	// 不再起下一条。
 	seedBoxes(0, 3)
 	f.s.dispatchCustom(f.pl, useMsg(2, 3, 3))
 	assertOpcodes(t, f.take(), acceptFlow)
@@ -558,7 +559,10 @@ func TestUseItemBatchBoxReadBarChains(t *testing.T) {
 		}
 	}
 	f.finish(t)
-	assertOpcodes(t, f.take(), endFlow+openUnit+openUnit+openUnit)
+	assertOpcodes(t, f.take(), endFlow)
+	if got := amounts(st); len(got) != 0 {
+		t.Fatalf("行没了这一条不该开包: %v", got)
+	}
 	if f.busy() {
 		t.Fatal("行没了就不该再起读条")
 	}
@@ -618,9 +622,9 @@ func TestUseItemBatchBuffReadBarAndCooldown(t *testing.T) {
 	}
 }
 
-// 效果在受理时落定、带读条的（名俊卡，读条 1.5 秒）：连用三件＝三条读条流，每条受理即
-// 续期、扣件落账，读条结束补发扣件帧。
-func TestUseItemBatchAcceptTimeReadBarChains(t *testing.T) {
+// 带读条的（名俊卡，读条 1.5 秒）：连用三件＝三条读条流，受理只起读条，每条读完才
+// 续期、扣件落账，紧接着起下一条。
+func TestUseItemBatchReadBarChains(t *testing.T) {
 	s, pl, _ := useFaceFixture(t)
 	useFaceLogicTree(t)
 	writeUseFaceItemTree(t, batchUseItems)
@@ -632,8 +636,8 @@ func TestUseItemBatchAcceptTimeReadBarChains(t *testing.T) {
 	if got := useFaceText(t, take()); !strings.HasPrefix(got, "m25(i:1500,s:flow_prepare,s:useitem_flow) | ") {
 		t.Fatalf("受理帧序:\n got: %s", got)
 	}
-	if len(st.BagItems) != 1 || st.BagItems[0].Amount != 2 || st.Vip.Total[1] != 30*86400 {
-		t.Fatalf("第 1 件受理即续期、扣件: %+v vip=%+v", st.BagItems, st.Vip)
+	if len(st.BagItems) != 1 || st.BagItems[0].Amount != 3 || st.Vip.Total[1] != 0 {
+		t.Fatalf("第 1 件受理只起读条、不落账（读完才落定）: %+v vip=%+v", st.BagItems, st.Vip)
 	}
 	text := useFaceText(t, finishAllUses(t, s, pl, take))
 	if n := strings.Count(text, "m25(i:1500,"); n != 2 {

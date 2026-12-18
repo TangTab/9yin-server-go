@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Bot.xml 由 tools/rulegen 按代码登记生成：改取值直接改、重启生效；只补缺的键、不改已有取值。
+     一行一个参数：Value＝数值，MS＝时长（毫秒）。代码缺省见登记处（internal/rule 的调用点）。 -->
+<Object>
+	<Property ID="TickStep" MS="200" desc="行为树拍频（推断）"/>
+	<Property ID="FirstTick" MS="1200" desc="登场到第一拍（参考仓同值）"/>
+	<Property ID="ReportStep" MS="400" desc="位移上报间隔（推断）"/>
+	<Property ID="WalkSpeed" Value="6" desc="导航速度 m/s（参考仓同值）"/>
+	<Property ID="ArriveDist" Value="0.6" desc="缺省到达半径 m"/>
+	<Property ID="ArriveSlack" Value="0.01" desc="到站容差 m：位置经 m15 以 float32 上报，落点有 1e-6～1e-4 的舍入（见 botNavTick）"/>
+	<Property ID="FollowStop" Value="3" desc="跟随停距 m（推断）"/>
+	<Property ID="FollowResume" Value="4.5" desc="超过再跟 m（推断；与停距留滞回）"/>
+	<Property ID="CombatStop" Value="1.8" desc="「太远」阈值 m：要不大于最短射程的招（普攻射程 2）；可用招射程更短时跟着收（botCombatStopAt）"/>
+	<Property ID="CombatFloor" Value="0.8" desc="阈值收到再短的射程也不低于它 m（别站进怪的模型里）"/>
+	<Property ID="ApproachRatio" Value="0.7" desc="接近的停距＝阈值×它（留滞回，见 brActApproach）"/>
+	<Property ID="SearchRadius" Value="15" desc="打怪搜索半径 m（推断）"/>
+	<Property ID="AssistLeash" Value="25" desc="离队长超过它就不打了、先归队 m（推断）"/>
+	<Property ID="AcquireStep" MS="1000" desc="选怪最短间隔（没目标时不每拍扫场景）"/>
+	<Property ID="TeleportDist" Value="60" desc="离队长超过它直接落位 m（推断）"/>
+	<Property ID="TeleportSide" Value="2" desc="落位点：队长身侧几米（推断）"/>
+	<Property ID="RetreatHP" Value="0.3" desc="血量低于它停手、只跟随（推断）"/>
+	<Property ID="CastInterval" MS="1100" desc="出招间隔（参考仓 GCD 同值；各招自身冷却另算）"/>
+	<Property ID="SpawnAhead" Value="3" desc="落位：生成者面朝 3m（推断）"/>
+	<Property ID="Orbit" Value="4" desc="多只环绕半径 m（推断）"/>
+	<Property ID="PerPlayerMax" Value="5" desc="单人生成上限（v1.0 同值）"/>
+	<Property ID="ServerMax" Value="50" desc="全服上限（推断；NINEYIN_BOT_MAX）"/>
+	<Property ID="GuardLowHP" Value="0.5" desc="主进攻的分类只在血量不高于它时才架（推断）"/>
+	<Property ID="NameMaxRunes" Value="16" desc="AI 玩家名字的字数上限"/>
+	<Property ID="ReliveDelay" MS="30000" desc="机器人休克后自动起身的延迟（推断：真人起身的上行没有样本）"/>
+</Object>

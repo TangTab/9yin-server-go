@@ -44,15 +44,19 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/mpq/res"
 	"github.com/lizhanyin/9yin-server-go/internal/neigongdata"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 )
 
 const (
 	// bookItemType View43 书行 ItemType（neigong.ini ItemType；建号书行同值）。
 	bookItemType = 1002
+)
+
+var (
 	// bookBasePower / bookNaturalTotalBase 新书的内力与首层修炼度基线（2433
 	// 线 learnOrRaiseBook 同值；Total 优先取 wuxuelevelinfo 曲线，缺行才回落）。
-	bookBasePower        = 120
-	bookNaturalTotalBase = 700
+	bookBasePower        = rule.Int("Faculty", "BookBasePower", "Value", 120, "新书的内力基线")
+	bookNaturalTotalBase = rule.Int("Faculty", "BookNaturalTotalBase", "Value", 700, "新书首层修炼度基线（曲线缺行时回落）")
 )
 
 // bookLearn 内功书的一个生效目标（预检产物）。
@@ -172,11 +176,17 @@ func (s *Server) applyBookLearn(pl *Player, learn bookLearn, b *frameBuilder) {
 	} else {
 		b.frames = append(b.frames, row)
 	}
-	b.custom(141, entergen.CustomString(learn.configID), entergen.CustomString("NeiGong"))
-	b.custom(1, entergen.CustomInt(2), entergen.CustomString(tipsLearnedSkill), entergen.CustomString(learn.configID))
-	// 九阴志来历行 → m98 860（官服学内功书 #8266..#8268 同位；wuxuenote.go）。
-	s.noteWuxueLearned(pl, wuxueNoteNeiGong, learn.configID, b)
+	s.neiGongLearnNotice(pl, learn.configID, b)
 	s.trace("item use: 学会内功 %s（L1/%d）client=%d", learn.configID, learn.cap, pl.Conn1)
+}
+
+// neiGongLearnNotice 学会一本新书的提示帧 m141 [书,"NeiGong"] → m1 [2,"9491",书] 与九阴志
+// 来历行 → m98 860（官服学内功书 #8266..#8268 同位；wuxuenote.go）：学书与 gm neigong
+// learn 共用，帧并入 b（排在新书行帧之后）。
+func (s *Server) neiGongLearnNotice(pl *Player, configID string, b *frameBuilder) {
+	b.custom(141, entergen.CustomString(configID), entergen.CustomString("NeiGong"))
+	b.custom(1, entergen.CustomInt(2), entergen.CustomString(tipsLearnedSkill), entergen.CustomString(configID))
+	s.noteWuxueLearned(pl, wuxueNoteNeiGong, configID, b)
 }
 
 // bookNeiGongLevel 书当前层的档点数（View43 书行 NeiGongLevel；档缺 0＝省列）。

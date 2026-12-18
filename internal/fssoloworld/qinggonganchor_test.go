@@ -263,10 +263,15 @@ func TestQingGongSelfWaypointHeartbeatKeepsHeading(t *testing.T) {
 	}
 }
 
-// TestPresenceSkipsQingGongLayoutWalk 旁观转发：state 7 的轻功布局位移帧是腾空移动，不转
-// 行走记录（按地面布局读它会把目标高度当目的地、水平坐标当速度）。
-func TestPresenceSkipsQingGongLayoutWalk(t *testing.T) {
+// TestPresenceRelaysQingGongLayoutWalk 旁观转发：state 7 的地面布局转一条行走记录（目的地 (tx, tz)、
+// 朝向＝位移方向）；轻功布局是腾空移动，转本人回显的那一条物理记录（目的地＝上报的三维点、速度＝
+// 上报速度、rotate 0、标志位＝客户端的移动 id），不按地面布局读它（那会把目标高度当目的地、
+// 水平坐标当速度）。2026-12-18 订正：此前轻功布局零帧——旁观者眼里放轻功的人不动的来由。
+func TestPresenceRelaysQingGongLayoutWalk(t *testing.T) {
 	s, a, b := presencePair(t)
+	// 样本帧在 (741, 1070) 一带：甲乙都挪到那里再进场（视口 50 米内，进场即互见）。
+	a.roleState.Position = [4]float64{741.8416, 10.1337, 1070.4662, 3.14}
+	b.roleState.Position = [4]float64{745, 10, 1072, 2}
 	s.presenceEnter(a)
 	s.presenceEnter(b)
 	// 对照：地面行走帧转一条 0x21（目的地 (tx, tz)、朝向＝位移方向）。
@@ -281,9 +286,18 @@ func TestPresenceSkipsQingGongLayoutWalk(t *testing.T) {
 			t.Fatalf("行走记录 %s = %.4f, want %.4f", name, got[i], want[i])
 		}
 	}
-	// 轻功布局：零帧（位置照常收编）。
-	if got := cardCapture(t, b, func() { s.handleMovementUpload(a, qgAnchorUpload(qgAnchorAirFrame)) }); len(got) != 0 {
-		t.Fatalf("轻功布局位移帧不应转行走记录: %x", opOf(got))
+	// 轻功布局：一条物理记录——目的地＝上报的三维点、速度＝上报速度、rotate 0、角度取玩家朝向
+	//（上一条地面行走的方向）、标志位＝移动 id 17668。
+	air := cardCapture(t, b, func() { s.handleMovementUpload(a, qgAnchorUpload(qgAnchorAirFrame)) })
+	if len(air) != 1 || air[0][0] != 0x21 {
+		t.Fatalf("轻功布局位移帧应转一条 0x21 物理记录: %x", opOf(air))
+	}
+	e := presenceEntry(t, air[0], presenceIDA)
+	if [3]float32(e.dest[:3]) != [3]float32{740.5354, 32.0895, 986.7233} || e.speed != 8.1909 || e.rotate != 0 || e.flags != 17668 {
+		t.Fatalf("轻功布局记录=%+v", e)
+	}
+	if diff := float64(e.dest[3]) - float64(want[3]); diff > 1e-3 || diff < -1e-3 {
+		t.Fatalf("轻功布局记录 DestOrient = %.4f, want %.4f（玩家朝向）", e.dest[3], want[3])
 	}
 	if a.roleState.Position != [4]float64{740.4697, 27.0895, 1027.9508, 3.14} {
 		t.Fatalf("轻功帧坐标应收编: %v", a.roleState.Position)

@@ -40,6 +40,7 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/npcfeed"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 	"github.com/lizhanyin/9yin-server-go/internal/tiguandata"
 )
 
@@ -69,15 +70,6 @@ const (
 	tiguanResultOK         int32 = 0
 	tiguanResultFail       int32 = 1
 	tiguanResultTimeout    int32 = 2
-	tiguanScoreBoss        int32 = 120 // 参考服 killScoreBossNPC
-	tiguanScoreTrash       int32 = 10
-
-	tiguanFightSeconds = 30 * 60
-	tiguanLeaveSeconds = 60
-	tiguanRouletteWait = 10 * time.Second
-	tiguanSpawnCap     = 10  // 一局最多现生成几只怪
-	tiguanTrashEach    = 2   // 可选行每行至多生成几只
-	tiguanSpawnRadius  = 5.0 // 小怪围着馆界重心几米
 
 	tiguanFightRow   = "tiguanchallenge_fight"
 	tiguanFightTitle = 30336
@@ -89,6 +81,17 @@ const (
 	tiguanTalkJoin      int32 = 878000002 // 选择窗「加入」（组队，未做）
 	tiguanTalkSettle    int32 = 878000003 // 出口「结算」
 	tiguanTalkLeave     int32 = 878000004 // 出口「离开」
+)
+
+var (
+	tiguanScoreBoss    = rule.Int32("Tiguan", "ScoreBoss", "Value", 120, "击杀首领的积分") // 参考服 killScoreBossNPC
+	tiguanScoreTrash   = rule.Int32("Tiguan", "ScoreTrash", "Value", 10, "击杀小怪的积分")
+	tiguanFightSeconds = rule.Int("Tiguan", "FightSeconds", "Value", 30*60, "一局战斗时长（秒）")
+	tiguanLeaveSeconds = rule.Int("Tiguan", "LeaveSeconds", "Value", 60, "离场倒计时（秒）")
+	tiguanRouletteWait = rule.Duration("Tiguan", "RouletteWait", "MS", 10*time.Second, "轮盘到点的等待时长")
+	tiguanSpawnCap     = rule.Int("Tiguan", "SpawnCap", "Value", 10, "一局最多现生成几只怪")
+	tiguanTrashEach    = rule.Int("Tiguan", "TrashEach", "Value", 2, "可选行每行至多生成几只")
+	tiguanSpawnRadius  = rule.Float("Tiguan", "SpawnRadius", "Value", 5.0, "小怪围着馆界重心几米")
 )
 
 // npcMarkTiguan 踢馆菜单行的 mark（funcID / 文案走 npcService 的显式列，mark 只作标识）。
@@ -324,8 +327,8 @@ func (s *Server) tiguanEnterFight(pl *Player, ss *tiguanSession) {
 	if s.tiguanTimerRow(pl, ss, tiguanFightRow, tiguanFightTitle, tiguanFightSeconds) {
 		s.trace("tiguan: 开打 馆=%d 组=%d 条件=%d 目标=%d 怪=%d client=%d", guan.ID, ss.group, ss.condition,
 			len(ss.conds), len(ss.spawns), pl.Conn1)
-		ss.phase, ss.fightDeadline = tiguanFight, combatNow().Add(tiguanFightSeconds*time.Second)
-		s.after(tiguanFightSeconds*time.Second, func() { s.tiguanTick(pl, ss) })
+		ss.phase, ss.fightDeadline = tiguanFight, combatNow().Add(time.Duration(tiguanFightSeconds)*time.Second)
+		s.after(time.Duration(tiguanFightSeconds)*time.Second, func() { s.tiguanTick(pl, ss) })
 		return
 	}
 	s.trace("tiguan: 限时行没发出去，馆=%d 这一局作废 client=%d", guan.ID, pl.Conn1)
@@ -523,8 +526,8 @@ func (s *Server) tiguanFinish(pl *Player, ss *tiguanSession, result int32) {
 		s.sendToClient(pl, frame)
 	}
 	if s.tiguanTimerRow(pl, ss, tiguanLeaveRow, tiguanLeaveTitle, tiguanLeaveSeconds) {
-		ss.closeAt = combatNow().Add(tiguanLeaveSeconds * time.Second)
-		s.after(tiguanLeaveSeconds*time.Second, func() { s.tiguanTick(pl, ss) })
+		ss.closeAt = combatNow().Add(time.Duration(tiguanLeaveSeconds) * time.Second)
+		s.after(time.Duration(tiguanLeaveSeconds)*time.Second, func() { s.tiguanTick(pl, ss) })
 	}
 	s.trace("tiguan: 出结果 馆=%d 结果=%d 积分=%d client=%d", ss.guan.ID, result, ss.score, pl.Conn1)
 }

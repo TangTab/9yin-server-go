@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Task.xml 由 tools/rulegen 按代码登记生成：改取值直接改、重启生效；只补缺的键、不改已有取值。
+     一行一个参数：Value＝数值，MS＝时长（毫秒）。代码缺省见登记处（internal/rule 的调用点）。 -->
+<Object>
+	<Property ID="MovieTimeout" MS="180000" desc="剧情影像播放的超时"/>
+	<Property ID="StubInterval" MS="1500" desc="占位推进的间隔（杀怪逐只、事件步延迟）"/>
+	<Property ID="MovieDelay" MS="500" desc="接取引导影像的下发延迟"/>
+	<Property ID="GuideRootDelay" MS="5000" desc="引导链根进场后自动接取的延迟"/>
+	<Property ID="DayLimitUnlimited" Value="999" desc="每日次数「不限制」的占位值"/>
+	<Property ID="TriggerRadius" Value="5" desc="触发器行没给 radius 时的判定半径（米）"/>
+	<Property ID="Ring" Value="3" desc="现合成的怪围着触发器中心站开的半径（米）"/>
+	<Property ID="Respawn" MS="30000" desc="同一步两轮刷怪的最短间隔：刷出来的怪都没了、这一步还没记满"/>
+	<Property ID="Dwell" MS="400" desc="位移上报这一道的「停下」时限：距上一次换位置过了这么久、这期间挪动不到 taskSpawnRestMove"/>
+	<Property ID="IdleDwell" MS="1500" desc="每秒一眼那一道的「停下」时限：没有位移上报佐证，要长一些"/>
+	<Property ID="RestMove" Value="0.3" desc="挪出这么远（米）就算还在走——慢走 1.5 米/秒，两条上报就超了"/>
+	<Property ID="WaitDefault" MS="16800" desc="玩家停住之后多久出怪：官服 1341 那一场玩家 177.3 秒在触发器圆心停住（客户端停步上报）、194.1 秒打手出现，隔 16.8 秒（任务表里没有这个时长，是演出脚本的延时）"/>
+	<Property ID="CueLead" MS="2900" desc="出怪前多久发 on_task_wait（官服横幅 191.2 秒，在出怪前 2.9 秒）"/>
+</Object>

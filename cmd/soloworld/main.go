@@ -16,6 +16,7 @@ import (
 
 	"github.com/lizhanyin/9yin-server-go/internal/fssoloworld"
 	"github.com/lizhanyin/9yin-server-go/internal/logline"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 )
 
 // defaultINI 快照 game_world.ini 方言（BGserverCJ\Debug\game_world.ini）。
@@ -73,6 +74,12 @@ func main() {
 	flag.Parse()
 	logline.Install("world")
 	defer logline.Flush()
+
+	// 规则表对账打在最前头：没读到表 / 键缺 / 值坏 / 表值与代码缺省不同，启动日志里要看得见
+	// （数据根里现成的旧表会悄悄顶掉几个值——只换 exe、没跑 deploy.bat 的镜像步时）。
+	for _, line := range rule.Audit().Lines() {
+		fmt.Println(line)
+	}
 
 	data := []byte(defaultINI)
 	if *configPath != "" {

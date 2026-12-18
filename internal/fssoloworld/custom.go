@@ -27,7 +27,9 @@ package fssoloworld
 //	    guide.go）；
 //	950 新手帮助步骤完成 [950, 0, "<下一步>"]（回写 HelpStepID，guide.go）；
 //	943 兵录修改 [943, sub, item_id, "<兵器名>", num]（子消息 0 扩充上限，
-//	    binglu.go）。
+//	    binglu.go）；
+//	924 对时请求 [924, 客户端毫秒] → m294（客户端每秒一条；MessageDelay 的服务器时间
+//	    只靠它对表，游戏时钟每秒取它算年月日时分）。
 //
 // 帧下发与内存态优先于持久化：写 roleState 后尽力 sendRoleSave
 //（store 0x04），失败仅告警不断会话。
@@ -35,6 +37,7 @@ package fssoloworld
 import (
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
@@ -50,6 +53,7 @@ const (
 	clientCustomSetShortcut     int32 = 200
 	clientCustomRemoveShortcut  int32 = 201
 	clientCustomSitCross        int32 = 240
+	clientCustomMsgDelay        int32 = 924 // 对时请求（CLIENT_CUSTOMMSG_MSG_DELAY）
 	clientCustomMoveItem        int32 = 30
 	clientCustomUseItem         int32 = 31
 	clientCustomDeleteItem      int32 = 34
@@ -134,9 +138,9 @@ func (s *Server) clientActivity(pl *Player, frame []byte) bool {
 			s.absorbPlayerPosition(pl, pos)
 		}
 		// 67B 位移包＝停步 / 原地转向上报（state 4）：看得到我的人收一条停止记录（presence.go）；
-		// 别的态不转（腾空各态官服另有记录方言）。位移镜像照记（档位判落地；心跳与 m15 同样
-		// 不改空中态）；本人回显只对 m15 上报发（技能包里没有 67B 包，无样本）。被定在原地时
-		// 位置没收编，朝向镜像也不跟着报文走——不然放开了会朝着一个没走过的方向。
+		// 别的态不转（腾空各态官服另有记录方言）。位移镜像照记（档位判落地 / 走动中；心跳与 m15
+		// 同样不改空中态与走动中）；本人回显只对 m15 上报发（技能包里没有 67B 包，无样本）。被定
+		// 在原地时位置没收编，朝向镜像也不跟着报文走——不然放开了会朝着一个没走过的方向。
 		switch state := motionPacketState(frame); state {
 		case moveStateStop:
 			if rooted {
@@ -148,6 +152,7 @@ func (s *Server) clientActivity(pl *Player, frame []byte) bool {
 		case moveStateTakeoff, moveStateAir, moveStateMove, moveStateIdle:
 			s.notePlayerMotion(pl, state)
 		}
+		s.itemReadInterruptOnMotion(pl) // 读条中途走动 / 腾空：打断（itemuse.go；被定在原地时只记了停步，不会触发）
 		// 绑票：携带被绑者走到买家身边自动成交（offlineabduct.go）。
 		s.offlineAbductSaleCheck(pl)
 		return true
@@ -173,6 +178,9 @@ func (s *Server) dispatchCustom(pl *Player, message entergen.CustomInbound) {
 		return
 	}
 	switch id {
+	case clientCustomMsgDelay:
+		// 对时不要 roleState：官服离场（选角）前每条必答，缺了客户端的游戏时钟停在 0。
+		s.handleMsgDelay(pl, message)
 	case clientCustomSaveCustomizing:
 		s.handleCustomizingUpload(pl, message)
 	case clientCustomKeybindUpload:
@@ -904,4 +912,25 @@ func (s *Server) handleMoveType(pl *Player, message entergen.CustomInbound) {
 		return
 	}
 	s.trace("move type change -> %d client=%d (walk/run toggle; polarity pending)", mode, pl.Conn1)
+}
+
+// handleMsgDelay m924 对时请求 [924, 客户端毫秒] → m294 应答（entergen.TimeSyncReplyFrame）。
+// 官服每条必答（30 毫秒内）；本服此前一条不应答，客户端 MessageDelay 的服务器时间一直是 0，
+// 游戏时钟每秒算出「0 秒」就原样返回——界面的游戏时间卡在 00:00。
+func (s *Server) handleMsgDelay(pl *Player, message entergen.CustomInbound) {
+	var clientMs int64
+	if len(message.Values) > 1 {
+		switch message.Values[1].Type {
+		case 2:
+			clientMs = int64(message.Values[1].Int32)
+		case 3:
+			clientMs = message.Values[1].Int64
+		}
+	}
+	frame, err := entergen.TimeSyncReplyFrame(clientMs, time.Now())
+	if err != nil {
+		s.trace("time sync reply failed client=%d: %v", pl.Conn1, err)
+		return
+	}
+	s.sendToClient(pl, frame)
 }

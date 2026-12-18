@@ -241,10 +241,10 @@ func TestArrangeItemKeepsBoundStackApart(t *testing.T) {
 	}
 }
 
-// TestArrangeItemIgnoredDuringItemUseFlow 读条中整理：零应答、格位不动。读条尾段的
-// 解锁 / 删行帧按受理时的格号备好（itemuse.go）——3 格的钱袋受理时已扣，读条中
-// 整理会先把 5 格那行挪进 3 格，收尾的删行帧就删到它头上（客户端看着是银两没了、
-// 钱袋还在）。
+// TestArrangeItemIgnoredDuringItemUseFlow 读条中整理：零应答、格位不动。读条期间那一行还在
+// 背包里（读完才落定，扣件在读条结束段、按 Seq 重定位到行当下的格号），整理闸照旧关着
+// ——读条中格位不动，客户端行锁（LockStatus=1）指着的那一行不会被挪走；闸放开后 5 格那行
+// 才补进 3 格的空洞。
 func TestArrangeItemIgnoredDuringItemUseFlow(t *testing.T) {
 	useItemProduct(t)
 	f := newItemUseFixture(t)
@@ -259,12 +259,12 @@ func TestArrangeItemIgnoredDuringItemUseFlow(t *testing.T) {
 	f.take()
 
 	f.s.dispatchCustom(f.pl, arrangeMsg(2, 1, 1024))
-	if extra := f.take(); len(extra) != 0 || len(st.BagItems) != 3 || st.BagItems[2].Slot != 5 {
+	if extra := f.take(); len(extra) != 0 || len(st.BagItems) != 4 || st.BagItems[2].Slot != 3 || st.BagItems[3].Slot != 5 {
 		t.Fatalf("读条中整理应零应答、不挪行: frames=% x rows=%+v", extra, st.BagItems)
 	}
 	f.finish(t)
-	if tail := joined(f.take()); !bytes.Contains(tail, mustHex(t, "1902000300")) {
-		t.Fatalf("读条收尾应删在钱袋原来的 3 格上: % x", tail)
+	if tail := joined(f.take()); !bytes.Contains(tail, mustHex(t, "1902000300")) || len(st.BagItems) != 3 {
+		t.Fatalf("读条收尾应扣掉钱袋（原来的 3 格上）: % x rows=%+v", tail, st.BagItems)
 	}
 
 	// 读条结束闸放开：5 格那行补进 3 格的空洞。

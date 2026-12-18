@@ -48,6 +48,10 @@
       cap: { label: "设修炼上限（1–999 任意值，不能低于当前层）", args: [TEXT("已学招式 configID"), NUM("上限 1–999", 1, 999)] },
       learn: { label: "整套学会一套套路（没学的新学、已学的改到指定层；伴生隐藏招跟主招）", args: [TEXT("套路键或显示名（gm bot taolus 列全部套路；random 摇一套）"), OPT(ANY(NUM("层数 ≥ 1"), ENUM([["max", "各招满层"]]))) ] },
     })] },
+    { name: "neigong", usage: "gm neigong <who> list | learn <configID|书名> [层数|max]", desc: "内功：读数（行号 = View43 行 / 层 / 上限 / 是否运行内功）；learn 赋予一门内功（没学的新学、已学的改到指定层，修炼上限只抬不降；不改运行内功）", args: [WHO, SUB({
+      list: { label: "读数：已学内功的层与上限（行号 = View43 行；带「运行」的是当前运行内功）", args: [] },
+      learn: { label: "赋予一门内功（没学的新学、已学的改到指定层；经脉开通心法不算内功）", args: [TEXT("内功 configID 或显示名（gm ngbooks 列全部内功；重名的填 configID）"), OPT(ANY(NUM("层数 ≥ 1"), ENUM([["max", "满层"]]))) ] },
+    })] },
     { name: "flush", usage: "gm flush <who>", desc: "重放 ReadyFrames（帧对拍 / 客户端卡死恢复）", args: [WHO] },
     { name: "item", usage: "gm item <who> <configID> [amount] [viewID]", desc: "发放物品入包（0x19+0x18 成对推送，落档）", args: [WHO, ITEM, OPT(NUM("数量 1–9999", 1, 9999)), OPT(NUM("页 1–4", 1, 4))] },
     { name: "items", target: false, usage: "gm items <query> [viewID] [limit]", desc: "物品目录检索（行协议 configID|name|view|equipType|maxAmount）", args: [TEXT("关键字（- = 全量）"), OPT(NUM("页 0–4", 0, 4)), NUM("条数 1–300", 1, 300)] },

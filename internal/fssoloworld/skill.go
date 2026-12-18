@@ -47,6 +47,7 @@ import (
 
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/npcfeed"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 	"github.com/lizhanyin/9yin-server-go/internal/skilldata"
 )
 
@@ -87,13 +88,13 @@ const (
 
 // 出招锁缺省时长（抓包实测：普攻 473ms 收招；其余技能取流程包
 // LockBuffTime 或锁定包 LockSrcTime）。
-const (
-	defaultNormalLockMS = 500
+var (
+	defaultNormalLockMS = rule.Int("Skill", "DefaultNormalLockTime", "MS", 500, "普通技受理后的锁定时长缺省")
 	// rushDirectBandExtra 锁定技直收带 = castRange + 此值（抓包 2.41m 直收、
 	// 5.34m 暂存）。
-	rushDirectBandExtra = 0.5
+	rushDirectBandExtra = rule.Float("Skill", "RushDirectBandExtra", "Value", 0.5, "锁定技直收带 = castRange + 此值（抓包 2.41m 直收、 5.34m 暂存）")
 	// defaultQingGongPoint 轻功点上限/初值（登录面板 QingGongPoint=150）。
-	defaultQingGongPoint = 150
+	defaultQingGongPoint = rule.Int32("QingGong", "PoolBaseMax", "Value", 150, "轻功点上限/初值（登录面板 QingGongPoint=150）")
 )
 
 // combatNow 战斗会话时钟（冷却/闸门判定用；测试可替换）。收招等定时器
@@ -461,9 +462,9 @@ func (st *combatState) ensureVitals(pl *Player) {
 	if pl.roleState.CurMP > 0 {
 		mp = clampInt(pl.roleState.CurMP, 0, maxMP)
 	}
-	st.mp, st.mpReady, st.qinggong = mp, true, defaultQingGongPoint
+	st.mp, st.mpReady, st.qinggong = mp, true, int(defaultQingGongPoint)
 	// 高阶池登录置满（会话态，不存档）。
-	st.qinggongGJ = defaultQingGongPoint
+	st.qinggongGJ = int(defaultQingGongPoint)
 }
 
 // castLockMS 出招锁时长（CurSkillID 置位 → 收招；期间再按 → m707 9033）。

@@ -298,3 +298,13 @@ func TestUseItemRejectedWhileSitting(t *testing.T) {
 			st.BagItems, len(st.Skills), f.busy(), f.pl.sitting())
 	}
 }
+
+// TestSitRecoveryToleratesZeroTicks 打坐回满节拍数被规则表填成 0 时不做除法：按 1 拍回满。
+func TestSitRecoveryToleratesZeroTicks(t *testing.T) {
+	old := sitcrossFullRecoverySeconds
+	sitcrossFullRecoverySeconds = 0
+	defer func() { sitcrossFullRecoverySeconds = old }()
+	if sitRecoveryPerSecond(100) != 100 {
+		t.Fatalf("节拍数为 0 时每跳应回满（100），得到 %d", sitRecoveryPerSecond(100))
+	}
+}

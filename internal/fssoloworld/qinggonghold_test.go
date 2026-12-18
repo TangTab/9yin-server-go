@@ -287,12 +287,12 @@ func TestQingGongHoldShenXing(t *testing.T) {
 	pl.combat.mu.Lock()
 	pl.combat.qgRegenNextAt, pl.combat.qgRegenAcc = clock, 0
 	pl.combat.mu.Unlock()
-	clock = clock.Add((qgRegenTickSteps - 1) * qgRegenStepMS * time.Millisecond)
+	clock = clock.Add(time.Duration(qgRegenTickSteps-1) * time.Duration(qgRegenStepMS) * time.Millisecond)
 	s.CombatPump()
 	if got := qgNormalPool(pl); got != 126 {
 		t.Fatalf("一拍未到不应回复：轻功值 = %d，要 126", got)
 	}
-	clock = clock.Add(qgRegenStepMS * time.Millisecond)
+	clock = clock.Add(time.Duration(qgRegenStepMS) * time.Millisecond)
 	s.CombatPump()
 	if got := qgNormalPool(pl); got != 136 {
 		t.Fatalf("按住期间普通池应照拍 +10：轻功值 = %d，要 136", got)
@@ -497,7 +497,7 @@ func TestQingGongHoldDrainReducedToZero(t *testing.T) {
 	pl.combat.mu.Lock()
 	pl.combat.qgRegenNextAt, pl.combat.qgRegenAcc = clock, 0
 	pl.combat.mu.Unlock()
-	clock = clock.Add(qgRegenTickSteps * qgRegenStepMS * time.Millisecond)
+	clock = clock.Add(time.Duration(qgRegenTickSteps) * time.Duration(qgRegenStepMS) * time.Millisecond)
 	s.CombatPump()
 	if got := qgNormalPool(pl); got != 150 {
 		t.Fatalf("不扣点的状态在身普通池应照常回复（3 秒一拍 +10）：轻功值 = %d，要 150", got)

@@ -22,6 +22,7 @@ import (
 
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 )
 
 // C2S 邮件族自定义消息号（lua64-protocol-dict.md form_mail.lua 直读口径；
@@ -38,10 +39,10 @@ const (
 )
 
 // 邮箱/文案限值（Java applySendMail 校验同口径）。
-const (
-	mailBoxCap       = 50
-	mailTitleLimit   = 64
-	mailContentLimit = 1024
+var (
+	mailBoxCap       = rule.Int("post", "Post", "PostBoxMax", 50, "邮箱容量")
+	mailTitleLimit   = rule.Int("post", "Post", "TitleLimit", 64, "邮件标题长度上限")
+	mailContentLimit = rule.Int("post", "Post", "ContentLimit", 1024, "邮件正文长度上限")
 )
 
 // errBagPageFull 入包分类页满（gm item/邮件领附件共用哨兵）。

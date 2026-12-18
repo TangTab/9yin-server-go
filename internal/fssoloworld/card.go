@@ -46,15 +46,16 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/equipdata"
 	"github.com/lizhanyin/9yin-server-go/internal/itemdata"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 )
 
 // cardMaskBuffDuration 面具 buff 的名义时长：buff_static[18381] LifeTimeType=2（永久 /
 // 特殊），客户端不会因到期摘面具；m169 仍要带到期毫秒（游戏纪元），给足够长即可。
-const cardMaskBuffDuration = 3650 * 24 * time.Hour
+var cardMaskBuffDuration = rule.Duration("Player", "CardMaskBuffDuration", "MS", 3650*24*time.Hour, "面具卡牌 buff 的生命期")
 
 // cardMaxEquipped 穿戴中卡牌数上限（客户端面板按类一槽，正常到不了；防畸形包把
 // UseCardRec / 外观合成撑大）。
-const cardMaxEquipped = 32
+var cardMaxEquipped = rule.Int("Player", "CardMaxEquipped", "Value", 32, "卡牌同时装备的上限")
 
 // ---- 会话态 ----
 

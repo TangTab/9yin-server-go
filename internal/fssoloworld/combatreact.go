@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 )
 
 // hitSpec 一次有效命中在 m24 17 之外还要发的帧（按技能），外加施放期间的
@@ -96,7 +97,7 @@ func hitSpecOf(skill string) hitSpec {
 
 // comboWindow 连击计数窗口：两击间隔不超过它则累计。女号包全包 190 次相邻
 // m24[自己,10,n]：延续的最长间隔 1.925s，重置的最短间隔 2.037s。
-const comboWindow = 2 * time.Second
+var comboWindow = rule.Duration("FightAttribute", "ComboWindow", "MS", 2*time.Second, "连击计数窗口：两击间隔不超过它则累计")
 
 // comboHitLocked 记一次有效命中并累计连击（超窗先归零），返回连击数是否
 // 刷新了最高纪录。调用方持 combatState.mu。

@@ -28,6 +28,7 @@ import (
 	"strings"
 
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 )
 
 const (
@@ -38,10 +39,13 @@ const (
 	// npcTurnRotate 原地转身记录的转向槽：官服迟谷 #4038 rotate=25.13（8π），号取最短
 	// 转向的方向（打手 #3396：1.17 → 5.50 顺时针，rotate=-25.13）。
 	npcTurnRotate = float32(8 * math.Pi)
+)
+
+var (
 	// npcFaceEpsilon 朝向变化小于这个弧度不算转身。
-	npcFaceEpsilon = 0.05
+	npcFaceEpsilon = rule.Float("Npc", "FaceEpsilon", "Value", 0.05, "朝向变化小于这个弧度不算转身")
 	// npcSpeedUnit 战斗行 RunSpeed / WalkSpeed 的单位（四分之一米每秒）。
-	npcSpeedUnit = 4.0
+	npcSpeedUnit = rule.Float("Npc", "SpeedUnit", "Value", 4.0, "战斗行 RunSpeed / WalkSpeed 的单位（四分之一米每秒）")
 )
 
 // npcFixed 模板标了固定不动（Fixed>0）。调用方持 f.mu。

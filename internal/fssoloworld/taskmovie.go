@@ -44,6 +44,7 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/eventbus"
 	"github.com/lizhanyin/9yin-server-go/internal/npcfeed"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 	"github.com/lizhanyin/9yin-server-go/internal/taskdata"
 )
 
@@ -56,7 +57,7 @@ const (
 
 // npcTaskMovieTimeout 影像在途态的超时兜底：客户端一直不上报结束时到点自动
 // 收尾（官服最长的 472 约 62 秒，留足余量；测试可调短）。
-var npcTaskMovieTimeout = 3 * time.Minute
+var npcTaskMovieTimeout = rule.Duration("Task", "MovieTimeout", "MS", 3*time.Minute, "剧情影像播放的超时")
 
 // taskMovieState 一次任务影像的在途态（Player.taskMovie；nil＝没有影像）。
 type taskMovieState struct {

@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- edited with XMLSpy v2010 (http://www.altova.com) by wangshuai (MiZE) -->
+<Object>
+	<!--elementhurtPOPara 附加元素伤害系数1
+	elementhurtPTPara 附加元素伤害系数2
+	cureCritPara 恢复法术暴击系数
+
+    
+    MaxDodgeRate1 等级差>=30级时使用的闪避率
+    MaxDodgeRate2 30>等级差>=10级时使用的闪避率
+    MaxDodgeRate 等级差<10级时的闪避率上限
+    MaxMagDodgeRate1 等级差>=30级时使用的法术躲避率
+    MaxMagDodgeRate2 30>等级差>=10级时使用的法术躲避率 
+    MaxMagDodgeRate 等级差<10级时的法术躲避率上限 
+    MaxCritRate 暴击率上限
+    MaxMagCritRate 法术暴击率上限
+    GuardDecayRate1 等级差>=30级时使用的护甲减免率衰减系数
+    GuardDecayRate2 30>等级差>=10级时使用的护甲减免率衰减系数
+    AllresistDecayRate1 等级差>=30级时使用的法术减伤率衰减系数
+    AllresistDecayRate2 30>等级差>=10级时使用的法术减伤率衰减系数
+    MaxGuardRateProb 护甲伤害减免率上限
+    MaxAllResistProb 法术减伤率上限
+-->
+	<Property ID="ElementhurtPOPara" AttributeValue="0.00093"/>
+	<Property ID="ElementhurtPTPara" AttributeValue="0.00093"/>
+	<Property ID="CureCritPara" AttributeValue="0.5"/>
+	<Property ID="MaxDodgeRate1" AttributeValue="0.8"/>
+	<Property ID="MaxDodgeRate2" AttributeValue="0.6"/>
+	<Property ID="MaxDodgeRate" AttributeValue="0.6"/>
+	<Property ID="MaxMagDodgeRate1" AttributeValue="0.8"/>
+	<Property ID="MaxMagDodgeRate2" AttributeValue="0.6"/>
+	<Property ID="MaxMagDodgeRate" AttributeValue="0.6"/>
+	<Property ID="MaxCritRate" AttributeValue="0.8"/>
+	<Property ID="MaxMagCritRate" AttributeValue="0.8"/>
+	<Property ID="GuardDecayRate1" AttributeValue="0"/>
+	<Property ID="GuardDecayRate2" AttributeValue="0"/>
+	<Property ID="AllresistDecayRate1" AttributeValue="0"/>
+	<Property ID="AllresistDecayRate2" AttributeValue="0"/>
+	<Property ID="MaxGuardRateProb" AttributeValue="0.8"/>
+	<Property ID="MaxAllResistProb" AttributeValue="0.8"/>
+	<Property ID="HitSPGain" Value="2" desc="打人命中一次（对方没格挡）攻击者得怒：打怪时战意与它成对同值（官服 FP/SP 成对帧，恒 +2；gainSPLocked），玩家打玩家只管怒（战意另见 pvpAggressorFocus）"/>
+	<Property ID="HitTakenSPGain" Value="1" desc="被打且没格挡一次，受击者得的怒气"/>
+	<Property ID="ParryTakenSPGain" Value="2" desc="被打时格挡住一次，受击者得的怒气"/>
+	<Property ID="ParryFocusGain" Value="2" desc="招架成功一次受击者得战意（官服 225.883 / 2911.011：FP+2）"/>
+	<Property ID="ParryValuePerHit" Value="5" desc="招架一次掉 5 点耐力（72 → 67）"/>
+	<Property ID="PlayerLeaveFight" MS="3000" desc="玩家脱战：最后一次战斗活动这么久后退警戒态、怒气清零"/>
+	<Property ID="PlayerCalmDelay" MS="5000" desc="对手还活着时玩家保持战斗态；战斗活动停满这么久删关系行"/>
+	<Property ID="ParryFactor" Value="0.1" desc="招架穿透比（引擎回退面；Lua 引擎内同值）"/>
+	<Property ID="CombatPumpStep" MS="50" desc="战斗事件泵节拍"/>
+	<Property ID="MaxSPBase" Value="50" desc="怒气上限基值（面板 MaxSP ≤ 0 时的回落）"/>
+	<Property ID="MatchSameCamp" Value="0.2" desc="五行匹配乘区：同阵 +20%（异阵 0）"/>
+	<Property ID="MatchWithTaiji" Value="0.16" desc="五行匹配乘区：任一方带太极 +16%"/>
+	<Property ID="ArmorPiercePerPoint" Value="10" desc="1 点破防忽视多少点外防（攻略 1:10）"/>
+	<Property ID="ComboWindow" MS="2000" desc="连击计数窗口：两击间隔不超过它则累计"/>
+	<Property ID="ParrySlowFactor" Value="0.3" desc="持架时移动速度系数（剩 30%）"/>
+	<Property ID="ParryRunAddFactor" Value="-0.7" desc="持架时 RunSpeedAdd 的比例（−70%）"/>
+	<Property ID="ParryUpSpeedDelta" Value="-1" desc="持架时 ParryUpSpeedAdd 的战斗态差"/>
+	<Property ID="ParryUpSpeedIdleDelta" Value="-3" desc="持架时 ParryUpSpeedAdd 的非战斗态差"/>
+	<Property ID="ParryDrainRatioPerSecond" Value="0.01" desc="战斗中持架每秒扣掉的招架值（上限的 1%）"/>
+	<Property ID="ParryPenetration" Value="0.1" desc="招架穿透比：多行伤害聚合路径里后加的平加同样吃招架"/>
+	<Property ID="SitcrossFullRecoverySeconds" Value="10" desc="打坐回满节拍数：每跳回复 ceil(上限 / 它)"/>
+</Object>

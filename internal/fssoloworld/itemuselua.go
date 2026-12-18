@@ -113,12 +113,13 @@ func (s *Server) luaBagItemHandleBySeq(pl *Player, seq int64) script.Handle {
 }
 
 // luaItemUseAtFinish 脚本物品带读条时的读条结束段：返回 nil＝不是这种情形（调用方
-// 照常在受理时落定）。非 nil 时受理处不跑效果、不扣件、不起冷却，读条结束
-// （finishItemUse）再跑：（属性修改包脚本先按此刻的状态复核，itempropmodify.go
+// 照常在受理时落定——只剩瞬时使用）。非 nil 时受理处不跑效果、不扣件、不起冷却、不绑，
+// 读条结束（finishItemUse）再跑：（属性修改包脚本先按此刻的状态复核，itempropmodify.go
 // propModifyRecheck——读条期间修炼位换了 / 灌满了的作废并回文案）on_use 效果帧 →
-// 冷却行 → 扣件（脚本自扣过的不再扣）；on_use 跑不起来或出错且没扣件 → 整次作废
-// （不发效果帧、不扣件、不起冷却）。连续使用（count > 1）时一件一条读条流，这里
-// 只管这一件——没扣件就不会接下一件（finishItemUse）。
+// 使用绑定（效果落定即绑，同步帧排在扣件帧之前）→ 冷却行 → 扣件（脚本自扣过的不再扣）；
+// on_use 跑不起来或出错且没扣件 → 整次作废（不发效果帧、不扣件、不起冷却、不绑）。读条
+// 中途走动 / 腾空打断（itemuse.go interruptItemUse）时这一段不跑，同样作废。连续使用
+// （count > 1）时一件一条读条流，这里只管这一件——没扣件就不会接下一件（finishItemUse）。
 func (s *Server) luaItemUseAtFinish(pl *Player, item rolestate.BagItem, plan *itemUsePlan,
 	readBar bool, category, coolDownMS int, nowMS int64) func() [][]byte {
 	if plan.lua == "" || !readBar {
@@ -140,6 +141,7 @@ func (s *Server) luaItemUseAtFinish(pl *Player, item rolestate.BagItem, plan *it
 			return nil
 		}
 		out := b.frames
+		out = append(out, s.bindUseCommittedBySeq(pl, item.Seq)...)
 		if category > 0 && coolDownMS > 0 {
 			out = append(out, s.startItemCooldown(pl, category, coolDownMS, nowMS)...)
 		}

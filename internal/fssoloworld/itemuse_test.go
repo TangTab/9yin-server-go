@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/mpq/res"
@@ -141,13 +142,9 @@ func TestUseItemSkillBookOfficialDialect(t *testing.T) {
 		!bytes.Equal(accept[3], playerPropFrame(t, "State", entergen.StringValue("life_ss_01"))) {
 		t.Errorf("State 帧应 stand → life_ss_01（功能包 118）: % x | % x", accept[2], accept[3])
 	}
-	// 状态在受理时落定：学会招式、扣件、读条进行中。
-	if len(st.Skills) != 1 || st.Skills[0].ConfigID != "CS_base_pgd01" || st.Skills[0].StaticData != 5459 ||
-		st.Skills[0].ItemType != 1000 || st.Skills[0].Level != 1 {
-		t.Fatalf("武学书应学会 CS_base_pgd01: %+v", st.Skills)
-	}
-	if len(st.BagItems) != 0 || !f.busy() {
-		t.Fatalf("应扣件并置读条态: bag=%+v busy=%t", st.BagItems, f.busy())
+	// 受理时只起读条：学会 / 扣件都还没落定（读完才落定），读条进行中。
+	if len(st.Skills) != 0 || len(st.BagItems) != 1 || !f.busy() {
+		t.Fatalf("受理时不应落定: skills=%+v bag=%+v busy=%t", st.Skills, st.BagItems, f.busy())
 	}
 	// 读条中再按：静默。
 	f.s.dispatchCustom(f.pl, useMsg(2, 6, 1))
@@ -158,6 +155,14 @@ func TestUseItemSkillBookOfficialDialect(t *testing.T) {
 	tail := f.take()
 	if len(tail) != 12 {
 		t.Fatalf("尾段帧数 %d want 12: % x", len(tail), tail)
+	}
+	// 读完落定：学会招式、扣件。
+	if len(st.Skills) != 1 || st.Skills[0].ConfigID != "CS_base_pgd01" || st.Skills[0].StaticData != 5459 ||
+		st.Skills[0].ItemType != 1000 || st.Skills[0].Level != 1 {
+		t.Fatalf("武学书应学会 CS_base_pgd01: %+v", st.Skills)
+	}
+	if len(st.BagItems) != 0 || f.busy() {
+		t.Fatalf("读完应扣件并清读条态: bag=%+v busy=%t", st.BagItems, f.busy())
 	}
 	if !bytes.Equal(tail[0], mustHex(t, officialFlowEnd)) {
 		t.Errorf("m26 不符官服: % x", tail[0])
@@ -243,11 +248,15 @@ func useItemProduct(t *testing.T) string {
 	write("ItemUse.xml", `<Object>
 	<Property ID="money_bag" script="CapitalItem" ItemType="37" ViewID="1" Name="钱袋" FuncPack="1" CapitalType="1" CapitalValue="500" CoolDownCategory="24001" CoolDownTime="1000" MaxAmount="1"/>
 	<Property ID="inst_money" script="CapitalItem" ItemType="37" ViewID="1" Name="散碎银两" FuncPack="2" CapitalType="1" CapitalValue="50"/>
+	<Property ID="slow_money" script="CapitalItem" ItemType="37" ViewID="1" Name="慢钱袋" FuncPack="1" CapitalType="1" CapitalValue="50"/>
 	<Property ID="gold_bag" script="CapitalItem" ItemType="37" ViewID="1" Name="金袋" FuncPack="1" CapitalType="2" CapitalValue="10"/>
 	<Property ID="box_x" script="BoxItem" ItemType="2102" ViewID="1" Name="礼盒" FuncPack="1" DropID="drop_x"/>
 	<Property ID="task_mark" script="ToolItem" ItemType="1200" ViewID="4" Name="星图"/>
+	<Property ID="long_money" script="CapitalItem" ItemType="37" ViewID="1" Name="慢读条钱袋" FuncPack="5" CapitalType="1" CapitalValue="500" CoolDownCategory="24001" CoolDownTime="1000" MaxAmount="5"/>
+	<Property ID="long_slow" script="CapitalItem" ItemType="37" ViewID="1" Name="慢读条小钱袋" FuncPack="5" CapitalType="1" CapitalValue="50" MaxAmount="10"/>
 </Object>`)
-	write("item_func_static.xml", `<Object><Property ID="1" PrepareTime="1000"/><Property ID="2"/></Object>`)
+	// 功能包 5＝一小时的长读条：读条中途要多走几步的用例用（真实定时器在这期间不会到点）。
+	write("item_func_static.xml", `<Object><Property ID="1" PrepareTime="1000"/><Property ID="2"/><Property ID="5" PrepareTime="3600000"/></Object>`)
 	t.Setenv("NINEYIN_ITEM_XML", dir)
 	resetItemCatalog()
 	return dir
@@ -278,14 +287,15 @@ func TestUseItemMoneyBagAndCooldown(t *testing.T) {
 		!bytes.Equal(accept[2], playerPropFrame(t, "State", entergen.StringValue("stand"))) {
 		t.Fatalf("钱袋受理帧异常（%d 帧）: % x", len(accept), accept)
 	}
-	if st.Money != 500 || len(st.BagItems) != 3 || !f.busy() {
+	// 受理时只起读条：入账 / 冷却 / 扣件都还没落定（读完才落定）。
+	if st.Money != 0 || len(st.BagItems) != 4 || !f.busy() {
 		t.Fatalf("受理后状态异常: money=%d bag=%+v busy=%t", st.Money, st.BagItems, f.busy())
 	}
 	f.pl.combat.mu.Lock()
 	rows := len(f.pl.combat.cooldowns)
 	f.pl.combat.mu.Unlock()
-	if rows != 1 {
-		t.Fatalf("应写 1 行冷却，得 %d", rows)
+	if rows != 0 {
+		t.Fatalf("受理时不应写冷却，得 %d 行", rows)
 	}
 	f.finish(t)
 	tail := f.take()
@@ -297,6 +307,15 @@ func TestUseItemMoneyBagAndCooldown(t *testing.T) {
 		tail[4][0] != 0x11 || tail[5][0] != 0x13 || tail[8][0] != 0x13 ||
 		!bytes.Equal(tail[9], mustHex(t, "1902000300")) || !bytes.Equal(tail[10], mustHex(t, "19ae000300")) {
 		t.Fatalf("钱袋尾段帧异常（%d 帧）: % x", len(tail), tail)
+	}
+	if st.Money != 500 || len(st.BagItems) != 3 || f.busy() {
+		t.Fatalf("读条结束后应入账扣件: money=%d bag=%+v busy=%t", st.Money, st.BagItems, f.busy())
+	}
+	f.pl.combat.mu.Lock()
+	rows = len(f.pl.combat.cooldowns)
+	f.pl.combat.mu.Unlock()
+	if rows != 1 {
+		t.Fatalf("读条结束应写 1 行冷却，得 %d", rows)
 	}
 	// 冷却行四格：类别 24001（int 格）→ 起 → 止（i64）→ 队 0xFFFF。
 	if !bytes.Contains(tail[5], mustHex(t, "c15d0000")) || !bytes.Contains(tail[8], mustHex(t, "ffff")) {
@@ -315,11 +334,14 @@ func TestUseItemMoneyBagAndCooldown(t *testing.T) {
 	}
 	f.pl.combat.mu.Unlock()
 	f.s.dispatchCustom(f.pl, useMsg(2, 4, 1))
-	if extra := f.take(); len(extra) != 3 || st.Money != 1000 || len(st.BagItems) != 2 {
-		t.Fatalf("冷却过期应放行: frames=%d money=%d bag=%d", len(extra), st.Money, len(st.BagItems))
+	if extra := f.take(); len(extra) != 3 || st.Money != 500 || len(st.BagItems) != 3 || !f.busy() {
+		t.Fatalf("冷却过期应放行（先起读条）: frames=%d money=%d bag=%d busy=%t", len(extra), st.Money, len(st.BagItems), f.busy())
 	}
 	f.finish(t)
 	f.take()
+	if st.Money != 1000 || len(st.BagItems) != 2 || f.busy() {
+		t.Fatalf("冷却过期那一袋读完应入账扣件: money=%d bag=%d busy=%t", st.Money, len(st.BagItems), f.busy())
+	}
 
 	// 拒绝面：金袋（币种未建模）/礼盒（开出物不在目录）/无行/畸形——零应答。
 	for _, msg := range []entergen.CustomInbound{useMsg(2, 5, 1), useMsg(2, 6, 1), useMsg(2, 9, 1),
@@ -343,7 +365,7 @@ func TestUseItemMoneyBagAndCooldown(t *testing.T) {
 
 // 空中不能使用带读条的物品（useItemOnce 的空中闸）：钱袋（PrepareTime=1000）
 // 起跳后右键 → 零应答、不读条、不扣件、不写冷却；停步落地后放行。瞬时物品
-//（inst_money，功能包无 PrepareTime）空中照常受理。
+// （inst_money，功能包无 PrepareTime）空中照常受理。
 func TestUseItemAirborneGate(t *testing.T) {
 	useItemProduct(t)
 	f := newItemUseFixture(t)
@@ -382,6 +404,230 @@ func TestUseItemAirborneGate(t *testing.T) {
 	if st.Money != 550 || len(st.BagItems) != 0 {
 		t.Fatalf("落地受理后应入账扣件: money=%d bag=%+v", st.Money, st.BagItems)
 	}
+}
+
+// 移动中不能使用带读条的物品（useItemOnce 的移动闸；2026-12-17 用户口径「移动和在空中
+// （跳跃等）不能使用任何需要走进度的物品」）。地面走上报（官服 659.368 之前的上报形）之后
+// 右键 → 零应答、不读条、不扣件、不写冷却；连走中夹着的静止心跳不算停；停步上报之后放行；
+// 同在走动瞬时物品不受限；行走上报过了时效还没停步按已停（切图 / 传送吞了停步的兜底）；
+// 位置没被收编的停步上报照样清走动中、行走上报不记。读条中途走动的打断见
+// TestUseItemReadInterrupt。
+func TestUseItemMovingGate(t *testing.T) {
+	useItemProduct(t)
+	f := newItemUseFixture(t)
+	st := &f.pl.roleState
+	st.BagItems = []rolestate.BagItem{
+		{Slot: 3, ConfigID: "money_bag", ItemType: 37, ViewID: 1, Amount: 1, MaxAmount: 1, Seq: 1},
+		{Slot: 5, ConfigID: "slow_money", ItemType: 37, ViewID: 1, Amount: 3, MaxAmount: 10, Seq: 5},
+		{Slot: 7, ConfigID: "inst_money", ItemType: 37, ViewID: 1, Amount: 1, Seq: 9},
+	}
+	cooldownRows := func() int {
+		f.pl.combat.mu.Lock()
+		defer f.pl.combat.mu.Unlock()
+		return len(f.pl.combat.cooldowns)
+	}
+	// 地面走：带读条的被拦下。
+	f.s.handleMovementUpload(f.pl, rushWalkUpload(0x00000F01, 10, 2, 3, 12, 3, 4.1, 1.57))
+	f.take()
+	if !f.s.playerMoving(f.pl) || !f.s.playerInMotion(f.pl) || f.s.playerAirState(f.pl) {
+		t.Fatalf("地面走上报后应记走动中: moving=%t air=%t", f.s.playerMoving(f.pl), f.s.playerAirState(f.pl))
+	}
+	f.s.dispatchCustom(f.pl, useMsg(2, 3, 1))
+	if frames := f.take(); len(frames) != 0 || f.busy() || st.Money != 0 {
+		t.Fatalf("走动中使用带读条物品应零应答不动状态: frames=%d busy=%t money=%d", len(frames), f.busy(), st.Money)
+	}
+	if rows := cooldownRows(); rows != 0 {
+		t.Fatalf("走动中拒绝不应写冷却: %d 行", rows)
+	}
+	// 连走中夹着的静止心跳（state 5）不算停：仍拒。
+	f.s.handleMovementUpload(f.pl, rushIdleUpload(0x00005000, 10.5, 2, 3))
+	f.take()
+	f.s.dispatchCustom(f.pl, useMsg(2, 3, 1))
+	if frames := f.take(); len(frames) != 0 || f.busy() || st.Money != 0 || !f.s.playerMoving(f.pl) {
+		t.Fatalf("心跳不改走动中，仍应拒绝: frames=%d busy=%t money=%d moving=%t", len(frames), f.busy(), st.Money, f.s.playerMoving(f.pl))
+	}
+	// 同在走动，瞬时物品不受限：入账 + 扣件对即发。
+	f.s.dispatchCustom(f.pl, useMsg(2, 7, 1))
+	if instant := f.take(); len(instant) != 3 || st.Money != 50 || f.busy() {
+		t.Fatalf("走动中瞬时使用应受理（3 帧入账＋扣件对）: %d 帧 money=%d", len(instant), st.Money)
+	}
+	// 停步：放行，读条结束入账扣件。
+	f.s.handleMovementUpload(f.pl, rushStopUpload(0x00000700, 12, 2, 3, 1.2))
+	f.take()
+	if f.s.playerMoving(f.pl) || f.s.playerInMotion(f.pl) {
+		t.Fatal("停步上报后不应再判在动")
+	}
+	f.s.dispatchCustom(f.pl, useMsg(2, 3, 1))
+	if accept := f.take(); len(accept) != 3 || !f.busy() {
+		t.Fatalf("停步后应受理（m25＋行锁＋State 三帧）: %d 帧 busy=%t", len(accept), f.busy())
+	}
+	f.finish(t)
+	f.take()
+	if st.Money != 550 || len(st.BagItems) != 1 {
+		t.Fatalf("停步受理后应入账扣件: money=%d bag=%+v", st.Money, st.BagItems)
+	}
+
+	// 行走上报过了时效还没停步：按已停放行（先走起来，再把上报时间拨旧）。
+	f.s.handleMovementUpload(f.pl, rushWalkUpload(0x00000F01, 12, 2, 3, 20, 3, 4.1, 1.57))
+	f.take()
+	if !f.s.playerMoving(f.pl) || !f.s.playerInMotion(f.pl) {
+		t.Fatal("行走上报后应记走动中")
+	}
+	f.pl.move.moveAt = time.Now().Add(-movingStaleWindow - time.Second)
+	if f.s.playerMoving(f.pl) || f.s.playerInMotion(f.pl) {
+		t.Fatal("行走上报过了时效应按已停")
+	}
+	f.s.dispatchCustom(f.pl, useMsg(2, 5, 1))
+	if accept := f.take(); len(accept) != 3 || !f.busy() {
+		t.Fatalf("过了时效应受理: %d 帧 busy=%t", len(accept), f.busy())
+	}
+	f.finish(t)
+	f.take()
+	if st.Money != 600 || st.BagItems[0].Amount != 2 {
+		t.Fatalf("过了时效受理后应入账扣件: money=%d bag=%+v", st.Money, st.BagItems)
+	}
+
+	// 位置没被收编的停步上报（越界；定身 / 切图在途走同一分支）照样清走动中；位置没被收编
+	// 的行走上报不记。
+	f.s.handleMovementUpload(f.pl, rushWalkUpload(0x00000F01, 12, 2, 3, 20, 3, 4.1, 1.57))
+	f.take()
+	if !f.s.playerMoving(f.pl) {
+		t.Fatal("行走上报后应记走动中")
+	}
+	f.s.handleMovementUpload(f.pl, rushStopUpload(0x00000700, 99999, 2, 3, 1.2))
+	f.take()
+	if f.s.playerMoving(f.pl) || f.s.playerInMotion(f.pl) {
+		t.Fatal("位置没被收编的停步上报也应清走动中")
+	}
+	f.s.handleMovementUpload(f.pl, rushWalkUpload(0x00000F01, 99999, 2, 3, 20, 3, 4.1, 1.57))
+	f.take()
+	if f.s.playerMoving(f.pl) {
+		t.Fatal("位置没被收编的行走上报不应记走动中")
+	}
+	f.s.dispatchCustom(f.pl, useMsg(2, 5, 1))
+	if accept := f.take(); len(accept) != 3 || !f.busy() {
+		t.Fatalf("停步后应受理: %d 帧 busy=%t", len(accept), f.busy())
+	}
+	f.finish(t)
+	f.take()
+	if st.Money != 650 || len(st.BagItems) != 1 || st.BagItems[0].Amount != 1 {
+		t.Fatalf("末件应入账扣件: money=%d bag=%+v", st.Money, st.BagItems)
+	}
+}
+
+// 读条中途走动 / 腾空打断（2026-12-17 用户裁决「打断」）：读条物品的效果读完才落定，受理时只发
+// m25 / 行锁 / State。读条中人走动（m15 地面走 / 起跳 / 67B 行走包）→ 只补收尾三帧（m26 →
+// State="" → 行解锁），效果 / 冷却 / 扣件都不发生，连用的后几件不作；停步、静止心跳、位置没被
+// 收编的行走上报（定身 / 切图在途 / 越界）不打断，读完照常落定。
+func TestUseItemReadInterrupt(t *testing.T) {
+	useItemProduct(t)
+	f := newItemUseFixture(t)
+	st := &f.pl.roleState
+	// 一小时的长读条（功能包 5）：这条用例每一步之间要走好几拍位移上报，真实定时器不能在这期间到点。
+	st.BagItems = []rolestate.BagItem{
+		{Slot: 3, ConfigID: "long_money", ItemType: 37, ViewID: 1, Amount: 2, MaxAmount: 5, Seq: 1},
+		{Slot: 5, ConfigID: "long_slow", ItemType: 37, ViewID: 1, Amount: 3, MaxAmount: 10, Seq: 5},
+	}
+	cooldownRows := func() int {
+		f.pl.combat.mu.Lock()
+		defer f.pl.combat.mu.Unlock()
+		return len(f.pl.combat.cooldowns)
+	}
+	// 受理：只起读条（m25＋行锁＋State 三帧），效果 / 冷却 / 扣件 / 连用申报都还没落定。
+	start := func(slot, count int32, wantMoney int64, wantSlow, wantRows int) {
+		t.Helper()
+		f.s.dispatchCustom(f.pl, useMsg(2, slot, count))
+		accept := f.take()
+		if len(accept) != 3 || accept[0][0] != 0x1E || !f.busy() {
+			t.Fatalf("受理应只起读条三帧: %d 帧 busy=%t", len(accept), f.busy())
+		}
+		if st.Money != wantMoney || len(st.BagItems) != 2 || st.BagItems[1].Amount != wantSlow || cooldownRows() != wantRows {
+			t.Fatalf("受理时不应落定: money=%d bag=%+v 冷却=%d 行", st.Money, st.BagItems, cooldownRows())
+		}
+	}
+	// 打断：这一拍只多出收尾三帧（位移回显 0x21 之后），读条态清掉、什么都没落定。
+	interrupted := func(slot int32, wantMoney int64, wantSlow, wantRows int) {
+		t.Helper()
+		frames := f.take()
+		want := [][]byte{mustHex(t, officialFlowEnd), playerPropFrame(t, "State", entergen.StringValue(""))}
+		if unlock, err := useItemLockFrame(2, slot, 0); err == nil {
+			want = append(want, unlock)
+		}
+		if got := frameSequenceIndex(frames, want); got < 0 {
+			t.Fatalf("打断应补收尾三帧（m26 → State=\"\" → 行解锁）: % x", frames)
+		}
+		if f.busy() || st.Money != wantMoney || len(st.BagItems) != 2 || st.BagItems[1].Amount != wantSlow || cooldownRows() != wantRows {
+			t.Fatalf("打断后什么都不能落定: busy=%t money=%d bag=%+v 冷却=%d 行", f.busy(), st.Money, st.BagItems, cooldownRows())
+		}
+	}
+	stop := func() {
+		t.Helper()
+		f.s.handleMovementUpload(f.pl, rushStopUpload(0x00000700, 2, 2, 3, 0))
+		f.take()
+		if f.s.playerInMotion(f.pl) {
+			t.Fatal("停步上报后不应再判在动")
+		}
+	}
+
+	// 停步 / 静止心跳不打断：读完落定（入账 + 冷却 + 扣件）。
+	start(3, 1, 0, 3, 0)
+	stop()
+	f.s.handleMovementUpload(f.pl, rushIdleUpload(0x00005000, 2, 2, 3))
+	f.take()
+	if !f.busy() {
+		t.Fatal("停步 / 心跳不应打断读条")
+	}
+	f.finish(t)
+	f.take()
+	if st.Money != 500 || st.BagItems[0].Amount != 1 || cooldownRows() != 1 {
+		t.Fatalf("读完应落定: money=%d bag=%+v 冷却=%d 行", st.Money, st.BagItems, cooldownRows())
+	}
+
+	// 连用 3 件，第 1 条读条中途地面走：打断，这一件与后两件都不作。
+	start(5, 3, 500, 3, 1)
+	f.s.handleMovementUpload(f.pl, rushWalkUpload(0x00000F01, 2, 2, 3, 12, 3, 4.1, 1.57))
+	interrupted(5, 500, 3, 1)
+
+	// 起跳打断。
+	stop()
+	start(5, 1, 500, 3, 1)
+	f.s.handleMovementUpload(f.pl, rushTakeoffUpload(0xA0002A03, 2, 2.5, 3, 12, 3, 4))
+	interrupted(5, 500, 3, 1)
+
+	// 67B 位移包的行走上报同样打断。
+	f.s.handleMovementUpload(f.pl, rushStopUpload(0x00000700, 2, 2, 3, 0))
+	f.take()
+	start(5, 1, 500, 3, 1)
+	f.s.clientActivity(f.pl, motionPacketOf(moveStateMove, 2.5, 2, 3, 0))
+	interrupted(5, 500, 3, 1)
+
+	// 位置没被收编的行走上报（越界；定身 / 切图在途走同一分支）不打断：读完照常落定。
+	stop()
+	start(5, 1, 500, 3, 1)
+	f.s.handleMovementUpload(f.pl, rushWalkUpload(0x00000F01, 99999, 2, 3, 20, 3, 4.1, 1.57))
+	f.take()
+	if !f.busy() {
+		t.Fatal("位置没被收编的行走上报不应打断读条")
+	}
+	f.finish(t)
+	f.take()
+	if st.Money != 550 || st.BagItems[1].Amount != 2 {
+		t.Fatalf("没被打断的读条读完应落定: money=%d bag=%+v", st.Money, st.BagItems)
+	}
+}
+
+// frameSequenceIndex frames 里 want 这一段连续帧首次出现的下标（没有 -1）。
+func frameSequenceIndex(frames, want [][]byte) int {
+outer:
+	for i := 0; i+len(want) <= len(frames); i++ {
+		for j, frame := range want {
+			if !bytes.Equal(frames[i+j], frame) {
+				continue outer
+			}
+		}
+		return i
+	}
+	return -1
 }
 
 // 堆叠余量：扣 1 件 = 0x19 + 0x18（减堆），行保留。

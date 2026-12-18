@@ -52,18 +52,22 @@ func TestUseItemQingGongBookLearns(t *testing.T) {
 	if !bytes.Equal(accept[0], mustHex(t, officialUseFlow)) {
 		t.Errorf("m25 读条流不符官服: % x", accept[0])
 	}
-	// 状态在受理时落定：类别入集（只入类别集）、扣件、读条进行中。
+	// 受理时只起读条：类别、扣件都还没落定（读完才落定），读条进行中。
+	if qingGongKnown(st, "qinggong_18") || len(st.QingGongCategories) != 0 || len(st.BagItems) != 1 || !f.busy() {
+		t.Fatalf("受理时不应落定: 类别=%v bag=%+v busy=%t", st.QingGongCategories, st.BagItems, f.busy())
+	}
+	f.finish(t)
+	tail := f.take()
+	// 读完落定：类别入集（只入类别集）、扣件。
 	if !qingGongKnown(st, "qinggong_18") || len(st.QingGongCategories) != 1 {
 		t.Fatalf("应习得 qinggong_18: 类别=%v", st.QingGongCategories)
 	}
 	if len(st.QingGongSkills) != 0 {
 		t.Fatalf("学类别书不应往 View46 实例集里写: %v", st.QingGongSkills)
 	}
-	if len(st.BagItems) != 0 || !f.busy() {
-		t.Fatalf("应扣件并置读条态: bag=%+v busy=%t", st.BagItems, f.busy())
+	if len(st.BagItems) != 0 || f.busy() {
+		t.Fatalf("读完应扣件并清读条态: bag=%+v busy=%t", st.BagItems, f.busy())
 	}
-	f.finish(t)
-	tail := f.take()
 
 	// 尾段帧序（官服 +114.533..+114.663；2026-12-01 初始账号登陆-任务-入门3 #3010..#3020
 	// 同形）：m26 → State="" → 行解锁 → QingGongRec 行 → note_wuxue_rec 行 → m98 → m141

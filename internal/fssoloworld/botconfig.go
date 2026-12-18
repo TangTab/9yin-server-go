@@ -41,6 +41,7 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/mpq/res"
 	"github.com/lizhanyin/9yin-server-go/internal/neigongdata"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 	"github.com/lizhanyin/9yin-server-go/internal/script"
 	"github.com/lizhanyin/9yin-server-go/internal/sharedata"
 	"github.com/lizhanyin/9yin-server-go/internal/skilldata"
@@ -273,7 +274,7 @@ var botTaoluNameFallbacks = []string{"interface.idres", "desc.idres", "desc2.idr
 
 // botNameMaxRunes 回落字表里取的套路名长度上限——这几张表以描述为主，键撞上而值是
 // 长句的不算套路名。
-const botNameMaxRunes = 16
+var botNameMaxRunes = rule.Int("Bot", "NameMaxRunes", "Value", 16, "AI 玩家名字的字数上限")
 
 // botTextRoot 有客户端字表（text/chineses/string_skill_desc.idres）的数据根；没有回空。
 func botTextRoot() string {

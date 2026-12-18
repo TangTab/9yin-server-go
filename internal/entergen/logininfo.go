@@ -1,7 +1,7 @@
 package entergen
 
 // 登录信息帧簇（b-line official_login_align.go 移植）：
-// 0.1s 位 m366/m623/m655 + 就绪位 m607/m52/m586 + m169 buff/m416/m294。
+// 0.1s 位 m366/m623/m655 + 就绪位 m586/m52/m2/m607 + m169 buff/m416/m294。
 // 位置：0x0A 记录表后、进场前（m366 族）；ClientReady 后（m607 族）。
 
 import (
@@ -26,9 +26,8 @@ const (
 // fileTimeEpochOffsetMs 1601-01-01 相对 1970-01-01 的毫秒差。
 const fileTimeEpochOffsetMs = int64(11644473600000)
 
-// uptimeDays m294 尾值「世界天数」常量（外服样本全场恒定；客户端无活值
-// 消费证据——按原样镜像）。
-const uptimeDays = 46335.831
+// excelEpochDays OLE / Excel 日期序列的纪元 1899-12-30 距 1970-01-01 的天数（m294 尾值）。
+const excelEpochDays = 25569
 
 // buffGroupFlag101 公共 buff 组标志（BufferGroupPublicRec 同域，永久）。
 const buffGroupFlag101 = "buff_group_flag_101"
@@ -36,11 +35,12 @@ const buffGroupFlag101 = "buff_group_flag_101"
 // MsgWeatherSky m496 on_weather_sky；子令 2＝场景时间 / 天气（下面的 SceneTime）。
 const MsgWeatherSky = 496
 
-// SceneTime m496 [2, 年, 天气类型, 日, 时辰, 分, 时段TTID, 本时段剩余秒, ","]：客户端原生
-// WeatherTimeManager 拿它把游戏历对齐（官服「队伍.pcapng」切图重入的就绪簇，m52 前 9 帧；
-// 年 / 日 / 时辰 / 分的算法在 internal/weatherdata gametime.go）。
+// SceneTime m496 [2, 年, 月, 日, 时辰, 分, 时段TTID, 本时段剩余秒, ","]：切图重入 / 老号登录
+// 进普通场景时告知游戏历（官服「队伍.pcapng」「时间与马车跨场景.pcapng」的就绪簇，m52 前 9 帧；
+// 历法在 internal/weatherdata gametime.go）。第 2 格是月份、不是天气类型：客户端 SetGameTime
+// 把它存进 GetGameMonth 的字段，官服 13 条样本都是按历法算出来的月（12-08 发 4、12-17 发 11）。
 type SceneTime struct {
-	Year, Type        int32
+	Year, Month       int32
 	Day, Hour, Minute int32
 	TTID              string
 	SecondsLeft       int32
@@ -48,7 +48,7 @@ type SceneTime struct {
 
 // SceneTimeFrame m496 子令 2。末位 "," 是空的特效表（官服样本恒为它）。
 func SceneTimeFrame(st SceneTime) ([]byte, error) {
-	return CustomMessageFrame(MsgWeatherSky, CustomInt(2), CustomInt(st.Year), CustomInt(st.Type), CustomInt(st.Day),
+	return CustomMessageFrame(MsgWeatherSky, CustomInt(2), CustomInt(st.Year), CustomInt(st.Month), CustomInt(st.Day),
 		CustomInt(st.Hour), CustomInt(st.Minute), CustomString(st.TTID), CustomInt(st.SecondsLeft), CustomString(","))
 }
 
@@ -76,13 +76,12 @@ func LoginInfoFrames(ctx Context) ([][]byte, error) {
 	return frames, nil
 }
 
-// ReadyInfoFrames 就绪位帧簇（ClientReady 后首拍）：m607/m52/m586。
-// 2026-12-05 起头部补 m2 custom_asyn_time（官服「大号登陆」就绪簇内
-// m24 后 m607 前；倒计时窗的时间基准，A13——本簇没有 m24，取簇首＝
-// m607 之前的最近位）。
-// ctx.SceneTime 有值时再往前排一帧 m496（官服序：m496 → … → m586 → m52 → … → m2，
-// m496 在本簇各帧之前）。
-func ReadyInfoFrames(ctx Context, now time.Time) ([][]byte, error) {
+// ReadyInfoFrames 就绪位帧簇（ClientReady 后首拍）：[m496] → m586 → m52 → m2 → [m607]。
+// 官服序（「队伍.pcapng」7073 线登录簇与切图重入簇、「时间与马车跨场景.pcapng」7074 线两次
+// 进场一致）：m586 → … → m52 → … → m100 → m2；m607 紧跟在 m2 之后、只有登录簇发
+// （withCard），切图重入簇没有它。ctx.SceneTime 有值时再在最前排一帧 m496（切图重入 /
+// 老号登录进普通场景）。m2 是倒计时窗的时间基准（A13——官服在 m24 后 m607 前）。
+func ReadyInfoFrames(ctx Context, now time.Time, withCard bool) ([][]byte, error) {
 	frames := make([][]byte, 0, 5)
 	if ctx.SceneTime != nil {
 		skyFrame, err := SceneTimeFrame(*ctx.SceneTime)
@@ -91,28 +90,30 @@ func ReadyInfoFrames(ctx Context, now time.Time) ([][]byte, error) {
 		}
 		frames = append(frames, skyFrame)
 	}
-	asynFrame, err := ServerAsynTimeFrame(now)
-	if err != nil {
-		return nil, err
-	}
-	frames = append(frames, asynFrame)
-	cardFrame, err := CustomMessageFrame(MsgAccountCard,
-		CustomString(ctx.Session.Account), CustomWideString(ctx.RoleName))
-	if err != nil {
-		return nil, err
-	}
-	frames = append(frames, cardFrame)
-	timeFrame, err := CustomMessageFrame(MsgServerTime, CustomInt(1), CustomInt64(now.Unix()))
-	if err != nil {
-		return nil, err
-	}
-	frames = append(frames, timeFrame)
 	headFrame, err := CustomMessageFrame(MsgStatePushHead, CustomInt(5))
 	if err != nil {
 		return nil, err
 	}
 	frames = append(frames, headFrame)
-	return frames, nil
+	timeFrame, err := CustomMessageFrame(MsgServerTime, CustomInt(1), CustomInt64(now.Unix()))
+	if err != nil {
+		return nil, err
+	}
+	frames = append(frames, timeFrame)
+	asynFrame, err := ServerAsynTimeFrame(now)
+	if err != nil {
+		return nil, err
+	}
+	frames = append(frames, asynFrame)
+	if !withCard {
+		return frames, nil
+	}
+	cardFrame, err := CustomMessageFrame(MsgAccountCard,
+		CustomString(ctx.Session.Account), CustomWideString(ctx.RoleName))
+	if err != nil {
+		return nil, err
+	}
+	return append(frames, cardFrame), nil
 }
 
 // LoginBuffFrames 登录期 m169 buff（两值方言）：组标志 + 装备内功可见 buff +
@@ -143,13 +144,17 @@ func LoginBuffFrames(ctx Context) ([][]byte, error) {
 	return frames, nil
 }
 
-// TimeSyncReplyFrame m294 对钟应答：[client_ms 回显, reqid=FILETIME ms,
-// unix 秒, uptime 天数常量]。
+// TimeSyncReplyFrame m294 对钟应答：[客户端毫秒回显, 此刻 FILETIME 毫秒, unix 秒, 此刻的
+// OLE 日期（天，服务器本地时区）]。官服对 C2S m924 每条必答（「时间与马车跨场景.pcapng」
+// 7074 线每秒一对：1797514125 → 46373.89496527778＝21:28:45，每秒 +1/86400）；此前尾值发的是
+// 外服样本的常量。客户端 MessageDelay 的服务器时间只靠这条对表——游戏时钟每秒取它算年月日
+// 时分，不应答就一直停在 0。
 func TimeSyncReplyFrame(clientMs int64, now time.Time) ([]byte, error) {
+	_, offset := now.Zone()
 	return CustomMessageFrame(MsgTimeSync,
 		CustomInt64(clientMs),
 		CustomInt64(now.UnixMilli()+fileTimeEpochOffsetMs),
 		CustomInt64(now.Unix()),
-		CustomFloat64(uptimeDays),
+		CustomFloat64(float64(now.Unix()+int64(offset))/86400+excelEpochDays),
 	)
 }

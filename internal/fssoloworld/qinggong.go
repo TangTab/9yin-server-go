@@ -20,12 +20,14 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/modifypack"
 	"github.com/lizhanyin/9yin-server-go/internal/qinggong"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 )
 
 // C2S 消息号。
@@ -55,53 +57,58 @@ const (
 
 // 速度对（MoveSpeed / RunSpeedAdd；附录 A）。链结束的回落值不在这里：御风在身
 // 12.4/8.5，否则面板现值（qinggonglink.go qgRestSpeedFrames）。
-const (
-	yufengSpeed      = 12.4
-	yufengSpeedAdd   = 8.5
-	airChainSpeed    = 14.4
-	airChainSpeedAdd = 10.5
+var (
+	yufengSpeed      = rule.Float("RoleSpeed", "YufengSpeed", "Value", 12.4, "御风行速度（米/秒）")
+	yufengSpeedAdd   = rule.Float("RoleSpeed", "YufengSpeedAdd", "Value", 8.5, "御风行速度加成（米/秒）")
+	airChainSpeed    = rule.Float("RoleSpeed", "AirChainSpeed", "Value", 14.4, "大轻功空中连段速度（米/秒）")
+	airChainSpeedAdd = rule.Float("RoleSpeed", "AirChainSpeedAdd", "Value", 10.5, "大轻功空中连段速度加成（米/秒）")
 )
 
 // 时长常量（附录 A；官服毫秒级 pcap 实测）。
-const (
-	rush1DurationMS = 2950
-	rush2DurationMS = 4623
-	rush3DurationMS = 4850
+var (
+	rush1DurationMS = rule.Int("QingGong", "Rush1Duration", "MS", 2950, "大轻功冲刺第一段时长")
+	rush2DurationMS = rule.Int("QingGong", "Rush2Duration", "MS", 4623, "大轻功冲刺第二段时长")
+	rush3DurationMS = rule.Int("QingGong", "Rush3Duration", "MS", 4850, "大轻功冲刺第三段时长")
 	// rushEndOffsetMS 段结束定时器兜底偏移：官服时长从「段开始组发出」算起，
 	// 本服发出到客户端真正播完还有网络＋调度延迟（实测约 1s）。
-	rushEndOffsetMS = 1000
+	rushEndOffsetMS = rule.Int("QingGong", "RushEndOffset", "MS", 1000, "段结束定时器兜底偏移：官服时长从「段开始组发出」算起，本服发出到客户端真正播完还有网络＋调度延迟（实测约 1s）")
 	// rushMinDurationMS 客户端驱动提前收段的最小时长；rushTailMS 收段尾巴。
-	rushMinDurationMS = 2750
-	rushTailMS        = 100
+	rushMinDurationMS = rule.Int("QingGong", "RushMinDuration", "MS", 2750, "客户端驱动提前收段的最小时长")
+	rushTailMS        = rule.Int("QingGong", "RushTail", "MS", 100, "收段尾巴")
 	// rushGapMS 冲刺期间位置帧静默缺口阈值（正常帧间隔仅 130..260ms）。
-	rushGapMS = 1800
+	rushGapMS = rule.Int("QingGong", "RushGap", "MS", 1800, "冲刺期间位置帧静默缺口阈值（正常帧间隔仅 130..260ms）")
 	// rushResumeAfterAcceptMS 段接受后至少经过多久才认恢复帧（假缺口防护）。
-	rushResumeAfterAcceptMS = 1500
+	rushResumeAfterAcceptMS = rule.Int("QingGong", "RushResumeAfterAccept", "MS", 1500, "段接受后至少经过多久才认恢复帧（假缺口防护）")
 	// rushDedupeMS 冲刺上报去重窗口（官服冷却行 col2−col1＝1000ms 的段间冷却）。
-	rushDedupeMS = 900
+	rushDedupeMS = rule.Int("QingGong", "RushDedupe", "MS", 900, "冲刺上报去重窗口（官服冷却行 col2−col1＝1000ms 的段间冷却）")
 	// landSilenceMS 冲刺段接受后多久内不判落地（起跳瞬间心跳 y 本来就稳）。
-	landSilenceMS = 1500
+	landSilenceMS = rule.Int("QingGong", "LandSilence", "MS", 1500, "冲刺段接受后多久内不判落地（起跳瞬间心跳 y 本来就稳）")
 	// heartbeatPairMS 心跳对最小间隔（实测每 6s 一对、同对两成员 <1s）。
-	heartbeatPairMS = 3000
+	heartbeatPairMS = rule.Int("QingGong", "HeartbeatPair", "MS", 3000, "心跳对最小间隔（实测每 6s 一对、同对两成员 <1s）")
 	// 滑翔 / 急降 / 准备 buff 生命期与急降宽限。
-	glidingBuffMS = 30000
-	diveBuffMS    = 10000
-	readyBuffMS   = 30000
-	diveGraceMS   = 3000
+	glidingBuffMS = rule.Int("QingGong", "GlidingBuff", "MS", 30000, "滑翔 buff 的生命期")
+	diveBuffMS    = rule.Int("QingGong", "DiveBuff", "MS", 10000, "急降 buff 生命期")
+	readyBuffMS   = rule.Int("QingGong", "ReadyBuff", "MS", 30000, "准备 buff 生命期")
+	diveGraceMS   = rule.Int("QingGong", "DiveGrace", "MS", 3000, "急降宽限")
 )
 
 // 两池常量（§八）。
 const (
-	qgPoolBaseMax      = 150 // 两条池的基线上限（0x0D / 物理流同值）
-	qgRegenStepMS      = 200 // 200ms 步进
-	qgSitBonusPeriodMS = 2000
-	qgSitBonusBase     = 5  // 打坐每 2 秒 +（5＋gjskill_001 层）
-	qgGJMaxAddPerLevel = 20 // 高阶池上限 ＋20/层（gjskill_001）
-	qgConsumeEpsilon   = 1e-6
+	qgConsumeEpsilon = 1e-6
+)
+
+var (
+	qgPoolBaseMax      = rule.Int32("QingGong", "PoolBaseMax", "Value", 150, "两条池的基线上限（0x0D / 物理流同值）")
+	qgRegenStepMS      = rule.Int("QingGong", "RegenStep", "MS", 200, "轻功池回复的步进") // 200ms 步进
+	qgSitBonusPeriodMS = rule.Int("QingGong", "SitBonusPeriod", "MS", 2000, "打坐给轻功池加成的周期")
+	qgSitBonusBase     = rule.Int("QingGong", "SitBonusBase", "Value", 5, "打坐每 2 秒 +（5＋gjskill_001 层）")
+	qgGJMaxAddPerLevel = rule.Int32("QingGong", "GJMaxAddPerLevel", "Value", 20, "高阶池上限 ＋20/层（gjskill_001）")
 	// qgRegenMaxSteps 一拍最多结算的步数（长静默后不一次性补满）。
-	qgRegenMaxSteps = 100
+	qgRegenMaxSteps = rule.Int("QingGong", "RegenMaxSteps", "Value", 100, "一拍最多结算的步数（长静默后不一次性补满）")
+	// qgRegenStep 回复步进时长：表里写了 0 / 负数按 1 毫秒（它当除数用）。
+	qgRegenStep = max(time.Duration(qgRegenStepMS), 1) * time.Millisecond
 	// qgRegenTickSteps 普通池一拍的步数＝3 秒（官服转储：回复帧间隔约 3.0 秒）。
-	qgRegenTickSteps = 3000 / qgRegenStepMS
+	qgRegenTickSteps = int(3 * time.Second / qgRegenStep)
 )
 
 // qgEntry228Default 腾跃入场 m228 [19][20][6] 指令组开关（§十四.3 曾默认关：
@@ -786,10 +793,10 @@ func qgLinkOf(pl *Player) *qinggongLink { return &pl.qinggong }
 func qgRushDurationMS(stage int) int64 {
 	switch stage {
 	case 1:
-		return rush1DurationMS
+		return int64(rush1DurationMS)
 	case 2:
-		return rush2DurationMS
+		return int64(rush2DurationMS)
 	default:
-		return rush3DurationMS
+		return int64(rush3DurationMS)
 	}
 }

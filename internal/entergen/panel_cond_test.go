@@ -63,8 +63,8 @@ func TestConditionalRowsWithEvaluator(t *testing.T) {
 	if want := sn.X("ParryUpSpeed") * -1; sn.Slot("ParryUpSpeedAdd") != want {
 		t.Errorf("ParryUpSpeedAdd = %g, want %g（X 位的 −100%%；直加会是 −100）", sn.Slot("ParryUpSpeedAdd"), want)
 	}
-	if got := sn.Slot("RunSpeedAdd"); math.Abs(got-3.9*-0.7) > 1e-4 {
-		t.Errorf("RunSpeedAdd = %g, want %g", got, 3.9*-0.7)
+	if got := sn.Slot("RunSpeedAdd"); math.Abs(got-runSpeed*-0.7) > 1e-4 {
+		t.Errorf("RunSpeedAdd = %g, want %g", got, runSpeed*-0.7)
 	}
 	if st := sn.Stats(); st.Deferred != 0 {
 		t.Errorf("Deferred = %d, want 0（20216 恒真）", st.Deferred)

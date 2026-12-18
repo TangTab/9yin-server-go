@@ -27,14 +27,18 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/npcfeed"
 	"github.com/lizhanyin/9yin-server-go/internal/npcshop"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 )
 
 const (
 	npcShopViewport  uint16 = 61 // form_shop.lua 从 View61 createview 回调取商店设置
 	npcShopCapacity  uint16 = 100
-	npcShopMaxBuy    int32  = 99
 	npcDepotViewport uint16 = 4
 	npcDepotCapacity uint16 = 18 // share/Rule/depotbox.ini StartCap（2433 同值）
+)
+
+var (
+	npcShopMaxBuy = rule.Int32("Shop", "ShopMaxBuy", "Value", 99, "商店单次购买数量上限（界面闸 99）")
 )
 
 // ---- 商店目录（进程级缓存，npcTaskCatalogOf 同款 root 锚定模式） ----
@@ -169,12 +173,15 @@ func npcShopViewFrames(shopID string, section *npcshop.Section) ([][]byte, error
 const (
 	clientCustomShopBuy  int32 = 70
 	clientCustomShopSell int32 = 71
+)
+
+var (
 	// shopBuyMaxCount 购买数量上限（fork CMPL count,0x62=98；View61 行
 	// MaxAmount=99 的服务端闸）。
-	shopBuyMaxCount int32 = 98
+	shopBuyMaxCount = rule.Int32("Shop", "ShopBuyMaxCount", "Value", 98, "购买数量上限（服务端闸）")
 	// shopSellUnitSilver fork 固定出售单价上限（碎银/件）：实际单价再拿商店最低
 	// 售价封顶，见 shopSellUnit。
-	shopSellUnitSilver int64 = 10
+	shopSellUnitSilver = int64(rule.Int("Shop", "ShopSellUnitSilver", "Value", 10, "出售单价上限（碎银 / 件）"))
 )
 
 // shopSellUnit 出售单价（碎银/件）：fork 的固定 10，再拿该物品在商店表里的最低碎银

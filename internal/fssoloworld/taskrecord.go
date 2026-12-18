@@ -51,6 +51,7 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/npcfeed"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 	"github.com/lizhanyin/9yin-server-go/internal/taskdata"
 )
 
@@ -65,12 +66,12 @@ const (
 var (
 	// npcTaskStubInterval 占位推进的间隔（杀怪逐只、事件步延迟；官服击杀
 	// 间隔数秒到数十秒，这里取能看出追踪栏变化的短间隔）。
-	npcTaskStubInterval = 1500 * time.Millisecond
+	npcTaskStubInterval = rule.Duration("Task", "StubInterval", "MS", 1500*time.Millisecond, "占位推进的间隔（杀怪逐只、事件步延迟）")
 	// npcTaskMovieDelay 接取引导影像的下发延迟（官服约半秒后、m8 之后）。
-	npcTaskMovieDelay = 500 * time.Millisecond
+	npcTaskMovieDelay = rule.Duration("Task", "MovieDelay", "MS", 500*time.Millisecond, "接取引导影像的下发延迟")
 	// npcTaskGuideRootDelay 引导链根进场自动接取的延迟（官服 1340 在进场
 	// 约 15 秒后自动接取；本服 NPC 物化后起算）。
-	npcTaskGuideRootDelay = 5 * time.Second
+	npcTaskGuideRootDelay = rule.Duration("Task", "GuideRootDelay", "MS", 5*time.Second, "引导链根进场后自动接取的延迟")
 )
 
 // ---- 行号推算（须与 entergen 登录簇的行推一致） ----

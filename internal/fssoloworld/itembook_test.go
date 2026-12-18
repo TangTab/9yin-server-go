@@ -133,13 +133,17 @@ func TestUseItemNeiGongBookLearnFlow(t *testing.T) {
 		!bytes.Equal(accept[1], mustHex(t, "100102000000060000000100720701000000")) || !itemFlowBusy(pl) {
 		t.Fatalf("内功书受理帧异常（%d 帧）: % x", len(accept), accept)
 	}
-	if len(st.NeiGong) != 2 || st.NeiGong[1].ConfigID != "ng_jh_201" || st.NeiGong[1].Level != 1 ||
-		st.NeiGong[1].MaxLevel != 1 || st.NeiGong[1].StaticData != 2 || st.NeiGong[1].ItemType != 1002 ||
-		st.NeiGong[1].Power != 120 || len(st.BagItems) != 1 {
-		t.Fatalf("受理时应落定书档与扣件: %+v bag=%+v", st.NeiGong, st.BagItems)
+	// 受理时只起读条：书档与扣件都还没落定（读完才落定）。
+	if len(st.NeiGong) != 1 || len(st.BagItems) != 2 {
+		t.Fatalf("受理时不应落定: books=%+v bag=%+v", st.NeiGong, st.BagItems)
 	}
 	finishItemFlow(t, s, pl)
 	tail := f.take()
+	if len(st.NeiGong) != 2 || st.NeiGong[1].ConfigID != "ng_jh_201" || st.NeiGong[1].Level != 1 ||
+		st.NeiGong[1].MaxLevel != 1 || st.NeiGong[1].StaticData != 2 || st.NeiGong[1].ItemType != 1002 ||
+		st.NeiGong[1].Power != 120 || len(st.BagItems) != 1 {
+		t.Fatalf("读完应落定书档与扣件: %+v bag=%+v", st.NeiGong, st.BagItems)
+	}
 	// m26 → 清态 → 解锁 → 书行 → m141 → m1 → 点数四件/实力 → 扣件对。
 	if len(tail) < 9 || !bytes.Equal(tail[0], mustHex(t, officialFlowEnd)) ||
 		!bytes.Equal(tail[2], mustHex(t, "100102000000060000000100720700000000")) {
@@ -193,11 +197,11 @@ func TestUseItemNeiGongBookLearnFlow(t *testing.T) {
 		t.Fatalf("门槛未满足应拒: frames=%d bag=%d", len(extra), len(st.BagItems))
 	}
 
-	// 进阶书：上限 1 → 2，行级增量（MaxLevel=2），无学会提示。
+	// 进阶书：上限 1 → 2，行级增量（MaxLevel=2），无学会提示。受理只起读条，读完才抬。
 	st.BagItems = append(st.BagItems, bookRow(7, "book_b", 3), bookRow(8, "book_d", 4))
 	s.dispatchCustom(pl, useMsg(2, 7, 1))
-	if accept = f.take(); len(accept) != 4 || st.NeiGong[1].MaxLevel != 2 {
-		t.Fatalf("抬上限受理异常: frames=%d max=%d", len(accept), st.NeiGong[1].MaxLevel)
+	if accept = f.take(); len(accept) != 4 || st.NeiGong[1].MaxLevel != 1 {
+		t.Fatalf("抬上限受理异常（只起读条，读完才抬）: frames=%d max=%d", len(accept), st.NeiGong[1].MaxLevel)
 	}
 	finishItemFlow(t, s, pl)
 	tail = f.take()

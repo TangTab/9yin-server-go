@@ -30,6 +30,7 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/npcdata"
 	"github.com/lizhanyin/9yin-server-go/internal/npcfeed"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 )
 
 // C2S 消息号（client_custom_define.lua）。
@@ -39,7 +40,7 @@ const (
 )
 
 // cloneFlowDuration 进本读条时长（官服实测约 3.04 秒；包级变量：测试调短）。
-var cloneFlowDuration = 3 * time.Second
+var cloneFlowDuration = rule.Duration("Clone", "FlowDuration", "MS", 3*time.Second, "进本读条时长（官服实测约 3 秒）")
 
 // cloneFlowState 一次读条在途（player.cloneFlow 挂点；m26 到点或断线摘除）。
 type cloneFlowState struct {

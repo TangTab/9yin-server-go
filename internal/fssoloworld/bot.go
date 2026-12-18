@@ -26,36 +26,37 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/behavior"
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/npcfeed"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 	"github.com/lizhanyin/9yin-server-go/internal/skilldata"
 )
 
 // ---- 参数（AI玩家设计书 §八；标注「推断」的没有证据、可调） ----
 
-const (
-	botTickStep      = 200 * time.Millisecond  // 行为树拍频（推断）
-	botFirstTick     = 1200 * time.Millisecond // 登场到第一拍（参考仓同值）
-	botReportStep    = 400 * time.Millisecond  // 位移上报间隔（推断）
-	botWalkSpeed     = 6.0                     // 导航速度 m/s（参考仓同值）
-	botArriveDist    = 0.6                     // 缺省到达半径 m
-	botArriveSlack   = 0.01                    // 到站容差 m：位置经 m15 以 float32 上报，落点有 1e-6～1e-4 的舍入（见 botNavTick）
-	botFollowStop    = 3.0                     // 跟随停距 m（推断）
-	botFollowResume  = 4.5                     // 超过再跟 m（推断；与停距留滞回）
-	botCombatStop    = 1.8                     // 「太远」阈值 m：要不大于最短射程的招（普攻射程 2）；可用招射程更短时跟着收（botCombatStopAt）
-	botCombatFloor   = 0.8                     // 阈值收到再短的射程也不低于它 m（别站进怪的模型里）
-	botApproachRatio = 0.7                     // 接近的停距＝阈值×它（留滞回，见 brActApproach）
-	botSearchRadius  = 15.0                    // 打怪搜索半径 m（推断）
-	botAssistLeash   = 25.0                    // 离队长超过它就不打了、先归队 m（推断）
-	botAcquireStep   = time.Second             // 选怪最短间隔（没目标时不每拍扫场景）
-	botTeleportDist  = 60.0                    // 离队长超过它直接落位 m（推断）
-	botTeleportSide  = 2.0                     // 落位点：队长身侧几米（推断）
-	botRetreatHP     = 0.30                    // 血量低于它停手、只跟随（推断）
-	botCastInterval  = 1100 * time.Millisecond // 出招间隔（参考仓 GCD 同值；各招自身冷却另算）
-	botSpawnAhead    = 3.0                     // 落位：生成者面朝 3m（推断）
-	botOrbit         = 4.0                     // 多只环绕半径 m（推断）
-	botPerPlayerMax  = 5                       // 单人生成上限（v1.0 同值）
-	botServerMax     = 50                      // 全服上限（推断；NINEYIN_BOT_MAX）
-	botGuardLowHP    = 0.5                     // 主进攻的分类只在血量不高于它时才架（推断）
-	botGuardParry    = 2 * parryValuePerHit    // 格挡值不低于它才举架：见底后回到够挡两击再架，不然每回 1 点就架一次、一击又见底（推断）
+var (
+	botTickStep      = rule.Duration("Bot", "TickStep", "MS", 200*time.Millisecond, "行为树拍频（推断）")
+	botFirstTick     = rule.Duration("Bot", "FirstTick", "MS", 1200*time.Millisecond, "登场到第一拍（参考仓同值）")
+	botReportStep    = rule.Duration("Bot", "ReportStep", "MS", 400*time.Millisecond, "位移上报间隔（推断）")
+	botWalkSpeed     = rule.Float("Bot", "WalkSpeed", "Value", 6.0, "导航速度 m/s（参考仓同值）")
+	botArriveDist    = rule.Float("Bot", "ArriveDist", "Value", 0.6, "缺省到达半径 m")
+	botArriveSlack   = rule.Float("Bot", "ArriveSlack", "Value", 0.01, "到站容差 m：位置经 m15 以 float32 上报，落点有 1e-6～1e-4 的舍入（见 botNavTick）")
+	botFollowStop    = rule.Float("Bot", "FollowStop", "Value", 3.0, "跟随停距 m（推断）")
+	botFollowResume  = rule.Float("Bot", "FollowResume", "Value", 4.5, "超过再跟 m（推断；与停距留滞回）")
+	botCombatStop    = rule.Float("Bot", "CombatStop", "Value", 1.8, "「太远」阈值 m：要不大于最短射程的招（普攻射程 2）；可用招射程更短时跟着收（botCombatStopAt）")
+	botCombatFloor   = rule.Float("Bot", "CombatFloor", "Value", 0.8, "阈值收到再短的射程也不低于它 m（别站进怪的模型里）")
+	botApproachRatio = rule.Float("Bot", "ApproachRatio", "Value", 0.7, "接近的停距＝阈值×它（留滞回，见 brActApproach）")
+	botSearchRadius  = rule.Float("Bot", "SearchRadius", "Value", 15.0, "打怪搜索半径 m（推断）")
+	botAssistLeash   = rule.Float("Bot", "AssistLeash", "Value", 25.0, "离队长超过它就不打了、先归队 m（推断）")
+	botAcquireStep   = rule.Duration("Bot", "AcquireStep", "MS", time.Second, "选怪最短间隔（没目标时不每拍扫场景）")
+	botTeleportDist  = rule.Float("Bot", "TeleportDist", "Value", 60.0, "离队长超过它直接落位 m（推断）")
+	botTeleportSide  = rule.Float("Bot", "TeleportSide", "Value", 2.0, "落位点：队长身侧几米（推断）")
+	botRetreatHP     = rule.Float("Bot", "RetreatHP", "Value", 0.30, "血量低于它停手、只跟随（推断）")
+	botCastInterval  = rule.Duration("Bot", "CastInterval", "MS", 1100*time.Millisecond, "出招间隔（参考仓 GCD 同值；各招自身冷却另算）")
+	botSpawnAhead    = rule.Float("Bot", "SpawnAhead", "Value", 3.0, "落位：生成者面朝 3m（推断）")
+	botOrbit         = rule.Float("Bot", "Orbit", "Value", 4.0, "多只环绕半径 m（推断）")
+	botPerPlayerMax  = rule.Int("Bot", "PerPlayerMax", "Value", 5, "单人生成上限（v1.0 同值）")
+	botServerMax     = rule.Int("Bot", "ServerMax", "Value", 50, "全服上限（推断；NINEYIN_BOT_MAX）")
+	botGuardLowHP    = rule.Float("Bot", "GuardLowHP", "Value", 0.5, "主进攻的分类只在血量不高于它时才架（推断）")
+	botGuardParry    = int32(2 * parryValuePerHit) // 格挡值不低于它才举架：见底后回到够挡两击再架，不然每回 1 点就架一次、一击又见底（推断）
 )
 
 // botMax 全服机器人上限（NINEYIN_BOT_MAX 覆盖）。

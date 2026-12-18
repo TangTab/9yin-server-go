@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tiguan.xml 由 tools/rulegen 按代码登记生成：改取值直接改、重启生效；只补缺的键、不改已有取值。
+     一行一个参数：Value＝数值，MS＝时长（毫秒）。代码缺省见登记处（internal/rule 的调用点）。 -->
+<Object>
+	<Property ID="ScoreBoss" Value="120" desc="击杀首领的积分"/>
+	<Property ID="ScoreTrash" Value="10" desc="击杀小怪的积分"/>
+	<Property ID="FightSeconds" Value="1800" desc="一局战斗时长（秒）"/>
+	<Property ID="LeaveSeconds" Value="60" desc="离场倒计时（秒）"/>
+	<Property ID="RouletteWait" MS="10000" desc="轮盘到点的等待时长"/>
+	<Property ID="SpawnCap" Value="10" desc="一局最多现生成几只怪"/>
+	<Property ID="TrashEach" Value="2" desc="可选行每行至多生成几只"/>
+	<Property ID="SpawnRadius" Value="5" desc="小怪围着馆界重心几米"/>
+</Object>

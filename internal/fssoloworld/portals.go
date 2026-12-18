@@ -3,14 +3,15 @@ package fssoloworld
 // portals.go 传送门走近触发（2433 portalAt 同构：X/Z 圆判定 + 2s 场景级
 // 冷却）。路线两路合一：
 //
-//	基线  doordata.RoutesForScene（door_data.ini 按 SceneName 归组；半径 0 =
-//	      包没配 MoveTarget，基线不参与圆判定）
+//	基线  doordata.RoutesForScene（door_data.ini 按 SceneName 归组：圆心是
+//	      包的 MoveTarget 过门点，主城大门的在门模型外 10~30 米；半径 0 = 包
+//	      没配 MoveTarget，基线不参与圆判定）
 //	摆放  场景里实际摆放的 Door NPC（npcCatalog.portals，场景目录装载时按模板
-//	      DoorPackageID 联查 doordata 传送包索引）。圆心：包配了 MoveTarget 用
-//	      MoveTarget（门外侧的过门点，门模型通常在它内侧 10~30 米）；全零
-//	      （部署根 59 处，如恶人谷 → 昆仑派 2198）用门 NPC 自己的摆放坐标
-//	      ——2433 对这类没有回落，触发圆落到世界原点等于失效。半径 = 模板
-//	      SpringRange（0<r≤100，否则 8）；IsClose=1 的关门不触发。
+//	      DoorPackageID 联查 doordata 传送包索引）。圆心 = 门 NPC 自己的摆放
+//	      坐标——与门重叠即传（参考仓 / 2433 的跨场景门圆心在 MoveTarget 上，
+//	      站到门跟前不算重叠；没配 MoveTarget 的包在它们那里没有回落）。半径
+//	      = 模板 SpringRange（0<r≤100，否则 8）封顶 doorOverlapRange；
+//	      IsClose=1 的关门不触发。
 //
 // 执行器与 gm scene 共用 transferPlayer：同场景目标仅 0x1F，跨场景走完整
 // 重入序列。
@@ -23,11 +24,13 @@ package fssoloworld
 // 关门 / 没有传送包的门只选中。
 
 import (
+	"math"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/lizhanyin/9yin-server-go/internal/doordata"
+	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/npcfeed"
 )
 
@@ -68,13 +71,13 @@ func placedPortalRoutes(placements []npcfeed.Placement, templates map[string]npc
 			skipped++
 			continue
 		}
-		triggerX, triggerY, triggerZ := pkg.TriggerX, pkg.TriggerY, pkg.TriggerZ
-		if !pkg.HasTrigger() {
-			triggerX, triggerY, triggerZ = p.X, p.Y, p.Z
-		}
+		// 与门重叠即传：圆心取门自己的摆放点，走进 doorOverlapRange 就传、不用
+		// 点击。参考仓把跨场景门的圆心放在 door_data 的 MoveTarget 上，而主城
+		// 大门的过门点在门模型外 10~30 米，站到门跟前不算重叠——过门点的圆由
+		// 基线路线照旧给。半径取模板 SpringRange、封顶 doorOverlapRange。
 		routes = append(routes, portalRoute{
-			id: pkg.ID, triggerX: triggerX, triggerY: triggerY, triggerZ: triggerZ,
-			radius: portalRadius(tpl.Attrs["SpringRange"]), target: pkg,
+			id: pkg.ID, triggerX: p.X, triggerY: p.Y, triggerZ: p.Z,
+			radius: min(portalRadius(tpl.Attrs["SpringRange"]), doorOverlapRange), target: pkg,
 		})
 	}
 	return routes, skipped
@@ -185,12 +188,27 @@ func (s *Server) usePortal(pl *Player, pkg doordata.Package, how string) error {
 	return nil
 }
 
-// clickDoor 点击门对象（op0x07，npcinteract.go）：有传送包且没关门就传送——
-// 门不走对话菜单（参考仓 portalRoute 同构）；关门 / 没有传送包的门只选中。
+// doorClickRange 点击门传送的最大水平距离（米；超距只回「我需要再靠近点」
+// m1[1,"8932"]，摸尸 / 开箱超距同款）。
+const doorClickRange = 2.5
+
+// doorOverlapRange 与门重叠的范围（米）：走进门摆放点这么近就直接传送、
+// 不用点击；也是摆放门走近圆的半径上限（模板 SpringRange 更小的照模板）。
+const doorOverlapRange = 7
+
+// clickDoor 点击门对象（op0x07，npcinteract.go）：站在门边（≤doorClickRange）
+// 点有传送包、没关门的门即传送——门不走对话菜单（参考仓 portalRoute 同构，
+// 但参考仓不判距离）；关门 / 没有传送包的门只选中。
 // shortcut: 不判模板 ConditionID（传送门通过的条件包，带包号的门里一半有，
 // 多是 200055＝函数门 220 取反）——参考仓与走近路径同样不判；官服判不判、
 // 极性哪边都没有帧证据，定了再补。
 func (s *Server) clickDoor(pl *Player, spawn npcfeed.Spawn) {
+	if dist := math.Hypot(pl.roleState.Position[0]-float64(spawn.X), pl.roleState.Position[2]-float64(spawn.Z)); dist > doorClickRange {
+		if frame, err := entergen.CustomMessageFrame(1, entergen.CustomInt(1), entergen.CustomString("8932")); err == nil {
+			s.sendToClient(pl, frame)
+		}
+		return
+	}
 	pkg, ok := doordata.PackageOf(strings.TrimSpace(spawn.Template["DoorPackageID"]))
 	if !ok || strings.TrimSpace(spawn.Template["IsClose"]) == "1" {
 		s.sendSelectTargetFrames(pl, spawn.ObjectID, spawn.OwnerID)

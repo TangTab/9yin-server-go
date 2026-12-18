@@ -18,6 +18,7 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/clonedata"
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 )
 
 // C2S 消息号（client_custom_define.lua）。
@@ -28,10 +29,10 @@ const (
 )
 
 // cloneDailyLimit 每日新开上限（数据面无此表，缺省 3；§6.4）。
-const cloneDailyLimit = 3
+var cloneDailyLimit = rule.Int("Clone", "DailyLimit", "Value", 3, "副本每日新开上限（数据面无此表）")
 
 // cloneMaxResetCount 重置次数上限（客户端 MAX_RESET_COUNT=7）。
-const cloneMaxResetCount = 7
+var cloneMaxResetCount = rule.Int("Clone", "MaxResetCount", "Value", 7, "副本重置次数上限")
 
 // cloneDayKey 每日次数的日键（05:00 翻日＝cloneaward_reset [Base]
 // ResetTime=5,0：now-5h 的日期）。
@@ -117,7 +118,7 @@ func (s *Server) cloneRecEnter(pl *Player, def *clonedata.Definition, level int)
 
 // cloneRecAdvance 关推进的检查点更新（cloneAdvanceCol 里 progress++ 后调）：
 // 同步行进度（实例序定格进 InstID）并重发；官服存档点另推 m1 15901
-//「进度保存成功」（暮色抓包 §八）。单人一期取实例首位成员。
+// 「进度保存成功」（暮色抓包 §八）。单人一期取实例首位成员。
 func (s *Server) cloneRecAdvance(inst *cloneInstance) {
 	var member *Player
 	for _, pl := range inst.members {

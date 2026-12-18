@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 角色速度族（官服 ini\Rule\RoleSpeed.xml 的落位，读它的代码在 internal/entergen/rulespeed.go）。
+     一行一个参数，Value＝米/秒或米，改了重启生效。
+     值是本服现行值（按官服抓包定版）——黑金原档这里是 跑 5 / 走 1.5 / 跳 4.5，别照搬。
+     同一个键在三处生效：0x0D 物化帧、面板白板、登录物理流；只有 WalkSpeed / JumpSpeed 的登录物理流值
+     与 0x0D 不同，各占一行（WalkSpeedLogin / JumpSpeedLogin）。 -->
+<Object>
+	<Property ID="RunSpeed" Value = "3.9"  desc="跑动速度（米/秒）" />
+	<Property ID="WalkSpeed" Value = "1.28"  desc="行走速度（米/秒；0x0D 物化帧 / 面板）" />
+	<Property ID="JumpSpeed" Value = "8"  desc="跳跃速度（米/秒；0x0D 物化帧 / 面板）" />
+	<Property ID="MoveSpeed" Value="3.9" desc="合速度初值；运行期＝RunSpeed＋RunSpeedAdd"/>
+	<Property ID="Gravity" Value="9.8" desc="下落重力"/>
+	<Property ID="DriftSpeed" Value="7.5" desc="水面漂移速度"/>
+	<Property ID="DriftJumpSpeed" Value="6" desc="水面跳跃速度"/>
+	<Property ID="SndJumpSpeed" Value="6" desc="二段跳跃速度"/>
+	<Property ID="ThdJumpSpeed" Value="6" desc="三段跳跃速度"/>
+	<Property ID="AirRushSpeed" Value="15" desc="空中冲锋速度（米/秒）"/>
+	<Property ID="AirRushDist" Value="12" desc="空中冲锋距离（米）"/>
+	<Property ID="LandRushSpeed" Value="25" desc="地面冲锋速度（米/秒）"/>
+	<Property ID="LandRushDist" Value="6.5" desc="地面冲锋距离（米）"/>
+	<Property ID="WaterRushSpeed" Value="25" desc="水中冲锋速度（米/秒）"/>
+	<Property ID="WaterRushDist" Value="6.5" desc="水中冲锋距离（米）"/>
+	<Property ID="ClimbSpeed" Value="7.5" desc="攀爬速度"/>
+	<Property ID="GRushRange" Value="5" desc="地面冲锋距离基数（米；rush_range.ini 缺席时的回落）"/>
+	<Property ID="ARushRange" Value="8" desc="空中冲锋距离基数（米）"/>
+	<Property ID="WRushRange" Value="8" desc="水中冲锋距离基数（米）"/>
+	<Property ID="GRushRangeAdd" Value="1.5" desc="地面冲锋距离加成基数（米）"/>
+	<Property ID="ARushRangeAdd" Value="6.5" desc="空中冲锋距离加成基数（米）"/>
+	<Property ID="WRushRangeAdd" Value="6.5" desc="水中冲锋距离加成基数（米）"/>
+	<Property ID="WalkSpeedLogin" Value="1.281" desc="行走速度（登录物理流）"/>
+	<Property ID="JumpSpeedLogin" Value="5.5" desc="跳跃速度（登录物理流）"/>
+	<Property ID="UnderWaterSpeed" Value="10" desc="水下速度（米/秒）"/>
+	<Property ID="UnderWaterModifySpeed" Value="1" desc="水下速度倍率"/>
+	<Property ID="ActionSpeed" Value="1" desc="动作速度倍率"/>
+	<Property ID="DropHeightPub" Value="10" desc="下落高度（米）"/>
+	<Property ID="AdvancedJumpSpeed" Value="23" desc="大轻功跳跃速度（米/秒）"/>
+	<Property ID="AdvancedGlideSpeed" Value="5" desc="大轻功滑翔速度（米/秒）"/>
+	<Property ID="AdvancedFastfallSpeed" Value="30" desc="大轻功急降速度（米/秒）"/>
+	<Property ID="AdvancedFastfallDist" Value="40" desc="大轻功急降距离（米）"/>
+	<Property ID="UnderSandSpeed" Value="5.8" desc="沙下速度（米/秒）"/>
+	<Property ID="ShadowWalkSpeed" Value="3.9" desc="离线化身行走速度（米/秒）"/>
+	<Property ID="YufengSpeed" Value="12.4" desc="御风行速度（米/秒）"/>
+	<Property ID="YufengSpeedAdd" Value="8.5" desc="御风行速度加成（米/秒）"/>
+	<Property ID="AirChainSpeed" Value="14.4" desc="大轻功空中连段速度（米/秒）"/>
+	<Property ID="AirChainSpeedAdd" Value="10.5" desc="大轻功空中连段速度加成（米/秒）"/>
+</Object>

@@ -62,6 +62,7 @@ import (
 
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 )
 
 // C2S 消息号。
@@ -90,20 +91,30 @@ const (
 	facultyStyleNone   int32 = 0
 	facultyStyleNormal int32 = 1
 	facultyStyleAct    int32 = 2
+	grooveCount              = 5
+)
 
+var (
 	// normalFacultyFillPerMinute 曲线缺行时的回退内修速度（每分钟修炼度）。
 	// 正常取 wuxuelevelinfo.ini 第三列（facultySpeedOf）：ng_* 书 172＝
 	// 官服 FillSpeed 下发值，也是客户端速度档位文案的基准
 	//（form_tips_faculty.lua refresh_speed：FillSpeed≠表值就显示成
 	//「稍快/较快」）。
-	normalFacultyFillPerMinute int32 = 200
-	facultyNaturalTotalStep    int32 = 200 // 曲线缺行时每级 +200 自然曲线
-
-	livepointPriceDefault int32 = 500 // 潜能赎回价缺省：N 黄金 → N×500 潜能转修为
-	livepointStepSeconds        = 100
-	livepointAccrueMillis int32 = 1_000
-	grooveCount                 = 5
+	normalFacultyFillPerMinute = rule.Int32("Faculty", "NormalFacultyFillPerMinute", "Value", 200, "曲线缺行时的回退内修速度（每分钟修炼度）")
+	facultyNaturalTotalStep    = rule.Int32("Faculty", "FacultyNaturalTotalStep", "Value", 200, "曲线缺行时每级 +200 自然曲线")
+	livepointPriceDefault      = rule.Int32("Faculty", "LivepointPriceDefault", "Value", 500, "潜能赎回价缺省：N 黄金 → N×500 潜能转修为")
+	livepointStepSeconds       = rule.Int("Faculty", "LivepointStepSeconds", "Value", 100, "历练转化一步的秒数（在线与离线化身同用）")
+	livepointAccrueMillis      = rule.Int32("Faculty", "LivepointAccrueMillis", "Value", 1_000, "历练槽每次累积的量")
 )
+
+// stepsOf elapsed 里走了几个 step；step ≤ 0（表里填了 0）＝ 0 步。这几个步长当除数用，
+// 不设防一个 0 就崩进程。
+func stepsOf(elapsed, step time.Duration) int {
+	if step <= 0 {
+		return 0
+	}
+	return int(elapsed / step)
+}
 
 // grooveCap 历练槽上限（毫历练 999 点——rolestate.LiveGrooveCap 单一源）。
 const grooveCap = rolestate.LiveGrooveCap
@@ -455,11 +466,11 @@ func (s *Server) livepointTick() {
 			st.LivepointLast = now
 			continue
 		}
-		steps := int(now.Sub(st.LivepointLast) / (livepointStepSeconds * time.Second))
+		steps := stepsOf(now.Sub(st.LivepointLast), time.Duration(livepointStepSeconds)*time.Second)
 		if steps <= 0 {
 			continue
 		}
-		st.LivepointLast = st.LivepointLast.Add(time.Duration(steps) * livepointStepSeconds * time.Second)
+		st.LivepointLast = st.LivepointLast.Add(time.Duration(steps) * time.Duration(livepointStepSeconds) * time.Second)
 		grooveChanged := false
 		for step := 0; step < steps; step++ {
 			grooveChanged = accrueLivepoint(st) || grooveChanged

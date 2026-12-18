@@ -170,8 +170,8 @@ func bodyFix(t *testing.T) *itemUseFixture {
 	return f
 }
 
-// bodyUse 右键一件并把读条走完（体型药带 3 秒读条：状态受理即落定，尾段帧读条
-// 结束才出）。作废的使用（skipUse）不读条，同样适用。真目录里三种体型药共用
+// bodyUse 右键一件并把读条走完（体型药带 3 秒读条：读完才落定，状态与效果帧都在读条
+// 结束那一段才出）。作废的使用（skipUse）不读条，同样适用。真目录里三种体型药共用
 // 冷却类别 24014（7 秒），冷却闸在效果预检之前——连吃前先把冷却行置过期。
 func (f *itemUseFixture) bodyUse(t *testing.T, slot int32) {
 	t.Helper()

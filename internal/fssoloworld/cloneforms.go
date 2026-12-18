@@ -22,6 +22,7 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/npcfeed"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 )
 
 // cloneFrame （帧, err）二取一：err 非 nil 返回 nil（发送侧统一判 nil）。
@@ -33,7 +34,7 @@ func cloneFrame(frame []byte, err error) []byte {
 }
 
 // cloneUseTimeInterval CloneUseTime 心跳周期（官服 120 秒一条）。
-const cloneUseTimeInterval = 120 * time.Second
+var cloneUseTimeInterval = rule.Duration("Clone", "UseTimeInterval", "MS", 120*time.Second, "CloneUseTime 心跳周期（官服 120 秒一条）")
 
 // cloneInstSerialBase 0x0B ID / clone_rec_save c1 的实例序基（官服 2050＝
 // 基 2000＋实例号 50；无数据源，按此口径）。

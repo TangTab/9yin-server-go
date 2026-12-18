@@ -408,7 +408,7 @@ func TestFacultyStopNotifications(t *testing.T) {
 func TestLivepointTick(t *testing.T) {
 	s, pl := newFacultyFixture(t)
 	st := &pl.roleState
-	st.LivepointLast = time.Now().Add(-livepointStepSeconds * time.Second)
+	st.LivepointLast = time.Now().Add(-time.Duration(livepointStepSeconds) * time.Second)
 	frames := captureFrames(t)
 	s.livepointTick()
 	if st.LiveGrooves[5] != 800 || st.LiveGrooves[4] != 0 || st.LiveGrooves[1] != 0 {
@@ -428,7 +428,7 @@ func TestLivepointTick(t *testing.T) {
 	}
 	// 五级已满：累积顺延四级（四级转化 100 毫 → 900）；五级这步只转化不累积。
 	st.LiveGrooves = [6]int32{5: rolestate.LiveGrooveCap}
-	st.LivepointLast = time.Now().Add(-livepointStepSeconds * time.Second)
+	st.LivepointLast = time.Now().Add(-time.Duration(livepointStepSeconds) * time.Second)
 	captureFrames(t)
 	s.livepointTick()
 	if st.LiveGrooves[4] != 900 || st.LiveGrooves[5] != rolestate.LiveGrooveCap-200 {
@@ -522,5 +522,12 @@ func TestGMLivepointCommands(t *testing.T) {
 	ask(s.gmLivepointCommand, "livepoint", "测试侠", "0")
 	if pl.roleState.LiveGrooves[5] != 0 {
 		t.Fatalf("0 点不应入槽: %d", pl.roleState.LiveGrooves[5])
+	}
+}
+
+// TestStepsOfZeroStepIsZero 步长被规则表填成 0 / 负数时不做除法（免得崩进程）：算 0 步。
+func TestStepsOfZeroStepIsZero(t *testing.T) {
+	if stepsOf(10*time.Minute, 0) != 0 || stepsOf(10*time.Minute, -time.Second) != 0 || stepsOf(10*time.Minute, 4*time.Minute) != 2 {
+		t.Fatal("stepsOf：step ≤ 0 回 0 步，否则回 elapsed / step")
 	}
 }

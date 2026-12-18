@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Mount.xml 由 tools/rulegen 按代码登记生成：改取值直接改、重启生效；只补缺的键、不改已有取值。
+     一行一个参数：Value＝数值，MS＝时长（毫秒）。代码缺省见登记处（internal/rule 的调用点）。 -->
+<Object>
+	<Property ID="MountDelay" MS="1750" desc="上马受理到帧组的延迟（官服四次样本 1.66~1.75s；事件包 LockBuffTime=1900 与之差约 150ms 来源不明，取 1750 常量，A8）"/>
+	<Property ID="ForbidTime" MS="3000" desc="禁骑 buff 时长（buff_new LifeTime=3000）"/>
+	<Property ID="SpurtLifeTime" MS="10000" desc="spurt01 / spurt03 的 buff_new LifeTime=10000（A9：冲锋 buff 观测 3 秒被摘的前因是一次跳跃，首版按表值到期）"/>
+	<Property ID="ChongfengStageTime" MS="1300" desc="冲锋起手时长（Flow [1377] PrepareTime=1200＋锁态收尾；官服样本 CurSkillID → m205 相隔 1.35s）"/>
+	<Property ID="BuffLifeTime" MS="31536000000" desc="骑乘 buff 的服务端生命期（无到期方言——显式摘除驱动；给一个远期值只作兜底）"/>
+	<Property ID="ItemCoolDown" MS="20000" desc="坐骑道具的冷却"/>
+</Object>

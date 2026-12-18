@@ -37,6 +37,7 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/itemdata"
 	"github.com/lizhanyin/9yin-server-go/internal/npcfeed"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 )
 
 const (
@@ -44,10 +45,13 @@ const (
 	// 人物面板的信息查询（分发在 jiuyinzhi.go；子命令 6 人物面板那一路兼作
 	// 小体格的 BodyScale 补推）。
 	clientCustomJiuYinzhiGetInfo int32 = 770
-	// bodyScaleRedelay C 面板补推 BodyScale 的延迟（参考服 900ms）。
-	bodyScaleRedelay = 900 * time.Millisecond
 	// bodyNewSuitSlot 新体型套装槽（装备槽 40，fashion.go fashionSlotNewBase）。
 	bodyNewSuitSlot = fashionSlotNewBase
+)
+
+var (
+	// bodyScaleRedelay C 面板补推 BodyScale 的延迟（参考服 900ms）。
+	bodyScaleRedelay = rule.Duration("World", "BodyScaleRedelay", "MS", 900*time.Millisecond, "C 面板补推 BodyScale 的延迟（参考服 900ms）")
 )
 
 // bodyAdultSlots 成人模型的四个身体槽（变小体格时收起、恢复时穿回）。

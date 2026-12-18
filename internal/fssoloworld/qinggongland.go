@@ -128,7 +128,7 @@ func (s *Server) qingGongOnMovement(pl *Player, message entergen.CustomInbound) 
 	// 段结束提前收段：冲刺期间客户端位置帧静默（实测缺口 2.7~3.7s，正常帧
 	// 间隔仅 130~260ms），恢复的第一帧就是播完那一刻。
 	if link.qgRushing() && !link.lastPosAt.IsZero() &&
-		now.Sub(link.lastPosAt) >= rushGapMS*time.Millisecond {
+		now.Sub(link.lastPosAt) >= time.Duration(rushGapMS)*time.Millisecond {
 		s.qgEarlySegmentEnd(pl)
 	}
 
@@ -157,7 +157,7 @@ func (s *Server) qgLandingCheck(pl *Player, link *qinggongLink, frame qgMoveFram
 		s.qgTrackGround(link, frame, now)
 		return
 	}
-	if !link.lastRushAccept.IsZero() && now.Sub(link.lastRushAccept) < landSilenceMS*time.Millisecond {
+	if !link.lastRushAccept.IsZero() && now.Sub(link.lastRushAccept) < time.Duration(landSilenceMS)*time.Millisecond {
 		return
 	}
 	landed := false
@@ -169,7 +169,7 @@ func (s *Server) qgLandingCheck(pl *Player, link *qinggongLink, frame qgMoveFram
 	case frame.state == 5:
 		// 判据 2：静止心跳＋y 稳定（|y−上一对 y|<0.25 或 |y−地面基准|<0.25；
 		// 本条与上一条心跳间隔 ≥3s 才算「新一对」——同对两成员 <1s 且 y 恒等）。
-		if now.Sub(link.heartbeatAt) >= heartbeatPairMS*time.Millisecond {
+		if now.Sub(link.heartbeatAt) >= time.Duration(heartbeatPairMS)*time.Millisecond {
 			if link.heartbeatSeen && math.Abs(frame.y-link.heartbeatY) < 0.25 {
 				landed = true
 			} else if link.groundSeen && math.Abs(frame.y-link.groundY) < 0.25 {
@@ -214,7 +214,7 @@ func (s *Server) qgLandingCheck(pl *Player, link *qinggongLink, frame qgMoveFram
 // 永远失效。
 func (s *Server) qgTrackGround(link *qinggongLink, frame qgMoveFrame, now time.Time) {
 	if frame.state == 5 {
-		if now.Sub(link.heartbeatAt) >= heartbeatPairMS*time.Millisecond { // 新一对
+		if now.Sub(link.heartbeatAt) >= time.Duration(heartbeatPairMS)*time.Millisecond { // 新一对
 			link.heartbeatY, link.heartbeatSeen = frame.y, true
 			airHigh := frame.hasMove && uint32(frame.moveID)&0xA0000000 == 0xA0000000
 			if !airHigh {
@@ -340,7 +340,7 @@ func (s *Server) qgPoolStepLocked(pl *Player, st *combatState, now time.Time) []
 		return nil
 	}
 	// 到点步数＝floor(流逝/步长)（nextAt 是上次已结算步的时刻）。
-	steps := int(now.Sub(st.qgRegenNextAt) / (qgRegenStepMS * time.Millisecond))
+	steps := int(now.Sub(st.qgRegenNextAt) / qgRegenStep)
 	if steps <= 0 {
 		return nil
 	}
@@ -349,7 +349,7 @@ func (s *Server) qgPoolStepLocked(pl *Player, st *combatState, now time.Time) []
 		// 停留在过去——否则后续每一拍都在追补，几拍内照样补满）。
 		steps, st.qgRegenNextAt = qgRegenMaxSteps, now
 	} else {
-		st.qgRegenNextAt = st.qgRegenNextAt.Add(time.Duration(steps) * qgRegenStepMS * time.Millisecond)
+		st.qgRegenNextAt = st.qgRegenNextAt.Add(time.Duration(steps) * qgRegenStep)
 	}
 	if !st.qinggongGJReady {
 		st.qinggongGJReady = true
@@ -364,7 +364,7 @@ func (s *Server) qgPoolStepLocked(pl *Player, st *combatState, now time.Time) []
 	// 普通池：每 3 秒一拍、按当前值分档（qgRegenTier），回满到 150＋上限加成（面板的
 	// MaxQingGongPointAdd，官服样本到 165）就不动，加成没了也不往下压；按住型扣点期间照常回复
 	//（官服疾跑样本：按住 7 秒里照拍两次 +10）。池满时拍照走，只是加不动——拍的时刻不因花点重排。
-	limit := qgPoolBaseMax + int(s.playerPanel(pl)["MaxQingGongPointAdd"])
+	limit := int(qgPoolBaseMax) + int(s.playerPanel(pl)["MaxQingGongPointAdd"])
 	st.qgRegenAcc += steps
 	for st.qgRegenAcc >= qgRegenTickSteps {
 		st.qgRegenAcc -= qgRegenTickSteps
@@ -384,9 +384,9 @@ func (s *Server) qgPoolStepLocked(pl *Player, st *combatState, now time.Time) []
 	sitting := st.live.ready && st.live.logic == logicSitcross
 	if sitting {
 		if st.qgSitNextAt.IsZero() {
-			st.qgSitNextAt = now.Add(qgSitBonusPeriodMS * time.Millisecond)
+			st.qgSitNextAt = now.Add(time.Duration(qgSitBonusPeriodMS) * time.Millisecond)
 		} else if !now.Before(st.qgSitNextAt) {
-			st.qgSitNextAt = st.qgSitNextAt.Add(qgSitBonusPeriodMS * time.Millisecond)
+			st.qgSitNextAt = st.qgSitNextAt.Add(time.Duration(qgSitBonusPeriodMS) * time.Millisecond)
 			bonus := qgSitBonusBase + int(qgSecretLevel(&pl.roleState))
 			st.qinggongGJ = min(st.qinggongGJ+bonus, gjMax)
 		}

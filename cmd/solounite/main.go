@@ -29,6 +29,7 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/fsunite"
 	"github.com/lizhanyin/9yin-server-go/internal/logline"
 	fsnet "github.com/lizhanyin/9yin-server-go/internal/net"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 )
 
 //go:embed game_unite.ini
@@ -55,6 +56,10 @@ func main() {
 	logline.Install("solounite")
 	defer logline.Flush()
 
+	// 规则表对账（同 cmd/soloworld）：这个进程也装一遍表，没读到 / 键缺 / 值坏 / 表值≠代码缺省要看得见。
+	for _, line := range rule.Audit().Lines() {
+		fmt.Println(line)
+	}
 	fmt.Printf("9yin-server-go solounite %s\n", version)
 
 	// 配置发现序：-config > ./game_unite.ini > 释放内置官方快照（不覆盖）
@@ -151,7 +156,6 @@ func main() {
 		_ = os.Setenv("NINEYIN_CAPTURE_DIR", dir)
 		fmt.Printf("线路抓取：客户端双向字节落盘 %s（*_c2s.bin/*_s2c.bin）\n", dir)
 	}
-
 
 	// 存储后端：-mysql-dsn > env NINEYIN_MYSQL_DSN（env.server）>
 	// game_unite.ini [Role] ConnectString（官方 SQLOLEDB 方言公共解析）

@@ -128,7 +128,8 @@ func TestDeleteItemDropsBagRow(t *testing.T) {
 	}
 }
 
-// 丢弃不读条：使用读条进行中也能丢别的格子（使用链在受理时已扣件落定）。
+// 丢弃不读条：使用读条进行中也能丢别的格子（读条那一行的扣件在读条结束段，那之前格子
+// 都还在）。
 func TestDeleteItemDuringItemUseFlow(t *testing.T) {
 	useItemProduct(t)
 	f := newItemUseFixture(t)
@@ -138,19 +139,23 @@ func TestDeleteItemDuringItemUseFlow(t *testing.T) {
 		{Slot: 4, ConfigID: "inst_money", ItemType: 37, ViewID: 1, Amount: 2, Seq: 2},
 	}
 	f.s.dispatchCustom(f.pl, useMsg(2, 3, 1))
-	if accept := f.take(); len(accept) != 3 || !f.busy() {
-		t.Fatalf("钱袋受理异常: frames=%d busy=%t", len(accept), f.busy())
+	if accept := f.take(); len(accept) != 3 || !f.busy() || len(st.BagItems) != 2 {
+		t.Fatalf("钱袋受理异常（只起读条，不扣件）: frames=%d busy=%t bag=%+v", len(accept), f.busy(), st.BagItems)
 	}
 	f.s.dispatchCustom(f.pl, dropMsg(2, 4, 5)) // 超量：拒
-	if extra := f.take(); len(extra) != 0 || len(st.BagItems) != 1 {
+	if extra := f.take(); len(extra) != 0 || len(st.BagItems) != 2 {
 		t.Fatalf("读条中超量丢弃应拒: frames=%d bag=%+v", len(extra), st.BagItems)
 	}
 	f.s.dispatchCustom(f.pl, dropMsg(2, 4, 2))
-	if extra := f.take(); len(extra) != 2 || len(st.BagItems) != 0 {
+	if extra := f.take(); len(extra) != 2 || len(st.BagItems) != 1 {
 		t.Fatalf("读条中丢弃应正常: frames=%d bag=%+v", len(extra), st.BagItems)
 	}
 	f.finish(t)
-	if tail := f.take(); len(tail) != 11 {
-		t.Fatalf("读条尾段帧数 %d want 11: % x", len(tail), tail)
+	tail := f.take()
+	// 收尾三帧 → 碎银帧 → 冷却行（0x11 + 4×0x13）→ 扣件对（扣在读条那一行的 3 格上）。
+	if len(tail) != 11 || !bytes.Equal(tail[0], mustHex(t, officialFlowEnd)) ||
+		!bytes.Equal(tail[len(tail)-2], mustHex(t, "1902000300")) || !bytes.Equal(tail[len(tail)-1], mustHex(t, "19ae000300")) ||
+		len(st.BagItems) != 0 {
+		t.Fatalf("读条尾段帧数 %d want 11: % x rows=%+v", len(tail), tail, st.BagItems)
 	}
 }

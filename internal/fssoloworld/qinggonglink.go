@@ -67,7 +67,7 @@ func (l *qinggongLink) qgRushing() bool {
 // qgInRushWindow 冲刺窗口：冲刺段活跃，或距最近一次接受冲刺段不足 1.5s（规则 2 与轻身术
 // 的按下上报共用）。
 func (l *qinggongLink) qgInRushWindow() bool {
-	return l.qgRushing() || time.Since(l.lastRushAccept) < rushResumeAfterAcceptMS*time.Millisecond
+	return l.qgRushing() || time.Since(l.lastRushAccept) < time.Duration(rushResumeAfterAcceptMS)*time.Millisecond
 }
 
 // nextStage 下一段段位（服务端段位＋1，上限 3）。
@@ -267,7 +267,7 @@ func (s *Server) qgHandleAirRush(pl *Player, reported string, facing float64, ha
 	if link.rushName == name && link.qgRushing() {
 		return
 	}
-	if !link.lastRushAccept.IsZero() && time.Since(link.lastRushAccept) < rushDedupeMS*time.Millisecond {
+	if !link.lastRushAccept.IsZero() && time.Since(link.lastRushAccept) < time.Duration(rushDedupeMS)*time.Millisecond {
 		return
 	}
 	s.qgAcceptRush(pl, name, facing, hasFacing)
@@ -348,7 +348,7 @@ func (s *Server) qgAcceptRush(pl *Player, name string, facing float64, hasFacing
 	s.sendFrames(pl, b.frames)
 	// 段结束定时器（兜底；时长＋偏移——官服时长从段开始组发出算起，本服
 	// 发出到客户端真正播完还有约 1s 延迟）。
-	due := time.Now().Add(time.Duration(qgRushDurationMS(seg)+rushEndOffsetMS) * time.Millisecond)
+	due := time.Now().Add(time.Duration(qgRushDurationMS(seg)+int64(rushEndOffsetMS)) * time.Millisecond)
 	link.segTimer = combatAfterFunc(time.Until(due), func() {
 		s.onEventLoop(func() { s.qgSegTimerFire(pl, name) })
 	})
@@ -419,7 +419,7 @@ func (s *Server) qgEarlySegmentEnd(pl *Player) {
 		return
 	}
 	now := time.Now()
-	if now.Sub(link.lastRushAccept) < rushResumeAfterAcceptMS*time.Millisecond {
+	if now.Sub(link.lastRushAccept) < time.Duration(rushResumeAfterAcceptMS)*time.Millisecond {
 		return
 	}
 	closeAt := link.lastRushAccept.Add(time.Duration(rushMinDurationMS+rushTailMS) * time.Millisecond)

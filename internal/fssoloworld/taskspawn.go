@@ -68,6 +68,7 @@ import (
 	"time"
 
 	"github.com/lizhanyin/9yin-server-go/internal/npcfeed"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 	"github.com/lizhanyin/9yin-server-go/internal/script"
 	"github.com/lizhanyin/9yin-server-go/internal/taskdata"
 )
@@ -107,30 +108,30 @@ func taskSpawnWants(task taskdata.Task) bool {
 	return false
 }
 
-const (
+var (
 	// taskSpawnTriggerRadius 触发器行没给 radius 时的判定半径（米）。
-	taskSpawnTriggerRadius = 5.0
+	taskSpawnTriggerRadius = rule.Float("Task", "TriggerRadius", "Value", 5.0, "触发器行没给 radius 时的判定半径（米）")
 	// taskSpawnRing 现合成的怪围着触发器中心站开的半径（米）。
-	taskSpawnRing = 3.0
+	taskSpawnRing = rule.Float("Task", "Ring", "Value", 3.0, "现合成的怪围着触发器中心站开的半径（米）")
 	// taskSpawnCap 一步最多刷几只（摆放行再多也只刷这么多）。
 	taskSpawnCap = dummySpawnMax
 	// taskSpawnRespawn 同一步两轮刷怪的最短间隔：刷出来的怪都没了、这一步还没记满
 	// （摆的目标比 Count 少、刷失败几只、漏记、被别的通路清掉），到点再刷一轮，
 	// 任务不至于卡在这一步。
-	taskSpawnRespawn = 30 * time.Second
+	taskSpawnRespawn = rule.Duration("Task", "Respawn", "MS", 30*time.Second, "同一步两轮刷怪的最短间隔：刷出来的怪都没了、这一步还没记满")
 	// taskSpawnDwell 位移上报这一道的「停下」时限：距上一次换位置过了这么久、这期间
 	// 挪动不到 taskSpawnRestMove。客户端站着时约半秒一条停步上报。
-	taskSpawnDwell = 400 * time.Millisecond
+	taskSpawnDwell = rule.Duration("Task", "Dwell", "MS", 400*time.Millisecond, "位移上报这一道的「停下」时限：距上一次换位置过了这么久、这期间挪动不到 taskSpawnRestMove")
 	// taskSpawnIdleDwell 每秒一眼那一道的「停下」时限：没有位移上报佐证，要长一些。
-	taskSpawnIdleDwell = 1500 * time.Millisecond
+	taskSpawnIdleDwell = rule.Duration("Task", "IdleDwell", "MS", 1500*time.Millisecond, "每秒一眼那一道的「停下」时限：没有位移上报佐证，要长一些")
 	// taskSpawnRestMove 挪出这么远（米）就算还在走——慢走 1.5 米/秒，两条上报就超了。
-	taskSpawnRestMove = 0.3
+	taskSpawnRestMove = rule.Float("Task", "RestMove", "Value", 0.3, "挪出这么远（米）就算还在走——慢走 1.5 米/秒，两条上报就超了")
 	// taskSpawnWaitDefault 玩家停住之后多久出怪：官服 1341 那一场玩家 177.3 秒在触发
 	// 器圆心停住（客户端停步上报）、194.1 秒打手出现，隔 16.8 秒（任务表里没有这个
 	// 时长，是演出脚本的延时）。计时从停住那一下起算，不含「认出停下」的时限。
-	taskSpawnWaitDefault = 16800 * time.Millisecond
+	taskSpawnWaitDefault = rule.Duration("Task", "WaitDefault", "MS", 16800*time.Millisecond, "玩家停住之后多久出怪：官服 1341 那一场玩家 177.3 秒在触发器圆心停住（客户端停步上报）、194.1 秒打手出现，隔 16.8 秒（任务表里没有这个时长，是演出脚本的延时）")
 	// taskSpawnCueLead 出怪前多久发 on_task_wait（官服横幅 191.2 秒，在出怪前 2.9 秒）。
-	taskSpawnCueLead = 2900 * time.Millisecond
+	taskSpawnCueLead = rule.Duration("Task", "CueLead", "MS", 2900*time.Millisecond, "出怪前多久发 on_task_wait（官服横幅 191.2 秒，在出怪前 2.9 秒）")
 )
 
 // taskSpawnWait 到点出怪的等待时长（NINEYIN_TASK_SPAWN_WAIT 秒；0＝不等）。

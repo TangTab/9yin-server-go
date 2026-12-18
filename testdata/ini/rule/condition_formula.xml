@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="gb2312"?>
+<Object>
+	<Property ID = "50010" Formula = "10122&10123&10124&10125" Desc = "4108任务限制" />
+	<Property ID = "50011" Formula = "298|299|300" Desc = "副职等级大于等于3级" />
+	<Property ID = "50012" Formula = "299|300" Desc = "副职等级大于等于4级" />
+</Object>

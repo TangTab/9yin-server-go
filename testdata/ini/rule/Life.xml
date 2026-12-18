@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Life.xml 由 tools/rulegen 按代码登记生成：改取值直接改、重启生效；只补缺的键、不改已有取值。
+     一行一个参数：Value＝数值，MS＝时长（毫秒）。代码缺省见登记处（internal/rule 的调用点）。 -->
+<Object>
+	<Property ID="FishingTick" MS="350" desc="推进一拍"/>
+	<Property ID="FishingReelHold" MS="700" desc="一次右键算收线这么久（两拍）"/>
+	<Property ID="FishingReelStep" Value="2" desc="收线每拍 +2"/>
+	<Property ID="FishingDrainStep" Value="0.5" desc="不收每拍 −FishPower×0.5"/>
+	<Property ID="FishingMoveCancelDist" Value="3" desc="离岸超过它收竿（米）"/>
+	<Property ID="FishingSessionTimeout" MS="60000" desc="咬饵后整场上限"/>
+	<Property ID="FishingRodLinger" MS="4000" desc="收尾竿型挂多久"/>
+	<Property ID="GatherVanishDelay" MS="1000" desc="采集空的点从采空到消失（minenpc.txt「最大消失时间」1–3 秒）"/>
+	<Property ID="GatherMoveCancelDist" Value="0.5" desc="采集读条中位置偏离起采点超过它即打断（米；参考服口径）"/>
+	<Property ID="GatherDefaultRange" Value="2.5" desc="采集点行没给范围时的回落半径（米；官表常值 2.5）"/>
+	<Property ID="GatherDefaultChannel" MS="5000" desc="采集读条时长的缺省"/>
+	<Property ID="GatherNodeRefreshDefault" MS="20000" desc="采集点刷新时间的缺省"/>
+	<Property ID="LifeFlavorChance" Value="30" desc="采集成功后附带随机感叹的概率（百分比）"/>
+</Object>

@@ -34,6 +34,7 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/mpq/res"
 	"github.com/lizhanyin/9yin-server-go/internal/npcfeed"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 	"github.com/lizhanyin/9yin-server-go/internal/script"
 )
 
@@ -48,13 +49,6 @@ const (
 	// clientCustomCloseDropBox C2S m382 手动关闭掉落箱。
 	clientCustomCloseDropBox int32 = 382
 
-	// corpseLootKeep 带掉落物尸体的缺省停留时长（对齐 tiaozhan.txt 59.1–60.3s 实证）。
-	corpseLootKeep = 60 * time.Second
-	// lootOpenMaxDistance 点击尸体开箱的最大交互距离（米；超距回 m1[1,"8932"]）。
-	lootOpenMaxDistance = 4.5
-	// lootMoveCloseThreshold 开箱期间位移超过此阈值自动关箱（米）。
-	lootMoveCloseThreshold = 0.3
-
 	// logicGather LS_GATHER（logicstate_define.lua=104，蹲地翻找逻辑态）。
 	logicGather byte = 104
 	// lootGatherState 蹲地翻找动作名（tiaozhan.txt:13842 实证）。
@@ -63,6 +57,15 @@ const (
 	// monsterDropsEnv / monsterDropsRel 九阴怪物掉落表显式覆盖 env 与数据根相对路径。
 	monsterDropsEnv = "NINEYIN_MONSTER_DROPS"
 	monsterDropsRel = "ini/Drop/monster_drops.xml"
+)
+
+var (
+	// corpseLootKeep 带掉落物尸体的缺省停留时长（对齐 tiaozhan.txt 59.1–60.3s 实证）。
+	corpseLootKeep = rule.Duration("Loot", "CorpseLootKeep", "MS", 60*time.Second, "带掉落物尸体的缺省停留时长（对齐 tiaozhan.txt 59.1–60.3s 实证）")
+	// lootOpenMaxDistance 点击尸体开箱的最大交互距离（米；超距回 m1[1,"8932"]）。
+	lootOpenMaxDistance = rule.Float("Loot", "OpenMaxDistance", "Value", 4.5, "点击尸体开箱的最大交互距离（米；超距回 m1[1,\"8932\"]）")
+	// lootMoveCloseThreshold 开箱期间位移超过此阈值自动关箱（米）。
+	lootMoveCloseThreshold = rule.Float("Loot", "MoveCloseThreshold", "Value", 0.3, "开箱期间位移超过此阈值自动关箱（米）")
 )
 
 // lootRandFloat 掉落随机源（0..1，测试可替换）。

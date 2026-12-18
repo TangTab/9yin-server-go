@@ -48,6 +48,7 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/npcfeed"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 	"github.com/lizhanyin/9yin-server-go/internal/skilldata"
 
 	"github.com/lizhanyin/9yin-server-go/internal/script"
@@ -73,46 +74,49 @@ const (
 // 战斗节拍常量（抓包观测；标注推断处无直接帧证）。时长一律是
 // time.Duration 类型——与裸毫秒/纳秒混用即编译报错。
 const (
-	// hitSPGain 打人命中一次（对方没格挡）攻击者得怒：打怪时战意与它成对同值（官服
-	// FP/SP 成对帧，恒 +2；gainSPLocked），玩家打玩家只管怒（战意另见 pvpAggressorFocus）。
-	hitSPGain = 2
-	// 怒气增长四条（用户 2026-12-13 裁决，进度 §173）：被打没格挡 +1、格挡 +2；打人对方
-	// 格挡 0、没格挡 +2。格挡被揍这一条官服帧是 +4（抓包 225.883：19 → 23、队伍包
-	// 2911.011），不照搬。
-	hitTakenSPGain   = 1
-	parryTakenSPGain = 2
-	// parryFocusGain 招架成功一次受击者得战意（官服 225.883 / 2911.011：FP+2）。与上面
-	// 两个怒的常量分开：四条规则只管怒，改怒的数值不该带动战意。
-	parryFocusGain   = 2
-	parryValuePerHit = 5 // 招架一次掉 5 点耐力（72 → 67）
 	// fightRelationLeadMS fight_relation_rec 第 2 列 = (now + 此值) 的低 16 位
 	// （女号包 49 个样本对钟后中位 36862ms，抖动 ±50ms）。
 	fightRelationLeadMS = 36860
+)
+
+var (
+	// hitSPGain 打人命中一次（对方没格挡）攻击者得怒：打怪时战意与它成对同值（官服
+	// FP/SP 成对帧，恒 +2；gainSPLocked），玩家打玩家只管怒（战意另见 pvpAggressorFocus）。
+	hitSPGain = rule.Int("FightAttribute", "HitSPGain", "Value", 2, "打人命中一次（对方没格挡）攻击者得怒：打怪时战意与它成对同值（官服 FP/SP 成对帧，恒 +2；gainSPLocked），玩家打玩家只管怒（战意另见 pvpAggressorFocus）")
+	// 怒气增长四条（用户 2026-12-13 裁决，进度 §173）：被打没格挡 +1、格挡 +2；打人对方
+	// 格挡 0、没格挡 +2。格挡被揍这一条官服帧是 +4（抓包 225.883：19 → 23、队伍包
+	// 2911.011），不照搬。
+	hitTakenSPGain   = rule.Int("FightAttribute", "HitTakenSPGain", "Value", 1, "被打且没格挡一次，受击者得的怒气")
+	parryTakenSPGain = rule.Int("FightAttribute", "ParryTakenSPGain", "Value", 2, "被打时格挡住一次，受击者得的怒气")
+	// parryFocusGain 招架成功一次受击者得战意（官服 225.883 / 2911.011：FP+2）。与上面
+	// 两个怒的常量分开：四条规则只管怒，改怒的数值不该带动战意。
+	parryFocusGain   = rule.Int("FightAttribute", "ParryFocusGain", "Value", 2, "招架成功一次受击者得战意（官服 225.883 / 2911.011：FP+2）")
+	parryValuePerHit = rule.Int("FightAttribute", "ParryValuePerHit", "Value", 5, "招架一次掉 5 点耐力（72 → 67）")
 	// playerLeaveFight / playerCalmDelay 玩家脱战：最后一次战斗活动 3s 后
 	// LogicState=2、FP/SP 清零（抓包 228.138 → 231.152/231.303；官服击杀段
 	// 击杀 +3.0s）；对手还活着时玩家保持战斗态，活动停满 5s 才删关系行。
 	// 警戒态常驻，不回 0（combatcore.go playerCalm）。
-	playerLeaveFight = 3 * time.Second
-	playerCalmDelay  = 5 * time.Second
+	playerLeaveFight = rule.Duration("FightAttribute", "PlayerLeaveFight", "MS", 3*time.Second, "玩家脱战：最后一次战斗活动这么久后退警戒态、怒气清零")
+	playerCalmDelay  = rule.Duration("FightAttribute", "PlayerCalmDelay", "MS", 5*time.Second, "对手还活着时玩家保持战斗态；战斗活动停满这么久删关系行")
 	// npcCalmDelay NPC 脱战（抓包 228.138 → 230.166）；也是关系行删除到
 	// 对手归位、玩家进警戒态的间隔（官服技能1 包 641.855 → 643.910）。
-	npcCalmDelay = 2 * time.Second
+	npcCalmDelay = rule.Duration("Npc", "CalmDelay", "MS", 2*time.Second, "NPC 脱战；也是关系行删除到对手归位、玩家进警戒态的间隔")
 	// corpseKeep / npcRespawnDelay 尸体停留与重生（推断：抓包未覆盖）。
-	corpseKeep      = 5 * time.Second
-	npcRespawnDelay = 15 * time.Second
+	corpseKeep      = rule.Duration("Npc", "CorpseKeep", "MS", 5*time.Second, "尸体停留时长")
+	npcRespawnDelay = rule.Duration("Npc", "RespawnDelay", "MS", 15*time.Second, "怪死亡到重生之间的间隔（摆放 RefreshTime 缺席时的缺省；吃 gm ratio respawn 倍率）")
 	// npcReactDelay NPC 被击/发现目标后的反应延迟（推断：抓包 215.577 发现
 	// → 217.043 首次起手，其间含接近时间）。
-	npcReactDelay = 600 * time.Millisecond
+	npcReactDelay = rule.Duration("Npc", "ReactDelay", "MS", 600*time.Millisecond, "NPC 被击 / 发现目标后的反应延迟")
 	// npcAttackRange / npcAttackPeriod NPC 近身攻击距离与起手周期
 	// （2433 审计 A6：周期 2200ms、近身 6m；按 3m 贴身取更贴近抓包）。
-	npcAttackRange  = 3.0
-	npcAttackPeriod = 2200 * time.Millisecond
+	npcAttackRange  = rule.Float("Npc", "AttackRange", "Value", 3.0, "NPC 近身攻击距离（米）")
+	npcAttackPeriod = rule.Duration("Npc", "AttackPeriod", "MS", 2200*time.Millisecond, "NPC 近身攻击的起手周期")
 	// npcChaseStep 追击/回归位置推进节拍。
-	npcChaseStep = 500 * time.Millisecond
+	npcChaseStep = rule.Duration("Npc", "ChaseStep", "MS", 500*time.Millisecond, "追击/回归位置推进节拍")
 	// parryFactor 招架穿透比（引擎回退面；Lua 引擎内同值）。
-	parryFactor = 0.10
+	parryFactor = rule.Float("FightAttribute", "ParryFactor", "Value", 0.10, "招架穿透比（引擎回退面；Lua 引擎内同值）")
 	// combatPumpStep 战斗事件泵节拍。
-	combatPumpStep = 50 * time.Millisecond
+	combatPumpStep = rule.Duration("FightAttribute", "CombatPumpStep", "MS", 50*time.Millisecond, "战斗事件泵节拍")
 	// finishMargin 末击之后到收招的余量：盖过泵的节拍抖动，再加一帧
 	// （抓包：CurSkillID 在末击帧之后才清）。
 	finishMargin = combatPumpStep + 40*time.Millisecond

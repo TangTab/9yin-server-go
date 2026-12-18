@@ -30,16 +30,17 @@ import (
 	"sync"
 
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 )
 
-const (
+var (
 	// gmMoveMin / gmMoveMax 移动速度、下落重力的取值范围。
 	gmMoveMin, gmMoveMax = 0.1, 100.0
 	// gmDefaultMoveSpeed / gmDefaultGravity 进场缺省值，与 entergen 0x0D 帧
 	// 同值（appearance.go 的 MoveSpeed/RunSpeed 与 Gravity）：gm move reset
 	// 回落、查询显示用。TestGmMoveDefaultsMatchAppearanceFrame 守两处不漂。
-	gmDefaultMoveSpeed float32 = 3.9
-	gmDefaultGravity   float32 = 9.8
+	gmDefaultMoveSpeed = float32(rule.Float("RoleSpeed", "MoveSpeed", "Value", 3.9, "进场缺省移动速度（gm move reset 的回落、查询显示用；与 0x0D 帧的 MoveSpeed 同键）"))
+	gmDefaultGravity   = float32(rule.Float("RoleSpeed", "Gravity", "Value", 9.8, "进场缺省重力（同上；与 0x0D 帧的 Gravity 同键）"))
 )
 
 // gmMotionState GM 调试移动参数的会话覆写（挂 Player.gmMotion；零值 = 未改）。

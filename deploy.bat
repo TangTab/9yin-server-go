@@ -25,6 +25,10 @@ rem        from there; loose files win over the packed .rep layers
 rem        Then copy testdata\ini\Faculty\*.xml into the target
 rem        Res\ini\faculty\ the same way (PlaceSpeedAdd.xml - fengshui
 rem        place speed bonus table; internal/placedata reads it)
+rem        Then mirror testdata\ini\rule\* (subdirs included) into the
+rem        target Res\ini\rule\, overwrite - the rule tables
+rem        (RoleSpeed / FightAttribute / pk / chat / post + per-system
+rem        files; internal/rule reads them, tools/rulegen keeps them in sync)
 rem    [5] Create env.server in the target root with default values
 rem        when missing (existing file is never touched)
 rem    [6] Run sql-replay.exe from the target root against MySQL to apply
@@ -141,6 +145,21 @@ if exist "%~dp0testdata\ini\Faculty\" (
 ) else (
     echo   [tables] repo has no testdata\ini\Faculty - skipped
 )
+rem   rule tables: testdata\ini\rule\* -> target Res\ini\rule\, overwrite, subdirs included
+rem   (RoleSpeed / FightAttribute / pk / chat / post + per-system files; internal/rule reads them)
+set /a RULE_N=0
+if exist "%~dp0testdata\ini\rule\" (
+    if not exist "%NINEYIN_SERVER_ROOT%\Res\ini\rule" mkdir "%NINEYIN_SERVER_ROOT%\Res\ini\rule"
+    xcopy /e /i /y /q "%~dp0testdata\ini\rule\*" "%NINEYIN_SERVER_ROOT%\Res\ini\rule\" >nul
+    if errorlevel 2 (
+        echo [ERROR] Failed to mirror ini\rule into the target.
+        goto deploy_fail
+    )
+    for /f %%c in ('dir /s /b /a:-d "%~dp0testdata\ini\rule" 2^>nul ^| %SystemRoot%\System32\find.exe /c /v ""') do set /a RULE_N=%%c
+    echo   [tables] ini\rule mirrored - overwrite
+) else (
+    echo   [tables] repo has no testdata\ini\rule - skipped
+)
 if defined NINEYIN_DATA_ROOT echo   [tables] NOTE NINEYIN_DATA_ROOT=%NINEYIN_DATA_ROOT% - tables must sit under that root
 
 rem ---------- [5/6] env.server -> create with defaults if missing ----------
@@ -180,6 +199,7 @@ echo   build     : %BUILD_N% file(s) copied to bin\ (existing overwritten)
 echo   server-cmd: %CMD_NEW% added, %CMD_SKIP% skipped (already present)
 echo   scripts   : %SCRIPT_N% file(s) mirrored (existing overwritten)
 echo   tables    : %TABLE_N% file(s) copied to Res\ini\skill\ (existing overwritten)
+echo   rule      : %RULE_N% file(s) mirrored to Res\ini\rule\ (existing overwritten)
 echo   Target    : %NINEYIN_SERVER_ROOT%
 echo   Start with: %NINEYIN_SERVER_ROOT%\start-9yin.bat
 echo ==========================================

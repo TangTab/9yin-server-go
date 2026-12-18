@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Jingmai.xml 由 tools/rulegen 按代码登记生成：改取值直接改、重启生效；只补缺的键、不改已有取值。
+     一行一个参数：Value＝数值，MS＝时长（毫秒）。代码缺省见登记处（internal/rule 的调用点）。 -->
+<Object>
+	<Property ID="TonicUseMax" Value="1000" desc="一次服用件数上限（客户端按持有量与余额限制，这里是防畸形）"/>
+	<Property ID="SaveInterval" MS="30000" desc="修炼进度的存档节流（每秒结算只改进度，整档落库按此间隔；升层 / 停修 / 激活 / 珍宝等离散动作不受节流）"/>
+	<Property ID="TickBatch" Value="10" desc="修炼入账的批量大点数（攒满才入账并推帧；43 真气/分≈ 每 14 秒一批）"/>
+</Object>

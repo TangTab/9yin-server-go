@@ -72,6 +72,7 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/hiteffect"
 	"github.com/lizhanyin/9yin-server-go/internal/modifypack"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 	"github.com/lizhanyin/9yin-server-go/internal/script"
 	"github.com/lizhanyin/9yin-server-go/internal/skilldesc"
 )
@@ -232,7 +233,7 @@ func (s *Server) playerControlled(pl *Player) hiteffect.Block {
 
 // knockMoveGrace 受击者客户端演完一段受控位移的宽限（与认落点上报的 knockAdoptGrace 同一个数）：
 // 位移窗口＝位移记录之后 MoveMS 这么长，再加它；过了窗口这一处受控还封着行走就照封。
-const knockMoveGrace = knockAdoptGrace
+var knockMoveGrace = knockAdoptGrace
 
 // playerRooted 玩家被定在原地：身上有封行走的受控，且不在受控位移窗口里（击退 / 击飞 / 拉近是
 // 客户端演的位移，落点靠受击者的行走上报，窗口里到的照收；窗口见 knockMoveGrace）。机器人
@@ -1137,7 +1138,7 @@ func knockMS(move hiteffect.Move) time.Duration {
 
 // knockLandGrace 击飞落地后到服务端落定的余量（knockMS）。官服群战包里落地三条晚于击飞记录 0.45～1.35 秒，
 // 滞空 0.5～1.14 秒。
-const knockLandGrace = 200 * time.Millisecond
+var knockLandGrace = rule.Duration("Control", "LandGrace", "MS", 200*time.Millisecond, "击飞落地后到服务端落定的余量")
 
 // knockSpeed 位移记录的速度位：种类 / 效果行写了 Speed 取它；没写（0）按官服 2014 版击飞函数的算法推导
 // ——受击者恰好在落地那一刻飞到终点：速度 = 距离 ÷ 滞空时间，滞空时间 = 2 × 跳起速度 ÷ 重力（FsGame.dll
@@ -1172,10 +1173,10 @@ func knockRotate(move hiteffect.Move) float32 {
 // 认客户端上报的范围：落点离起点不超过这一段的长度再加 3 米（至少 6 米）；一段位移开始
 // 后到到点再加 1.5 秒之内到的头一次上报才算它的落点（女号包：拉进记录后 0.77～1.03 秒到、
 // 震开记录后 0.53～0.68 秒到）。
-const (
-	knockAdoptSlack = 3.0
-	knockAdoptMin   = 6.0
-	knockAdoptGrace = 1500 * time.Millisecond
+var (
+	knockAdoptSlack = rule.Float("Control", "AdoptSlack", "Value", 3.0, "受控位移认客户端上报落点的余量：本段长度再加 3 米")
+	knockAdoptMin   = rule.Float("Control", "AdoptMin", "Value", 6.0, "受控位移认客户端上报落点的最小范围（米）")
+	knockAdoptGrace = rule.Duration("Control", "AdoptGrace", "MS", 1500*time.Millisecond, "受控位移到点后再等多久，其内的头一次上报才算落点")
 )
 
 func (s *Server) knockNPC(sink *frameSink, f *npcFighter, from [4]float64, attacker entergen.CustomValue, move hiteffect.Move) {

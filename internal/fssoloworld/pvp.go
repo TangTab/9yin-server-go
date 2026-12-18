@@ -79,6 +79,7 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 	"github.com/lizhanyin/9yin-server-go/internal/skilldata"
 
 	"github.com/lizhanyin/9yin-server-go/internal/script"
@@ -102,29 +103,32 @@ const (
 const (
 	// pkModeJianghu 江湖攻击模式（entergen.PKModeOf：1 和平 / 2 江湖）。
 	pkModeJianghu byte = 2
+	// pvpDodgeFlag m24 7 末位：玩家闪避是 102（NPC 闪避是 100）。
+	pvpDodgeFlag = 102
+	// pvpHurtSpitout 重伤的受击状态（State）。
+	pvpHurtSpitout = "hurt_spitout"
+)
+
+var (
 	// pvpJustifiedWindow 正当防卫时效：被打之后这么久以内还手不受攻击模式限制。官服只
 	// 观测到 ≥86s（A 最后一次动手 → B 的两击 86s / 102s），没有到期的样本，取 120s。
-	pvpJustifiedWindow = 120 * time.Second
+	pvpJustifiedWindow = rule.Duration("pk", "JustifiedWindow", "MS", 120*time.Second, "正当防卫时效：被打之后这么久以内还手不受攻击模式限制")
 	// playerPvPCalmDelay 玩家对手的关系行超时（官服 10.04s / 9.96s 删行）；NPC 对手仍是
 	// playerCalmDelay（5s）。删行后照例再过 npcCalmDelay 进警戒态（12.0～13.1s）。
-	playerPvPCalmDelay = 10 * time.Second
+	playerPvPCalmDelay = rule.Duration("pk", "PlayerCalmDelay", "MS", 10*time.Second, "玩家对手的关系行超时（官服 10.04s / 9.96s 删行）；NPC 对手仍是 playerCalmDelay（5s）")
 	// PvP 的战意得失（官服两条线逐帧）：进攻方命中 FP+3、目标闪避 FP+2（怒不动）。怒与
 	// NPC 命中同值（combat.go）：打人命中 +2——官服只有正当防卫的一方命中 SP+2、进攻方
 	// 怒不动，用户裁决进攻方同样 +2（进度 §173）。
-	pvpAggressorFocus = 3
-	pvpDodgeFocus     = 2
-	// pvpDodgeFlag m24 7 末位：玩家闪避是 102（NPC 闪避是 100）。
-	pvpDodgeFlag = 102
+	pvpAggressorFocus = rule.Int("pk", "AggressorFocus", "Value", 3, "PvP 中进攻方命中一次得的战意")
+	pvpDodgeFocus     = rule.Int("pk", "DodgeFocus", "Value", 2, "PvP 中目标闪避一次得的战意")
 	// parryPenetration 招架穿透比（与公式引擎 Lua settle 的 PARRY_FACTOR 同值）：多行伤害
 	// 聚合路径（combathit.go rollHitOn）里后加的平加同样吃招架。
-	parryPenetration = 0.10
+	parryPenetration = rule.Float("FightAttribute", "ParryPenetration", "Value", 0.10, "招架穿透比：多行伤害聚合路径里后加的平加同样吃招架")
 	// pvpInjuryLinger 重伤之后受击状态保留多久：官服 3115.148 击成重伤 → 3118.219 State
 	// 清空、3118.315 怒气归零，人仍是重伤（LogicState=121）。
-	pvpInjuryLinger = 3 * time.Second
+	pvpInjuryLinger = rule.Duration("pk", "InjuryLinger", "MS", 3*time.Second, "重伤之后受击状态保留多久：官服 3115.148 击成重伤 → 3118.219 State 清空、3118.315 怒气归零，人仍是重伤（LogicState=121）")
 	// botReliveDelay 机器人休克后自动起身的延迟（推断：真人起身的上行没有样本）。
-	botReliveDelay = 30 * time.Second
-	// pvpHurtSpitout 重伤的受击状态（State）。
-	pvpHurtSpitout = "hurt_spitout"
+	botReliveDelay = rule.Duration("Bot", "ReliveDelay", "MS", 30*time.Second, "机器人休克后自动起身的延迟（推断：真人起身的上行没有样本）")
 )
 
 // attackBack attack_back_rec（rec115 还击关系表，只给本人）的一行：打过我的那个人。

@@ -454,26 +454,42 @@ func (s *Server) facultyLevelUp(st *rolestate.RoleState, book *rolestate.NeiGong
 }
 
 // sendFacultyLevelUp 升级通知簇（官服升级拍后半，普通内修 / 演武 / 丹药灌注
-// 共用）：调用前书已升层、新层书行帧已发。运行书则怒气上限专帧 → [View43,行]
-// 档位补充（VarPropNo＋五维 Add；buff 变了带 BufferID/BufferLevel）→ 面板族
-// （当前血蓝 / 加成位 / 推导位）→ 运行书的常驻 buff 变了则 BufferInfo4 槽串 →
-// m169 → m1 8006「<武学>成功修炼到 N 层」→ m98 861 → m24
-// [自己,40,"xl_level_up"]。
-//
-// buffChanged＝facultyLevelUp 的返回值。运行内功的常驻 buff 随层走（档行
-// BufferID × BufferLevel：客户端树 382 本书带 buff，321 本从 6 层起，之后每
-// 10 层上下升一档）：属性包按当前层现算，面板族本来就跟着推；图标（m169）与
-// 等级（BufferInfo4 槽串）此前只在 215 换书 / 登录时发——升到 buff 档要切一下
-// 运行内功才出来。两帧与 215 同源（equipBuffInfo4 / EquipBuffFrame），次序照
-// 官服挂 buff 簇（属性位 → 槽串 → m169）；槽 4 里先占着的通用 buff 同时挪走
-// （buffpanel.go claimBuffSlot4）。同 buff 升档时 m169 照发：官服没有跨 buff 档的
-// 升级拍样本，会不会叠图标待真机。
+// 共用）：调用前书已升层、新层书行帧已发。主修炼位那本书走 pushBookLevelUp →
+// m1 8006「<武学>成功修炼到 N 层」→ m98 861 → m24 [自己,40,"xl_level_up"]。
 func (s *Server) sendFacultyLevelUp(pl *Player, slot uint16, buffChanged bool) {
 	st := &pl.roleState
 	book := facultyBookOf(st, st.FacultyName)
 	if book == nil {
 		return
 	}
+	s.pushBookLevelUp(pl, slot, buffChanged)
+	s.sendFacultyLevelUpNotice(pl, book.ConfigID, book.Level)
+	// 这一层的层数若到了脱离新手保护的门槛（freshman.go）：本人与旁观者的 FreshManProtect 跟着清。
+	s.syncFreshManProtect(pl)
+}
+
+// pushBookLevelUp 内功书到了新层、新层书行帧已发之后的那一簇（升层的升级通知簇
+// 前半；sendFacultyLevelUp 与 gm neigong learn 改层共用）：slot＝书的 View43 行号。
+// 运行书则怒气上限专帧 → [View43,行] 档位补充（VarPropNo＋五维 Add；buff 变了带
+// BufferID/BufferLevel，摘掉时带空值）→ 面板族（当前血蓝 / 加成位 / 推导位）→ 运行书的
+// 常驻 buff 变了则 BufferInfo4 槽串 → m169。
+//
+// buffChanged＝这一层的常驻 buff 与改层前是否不同（facultyLevelUp 的返回值）。
+// 运行内功的常驻 buff 随层走（档行 BufferID × BufferLevel：客户端树 382 本书带
+// buff，321 本从 6 层起，之后每 10 层上下升一档）：属性包按当前层现算，面板族本来
+// 就跟着推；图标（m169）与等级（BufferInfo4 槽串）此前只在 215 换书 / 登录时发——
+// 升到 buff 档要切一下运行内功才出来。两帧与 215 同源（equipBuffInfo4 /
+// EquipBuffFrame），次序照官服挂 buff 簇（属性位 → 槽串 → m169）；槽 4 里先占着
+// 的通用 buff 同时挪走（buffpanel.go claimBuffSlot4）。同 buff 升档时 m169 照发：
+// 官服没有跨 buff 档的升级拍样本，会不会叠图标待真机。
+func (s *Server) pushBookLevelUp(pl *Player, slot uint16, buffChanged bool) {
+	st := &pl.roleState
+	// 行号 1 基（facultySlotOf 的 0＝没这本书）：对不上行就不发——GM 命令体在事件循环上、
+	// 没有 recover，越界会把 world 带走。
+	if slot == 0 || int(slot) > len(st.NeiGong) {
+		return
+	}
+	book := &st.NeiGong[slot-1]
 	running := st.CurNeiGong == book.ConfigID
 	if running {
 		if frame, err := playerPropertyFrame(pl, entergen.NamedProperty("MaxSP",
@@ -489,7 +505,7 @@ func (s *Server) sendFacultyLevelUp(pl *Player, slot uint16, buffChanged bool) {
 		entergen.NamedProperty("IngAdd", entergen.Int32Value(int32(book.IngAdd))),
 		entergen.NamedProperty("SpiAdd", entergen.Int32Value(int32(book.SpiAdd))),
 	}
-	if buffChanged && book.BuffID != "" {
+	if buffChanged { // buff 摘掉时（gm neigong learn 降层）也推：空值把行上的旧位清掉
 		rowProps = append(rowProps,
 			entergen.NamedProperty("BufferID", entergen.StringValue(book.BuffID)),
 			entergen.NamedProperty("BufferLevel", entergen.Int32Value(int32(book.BuffLevel))))
@@ -519,9 +535,6 @@ func (s *Server) sendFacultyLevelUp(pl *Player, slot uint16, buffChanged bool) {
 			s.trace("faculty: m169 buff 帧编码失败 %s: %v", book.BuffID, err)
 		}
 	}
-	s.sendFacultyLevelUpNotice(pl, book.ConfigID, book.Level)
-	// 这一层的层数若到了脱离新手保护的门槛（freshman.go）：本人与旁观者的 FreshManProtect 跟着清。
-	s.syncFreshManProtect(pl)
 }
 
 // sendFacultyLevelUpNotice 升层通知收尾三帧（内功书 / 招式 / 轻功的升级簇共用）：

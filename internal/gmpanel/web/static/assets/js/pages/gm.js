@@ -18,7 +18,7 @@
     { id: "mount", title: "坐骑", icon: "flag", desc: "新坐骑拥有行 / 勾选 / 上下马 / 删行（gm mount；上马走坐骑键同一条链）" },
     { id: "jingmai", title: "经脉", icon: "activity", desc: "经脉读数（gm jingmai info / list）与重置经脉数据（reset）" },
     { id: "mail", title: "邮件", icon: "mail", desc: "GM 系统邮件（文本 + 物品附件）" },
-    { id: "skill", title: "武学与修炼", icon: "grad", desc: "重发武学 View40 / 内功 View43 / 轻功 View46 + 增加历练 / 修为 / 真气 + 演武倍率 + 名俊 / 精修" },
+    { id: "skill", title: "武学与修炼", icon: "grad", desc: "重发武学 View40 / 内功 View43 / 轻功 View46 + 学习套路 / 赋予内功 + 增加历练 / 修为 / 真气 + 演武倍率 + 名俊 / 精修" },
     { id: "dummy", title: "训练木桩", icon: "target", desc: "面前生成不还手的木桩（新手村官方练习木桩）" },
     { id: "bot", title: "AI 玩家", icon: "users", desc: "按目标档案克隆机器人：套路 / 招式 / 内功 / 层数 / 血量 / 每击伤害（gm bot）" },
     { id: "scene", title: "传送与场景", icon: "map", desc: "场景内瞬移（0x1F）+ 跨场景切换（0x0C→0x0B→0x0D→0x09）" },
@@ -699,17 +699,70 @@
         taoluCombo.el.style.width = "380px"; // 名字（键）要摆得下
         // 层数框留空＝各招满层
         const level = numInp("层数（空＝满层）", 150);
+        // 层数框 → 命令的层数位（学习套路 / 赋予内功共用）：留空＝满层（不带这一位）；max＝max；
+        // ≥ 1 的整数原样；填错的弹提示、回 null（不发）
+        const levelArgOf = (inp) => {
+          const v = inp.value.trim();
+          if (!v) return "";
+          if (/^max$/i.test(v)) return "max";
+          if (/^\d+$/.test(v) && Number(v) >= 1) return v;
+          UI.toast("层数要填 ≥ 1 的整数或 max（留空＝满层）", "warn");
+          return null;
+        };
         const learn = async () => {
           if (!need()) return;
           if (!taoluCombo.value) return UI.toast("先选一套套路", "warn");
-          const v = level.value.trim();
-          let levelArg = "";
-          if (v) {
-            if (/^max$/i.test(v)) levelArg = "max";
-            else if (/^\d+$/.test(v) && Number(v) >= 1) levelArg = v;
-            else return UI.toast("层数要填 ≥ 1 的整数或 max（留空＝满层）", "warn");
-          }
+          const levelArg = levelArgOf(level);
+          if (levelArg === null) return;
           await send("gm skill " + who() + " learn " + taoluCombo.value + (levelArg ? " " + levelArg : ""));
+        };
+        // 赋予内功：内功下拉与「AI 玩家」「内功点数」页同一份目录（S.loadNgBooks ← gm ngbooks，静默
+        // 取、不进控制台；world gmneigong.go）。内功按门派分类：world 的目录行已按 门派 → 势力 →
+        // 江湖 → 其它、各家代码排好，下拉里同一家的连着、前面插分组头；行首的门派下拉把清单收到
+        // 一家（括号里是这一家的门数）——同学习套路的武器下拉，它顶替这一行的标签位（宽度同它：
+        // 1360 宽的窗口里这一行 858px，右栏 872px，再宽就把「已学内功」挤到第二行）。
+        const sectSel = h("select", { class: "sel", "aria-label": "门派", title: "只列这一家的内功", style: "width:148px" }, [h("option", { value: "" }, ["门派：全部"])]);
+        // 门派下拉的选项：目录里出现过的各家（按 world 的分组序：门派 / 势力 / 江湖 / 其它各成一组）
+        // 各几门；重取后选着的那家没了就回「门派：全部」。没取到目录＝只有「门派：全部」。
+        const fillSects = (books) => {
+          const keep = sectSel.value;
+          const groups = S.groupNgBooks(books);
+          sectSel.replaceChildren(h("option", { value: "" }, ["门派：全部"]), ...groups.map((g) => h("optgroup", { label: g.kind },
+            g.schools.map((sc) => h("option", { value: sc.school }, ["门派：" + (sc.name || sc.school) + "（" + sc.books.length + "）"])))));
+          sectSel.value = groups.some((g) => g.schools.some((sc) => sc.school === keep)) ? keep : "";
+        };
+        const ngCombo = UI.combo({
+          value: "",
+          placeholder: "选内功…（输入书名 / 书号 / 门派过滤）",
+          title: "打开才加载目录；输入即过滤",
+          unit: "门内功", kind: "内功", loading: "加载内功目录…", empty: "（没有内功目录——数据根缺 share/skill/neigong）",
+          onToggle: popOut,
+          onLoad: async (force) => {
+            const cat = await S.loadNgBooks(force);
+            if (!cat) throw new Error(S.ngBooksError || "（无应答）");
+            fillSects(cat.books);
+            return cat.books.map((b) => ({
+              value: b.id,
+              label: (b.name || b.id) + "（" + b.id + "）",
+              sub: (b.schoolName ? b.schoolName + " · " : "") + "满层 " + b.max + (b.camp !== "-" ? " · " + b.camp : ""),
+              group: b.schoolName || b.school || "未归类", // 分组头＝门派 / 势力名（world 已按它排好，同家连着）
+              school: b.school,
+              search: b.id + " " + b.name + " " + (b.schoolName || "") + " " + b.kind,
+            }));
+          },
+          where: (it) => !sectSel.value || it.school === sectSel.value,
+        });
+        sectSel.addEventListener("change", () => ngCombo.refresh());
+        ngCombo.el.style.width = "380px"; // 名字（书号）＋门派与满层要摆得下
+        // 层数框留空＝满层（与学习套路同一个提示语；aria-label 分开，读屏与测试认得出是哪一个）
+        const ngLevel = numInp("层数（空＝满层）", 150);
+        ngLevel.setAttribute("aria-label", "内功层数");
+        const grant = async () => {
+          if (!need()) return;
+          if (!ngCombo.value) return UI.toast("先选一门内功", "warn");
+          const levelArg = levelArgOf(ngLevel);
+          if (levelArg === null) return;
+          await send("gm neigong " + who() + " learn " + ngCombo.value + (levelArg ? " " + levelArg : ""));
         };
         box.append(
           title("grad", "重发视图", h("span", { class: "hint", style: "margin-left:8px" }, ["数据源 = roleState（nx_roles.role_state_json）"])),
@@ -717,6 +770,9 @@
           title("sword", "学习套路", h("span", { class: "hint", style: "margin-left:8px" }, ["整套学会：没学的追加招式行，已学的改到指定层"])),
           h("div", { class: "frow" }, [weaponSel, taoluCombo.el, level, act("学会套路", learn, "btn-primary"), act("已学招式", () => need() && send("gm skill " + who() + " list"))]),
           h("div", { class: "hint" }, ["套路清单与「AI 玩家」同一份（gm bot taolus），按武器类型分组（各招使用限制声明的兵器；一招都没声明的算徒手，暗器各亚类并成一类）；行首的武器下拉只看一类（括号里是能用这类武器的套数，多兵器的套路每类都算），输入框里也能按武器名过滤。层数留空或 max＝各招满层，超出某招可修炼满层的按满层学；目标须在线，学会即下发并存档。"]),
+          title("scroll", "赋予内功", h("span", { class: "hint", style: "margin-left:8px" }, ["gm neigong：没学的新学，已学的改到指定层"])),
+          h("div", { class: "frow" }, [sectSel, ngCombo.el, ngLevel, act("赋予内功", grant, "btn-primary"), act("已学内功", () => need() && send("gm neigong " + who() + " list"))]),
+          h("div", { class: "hint" }, ["内功目录与「AI 玩家」「内功点数」同一份（gm ngbooks），按门派分类（门派 → 势力 → 江湖，下拉里同一家的连着、前面是分组头）；行首的门派下拉只看一家（括号里是这一家的门数），输入框里也能按门派名过滤。层数留空或 max＝满层，超出满层的按满层：没学的直接学到该层（修炼上限＝满层），已学的改到该层、进度归零，修炼上限只抬不降。不改运行内功——要换运行内功在客户端内功面板里切。目标须在线，赋予即下发并存档。"]),
           title("plus", "增加资源", h("span", { class: "hint", style: "margin-left:8px" }, ["历练进五级槽起；修为直接加（潜能不动）；真气入账修炼中的经脉"])),
           h("div", { class: "frow" }, [h("label", {}, ["历练"]), lpPts, act("增加历练", () => {
             const v = amountOf(lpPts, "历练点数", 999);

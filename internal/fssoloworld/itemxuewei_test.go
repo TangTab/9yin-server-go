@@ -92,7 +92,7 @@ func (f *skillFixture) itemBusy() bool {
 	return f.pl.itemUse != nil
 }
 
-// TestXueWeiItemUseFlow 右键：受理＝读条流 + 行上锁 + 动作，状态当场落定；尾段
+// TestXueWeiItemUseFlow 右键：受理＝读条流 + 行上锁 + 动作（读完才落定）；尾段
 // ＝修为余额 → 穴位行 / 武技点（或 RonghuiLevel）→ m1 → 扣件对。拒绝分支各一帧
 // 提示，不读条不扣件。
 func TestXueWeiItemUseFlow(t *testing.T) {
@@ -108,16 +108,19 @@ func TestXueWeiItemUseFlow(t *testing.T) {
 		{Slot: 10, ConfigID: "xwtool_ticket", ItemType: 1150, ViewID: 1, Amount: 1, Seq: 10}}
 	st.BagItems = append([]rolestate.BagItem(nil), bag...)
 
-	// 开穴（灵枢遗策·穴一，修为 50）：受理。
+	// 开穴（灵枢遗策·穴一，修为 50）：受理——只起读条，修为 / 穴位 / 扣件都还没落定（读完才落定）。
 	s.dispatchCustom(pl, useMsg(2, 3, 1))
 	assertJM(t, f.take(), "m25(i:3800,s:flow_prepare,s:useitem_flow) | V2/3{LockStatus=1} | P[1/1]{State=stand} | P[1/1]{State=xl_ng_succeed_02}")
-	if st.Faculty != 50 || len(st.JingMaiState.XueWei) != 1 || st.JingMaiState.XueWei[0] != "xw_1001" || len(st.BagItems) != 8 || !f.itemBusy() {
-		t.Fatalf("受理后状态异常: Faculty=%d XueWei=%v bag=%d busy=%t", st.Faculty, st.JingMaiState.XueWei, len(st.BagItems), f.itemBusy())
+	if st.Faculty != 100 || len(st.JingMaiState.XueWei) != 0 || len(st.BagItems) != 9 || !f.itemBusy() {
+		t.Fatalf("受理后状态异常（不应落定）: Faculty=%d XueWei=%v bag=%d busy=%t", st.Faculty, st.JingMaiState.XueWei, len(st.BagItems), f.itemBusy())
 	}
 	// 读条结束：m26 → 清态 → 解锁 → 修为余额 → View44 追加行 → 武技点两帧 → m1 → 扣件对。
 	f.finishItem(t)
 	assertJM(t, f.take(), "m26() | P[1/1]{State=} | V2/3{LockStatus=0} | P[1/1]{Faculty=50} | row44/1 | "+
 		"P[1/1]{MaxWuJiPoint=2} | P[1/1]{WuJiPoint=2} | m1(i:1,s:8302,s:xw_1001) | bag- | bag-")
+	if st.Faculty != 50 || len(st.JingMaiState.XueWei) != 1 || st.JingMaiState.XueWei[0] != "xw_1001" || len(st.BagItems) != 8 {
+		t.Fatalf("读条结束后状态异常: Faculty=%d XueWei=%v bag=%d", st.Faculty, st.JingMaiState.XueWei, len(st.BagItems))
+	}
 	if f.itemBusy() {
 		t.Fatal("读条结束后应清读条态")
 	}

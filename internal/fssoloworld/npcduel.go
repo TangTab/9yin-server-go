@@ -39,6 +39,7 @@ import (
 
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/npcfeed"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 	"github.com/lizhanyin/9yin-server-go/internal/script"
 )
 
@@ -47,38 +48,8 @@ import (
 const npcTargetNPC = uint64(1) << 63
 
 const (
-	// npcDuelParryAfter 不还手的受击方连续挨满几击抬架（官服样本：第 1 击掉血、
-	// 第 2 击抬架且仍掉血、第 3 击被架住）。
-	npcDuelParryAfter = 2
-	// npcDuelParryCost 被破架时扣的架值（百分比；官服破架后 ParryRatio=80）。
-	npcDuelParryCost = 20
-	// npcDuelCantParry 破架后不能再架的时长（buf_CantParry：官服约 3 秒后清槽串）。
-	npcDuelCantParry = 3 * time.Second
-	// npcDuelCowerLead 破架的生存值帧到技能包应战起手之间（官服 #3720 → #3726）。
-	npcDuelCowerLead = 170 * time.Millisecond
-	// npcDuelCowerHit 技能包应战的 m205 离起手的间隔（官服 #3728 → #3750）。
-	npcDuelCowerHit = 140 * time.Millisecond
-	// npcDuelDefaultHit 招式表与流程包都没有命中时刻时的命中时刻。
-	npcDuelDefaultHit = 1000 * time.Millisecond
-	// npcDuelReach 命中判定离目标的最大平面距离（超出＝目标已跑开，落空）。
-	npcDuelReach = npcAttackRange * 2
-	// npcDuelTravelArrive 脚本移动的到位半径（米）。
-	npcDuelTravelArrive = 0.5
-	// npcDuelReactDelay 对手是 NPC 时的反应延迟：官服 1341 那一场打手 196.265 秒被指去
-	// 打村民（村民进战斗态、打手做发现特效），197.839 秒才转身去追。对玩家的反应仍是
-	// npcReactDelay（combat.go）。
-	npcDuelReactDelay = 1570 * time.Millisecond
-	// npcTravelStep 脚本移动的推进节拍（比追击的 npcChaseStep 密）：客户端按移动记录自己
-	// 走，服务端每拍推进一步、落后最多一步的量。100 毫秒一步最多差 0.35 米（500 毫秒
-	// 差 1.75 米）——应战时下的坐标锚才不飘，到位后的停步帧也跟得紧（官服村民 13.5
-	// 米、3.5 米每秒，3.86 秒到村口大门）。
-	npcTravelStep = 100 * time.Millisecond
 	// npcTravelMaxCoord 脚本移动坐标的量级上限（场景坐标远到不了这个数）。
 	npcTravelMaxCoord = 100000.0
-	// npcDuelDamagePercent NPC 打 NPC 每击掉受击方血量上限的百分之几。先固定，不走公式
-	// （用户裁决 12-13：官服 1341 那一场村民三次掉血都是 8%，本服按公式每击约 42%；
-	// 后续再看情况）。
-	npcDuelDamagePercent = 8
 
 	// npcDuelBuffInParry / npcDuelBuffCantParry 两个 buff 的静态号（share/skill/
 	// buff_new.ini：BuffInParry=4558、buf_CantParry=4560）。
@@ -89,6 +60,39 @@ const (
 
 	// npcEnemyRecEnv on＝模板 EnemyNpcRec 自动结仇（缺省关，设计书 §十 #1）。
 	npcEnemyRecEnv = "NINEYIN_NPC_ENEMY_REC"
+)
+
+var (
+	// npcDuelParryAfter 不还手的受击方连续挨满几击抬架（官服样本：第 1 击掉血、
+	// 第 2 击抬架且仍掉血、第 3 击被架住）。
+	npcDuelParryAfter = rule.Int("Npc", "ParryAfter", "Value", 2, "不还手的受击方连续挨满几击抬架（官服样本：第 1 击掉血、第 2 击抬架且仍掉血、第 3 击被架住）")
+	// npcDuelParryCost 被破架时扣的架值（百分比；官服破架后 ParryRatio=80）。
+	npcDuelParryCost = rule.Int("Npc", "ParryCost", "Value", 20, "被破架时扣的架值（百分比；官服破架后 ParryRatio=80）")
+	// npcDuelCantParry 破架后不能再架的时长（buf_CantParry：官服约 3 秒后清槽串）。
+	npcDuelCantParry = rule.Duration("Npc", "CantParry", "MS", 3*time.Second, "破架后不能再架的时长（buf_CantParry：官服约 3 秒后清槽串）")
+	// npcDuelCowerLead 破架的生存值帧到技能包应战起手之间（官服 #3720 → #3726）。
+	npcDuelCowerLead = rule.Duration("Npc", "CowerLead", "MS", 170*time.Millisecond, "破架的生存值帧到技能包应战起手之间（官服 #3720 → #3726）")
+	// npcDuelCowerHit 技能包应战的 m205 离起手的间隔（官服 #3728 → #3750）。
+	npcDuelCowerHit = rule.Duration("Npc", "CowerHit", "MS", 140*time.Millisecond, "技能包应战的 m205 离起手的间隔（官服 #3728 → #3750）")
+	// npcDuelDefaultHit 招式表与流程包都没有命中时刻时的命中时刻。
+	npcDuelDefaultHit = rule.Duration("Npc", "DefaultHit", "MS", 1000*time.Millisecond, "招式表与流程包都没有命中时刻时的命中时刻")
+	// npcDuelReach 命中判定离目标的最大平面距离（超出＝目标已跑开，落空）。
+	npcDuelReach = npcAttackRange * 2
+	// npcDuelTravelArrive 脚本移动的到位半径（米）。
+	npcDuelTravelArrive = rule.Float("Npc", "TravelArrive", "Value", 0.5, "脚本移动的到位半径（米）")
+	// npcDuelReactDelay 对手是 NPC 时的反应延迟：官服 1341 那一场打手 196.265 秒被指去
+	// 打村民（村民进战斗态、打手做发现特效），197.839 秒才转身去追。对玩家的反应仍是
+	// npcReactDelay（combat.go）。
+	npcDuelReactDelay = rule.Duration("Npc", "DuelReactDelay", "MS", 1570*time.Millisecond, "对手是 NPC 时的反应延迟：官服 1341 那一场打手 196.265 秒被指去打村民（村民进战斗态、打手做发现特效），197.839 秒才转身去追")
+	// npcTravelStep 脚本移动的推进节拍（比追击的 npcChaseStep 密）：客户端按移动记录自己
+	// 走，服务端每拍推进一步、落后最多一步的量。100 毫秒一步最多差 0.35 米（500 毫秒
+	// 差 1.75 米）——应战时下的坐标锚才不飘，到位后的停步帧也跟得紧（官服村民 13.5
+	// 米、3.5 米每秒，3.86 秒到村口大门）。
+	npcTravelStep = rule.Duration("Npc", "TravelStep", "MS", 100*time.Millisecond, "脚本移动的推进节拍（比追击的 npcChaseStep 密）：客户端按移动记录自己走，服务端每拍推进一步、落后最多一步的量")
+	// npcDuelDamagePercent NPC 打 NPC 每击掉受击方血量上限的百分之几。先固定，不走公式
+	// （用户裁决 12-13：官服 1341 那一场村民三次掉血都是 8%，本服按公式每击约 42%；
+	// 后续再看情况）。
+	npcDuelDamagePercent = rule.Float("Npc", "DamagePercent", "Value", 8, "NPC 打 NPC 每击掉受击方血量上限的百分之几")
 )
 
 func npcTargetIsNPC(target uint64) bool { return target&npcTargetNPC != 0 }

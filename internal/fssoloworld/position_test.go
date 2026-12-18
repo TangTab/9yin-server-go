@@ -67,6 +67,50 @@ func TestMovementUploadUpdatesPosition(t *testing.T) {
 	}
 }
 
+// TestMoveMirrorMoving 位移镜像的走动中档（playerMoving）：m15 地面走置位；走动中起跳两态
+// 并存（起跳不改走动中），落地停步一起清；67B 位移包同口径（行走置位 / 心跳不动 / 停步
+// 复位）；轻功布局的行走（第 8 位是目标高度不是速度）走动中且算空中。
+func TestMoveMirrorMoving(t *testing.T) {
+	s, pl := newCustomTestServer(t)
+	s.handleMovementUpload(pl, rushWalkUpload(0x00000F01, 10, 2, 3, 12, 3, 4.1, 1.57))
+	if !s.playerMoving(pl) || !s.playerInMotion(pl) || s.playerAirState(pl) {
+		t.Fatalf("地面走上报后应记走动中: moving=%t air=%t", s.playerMoving(pl), s.playerAirState(pl))
+	}
+	s.handleMovementUpload(pl, rushTakeoffUpload(0xA0002A03, 10, 2.5, 3, 12, 3, 4))
+	if !s.playerMoving(pl) || !s.playerAirState(pl) {
+		t.Fatalf("走动中起跳应两态并存: moving=%t air=%t", s.playerMoving(pl), s.playerAirState(pl))
+	}
+	s.handleMovementUpload(pl, rushStopUpload(0x00000700, 12, 2, 3, 0))
+	if s.playerMoving(pl) || s.playerAirState(pl) {
+		t.Fatalf("落地停步应两态一起清: moving=%t air=%t", s.playerMoving(pl), s.playerAirState(pl))
+	}
+	// 67B 位移包：行走置位；心跳不动；停步复位。
+	s.clientActivity(pl, motionPacketOf(moveStateMove, 12, 2, 3, 0))
+	if !s.playerMoving(pl) {
+		t.Fatal("67B 行走包应记走动中")
+	}
+	s.clientActivity(pl, motionPacketOf(moveStateIdle, 12, 2, 3, 0))
+	if !s.playerMoving(pl) {
+		t.Fatal("67B 心跳包不应改走动中")
+	}
+	s.clientActivity(pl, motionPacketOf(moveStateStop, 12, 2, 3, 0))
+	if s.playerMoving(pl) {
+		t.Fatal("67B 停步包应清走动中")
+	}
+	// 轻功布局的行走：[15, id, 7, x, y, z, tx, ty, tz, 速度, i32, 时钟]，第 8 位 tz 是坐标。
+	s.handleMovementUpload(pl, customMsg(15,
+		customInt(0xA000), customInt(7),
+		customFloat32(10), customFloat32(2), customFloat32(3),
+		customFloat32(12), customFloat32(25), customFloat32(108), customFloat32(13), customInt(0), customInt(123)))
+	if !s.playerMoving(pl) || !s.playerAirState(pl) {
+		t.Fatalf("轻功布局的行走应走动中且空中: moving=%t air=%t", s.playerMoving(pl), s.playerAirState(pl))
+	}
+	s.handleMovementUpload(pl, rushStopUpload(0x00000700, 12, 2, 3, 0))
+	if s.playerMoving(pl) || s.playerAirState(pl) {
+		t.Fatalf("落地停步应两态一起清: moving=%t air=%t", s.playerMoving(pl), s.playerAirState(pl))
+	}
+}
+
 // TestAbsorbPositionThrottleSave 首次收编即过水位（水位零值），窗口后
 // 再收编再次过水位——存档节流的两次跨越点。
 func TestAbsorbPositionThrottleSave(t *testing.T) {

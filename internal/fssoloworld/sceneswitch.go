@@ -26,14 +26,15 @@ import (
 
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 )
 
 // sceneSwitchGap 0x0C→0x0B 间隙（包级变量：测试可调短；2433 实测 750ms）。
-var sceneSwitchGap = 750 * time.Millisecond
+var sceneSwitchGap = rule.Duration("World", "SwitchGap", "MS", 750*time.Millisecond, "两次切图之间的最小间隔")
 
 // sceneSwitchTimeout 就绪屏障兜底：0x0D 后该窗口内客户端未回 0x09 则
 // 丢弃切换态（位移收编恢复；玩家可重走 GM 命令）。
-const sceneSwitchTimeout = 30 * time.Second
+var sceneSwitchTimeout = rule.Duration("World", "SwitchTimeout", "MS", 30*time.Second, "切图超时")
 
 // sceneSwitchState 一次切换的进行态（player.sceneSwitch 挂点）。
 type sceneSwitchState struct {
@@ -83,7 +84,7 @@ func (s *Server) transferPlayer(pl *Player, dest sceneDestination, source string
 		s.sendToClient(pl, entergen.LocationFrame(ident.objectID, ident.ownerID,
 			float32(dest.Position[0]), float32(dest.Position[1]),
 			float32(dest.Position[2]), float32(dest.Position[3])))
-		s.presenceStop(pl, dest.Position) // 看得到我的人收落位处的停止记录（presence.go）
+		s.presenceRelocate(pl, dest.Position) // 看得到我的人先收 0x1F 再收落位处的停止记录（presence.go）
 		s.sendRoleSave(pl)
 		s.trace("teleport %s client=%d → %.2f,%.2f,%.2f (0x1F)", source, pl.Conn1,
 			dest.Position[0], dest.Position[1], dest.Position[2])
@@ -311,11 +312,11 @@ func (s *Server) reentryReady(pl *Player, pending *sceneSwitchState) {
 	//（weather.go；位次同登录进场段）。
 	sent += s.weatherEnterPush(pl)
 	sent += s.bodyEnterPush(pl) // 小体格的号补推体型属性批（bodysize.go）
-	// 就绪信息簇 m496/m607/m52/m586 + 登录 buff m169（官方切图=第二爆发整段
+	// 就绪信息簇 m496/m586/m52/m2 + 登录 buff m169（官方切图=第二爆发整段
 	// 重演，wholesale 两相位定案——随 0x0C 清对象丢失，整推重建）。m496 是游戏历
-	// 对齐（切图重入必发，weather.go）。
+	// 对齐（切图重入必发，weather.go）；官服切图重入簇不发 m607。
 	ctx.SceneTime = s.weatherSceneTimeOf(pl, time.Now())
-	if info, err := entergen.ReadyInfoFrames(ctx, time.Now()); err == nil {
+	if info, err := entergen.ReadyInfoFrames(ctx, time.Now(), false); err == nil {
 		for _, frame := range info {
 			s.sendToClient(pl, frame)
 			sent++

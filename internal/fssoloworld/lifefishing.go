@@ -34,6 +34,7 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/lifedata"
 	"github.com/lizhanyin/9yin-server-go/internal/npcfeed"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 )
 
 // 消息号。
@@ -50,15 +51,15 @@ const (
 	fishingStateFree int32 = 3
 )
 
-// 节奏（参考服 fishing.go 同值或同量级；var 之外的都是常量）。
-const (
-	fishingTick           = 350 * time.Millisecond // 推进一拍
-	fishingReelHold       = 700 * time.Millisecond // 一次右键算收线这么久（两拍）
-	fishingReelStep       = 2.0                    // 收线每拍 +2
-	fishingDrainStep      = 0.5                    // 不收每拍 −FishPower×0.5
-	fishingMoveCancelDist = 3.0                    // 离岸超过它收竿（米）
-	fishingSessionTimeout = 60 * time.Second       // 咬饵后整场上限
-	fishingRodLinger      = 4 * time.Second        // 收尾竿型挂多久
+// 节奏（参考服 fishing.go 同值或同量级）。
+var (
+	fishingTick           = rule.Duration("Life", "FishingTick", "MS", 350*time.Millisecond, "推进一拍")
+	fishingReelHold       = rule.Duration("Life", "FishingReelHold", "MS", 700*time.Millisecond, "一次右键算收线这么久（两拍）")
+	fishingReelStep       = rule.Float32("Life", "FishingReelStep", "Value", 2.0, "收线每拍 +2")
+	fishingDrainStep      = rule.Float32("Life", "FishingDrainStep", "Value", 0.5, "不收每拍 −FishPower×0.5")
+	fishingMoveCancelDist = rule.Float("Life", "FishingMoveCancelDist", "Value", 3.0, "离岸超过它收竿（米）")
+	fishingSessionTimeout = rule.Duration("Life", "FishingSessionTimeout", "MS", 60*time.Second, "咬饵后整场上限")
+	fishingRodLinger      = rule.Duration("Life", "FishingRodLinger", "MS", 4*time.Second, "收尾竿型挂多久")
 )
 
 // 鱼竿挂件（ini/effect/effectcontent/lifeeffect.xml）。

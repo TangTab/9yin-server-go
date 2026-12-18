@@ -1,6 +1,8 @@
 package fssoloworld
 
 import (
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
+
 	"fmt"
 	"net"
 	"strings"
@@ -10,7 +12,7 @@ import (
 
 // echoGmSyncTimeout echo 维护口 GM 命令投回事件循环后的等待上限：命令体
 // 把应答同步写回连接，要等它跑完；但事件循环卡住时不能把维护口一起拖死。
-const echoGmSyncTimeout = 30 * time.Second
+var echoGmSyncTimeout = rule.Duration("World", "GmSyncTimeout", "MS", 30*time.Second, "GM 同步应答的超时")
 
 // EchoConsole 复刻 CEchoHook（§十一）：行协议维护控制台。
 // 欢迎语 `welcome server %d\r`；命令 quit/fquit/end/players/open/close/status

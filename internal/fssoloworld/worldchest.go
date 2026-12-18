@@ -38,17 +38,21 @@ import (
 
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/npcfeed"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 )
 
 const (
-	// chestLootAttempts 箱内物兜底档的连掷上限（概率全未中就再来一次）。
-	chestLootAttempts = 3
 	// chestGMTemplate gm chest spawn 的缺省模板：镀银宝箱（官服技能5 抓包里
 	// 物化过的那一只）。
-	chestGMTemplate = "BoxNpc10006"
+	chestGMTemplate  = "BoxNpc10006"
+	chestGMNearLines = 12
+)
+
+var (
+	// chestLootAttempts 箱内物兜底档的连掷上限（概率全未中就再来一次）。
+	chestLootAttempts = rule.Int("Loot", "LootAttempts", "Value", 3, "箱内物兜底档的连掷上限（概率全未中就再来一次）")
 	// chestGMNearDefault / chestGMNearLines gm chest near 的缺省半径（米）与行数上限。
-	chestGMNearDefault = 60.0
-	chestGMNearLines   = 12
+	chestGMNearDefault = rule.Float("Loot", "GMNearDefault", "Value", 60.0, "gm chest near 的缺省半径（米）")
 )
 
 // isWorldChest 摆放是否宝箱。

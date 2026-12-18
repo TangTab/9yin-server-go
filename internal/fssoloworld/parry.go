@@ -40,6 +40,7 @@ import (
 	"strconv"
 
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 )
 
 // parrySlowFactor / parryRunAddFactor 格挡减速参数：按压时合速度 MoveSpeed 与
@@ -50,11 +51,11 @@ import (
 // 15 份抓包）；松开都回当时的面板现值。
 // parryUpSpeedDelta / parryUpSpeedIdleDelta ParryUpSpeedAdd 的战斗档差／非战斗
 // 档差（新号 0→-1 / 0→-3），加在面板现值上，松开回现值。
-const (
-	parrySlowFactor       = 0.3
-	parryRunAddFactor     = -0.7
-	parryUpSpeedDelta     = -1
-	parryUpSpeedIdleDelta = -3
+var (
+	parrySlowFactor       = rule.Float("FightAttribute", "ParrySlowFactor", "Value", 0.3, "持架时移动速度系数（剩 30%）")
+	parryRunAddFactor     = rule.Float("FightAttribute", "ParryRunAddFactor", "Value", -0.7, "持架时 RunSpeedAdd 的比例（−70%）")
+	parryUpSpeedDelta     = rule.Int32("FightAttribute", "ParryUpSpeedDelta", "Value", -1, "持架时 ParryUpSpeedAdd 的战斗态差")
+	parryUpSpeedIdleDelta = rule.Int32("FightAttribute", "ParryUpSpeedIdleDelta", "Value", -3, "持架时 ParryUpSpeedAdd 的非战斗态差")
 )
 
 // parryBuffName 格挡 buff（StaticData 4558=0x11CE，BufferInfoN 槽串首段；

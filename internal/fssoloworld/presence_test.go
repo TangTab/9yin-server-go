@@ -154,6 +154,16 @@ func presenceEntry(t *testing.T, frame []byte, id wireIdent) presenceRec {
 	}
 }
 
+// presenceLocation 解一帧 0x1F 位置帧（25B）：对象号对得上，返回位置四元组。
+func presenceLocation(t *testing.T, frame []byte, id wireIdent) [4]float32 {
+	t.Helper()
+	if len(frame) != 25 || frame[0] != 0x1F {
+		t.Fatalf("不是 0x1F 位置帧: %x", frame[:min(len(frame), 16)])
+	}
+	presenceObject(t, frame, 1, id)
+	return [4]float32{presenceFloat32(frame, 9), presenceFloat32(frame, 13), presenceFloat32(frame, 17), presenceFloat32(frame, 21)}
+}
+
 // presenceWalkReport 甲给服务端报一条行走（C2S 15 state 7 长式：x / y / z、目的地、速度；idx9
 // 官服恒 3.14 不是朝向），返回乙收到的帧。
 func presenceWalkReport(s *Server, t *testing.T, a, b *Player, x, y, z, destX, destZ, speed float32) [][]byte {
@@ -253,8 +263,8 @@ func TestPresenceEnterLeave(t *testing.T) {
 		}
 	}
 
-	// 丙进场：甲 / 乙各收丙一份；丙一次收甲乙两份。
-	c := presenceJoin(s, 11, "Gamma", presenceIDC, [4]float64{50, 0, 60, 3})
+	// 丙进场：甲 / 乙各收丙一份；丙一次收甲乙两份。（丙离甲 42 米、离乙 14 米，都在视口内。）
+	c := presenceJoin(s, 11, "Gamma", presenceIDC, [4]float64{40, 0, 50, 3})
 	var toC [][]byte
 	toA = cardCapture(t, a, func() {
 		toB = cardCapture(t, b, func() {
@@ -264,7 +274,7 @@ func TestPresenceEnterLeave(t *testing.T) {
 	if len(toA) != 1 || len(toB) != 1 || len(toC) != 2 {
 		t.Fatalf("丙进场：甲 %d 乙 %d 丙 %d 帧，want 1/1/2", len(toA), len(toB), len(toC))
 	}
-	if got = presenceBuild(t, toA[0], presenceIDC, [4]float32{50, 0, 60, 3}); got["Name"] != "Gamma" {
+	if got = presenceBuild(t, toA[0], presenceIDC, [4]float32{40, 0, 50, 3}); got["Name"] != "Gamma" {
 		t.Fatalf("甲看丙=%v", got)
 	}
 	if got = presenceBuild(t, toC[0], presenceIDA, [4]float32{10, 0, 20, 1}); got["Name"] != "Alpha" {
@@ -297,7 +307,7 @@ func TestPresenceEnterLeave(t *testing.T) {
 	if len(toA) != 1 || len(toC) != 1 || len(toB) != 2 {
 		t.Fatalf("乙重进：甲 %d 丙 %d 乙 %d 帧，want 1/1/2", len(toA), len(toC), len(toB))
 	}
-	if got = presenceBuild(t, toB[1], presenceIDC, [4]float32{50, 0, 60, 3}); got["Name"] != "Gamma" {
+	if got = presenceBuild(t, toB[1], presenceIDC, [4]float32{40, 0, 50, 3}); got["Name"] != "Gamma" {
 		t.Fatalf("乙重进第二份应是丙：%v", got)
 	}
 }
@@ -527,8 +537,9 @@ func TestPresenceViewMatchesFreshFrame(t *testing.T) {
 // state 7 长式）→ 一条行走记录：目的地＝上报的目的地（Y 取当前 Y）、朝向＝当前位置到目的地
 // 的方向、速度＝上报速度、rotate＝±π（号＝最短转向的方向）、标志 0x0f01；停步 /
 // 原地转向（67B 位移包）→ 一条停止记录：目的地＝当前位、朝向＝上报朝向、速度 0、标志 0；停着
-// 没动零帧；腾空各态不转（起跳上报带的跳跃速度 / 重力记下来，之后记录的 Motion2 / 3 带着，首跳前
-// 0 / 0）；骑乘标志 0x3104、rotate 0；没人看零帧。
+// 没动零帧；腾空各态（起跳 8 / 空中 6）转本人回显的那一条物理记录（2026-12-18 补；静止心跳不
+// 转）；起跳上报带的跳跃速度 / 重力记下来，之后记录的 Motion2 / 3 带着，首跳前 0 / 0；骑乘标志
+// 0x3104、rotate 0；没人看零帧。
 func TestPresenceMove(t *testing.T) {
 	s, a, b := presencePair(t)
 	s.presenceEnter(a)
@@ -633,22 +644,43 @@ func TestPresenceMove(t *testing.T) {
 		speed: 15, flags: 0x3104}) {
 		t.Fatalf("骑乘行走记录=%+v", e)
 	}
-	// 腾空各态不转：起跳（state 8）、空中（state 6）、别的态、非 state 4 的 67B 包都零帧——官服
-	// 对它们另发带跳跃 / 滑翔标志位的物理记录，不是位置转发。
-	air := [][]entergen.CustomInboundValue{
-		{customInt(0xA000), customInt(8), customFloat32(12), customFloat32(0.5), customFloat32(20.5), customFloat32(14),
-			customFloat32(22.5), customFloat32(4.5), customFloat32(5.5), customFloat32(9.8), customInt(1)},
-		{customInt(0xA000), customInt(6), customFloat32(12), customFloat32(1.5), customFloat32(20.5), customFloat32(14),
-			customFloat32(22.5), customFloat32(4.5), customInt(1)},
-		{customInt(0xA000), customInt(5), customFloat32(12), customFloat32(1.5), customFloat32(20.5), customFloat32(4.5), customInt(1)},
+	// 起跳（state 8）/ 空中（state 6）：转本人回显的那一条物理记录（官服旁观者收的就是它，群战包
+	// §9.7；2026-12-18 补，此前不转）——标志位＝客户端的移动 id、Motion2 / 3＝上报的（跳跃速度,
+	// 重力）、rotate 0、角度取玩家朝向；目的地＝上报的目的地，但 Y 取最近一次地面态上报的 Y（官服
+	// 取服务端记的地面高度，空中上报的 y 不用）。
+	face := float32(math.Atan2(2, 2)) // 上一条（骑乘行走）的方向
+	got = cardCapture(t, b, func() {
+		s.handleMovementUpload(a, customMsg(15, customInt(0xA000), customInt(8), customFloat32(12), customFloat32(0.5), customFloat32(20.5),
+			customFloat32(14), customFloat32(22.5), customFloat32(4.5), customFloat32(5.5), customFloat32(9.8), customInt(1)))
+	})
+	if len(got) != 1 || got[0][0] != 0x21 {
+		t.Fatalf("起跳应转一条 0x21 物理记录：%x", opOf(got))
 	}
-	for i, values := range air {
-		if got = cardCapture(t, b, func() { s.handleMovementUpload(a, customMsg(15, values...)) }); len(got) != 0 {
-			t.Fatalf("腾空上报 %d 不应转发：%x", i, got)
-		}
+	if e := presenceEntry(t, got[0], presenceIDA); e != (presenceRec{dest: [4]float32{14, 0.5, 22.5, face},
+		speed: 4.5, m2: 5.5, m3: 9.8, flags: 0xA000}) {
+		t.Fatalf("起跳记录=%+v", e)
 	}
-	// 起跳上报（第一条：跳跃速度 5.5、重力 9.8）不转位置，但这两个值记下来了：之后的行走 / 停止
-	// 记录 Motion2 / 3 带着它（上面首跳前的记录都是 0 / 0）。
+	// 空中（state 6）：目的地 Y 不取上报的空中 y（1.5），取地面 0.5。
+	got = cardCapture(t, b, func() {
+		s.handleMovementUpload(a, customMsg(15, customInt(0xA000), customInt(6), customFloat32(12), customFloat32(1.5), customFloat32(20.5),
+			customFloat32(14), customFloat32(22.5), customFloat32(4.5), customInt(1)))
+	})
+	if len(got) != 1 || got[0][0] != 0x21 {
+		t.Fatalf("空中应转一条 0x21 物理记录：%x", opOf(got))
+	}
+	if e := presenceEntry(t, got[0], presenceIDA); e != (presenceRec{dest: [4]float32{14, 0.5, 22.5, face},
+		speed: 4.5, m2: 5.5, m3: 9.8, flags: 0xA000}) {
+		t.Fatalf("空中记录=%+v", e)
+	}
+	// 静止心跳（state 5）：零帧。
+	if got = cardCapture(t, b, func() {
+		s.handleMovementUpload(a, customMsg(15, customInt(0xA000), customInt(5), customFloat32(12), customFloat32(1.5), customFloat32(20.5),
+			customFloat32(4.5), customInt(1)))
+	}); len(got) != 0 {
+		t.Fatalf("静止心跳不应转发：%x", got)
+	}
+	// 起跳上报（第一条：跳跃速度 5.5、重力 9.8）带的这两个值：之后的行走 / 停止记录 Motion2 / 3
+	// 带着它（上面首跳前的记录都是 0 / 0）。
 	got = presenceWalkReport(s, t, a, b, 12, 0.5, 20.5, 14, 22.5, 4.5)
 	if len(got) != 1 {
 		t.Fatalf("起跳后再走应转发一条：%x", opOf(got))
@@ -715,8 +747,8 @@ func TestPresenceMaterializeHook(t *testing.T) {
 	}
 }
 
-// 同场景传送（transferPlayer 同资源分支）：自己收 0x1F 落位，看得到我的人收一条落位处的停止
-// 记录；不拆对象。
+// 同场景传送（transferPlayer 同资源分支）：自己收 0x1F 落位；看得到我的人先收 0x1F（把副本放到
+// 落位处——停止记录挪不动它）再收落位处的停止记录；不拆对象。
 func TestPresenceTeleport(t *testing.T) {
 	s, a, b := presencePair(t)
 	a.roleState.Resource = presenceScene
@@ -726,7 +758,7 @@ func TestPresenceTeleport(t *testing.T) {
 	if !ok {
 		t.Fatal("born03 应可解析")
 	}
-	dest.Position = [4]float64{77, 1.5, 88, 2}
+	dest.Position = [4]float64{40, 1.5, 50, 2} // 离乙 14 米：落位后仍在视口内
 	var toB [][]byte
 	toA := cardCapture(t, a, func() {
 		toB = cardCapture(t, b, func() {
@@ -738,10 +770,13 @@ func TestPresenceTeleport(t *testing.T) {
 	if len(toA) != 1 || toA[0][0] != 0x1F {
 		t.Fatalf("同场景传送自己应只收 0x1F：%x", toA)
 	}
-	if len(toB) != 1 || toB[0][0] != 0x21 {
-		t.Fatalf("同场景传送旁观者应只收一条 0x21 停止记录（不拆对象）：%x", toB)
+	if len(toB) != 2 || toB[0][0] != 0x1F || toB[1][0] != 0x21 {
+		t.Fatalf("同场景传送旁观者应收 0x1F 与一条 0x21 停止记录（不拆对象）：%x", opOf(toB))
 	}
-	if e := presenceEntry(t, toB[0], presenceIDA); e != (presenceRec{dest: [4]float32{77, 1.5, 88, 2}}) {
+	if at := presenceLocation(t, toB[0], presenceIDA); at != [4]float32{40, 1.5, 50, 2} {
+		t.Fatalf("旁观者位置帧=%v", at)
+	}
+	if e := presenceEntry(t, toB[1], presenceIDA); e != (presenceRec{dest: [4]float32{40, 1.5, 50, 2}}) {
 		t.Fatalf("旁观者停止记录=%+v", e)
 	}
 }
@@ -749,7 +784,8 @@ func TestPresenceTeleport(t *testing.T) {
 // 不同场景互不可见（建档 / 位移 / 外观都不发）；进到同一场景才互见。
 func TestPresenceDifferentScene(t *testing.T) {
 	s, a, b := presencePair(t)
-	c := presenceJoin(s, 11, "Gamma", presenceIDC, [4]float64{50, 0, 60, 3})
+	// 丙离甲 42 米、离乙 14 米（之后换到甲乙的场景时要在视口内）。
+	c := presenceJoin(s, 11, "Gamma", presenceIDC, [4]float64{40, 0, 50, 3})
 	c.npcScene = "born01"
 	var toC [][]byte
 	toA := cardCapture(t, a, func() {
@@ -779,20 +815,21 @@ func TestPresenceDifferentScene(t *testing.T) {
 	if toC = presenceWalkReport(s, t, a, c, 11, 0, 21, 13, 23, 4.5); len(toC) != 0 {
 		t.Fatalf("甲动，别的场景的丙不应收帧：%x", toC)
 	}
-	// 丙换到甲乙的场景重进：三人互见。
+	// 丙换到甲乙的场景重进：三人互见。（甲动过之后战斗态已起：丙在甲的建档之后还会收一帧甲的
+	// 生存值现值，vitalsCatchup。）
 	c.npcScene = presenceScene
 	toA = cardCapture(t, a, func() { toC = cardCapture(t, c, func() { s.presenceEnter(c) }) })
-	if len(toA) != 1 || len(toC) != 2 {
-		t.Fatalf("丙换场景重进：甲 %d 丙 %d 帧，want 1/2", len(toA), len(toC))
+	if len(toA) != 1 || len(presenceBuildsOf(toC, presenceIDA)) != 1 || len(presenceBuildsOf(toC, presenceIDB)) != 1 {
+		t.Fatalf("丙换场景重进：甲 %d 丙 %x 帧，want 甲 1 / 丙 甲乙各一份建档", len(toA), opOf(toC))
 	}
 	// 丙看甲用的是甲此刻的位置（上面甲已经挪过位）。
 	at := a.roleState.Position
 	pos := [4]float32{float32(at[0]), float32(at[1]), float32(at[2]), float32(at[3])}
-	if got := presenceBuild(t, toC[0], presenceIDA, pos); got["Name"] != "Alpha" {
+	if got := presenceBuild(t, presenceBuildsOf(toC, presenceIDA)[0], presenceIDA, pos); got["Name"] != "Alpha" {
 		t.Fatalf("丙看甲=%v", got)
 	}
 	// 丙一进来，先来的甲也把丙记成了互见：丙动，甲收得到。
-	toA = cardCapture(t, a, func() { s.presenceStop(c, [4]float64{52, 0, 62, 3}) })
+	toA = cardCapture(t, a, func() { s.presenceStop(c, [4]float64{44, 0, 54, 3}) })
 	if len(toA) != 1 || toA[0][0] != 0x21 {
 		t.Fatalf("丙被挪位，甲应收一条 0x21 停止记录：%x", toA)
 	}
@@ -825,8 +862,8 @@ func TestPresenceLogoutBeforeMaterialize(t *testing.T) {
 	if peers != 0 {
 		t.Fatalf("已下线的玩家不应留在互见表里：%d 人", peers)
 	}
-	// 对照：挂账中的在线玩家兜底照常物化、照常互见。
-	c := presenceJoin(s, 12, "Delta", presenceIDC, [4]float64{50, 0, 60, 3})
+	// 对照：挂账中的在线玩家兜底照常物化、照常互见（离甲 42 米，视口内）。
+	c := presenceJoin(s, 12, "Delta", presenceIDC, [4]float64{40, 0, 50, 3})
 	c.roleState.Resource = presenceScene
 	s.npcMaterializeArm(c)
 	got := cardCapture(t, a, func() { s.npcMaterializeFallback(c) })
@@ -1066,27 +1103,31 @@ func TestPresenceRide(t *testing.T) {
 	}
 }
 
-// 服务端自己挪位之后旁观者要收到停止记录：闪击到位申报（m914）、冲锋到位申报（m212）收编后
-// 转；申报的位置没被采纳（切图在途，absorbPlayerPosition 丢弃）不转。
+// 服务端自己挪位之后旁观者要收到落位：闪击到位申报（m914）、冲锋到位申报（m212）收编后
+// 转——先 0x1F 位置帧（服务端权威位置：停止记录挪不动旁观者那头的副本）、再停止记录；申报的
+// 位置没被采纳（切图在途，absorbPlayerPosition 丢弃）不转。
 func TestPresenceServerRelocation(t *testing.T) {
 	s, a, b := presencePair(t)
 	s.presenceEnter(a)
 	s.presenceEnter(b)
 	got := cardCapture(t, b, func() { s.handleZhaoshiEnd(a, zhaoshiEndMessage(20, 1, 30, 2.5, zhaoshiEndSkillTranslate)) })
-	if len(got) != 1 || got[0][0] != 0x21 {
-		t.Fatalf("闪击到位旁观者应只收一条 0x21 停止记录：%x", opOf(got))
+	if len(got) != 2 || got[0][0] != 0x1F || got[1][0] != 0x21 {
+		t.Fatalf("闪击到位旁观者应收 0x1F 与一条 0x21 停止记录：%x", opOf(got))
 	}
-	if e := presenceEntry(t, got[0], presenceIDA); e != (presenceRec{dest: [4]float32{20, 1, 30, 2.5}}) {
+	if at := presenceLocation(t, got[0], presenceIDA); at != [4]float32{20, 1, 30, 2.5} {
+		t.Fatalf("闪击到位位置帧=%v", at)
+	}
+	if e := presenceEntry(t, got[1], presenceIDA); e != (presenceRec{dest: [4]float32{20, 1, 30, 2.5}}) {
 		t.Fatalf("闪击到位停止记录=%+v", e)
 	}
-	// 冲锋到位（m212）：没有已授予的暂存时只收编位置——旁观者照样收停止记录。
+	// 冲锋到位（m212）：没有已授予的暂存时只收编位置——旁观者照样收。
 	got = cardCapture(t, b, func() {
 		s.handleDashLanding(a, customMsg(212, customFloat32(22), customFloat32(1), customFloat32(32), customFloat32(2.5), customInt(1)))
 	})
-	if len(got) != 1 || got[0][0] != 0x21 {
-		t.Fatalf("冲锋到位旁观者应只收一条 0x21 停止记录：%x", opOf(got))
+	if len(got) != 2 || got[0][0] != 0x1F || got[1][0] != 0x21 {
+		t.Fatalf("冲锋到位旁观者应收 0x1F 与一条 0x21 停止记录：%x", opOf(got))
 	}
-	if e := presenceEntry(t, got[0], presenceIDA); e != (presenceRec{dest: [4]float32{22, 1, 32, 2.5}}) {
+	if e := presenceEntry(t, got[1], presenceIDA); e != (presenceRec{dest: [4]float32{22, 1, 32, 2.5}}) {
 		t.Fatalf("冲锋到位停止记录=%+v", e)
 	}
 	// 位置没被采纳（切图在途）不转：到位申报、67B 停步包、行走上报都一样。
@@ -1104,7 +1145,7 @@ func TestPresenceServerRelocation(t *testing.T) {
 	}
 }
 
-// gm tp 挪位：看得到他的人收落位处的停止记录。
+// gm tp 挪位：看得到他的人先收 0x1F（副本放到落位处）再收落位处的停止记录。
 func TestPresenceGmTeleport(t *testing.T) {
 	s, a, b := presencePair(t)
 	s.presenceEnter(a)
@@ -1124,10 +1165,242 @@ func TestPresenceGmTeleport(t *testing.T) {
 	if !strings.Contains(string(out), "sent (0x1F)") {
 		t.Fatalf("gm tp 应答: %q", out)
 	}
-	if len(toB) != 1 || toB[0][0] != 0x21 {
-		t.Fatalf("gm tp 旁观者应只收一条 0x21 停止记录：%x", opOf(toB))
+	if len(toB) != 2 || toB[0][0] != 0x1F || toB[1][0] != 0x21 {
+		t.Fatalf("gm tp 旁观者应收 0x1F 与一条 0x21 停止记录：%x", opOf(toB))
 	}
-	if e := presenceEntry(t, toB[0], presenceIDA); e != (presenceRec{dest: [4]float32{50, 1, 60, 2.5}}) {
+	if at := presenceLocation(t, toB[0], presenceIDA); at != [4]float32{50, 1, 60, 2.5} {
+		t.Fatalf("gm tp 位置帧=%v", at)
+	}
+	if e := presenceEntry(t, toB[1], presenceIDA); e != (presenceRec{dest: [4]float32{50, 1, 60, 2.5}}) {
 		t.Fatalf("gm tp 停止记录=%+v", e)
+	}
+}
+
+// presenceOps 帧序的 op 串（两位十六进制一帧），断言用。
+func presenceOps(frames [][]byte) string { return fmt.Sprintf("%x", opOf(frames)) }
+
+// 停步跳变（2026-12-17 两号真机：GM 传送之后对方眼里的人一直停在建档处，直到出招的 m337 坐标锚
+// 才拉到位——停止记录挪不动客户端上的副本）：客户端的停步上报离上一条上报的当前位置 15 米内只发停止
+// 记录；更远＝不是走过来的，先发 0x1F 位置帧再发停止记录。正常走停最大 8 米（tmp/twoacct/stopgap），
+// 传送是几百米。
+func TestPresenceStopJump(t *testing.T) {
+	s, a, b := presencePair(t)
+	s.presenceEnter(a)
+	s.presenceEnter(b)
+	// 14 米：只发停止记录。
+	got := cardCapture(t, b, func() { s.clientActivity(a, motionPacket(20, 0, 30, 2.5)) })
+	if got := fmt.Sprintf("%x", opOf(got)); got != "21" {
+		t.Fatalf("15 米内的停步只应收停止记录：%s", got)
+	}
+	// 16 米：0x1F + 停止记录。
+	got = cardCapture(t, b, func() { s.clientActivity(a, motionPacket(36, 0, 30, 2.5)) })
+	if seq := fmt.Sprintf("%x", opOf(got)); seq != "1f21" {
+		t.Fatalf("超过 15 米的停步应收 0x1F 与停止记录：%s", seq)
+	}
+	if at := presenceLocation(t, got[0], presenceIDA); at != [4]float32{36, 0, 30, 2.5} {
+		t.Fatalf("位置帧=%v", at)
+	}
+	if e := presenceEntry(t, got[1], presenceIDA); e != (presenceRec{dest: [4]float32{36, 0, 30, 2.5}}) {
+		t.Fatalf("停止记录=%+v", e)
+	}
+}
+
+// 视口（NINEYIN_PLAYER_VIEW_RADIUS 缺省 50 米——官服群战包里别的玩家的建档距离 p99 49 米；拆除
+// 半径 60 米，拆除距离 p90 62 米）：进场只跟视口内的人互建；走进半径两边互建（各收对方的建档）；
+// 远出拆除半径两边互拆（各收 0x0E）；50～60 米之间不拆；半径 0＝全场景可见（2026-12-04 的
+// 原口径）。
+func TestPresenceViewRange(t *testing.T) {
+	s, a, b := presencePair(t)
+	// 丙离甲 56.6 米（视口外）、离乙 28 米。
+	c := presenceJoin(s, 11, "Gamma", presenceIDC, [4]float64{50, 0, 60, 3})
+	s.presenceEnter(a)
+	s.presenceEnter(b)
+	var toB, toC [][]byte
+	toA := cardCapture(t, a, func() {
+		toC = cardCapture(t, c, func() { toB = cardCapture(t, b, func() { s.presenceEnter(c) }) })
+	})
+	if len(toA) != 0 {
+		t.Fatalf("视口外的人进场，甲不应收帧：%x", opOf(toA))
+	}
+	if len(toB) != 1 || toB[0][0] != 0x28 || len(toC) != 1 || toC[0][0] != 0x28 {
+		t.Fatalf("丙进场：乙 %x 丙 %x，应各收对方一份建档", opOf(toB), opOf(toC))
+	}
+	if got := presenceBuild(t, toB[0], presenceIDC, [4]float32{50, 0, 60, 3}); got["Name"] != "Gamma" {
+		t.Fatalf("乙看丙=%v", got)
+	}
+	if got := presenceBuild(t, toC[0], presenceIDB, [4]float32{30, 0, 40, 2}); got["Name"] != "Beta" {
+		t.Fatalf("丙看乙=%v", got)
+	}
+	// 丙走到离甲 49.5 米处：甲丙互建——甲收丙的建档（丙此刻的位置；丙动过之后战斗态已起，建档
+	// 后还跟一帧丙的生存值现值）、丙收甲的建档。
+	toA = nil
+	toC = cardCapture(t, c, func() { toA = presenceWalkReport(s, t, c, a, 45, 0, 55, 40, 50, 4.5) })
+	if builds := presenceBuildsOf(toA, presenceIDC); len(builds) != 1 || (presenceOps(toA) != "28" && presenceOps(toA) != "282d") {
+		t.Fatalf("丙走进视口，甲应只收丙的一份建档（可跟生存值现值）：%x", opOf(toA))
+	} else if got := presenceBuild(t, builds[0], presenceIDC, [4]float32{45, 0, 55, 3.14}); got["Name"] != "Gamma" {
+		t.Fatalf("甲看丙=%v", got)
+	}
+	if builds := presenceBuildsOf(toC, presenceIDA); len(builds) != 1 {
+		t.Fatalf("丙走进视口应收甲的一份建档：%x", opOf(toC))
+	} else if got := presenceBuild(t, builds[0], presenceIDA, [4]float32{10, 0, 20, 1}); got["Name"] != "Alpha" {
+		t.Fatalf("丙看甲=%v", got)
+	}
+	// 丙走远（离甲 86 米、离乙 66 米）：甲乙先收丙这条行走记录，随后互拆——各收丙的 0x0E；丙收甲乙的 0x0E。
+	toA, toB = nil, nil
+	toC = cardCapture(t, c, func() {
+		toB = cardCapture(t, b, func() { toA = presenceWalkReport(s, t, c, a, 20, 0, 105, 10, 115, 4.5) })
+	})
+	if seq := fmt.Sprintf("%x", opOf(toA)); seq != "210e" || !presenceRemoved(toA[1], presenceIDC) {
+		t.Fatalf("丙走出视口，甲应收行走记录与丙的拆除：%x（%v）", opOf(toA), seq)
+	}
+	if seq := fmt.Sprintf("%x", opOf(toB)); seq != "210e" || !presenceRemoved(toB[1], presenceIDC) {
+		t.Fatalf("丙走出视口，乙应收行走记录与丙的拆除：%x", opOf(toB))
+	}
+	if seq := fmt.Sprintf("%x", opOf(toC)); seq != "210e0e" || !presenceRemoved(toC[1], presenceIDA) || !presenceRemoved(toC[2], presenceIDB) {
+		t.Fatalf("丙走出视口应收甲乙的拆除：%x", opOf(toC))
+	}
+	// 丙走回来（离甲 45 米、离乙 20 米）：与甲乙重新互建。
+	toA, toB = nil, nil
+	toC = cardCapture(t, c, func() {
+		toB = cardCapture(t, b, func() { toA = presenceWalkReport(s, t, c, a, 30, 0, 60, 35, 55, 4.5) })
+	})
+	if len(presenceBuildsOf(toA, presenceIDC)) != 1 || len(presenceBuildsOf(toB, presenceIDC)) != 1 ||
+		len(presenceBuildsOf(toC, presenceIDA)) != 1 || len(presenceBuildsOf(toC, presenceIDB)) != 1 {
+		t.Fatalf("丙走回视口应与甲乙互建：甲 %x 乙 %x 丙 %x", opOf(toA), opOf(toB), opOf(toC))
+	}
+	// 50～60 米之间不拆：丙走到离甲 56.6 米处（离乙 30 米），三人照旧互见，只收行走记录。
+	toA, toB = nil, nil
+	toC = cardCapture(t, c, func() {
+		toB = cardCapture(t, b, func() { toA = presenceWalkReport(s, t, c, a, 40, 0, 68, 45, 75, 4.5) })
+	})
+	if seq := fmt.Sprintf("%x%x%x", opOf(toA), opOf(toB), opOf(toC)); seq != "212121" {
+		t.Fatalf("拆除半径内只应收行走记录：甲 %x 乙 %x 丙 %x", opOf(toA), opOf(toB), opOf(toC))
+	}
+	// 再远一点（离甲 65 米、离乙 38 米）：只与甲互拆，与乙照旧。
+	toA, toB = nil, nil
+	toC = cardCapture(t, c, func() {
+		toB = cardCapture(t, b, func() { toA = presenceWalkReport(s, t, c, a, 45, 0, 75, 50, 85, 4.5) })
+	})
+	if seq := fmt.Sprintf("%x", opOf(toA)); seq != "210e" || !presenceRemoved(toA[1], presenceIDC) {
+		t.Fatalf("丙远出甲的视口：甲 %x", opOf(toA))
+	}
+	if seq := fmt.Sprintf("%x", opOf(toB)); seq != "21" {
+		t.Fatalf("丙还在乙的视口里：乙 %x", opOf(toB))
+	}
+	if seq := fmt.Sprintf("%x", opOf(toC)); seq != "210e" || !presenceRemoved(toC[1], presenceIDA) {
+		t.Fatalf("丙只应收甲的拆除：%x", opOf(toC))
+	}
+	// 半径 0＝全场景（原口径）：丙重进，离甲 65 米也互建。
+	t.Setenv("NINEYIN_PLAYER_VIEW_RADIUS", "0")
+	s.presenceLeave(c)
+	toA = nil
+	toC = cardCapture(t, c, func() { toA = cardCapture(t, a, func() { s.presenceEnter(c) }) })
+	if len(presenceBuildsOf(toA, presenceIDC)) != 1 || len(presenceBuildsOf(toC, presenceIDA)) != 1 || len(presenceBuildsOf(toC, presenceIDB)) != 1 {
+		t.Fatalf("全场景口径下丙重进应与甲乙都互建：甲 %x 丙 %x", opOf(toA), opOf(toC))
+	}
+}
+
+// TestPresenceVitalsCatchup 刚能看到的人补一帧公共生存值现值（0x2D）：建档帧只带血蓝 / 招架比值，
+// 怒气 / 战意 / 倒地位 / 选中目标靠增量（peermirror.go）——视口是走进走出动态建的，不补要等下一次
+// 变化才有。离场重进的那个人带着存量值（镜像基线从建档起算，存量不会再推），同样补。
+func TestPresenceVitalsCatchup(t *testing.T) {
+	f := newPvpFixture(t)
+	s, a, c := f.s, f.a, f.c
+	st := &c.combat
+	st.mu.Lock()
+	st.live.sp = 7
+	st.mu.Unlock()
+	s.presenceLeave(c)
+	f.drain()
+	var toA [][]byte
+	toC := cardCapture(t, c, func() { toA = cardCapture(t, a, func() { s.presenceEnter(c) }) })
+	// 甲：丙的建档 + 丙的生存值现值；丙：甲乙各一份建档、各跟一帧现值。
+	if seq := fmt.Sprintf("%x", opOf(toA)); seq != "282d" {
+		t.Fatalf("甲应收丙的建档与生存值现值：%x", opOf(toA))
+	}
+	if props := presenceDelta(t, toA[1], pvpIDC); props["SP"] != "7" || props["HPRatio"] != "100" {
+		t.Fatalf("丙的生存值现值=%v", props)
+	}
+	if seq := fmt.Sprintf("%x", opOf(toC)); seq != "282d282d" {
+		t.Fatalf("丙应收甲乙的建档与生存值现值：%x", opOf(toC))
+	}
+	if props := presenceDelta(t, toC[1], pvpIDA); props["SP"] != "0" || props["HPRatio"] != "100" {
+		t.Fatalf("甲的生存值现值=%v", props)
+	}
+	if props := presenceDelta(t, toC[3], pvpIDB); props["HPRatio"] != "100" {
+		t.Fatalf("乙的生存值现值=%v", props)
+	}
+}
+
+// 重复进场（ident 没变）：此前互见、这次还在视口内的照旧互见（重发建档）；挪到视口外再重进的两边
+// 互拆（各收 0x0E、不再建档）——不拆的话对方屏幕上留下拆不掉的对象。
+func TestPresenceReenterOutOfRange(t *testing.T) {
+	s, a, b := presencePair(t)
+	s.presenceEnter(a)
+	s.presenceEnter(b)
+	// 乙原地重进：照旧互见，两边各重收对方的建档。
+	var toA, toB [][]byte
+	toA = cardCapture(t, a, func() { toB = cardCapture(t, b, func() { s.presenceEnter(b) }) })
+	if len(presenceBuildsOf(toA, presenceIDB)) != 1 || len(presenceBuildsOf(toB, presenceIDA)) != 1 {
+		t.Fatalf("原地重进应重发建档：甲 %x 乙 %x", opOf(toA), opOf(toB))
+	}
+	// 乙挪到视口外（离甲 350 米）重进：互拆。
+	b.roleState.Position = [4]float64{200, 0, 300, 2}
+	toA = cardCapture(t, a, func() { toB = cardCapture(t, b, func() { s.presenceEnter(b) }) })
+	if seq := presenceOps(toA); seq != "0e" || !presenceRemoved(toA[0], presenceIDB) {
+		t.Fatalf("乙出视口重进，甲应只收乙的拆除：%x", opOf(toA))
+	}
+	if seq := presenceOps(toB); seq != "0e" || !presenceRemoved(toB[0], presenceIDA) {
+		t.Fatalf("乙出视口重进，乙应只收甲的拆除：%x", opOf(toB))
+	}
+	presenceMu.Lock()
+	peersA, peersB := len(a.presence.peers), len(b.presence.peers)
+	presenceMu.Unlock()
+	if peersA != 0 || peersB != 0 {
+		t.Fatalf("出视口重进后互见表应清空：甲 %d 乙 %d", peersA, peersB)
+	}
+}
+
+// 冲刺同步条目（0x4701 / 0x4704，moveecho.go）看得到他的人也收——此前只给本人，旁观者那头的副本
+// 不跟着冲、落位才挪过去（2026-12-18）：与下一条本人回显同帧下发的那一条、兜底单发的那一条都转。
+func TestPresenceRushSyncRelay(t *testing.T) {
+	s, a, b := presencePair(t)
+	s.presenceEnter(a)
+	s.presenceEnter(b)
+	sync := entergen.AllDestEntry{DestX: 12, DestY: 0, DestZ: 22, DestOrient: 1, Speed: 25, Rotate: float32(2 * math.Pi), MoveFlags: 0x4701}
+	want := presenceRec{dest: [4]float32{12, 0, 22, 1}, speed: 25, rotate: float32(2 * math.Pi), flags: 0x4701}
+	st := &a.combat
+	st.mu.Lock()
+	st.rushSync = &sync
+	st.mu.Unlock()
+	// 同帧下发：本人收 [同步条目, 停步回显]；旁观者只收同步条目（停步位置没变，停止记录不转）。
+	got := cardCapture(t, b, func() {
+		s.handleMovementUpload(a, customMsg(15, customInt(0xA000), customInt(4), customFloat32(10), customFloat32(0), customFloat32(20),
+			customFloat32(1), customInt(1)))
+	})
+	if len(got) != 1 || got[0][0] != 0x21 {
+		t.Fatalf("旁观者应只收冲刺同步条目：%x", opOf(got))
+	}
+	if e := presenceEntry(t, got[0], presenceIDA); e != want {
+		t.Fatalf("同步条目=%+v", e)
+	}
+	// 兜底单发的那一条同样转。
+	st.mu.Lock()
+	st.rushSync = &sync
+	st.mu.Unlock()
+	got = cardCapture(t, b, func() { s.flushRushSync(a, 1) })
+	if len(got) != 1 || got[0][0] != 0x21 {
+		t.Fatalf("兜底单发的同步条目应转给旁观者：%x", opOf(got))
+	}
+	if e := presenceEntry(t, got[0], presenceIDA); e != want {
+		t.Fatalf("兜底单发的同步条目=%+v", e)
+	}
+	// 没人看：零帧（条目照常取走作废）。
+	s.presenceLeave(b)
+	st.mu.Lock()
+	st.rushSync = &sync
+	st.mu.Unlock()
+	if got = cardCapture(t, b, func() { s.flushRushSync(a, 2) }); len(got) != 0 {
+		t.Fatalf("没人看时不应转发：%x", got)
 	}
 }

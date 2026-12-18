@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 编辑使用 XMLSpy v2006 U (http://www.altova.com) 由 any (any)
+禁言 CHATTYPE_SILENCE
+可视范围聊天 CHATTYPE_VISUALRANGE
+普通场景聊天 CHATTYPE_SCENE
+私聊 CHATTYPE_WHISPER
+组队聊天 CHATTYPE_TEAM
+好友聊天 CHATTYPE_FRIEND
+公会聊天 CHATTYPE_GUILD
+联盟聊天 CHATTYPE_UNION
+npc组织聊天CHATTYPE_ORGANIZATION
+竞技频道CHATTYPE_SPORTS
+战场CHATTYPE_BATTLE
+阵营聊天CHATTYPE_WORLD
+无用  CHATTYPE_WORLD_FAILD
+小喇叭CHATTYPE_SMALL_SPEAKER
+离线时头顶信息CHATTYPE_OFFLINE
+自动播放剧情台词CHATTYPE_MOVIE
+团队聊天CHATTYPE_BIG_TEAM
+喊话聊天CHATTYPE_SHOUT
+队伍招募CHATTYPE_RECRUIT
+-->
+<!-- 本服代码（chat.go）只读最下面 ID="Limit" 那一行；CoolDownTime / LevelLimit 两行是官服原档、代码不读。
+     Limit：TextLimit 一条聊天的字数上限（超长截断） / MinIntervalMS 两条聊天的最小间隔、毫秒（刷屏闸） /
+           MuteMaxMinutes 禁言时长上限（分钟） / VisualRange 附近频道的可视范围（米）。 -->
+<Object>
+	<Property ID="CoolDownTime" CHATTYPE_SILENCE="0" CHATTYPE_VISUALRANGE="1000" CHATTYPE_SCENE="15000" CHATTYPE_WHISPER="0" CHATTYPE_TEAM="0" CHATTYPE_FRIEND="0" CHATTYPE_GUILD="0" CHATTYPE_UNION="0" CHATTYPE_ORGANIZATION="0" CHATTYPE_RECRUIT="30000" CHATTYPE_WORLD="10000" CHATTYPE_GOSSIP="0" CHATTYPE_SMALL_SPEAKER="0" CHATTYPE_SHOUT="5000"/>
+	<Property ID="LevelLimit" CHATTYPE_VISUALRANGE="1" CHATTYPE_SCENE="4" CHATTYPE_WHISPER="0" CHATTYPE_TEAM="0" CHATTYPE_GUILD="0" CHATTYPE_BATTLE="0" CHATTYPE_WORLD="10" CHATTYPE_BIG_TEAM="0" CHATTYPE_SHOUT="0"/>
+	<Property ID="Limit" TextLimit="200" MinIntervalMS="1000" MuteMaxMinutes="1440" VisualRange="50" desc="字数上限 / 最小间隔（毫秒）/ 禁言上限（分钟）/ 附近频道可视范围（米）"/>
+</Object>

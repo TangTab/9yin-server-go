@@ -22,15 +22,16 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/modifypack"
 	"github.com/lizhanyin/9yin-server-go/internal/neigongdata"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 	"github.com/lizhanyin/9yin-server-go/internal/script"
 	"github.com/lizhanyin/9yin-server-go/internal/skilldata"
 	"github.com/lizhanyin/9yin-server-go/internal/treasure"
 )
 
 // 匹配乘区（攻略 §五）：任一方太极 +16%，同阵 +20%，异阵 0。
-const (
-	matchSameCamp  = 0.20
-	matchWithTaiji = 0.16
+var (
+	matchSameCamp  = rule.Float("FightAttribute", "MatchSameCamp", "Value", 0.20, "五行匹配乘区：同阵 +20%（异阵 0）")
+	matchWithTaiji = rule.Float("FightAttribute", "MatchWithTaiji", "Value", 0.16, "五行匹配乘区：任一方带太极 +16%")
 )
 
 // 套路 / 招式 nWuXing 的 1~4（设计书 K14；2026-12-02 拿 skilldata 的伤害系交叉 3,199 个

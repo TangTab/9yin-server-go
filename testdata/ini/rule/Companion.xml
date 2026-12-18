@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Companion.xml 由 tools/rulegen 按代码登记生成：改取值直接改、重启生效；只补缺的键、不改已有取值。
+     一行一个参数：Value＝数值，MS＝时长（毫秒）。代码缺省见登记处（internal/rule 的调用点）。 -->
+<Object>
+	<Property ID="WalkSpeed" Value="1.8" desc="步行 m/s"/>
+	<Property ID="RunSpeed" Value="4.5" desc="奔跑 m/s"/>
+	<Property ID="StopDist" Value="1.5" desc="目标点离队长多远"/>
+	<Property ID="HaltDist" Value="1.6" desc="离队长不超过它：停"/>
+	<Property ID="GoDist" Value="2.5" desc="超过它：走"/>
+	<Property ID="RunDist" Value="5" desc="超过它起跑"/>
+	<Property ID="WalkDist" Value="3" desc="不超过它改走（与起跑阈值留滞回）"/>
+	<Property ID="LostDist" Value="30" desc="超过它原地等"/>
+	<Property ID="FoundDist" Value="20" desc="不超过它接着跟"/>
+	<Property ID="MaxRise" Value="1" desc="队长与伙伴的高差上限：公共图里停跟随，私密本里传送"/>
+	<Property ID="RiseGrace" MS="2000" desc="公共图里高差超限要持续多久才停跟随（本仓加的）"/>
+	<Property ID="Retarget" Value="1" desc="目的地挪了超过它才改目的地（推断：免得队长每步都重发）"/>
+	<Property ID="DropBehind" Value="2" desc="传送 / 换图落在队长身后几米"/>
+	<Property ID="Step" MS="250" desc="位置推进节拍"/>
+	<Property ID="SlowStep" MS="1000" desc="队伍状态节拍"/>
+</Object>

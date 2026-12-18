@@ -42,6 +42,7 @@ import (
 
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 	"github.com/lizhanyin/9yin-server-go/internal/taskdata"
 )
 
@@ -60,7 +61,7 @@ func taskRepeatClearBit() bool {
 }
 
 // taskDayLimitUnlimited CountDayLimit 到这个数就等于不限（字段注释「999 一类等于不限」）。
-const taskDayLimitUnlimited = 999
+var taskDayLimitUnlimited = rule.Int("Task", "DayLimitUnlimited", "Value", 999, "每日次数「不限制」的占位值")
 
 // taskRepeatPeriod 一轮的时长：类型 2 按小时，其余（1、3）按天。
 func taskRepeatPeriod(task taskdata.Task) time.Duration {

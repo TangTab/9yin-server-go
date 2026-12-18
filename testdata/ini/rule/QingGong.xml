@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- QingGong.xml 由 tools/rulegen 按代码登记生成：改取值直接改、重启生效；只补缺的键、不改已有取值。
+     一行一个参数：Value＝数值，MS＝时长（毫秒）。代码缺省见登记处（internal/rule 的调用点）。 -->
+<Object>
+	<Property ID="Rush1Duration" MS="2950" desc="大轻功冲刺第一段时长"/>
+	<Property ID="Rush2Duration" MS="4623" desc="大轻功冲刺第二段时长"/>
+	<Property ID="Rush3Duration" MS="4850" desc="大轻功冲刺第三段时长"/>
+	<Property ID="RushEndOffset" MS="1000" desc="段结束定时器兜底偏移：官服时长从「段开始组发出」算起，本服发出到客户端真正播完还有网络＋调度延迟（实测约 1s）"/>
+	<Property ID="RushMinDuration" MS="2750" desc="客户端驱动提前收段的最小时长"/>
+	<Property ID="RushTail" MS="100" desc="收段尾巴"/>
+	<Property ID="RushGap" MS="1800" desc="冲刺期间位置帧静默缺口阈值（正常帧间隔仅 130..260ms）"/>
+	<Property ID="RushResumeAfterAccept" MS="1500" desc="段接受后至少经过多久才认恢复帧（假缺口防护）"/>
+	<Property ID="RushDedupe" MS="900" desc="冲刺上报去重窗口（官服冷却行 col2−col1＝1000ms 的段间冷却）"/>
+	<Property ID="LandSilence" MS="1500" desc="冲刺段接受后多久内不判落地（起跳瞬间心跳 y 本来就稳）"/>
+	<Property ID="HeartbeatPair" MS="3000" desc="心跳对最小间隔（实测每 6s 一对、同对两成员 &lt;1s）"/>
+	<Property ID="GlidingBuff" MS="30000" desc="滑翔 buff 的生命期"/>
+	<Property ID="DiveBuff" MS="10000" desc="急降 buff 生命期"/>
+	<Property ID="ReadyBuff" MS="30000" desc="准备 buff 生命期"/>
+	<Property ID="DiveGrace" MS="3000" desc="急降宽限"/>
+	<Property ID="PoolBaseMax" Value="150" desc="两条池的基线上限（0x0D / 物理流同值）"/>
+	<Property ID="RegenStep" MS="200" desc="轻功池回复的步进"/>
+	<Property ID="SitBonusPeriod" MS="2000" desc="打坐给轻功池加成的周期"/>
+	<Property ID="SitBonusBase" Value="5" desc="打坐每 2 秒 +（5＋gjskill_001 层）"/>
+	<Property ID="GJMaxAddPerLevel" Value="20" desc="高阶池上限 ＋20/层（gjskill_001）"/>
+	<Property ID="RegenMaxSteps" Value="100" desc="一拍最多结算的步数（长静默后不一次性补满）"/>
+	<Property ID="BindDistance" Value="1.5" desc="c61 落点距目标的贴身距离（官服各技恒 1.5：表值 1 的 mzjf03、1.6 的 hsjf02 下发的都是 1.50）"/>
+	<Property ID="DestLift" Value="1" desc="c61 落点相对目标的高度（全部样本含空中档都是 +1.0）"/>
+	<Property ID="DirectBandExtraSix" Value="1" desc="6m 族（CastRange &gt;= 5）直收带余量"/>
+	<Property ID="AirborneHeight" Value="1" desc="人高于目标多少算空中档（米）"/>
+	<Property ID="AirDirectExtra" Value="2" desc="离地直收的水平距离余量（官服界：出招距离 3 的技在水平[4.89, 5.31) 之间由直收转受理即授）"/>
+	<Property ID="AreaRushDirectDist" Value="3.5" desc="范围点地直收阈值（≤3.5 直接收，3.95 起受理即授）"/>
+	<Property ID="AreaRushRangeExtra" Value="1.5" desc="范围点地最远点距 = CastRange + 此值（+ skillpack / 面板加成）：官服 16.02 受理、16.99 起拒，CastRange=15；skill_static.RushRange=30 不是这道闸"/>
+	<Property ID="AreaRushSpeedGround" Value="35" desc="范围点地冲锋的同步条目速度：地面（米/秒）"/>
+	<Property ID="AreaRushSpeedAir" Value="25" desc="范围点地冲锋的同步条目速度：空中（米/秒）"/>
+	<Property ID="AirGrantFollowDelay" MS="60" desc="空中授予随帧延迟"/>
+	<Property ID="LandingWatch" MS="1500" desc="授予后等 m212 的兜底时长下限"/>
+	<Property ID="AreaLeadTrustDist" Value="3" desc="范围点地冲锋：领步点可信的距离（米）"/>
+</Object>

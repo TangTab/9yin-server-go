@@ -31,6 +31,7 @@ import (
 
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/npcfeed"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 	"github.com/lizhanyin/9yin-server-go/internal/taskdata"
 )
 
@@ -750,7 +751,7 @@ const clientCustomSelectTarget int32 = 431
 // 官服 m25 恒 0.4~4.6s 内配对 m26，裸 m25 锁输入 30s。测试服构造时调长
 // （newNpcTestServerLogf）：定时器比用例活得久，5 秒后的 m26 会落进当时正在
 // 跑的别的用例的帧收集器（包级观察器）。
-var npcSelectWatchdog = 5 * time.Second
+var npcSelectWatchdog = rule.Duration("Npc", "SelectWatchdog", "MS", 5*time.Second, "NPC 交互里等选中结果的看门狗超时")
 
 // handleNPCSelectTarget msg431 [431, obj(packed)]：回 LastObject+
 // AutoSelectObject 双 0x10 属性帧 + m25[30000] 选靶授权；5s 后 m26 解锁

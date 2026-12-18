@@ -9,7 +9,9 @@
 // gm jingmai zhenqi 三条命令行、读数两键与输入校验（留空 / 越界 / 小数不发）同；学习套路的
 // gm skill <who> learn <套路键> [层数|max] 命令行、套路下拉（打开才取 gm bot taolus 清单、
 // 静默；输入即过滤）、「已学招式」读数、没选套路 / 层数填错 / 无目标不发同；套路清单按武器
-// 类型分类（第 7 列：分组头＋武器下拉筛选＋副标；旧版 world 的 6 列不分组）。环境变量：
+// 类型分类（第 7 列：分组头＋武器下拉筛选＋副标；旧版 world 的 6 列不分组）；赋予内功的
+// gm neigong <who> learn <书号> [层数|max] 命令行、内功下拉（gm ngbooks 目录按门派分类：分组头＋
+// 门派下拉筛选＋副标）、「已学内功」读数、没选内功 / 层数填错 / 无目标不发同。环境变量：
 //
 //	GM_JS_APP=<目录>      含 api.js / ui.js / data.js / shared.js / pages/gm.js（从嵌入资源拷出）
 //
@@ -46,8 +48,9 @@ const optionLabels = (input) => options(input).map((o) => o.children[0].textCont
 // subLabels 选项的副标（武器类型 · 招数；没有副标给空）；heads 下拉里的分组头文字（组名＋几项）
 const subLabels = (input) => options(input).map((o) => (o.children[1] ? o.children[1].textContent : ""));
 const heads = (input) => comboList(input).collect("DIV").filter((n) => n._class === "combo-head").map((n) => n.textContent);
-// weaponSel 「学习套路」行的武器类型下拉
+// weaponSel 「学习套路」行的武器类型下拉；sectSelOf 「赋予内功」行的门派下拉
 const weaponSel = (view) => view.collect("SELECT").find((n) => n.attrs["aria-label"] === "武器类型");
+const sectSelOf = (view) => view.collect("SELECT").find((n) => n.attrs["aria-label"] === "门派");
 // pick(input, 过滤词, 下标)：打开下拉 → 过滤 → 点第 index 项
 const pick = async (input, filter, index) => {
   input.fire("focus");
@@ -84,17 +87,18 @@ const w = makeWorld();
 const ui = await mountSkill(w, "岳绮丝");
 assert.equal(ui.targetInput.value, "岳绮丝", "目标 = 预先指定的角色");
 assert.equal(w.playersCalls, 0, "名单懒加载：没打开下拉不请求");
-for (const label of ["武学 View40", "内功 View43", "轻功 View46", "学会套路", "已学招式", "打开「内功点数」页", "增加历练", "增加修为", "增加真气", "修为 / 历练", "真气 / 经脉"]) {
+for (const label of ["武学 View40", "内功 View43", "轻功 View46", "学会套路", "已学招式", "赋予内功", "已学内功", "打开「内功点数」页", "增加历练", "增加修为", "增加真气", "修为 / 历练", "真气 / 经脉"]) {
   assert.ok(button(ui.view, label), "按钮 " + label);
 }
 assert.ok(ui.lpPts && ui.facVal && ui.zqPts, "增加资源三个输入框");
 const titles = ui.view.collect("DIV").filter((n) => n._class === "section-title").map((n) => n.textContent);
 assert.ok(titles.some((t) => t.startsWith("学习套路")), "分组标题：学习套路");
+assert.ok(titles.some((t) => t.startsWith("赋予内功")), "分组标题：赋予内功");
 assert.ok(titles.some((t) => t.startsWith("内功点数")), "分组标题");
 assert.ok(titles.some((t) => t.startsWith("增加资源")), "分组标题：增加资源");
-// 学习套路排在重发视图之后、增加资源之前
-const order = titles.map((t) => (t.startsWith("重发视图") ? "view" : t.startsWith("学习套路") ? "learn" : t.startsWith("增加资源") ? "res" : "")).filter(Boolean);
-assert.deepEqual(order.slice(0, 3), ["view", "learn", "res"], "分组顺序：重发视图 → 学习套路 → 增加资源");
+// 学习套路、赋予内功排在重发视图之后、增加资源之前
+const order = titles.map((t) => (t.startsWith("重发视图") ? "view" : t.startsWith("学习套路") ? "learn" : t.startsWith("赋予内功") ? "ng" : t.startsWith("增加资源") ? "res" : "")).filter(Boolean);
+assert.deepEqual(order.slice(0, 4), ["view", "learn", "ng", "res"], "分组顺序：重发视图 → 学习套路 → 赋予内功 → 增加资源");
 
 // ---- 2. 既有重发按钮不受影响 ----
 await button(ui.view, "内功 View43").fire("click");
@@ -189,7 +193,7 @@ w4.playersAvailable = false;
 const bare = await mountSkill(w4);
 assert.ok(!bare.targetInput.value, "未指定目标：无目标");
 w4.posted.length = 0;
-for (const label of ["武学 View40", "打开「内功点数」页", "增加历练", "增加修为", "增加真气", "修为 / 历练", "真气 / 经脉", "学会套路", "已学招式"]) {
+for (const label of ["武学 View40", "打开「内功点数」页", "增加历练", "增加修为", "增加真气", "修为 / 历练", "真气 / 经脉", "学会套路", "已学招式", "赋予内功", "已学内功"]) {
   await button(bare.view, label).fire("click");
 }
 await settle();
@@ -441,6 +445,157 @@ assert.equal(w.posted.length, 0, "天数留空不发");
   eq(w7d.taoluCalls, 2, "再打开用缓存");
   eq(optionLabels(taoluIn), ["哭丧棒法（cs_gb_ksbf）", "太祖长拳（cs_sl_djgq）"], "选项按新清单");
   eq(heads(taoluIn), ["短棍1 项", "徒手1 项"], "分组头跟着新清单");
+}
+
+// ---- 8. 赋予内功（world gmneigong.go）：内功下拉打开才取 gm ngbooks（静默，不进应答输出）、
+// 内功按门派分类（world 的目录序 门派 → 势力 → 江湖：同一家的连着、前面插分组头；副标＝门派 ·
+// 满层 · 阴阳太极）；行首的门派下拉把清单收到一家（各家几门，按 门派 / 势力 / 江湖 分组）、
+// 不重取目录；输入能按门派名过滤（过滤时不插分组头）；层数留空＝满层（命令不带层数位）、
+// 数字 / max 照发、填错不发；没选内功不发；「已学内功」= gm neigong <目标> list；目录取不到
+// （旧版 world）提示行给原因 ----
+{
+  let list = [
+    "gm ngbooks: 5 门（江湖×2=major）",
+    "ng_sl_001|易筋经|ng_sl|少林|门派|阴|30|0|7,8",
+    "ng_wd_001|两仪护心功|ng_wd|武当|门派|阴|36|0|7,8",
+    "ng_wd_002|纯阳无极功|ng_wd|武当|门派|阳|36|0|7,8",
+    "ng_bg_001|大巧若拙经|ng_bg|长乐坊|势力|-|10|0|1,2",
+    "ng_jh_001|坐忘功|ng_jh|江湖|江湖|阴|36|0|7,8",
+  ];
+  const GRANT_REPLY = ["gm neigong 岳绮丝: learn 两仪护心功（ng_wd_001）新学 L36/M36（满层；已存档）"];
+  const w8 = makeWorld();
+  w8.ngCalls = 0;
+  w8.answer = (line) => {
+    if (line === "gm ngbooks") {
+      w8.ngCalls += 1;
+      return list;
+    }
+    return line === "gm neigong 岳绮丝 learn ng_wd_001" ? GRANT_REPLY : ["ok"];
+  };
+  const { ctx, view } = await mount("skill", w8, appDir, { target: "岳绮丝" });
+  const ngIn = byPlaceholder(view, "选内功");
+  const ngLevel = view.collect("INPUT").find((n) => n.attrs["aria-label"] === "内功层数");
+  const sel = sectSelOf(view);
+  const toasts8 = () => ctx.document.getElementById("toasts");
+  ok(ngIn && ngLevel && sel, "内功下拉、层数框、门派下拉");
+  eq(w8.ngCalls, 0, "没打开下拉不取内功目录");
+  eq(w8.posted, [], "落页不发命令（也不静默取目录）");
+  eq(sel.options.map((o) => o.textContent), ["门派：全部"], "目录没取之前门派下拉只有门派：全部");
+  ngIn.fire("focus");
+  await settle();
+  eq(w8.ngCalls, 1, "打开下拉才取目录（一次）");
+  eq(optionLabels(ngIn), ["易筋经（ng_sl_001）", "两仪护心功（ng_wd_001）", "纯阳无极功（ng_wd_002）", "大巧若拙经（ng_bg_001）", "坐忘功（ng_jh_001）"], "选项照目录序（门派 → 势力 → 江湖，同一家连着）");
+  eq(heads(ngIn), ["少林1 项", "武当2 项", "长乐坊1 项", "江湖1 项"], "内功按门派分类：同一家的前面插分组头（门派 / 势力名＋本组几门）");
+  eq(subLabels(ngIn), ["少林 · 满层 30 · 阴", "武当 · 满层 36 · 阴", "武当 · 满层 36 · 阳", "长乐坊 · 满层 10", "江湖 · 满层 36 · 阴"], "选项副标：门派 · 满层 · 阴阳太极（没归阵营的不带）");
+  ok(comboMeta(ngIn).textContent.includes("共 5 门内功"), "提示行：" + comboMeta(ngIn).textContent);
+  eq(sel.collect("OPTGROUP").map((g) => g.attrs.label), ["门派", "势力", "江湖"], "门派下拉按 门派 / 势力 / 江湖 分组");
+  eq(sel.options.map((o) => [o.value, o.textContent]), [["", "门派：全部"], ["ng_sl", "门派：少林（1）"], ["ng_wd", "门派：武当（2）"], ["ng_bg", "门派：长乐坊（1）"], ["ng_jh", "门派：江湖（1）"]], "门派下拉：各家几门");
+  ok(!consoleLines(view).some((l) => l.endsWith("$ gm ngbooks")), "取目录不进应答输出");
+
+  // 门派下拉收到一家：不重取目录，选项与计数跟着变；分组头照旧
+  ngIn.fire("blur");
+  sel.value = "ng_wd";
+  sel.fire("change");
+  eq(w8.ngCalls, 1, "筛门派不重取目录");
+  eq(optionLabels(ngIn), ["两仪护心功（ng_wd_001）", "纯阳无极功（ng_wd_002）"], "武当：只列武当的内功");
+  eq(heads(ngIn), ["武当2 项"], "筛门派后分组头照旧");
+  ok(comboMeta(ngIn).textContent.includes("共 2 / 5 门内功"), "筛过门派的计数：「共 几 / 共几」：" + comboMeta(ngIn).textContent);
+
+  // 筛着门派赋予：发的是选中的书号；层数留空＝满层（命令不带层数位）；world 的逐行应答进应答输出
+  ngIn.fire("focus");
+  await settle();
+  await pick(ngIn, undefined, 0);
+  eq(ngIn.value, "两仪护心功（ng_wd_001）", "筛门派后能选");
+  const ngPosts = () => w8.posted.filter((l) => l.startsWith("gm neigong "));
+  await click(view, "赋予内功");
+  eq(ngPosts(), ["gm neigong 岳绮丝 learn ng_wd_001"], "层数留空 = gm neigong <目标> learn <书号>");
+  ok(consoleHas(view, "gm neigong 岳绮丝 learn ng_wd_001", GRANT_REPLY), "命令与 world 的逐行应答进应答输出");
+  ngLevel.value = "12";
+  await click(view, "赋予内功");
+  eq(ngPosts().at(-1), "gm neigong 岳绮丝 learn ng_wd_001 12", "层数原样作第四参");
+  ngLevel.value = " MAX ";
+  await click(view, "赋予内功");
+  eq(ngPosts().at(-1), "gm neigong 岳绮丝 learn ng_wd_001 max", "max 不分大小写、去空白");
+  // 层数填错（0 / 负数 / 小数 / 非数字）：弹提示、不发（每轮先清提示区——提示是累积的）；
+  // 学习套路的层数框是另一个框，不受这里填的值影响
+  for (const bad of ["0", "-3", "2.5", "abc"]) {
+    ngLevel.value = bad;
+    const before = ngPosts().length;
+    toasts8().replaceChildren();
+    await click(view, "赋予内功");
+    eq(ngPosts().length, before, "层数 " + JSON.stringify(bad) + " 不应发");
+    eq(toasts8().textContent, "层数要填 ≥ 1 的整数或 max（留空＝满层）", "层数填错的提示：" + JSON.stringify(bad));
+  }
+  ngLevel.value = "";
+  await click(view, "学会套路");
+  ok(toasts8().textContent.includes("先选一套套路"), "两个层数框各是各的：学习套路这边没选套路");
+
+  // 输入过滤：能按门派名过滤（进检索文本）；过滤时不插分组头
+  ngIn.fire("blur");
+  sel.value = "";
+  sel.fire("change");
+  eq(optionLabels(ngIn).length, 5, "回全部门派：五门都在");
+  ok(comboMeta(ngIn).textContent.includes("共 5 门内功"), "回全部门派：计数回全量");
+  ngIn.value = "长乐坊";
+  ngIn.fire("input");
+  eq(optionLabels(ngIn), ["大巧若拙经（ng_bg_001）"], "输入门派名也能过滤");
+  eq(heads(ngIn), [], "输入过滤时不分组头");
+  ngIn.value = "功";
+  ngIn.fire("input");
+  eq(optionLabels(ngIn), ["两仪护心功（ng_wd_001）", "纯阳无极功（ng_wd_002）", "坐忘功（ng_jh_001）"], "输入过滤照旧按书名 / 书号（名字里没有这个字的不列）");
+  eq(heads(ngIn), [], "输入过滤时不分组头（多组命中也不插）");
+
+  // 选中的内功被门派筛选筛掉：再打开没有高亮项，Enter 只收起、不换成筛出来的别的内功
+  ngIn.fire("blur");
+  sel.value = "";
+  sel.fire("change");
+  await pick(ngIn, "易筋", 0);
+  eq(ngIn.value, "易筋经（ng_sl_001）", "先选中易筋经");
+  sel.value = "ng_jh";
+  sel.fire("change");
+  eq(optionLabels(ngIn), ["坐忘功（ng_jh_001）"], "易筋经被「江湖」筛掉");
+  ngIn.fire("focus");
+  await settle();
+  ngIn.fire("keydown", { key: "Enter" });
+  eq(ngIn.value, "易筋经（ng_sl_001）", "Enter 不把选中的换成筛出来的别的内功");
+  ok(comboPop(ngIn).hidden, "Enter 只收起");
+  ngLevel.value = "5";
+  await click(view, "赋予内功");
+  eq(ngPosts().at(-1), "gm neigong 岳绮丝 learn ng_sl_001 5", "筛着别的门派时发的仍是选中的那门");
+
+  // 重取目录（刷新）：门派下拉按新目录重填，选着的门派没了就回「门派：全部」
+  ngIn.fire("blur");
+  sel.value = "ng_bg";
+  sel.fire("change");
+  list = ["gm ngbooks: 2 门（江湖×2=major）", "ng_sl_001|易筋经|ng_sl|少林|门派|阴|30|0|7,8", "ng_em_001|气桩功|ng_em|峨眉|门派|阴|36|0|7,8"];
+  const refresh8 = comboMeta(ngIn).find((n) => n._class === "link");
+  await refresh8.fire("click");
+  await settle();
+  eq(w8.ngCalls, 2, "刷新重取目录");
+  eq(sel.value, "", "选着的门派没了：回门派：全部");
+  eq(sel.options.map((o) => [o.value, o.textContent]), [["", "门派：全部"], ["ng_sl", "门派：少林（1）"], ["ng_em", "门派：峨眉（1）"]], "门派下拉按新目录重填");
+  eq(sel.collect("OPTGROUP").map((g) => g.attrs.label), ["门派"], "分组跟着新目录");
+
+  // 没选内功：不发；「已学内功」= gm neigong <目标> list
+  const w8b = makeWorld();
+  w8b.answer = (line) => (line === "gm ngbooks" ? list : ["ok"]);
+  const bare8 = await mount("skill", w8b, appDir, { target: "岳绮丝" });
+  await click(bare8.view, "赋予内功");
+  eq(w8b.posted, [], "没选内功不发");
+  assert.ok(bare8.ctx.document.getElementById("toasts").textContent.includes("先选一门内功"), "提示先选内功");
+  await click(bare8.view, "已学内功");
+  eq(w8b.posted.at(-1), "gm neigong 岳绮丝 list", "已学内功 = gm neigong <目标> list");
+
+  // 目录取不到（旧版 world 不认 gm ngbooks）：提示行给原因，门派下拉只有「门派：全部」
+  const w8c = makeWorld();
+  w8c.answer = (line) => (line === "gm ngbooks" ? ["usage: gm <state|set|…> <who> [args]"] : ["ok"]);
+  const old8 = await mount("skill", w8c, appDir, { target: "岳绮丝" });
+  const oldIn = byPlaceholder(old8.view, "选内功");
+  oldIn.fire("focus");
+  await settle();
+  ok(comboMeta(oldIn).textContent.includes("world 不认 gm ngbooks"), "目录取不到：提示行给原因：" + comboMeta(oldIn).textContent);
+  eq(optionLabels(oldIn), [], "没有可选项");
+  eq(sectSelOf(old8.view).options.map((o) => o.value), [""], "目录没取到：门派下拉只有门派：全部");
 }
 
 console.log("all assertions passed");

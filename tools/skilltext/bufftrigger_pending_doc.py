@@ -57,6 +57,20 @@ FAMILY = {"pz": "图解 / 批注", "yp": "药品", "zhenfa": "阵法", "eqp": "�
 
 PROP = re.compile(r"<Property ([^>]*)/>")
 ATTR = re.compile(r'(\w+)="([^"]*)"')
+
+# 第一节：招式的同名状态行还关着的，按原因（Why 冒号后的那一段）怎么开。
+SAME_FIX = {
+    "非伤害技，没有命中事件可挂": "以自己为目标的由出招即挂（不在触发表里）；要给目标挂的等这一技有命中事件",
+    "不是玩家武学": "阵法 / 副本 / NPC 的技能族，逐个核了对象再放开",
+    "族里的后续状态，描述里没点名、也没写它的效果——是哪一招、哪一拍挂的说不准": "描述点了名、或写了它效果的已开；其余等弄清是哪一拍挂的",
+    "后续状态与根同名同性质、或与别的成员描述相同——同一个状态的分档 / 分段，不是另一种效果": "不用开——招式挂的是根那一档",
+    "描述写了几率没给数值": "等官服数值",
+    "破防": "等引擎能判「这一击破没破防」（招架值被打空的那一击）；命中控制层同样写法的 117 行一起等",
+    "几处几率写的数不一样": "等官服数值",
+    "招式描述缺席，条件没法核": "文本表里补了描述再重跑生成器",
+    "全文只写了给对方，状态又是自身——给谁两可": "全文只写了一边、又与状态的负面 / 增益相反——要人裁",
+    "全文只写了给自身，状态又是对方——给谁两可": "全文只写了一边、又与状态的负面 / 增益相反——要人裁",
+}
 HEADING = re.compile(r"^### (.+?) `([^`]+)`")
 SKILL_HEADING = re.compile(r"^#### \d+ (.+?) `([^`]+)`")
 OVERVIEW_ROW = re.compile(r"^\|\s*\d+\s*\|\s*.+?\|\s*`([^`]+)`")
@@ -299,8 +313,10 @@ def main():
             taolu = taolu_of(skill, skill_taolu, taolu_code)
             sname = names.skill(skill)
             buff_id = r.get("Add", "") if source.startswith("config") else cid
-            if source.startswith("config"):  # 同名状态行：状态自己的描述 ＋ 招式的逐层描述
-                desc = "状态：%s　招式：%s" % (
+            if source.startswith("config"):  # 同名状态行：判给谁、关着的原因 ＋ 状态自己的描述 ＋ 招式的逐层描述
+                desc = "判给%s。%s　状态：%s　招式：%s" % (
+                    "目标" if r.get("Target") == "victim" else "自身",
+                    re.sub(r"（[^（）]{16,}）", "", why) if why else "",
                     names.merged(names.buff_desc.get(buff_id), names.buff(buff_id)) or "（文本表里没有）",
                     names.merged(names.skill_desc.get(skill), sname) or "（文本表里没有）")
             else:
@@ -367,12 +383,19 @@ def main():
             by_label[l] = by_label.get(l, 0) + c
     order = sorted(by_label, key=lambda l: -by_label[l])
     n_same = counts.get(("same", "", "套路在册的招式"), 0) + counts.get(("same", "", "没归套路的技能"), 0)
+    # 同名状态行关着的原因（去掉括号里的原文）→ 行数，按行数降序。
+    same_why = {}
+    for item in merged:
+        if not item["live"] and category(item["r"].get("Why", ""))[0] == "same":
+            key = re.sub(r"（.*", "", item["r"].get("Why", "")).strip()
+            same_why[key] = same_why.get(key, 0) + len(item["levels"])
+    same_whys = sorted(same_why.items(), key=lambda kv: -kv[1])
     n_wired = sum(c for (s, l, _), c in counts.items() if s == "dmg" and l == "wired")
     n_dmg = sum(c for (s, l, _), c in counts.items() if s == "dmg" and l != "wired")
 
     w("## 目录")
     w("")
-    w("- [一、待裁决：招式的同名状态行（%d 行）](#same)——给目标还是给自己" % n_same)
+    w("- [一、招式的同名状态行里还关着的（%d 行）](#same)——裁决（增益给自身、负面给目标）已落地，剩下的是条件表达不了 / 非伤害技 / 非玩家武学 / 后续状态没点名" % n_same)
     w("- [二、附加 / 直接伤害：已接上伤害计算行开着 %d 行，对不上关着 %d 行](#dmg)" % (n_wired, n_dmg))
     w("- [三、没做 / 没验证：其余关着的行（%d 行，按原因）](#rest)" % sum(by_label.values()))
     for i, label in enumerate(order, 1):
@@ -381,12 +404,29 @@ def main():
     w("")
     w('<a id="same"></a>')
     w("")
-    w("## 一、待裁决：招式的同名状态行（%d 行）——给目标还是给自己" % n_same)
+    w("## 一、招式的同名状态行里还关着的（%d 行）——裁决已落地，按原因" % n_same)
     w("")
-    w("招式有同名的状态 `buf_<招式>`、伤害计算行里没点名它：是命中时挂给目标，还是出招时挂给自己，配置里看不出来。"
-      "「状态：」是这个状态自己的逐级描述，「招式：」是招式的逐层描述，判给谁看这两段。"
-      "裁定了写进 `Buff_Trigger_Override.xml`：给目标＝同键写一行、去掉 `Why`；给自己（出招时挂）＝加一行 "
-      "`Event=\"cast\" Target=\"self\"`（产物那一行留着关）。")
+    w("招式有同名的状态 `buf_<招式>`、伤害计算行里没点名它的行。**2026-12-18 已裁决落地**（`tools/datagen/bufftrigger` 的 "
+      "`sameNameRow`，规则与依据见设计书的「招式的同名状态」一节）：**增益给自身、负面给目标**。")
+    w("")
+    w("- 负面＝状态带 `IsDamage`（客户端状态栏分增益 / 负面用的就是它），或状态自己的描述写着对持有者有害的"
+      "（IsDamage 没标的封招、定身、减速这类不少）；其余算增益。")
+    w("- 招式描述里点名了这一状态的句子（引号里的，或「风煞状态」这种）写明给谁的（「给其添加」「自身获得」）以它为准。")
+    w("- 只开玩家武学（`CS_` / `wx_` / `wuji_` 族）的伤害技；描述里引擎有的条件照落——「未招架 / 击破招架」→ `Cond`、"
+      "「N%几率」→ `Chance`；增益写「使用 / 施展 / 出招」又没提命中的挂出招（`cast`）。")
+    w("")
+    w("开着的行不在这份清单里。还关着的按原因（产物 `Why` 列，下表；每行的原因也抄在描述前头，「判给目标 / 自身」是"
+      "按状态的负面 / 增益判的对象）：")
+    w("")
+    w("| 原因 | 行数 | 怎么开 |")
+    w("|---|---|---|")
+    for why, count in same_whys:
+        fix = SAME_FIX.get(why.split("：")[-1]) or (
+            "引擎有对应条件的照落（未招架 / 击破招架、暴击、数值几率）；这种条件引擎还没有" if "带条件" in why else "看设计书")
+        w("| %s | %d | %s |" % (why, count, fix))
+    w("")
+    w("个别行要改判的，在 `Buff_Trigger_Override.xml` 同键写一行（给目标＝`Target=\"victim\"`、给自己出招时挂＝"
+      "`Event=\"cast\" Target=\"self\"`；要关的带 `Why`）。")
     w("")
     table("套路在册的招式", SK, ("same", "", "套路在册的招式"))
     table("没归套路的技能（NPC / 副本 / 活动等）", SK, ("same", "", "没归套路的技能"))

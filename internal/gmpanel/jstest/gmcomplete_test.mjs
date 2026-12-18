@@ -38,7 +38,7 @@ const vals = (line, c = full) => {
 };
 
 /* ---- 1. 命令表 ---- */
-assert.equal(G.COMMANDS.length, 63, "命令条数（world gmcmd.go 的 case + ratio / loot / items / taolu / ngbooks 五个无目标分流；world 加命令时前端命令表一起改）");
+assert.equal(G.COMMANDS.length, 64, "命令条数（world gmcmd.go 的 case + ratio / loot / items / taolu / ngbooks 五个无目标分流；world 加命令时前端命令表一起改）");
 assert.equal(new Set(G.COMMANDS.map((c) => c.name)).size, G.COMMANDS.length, "命令名不重复");
 assert.equal(G.COMMANDS[0].name, "ratio", "补全列表按表的语义序（ratio / 读状态 / 改属性打头），不按字典序");
 for (const c of G.COMMANDS) {
@@ -154,6 +154,22 @@ assert.equal(res("gm skill 叶孤鸿 learn cs_jh_cqgf max ").open, true);
 assert.equal(res("gm skill 叶孤鸿 learn cs_jh_cqgf max ").items.length, 0, "max 之后没有更多位");
 assert.equal(res("gm skill 叶孤鸿 learn cs_jh_cqgf 5 ").usage, "gm skill <who> list | cap <configID> <n> | learn <套路> [层数|max]", "用法行带 learn");
 eq(vals("gm skill 叶孤鸿 cap "), [], "cap 的 configID 位是自由文本");
+
+// gm neigong：list / learn 两个子动作；learn 的书位是自由文本（清单在 gm ngbooks），层数位可省
+// （留空＝满层）＝ max 枚举 + 数值提示——与 gm skill learn 同形
+eq(vals("gm n"), ["neigong", "ngpoint", "ngbooks"], "n 前缀：按表序（neigong 紧跟 skill，ngpoint 随后，ngbooks 在表尾的无目标段）");
+eq(vals("gm nei"), ["neigong"], "neigong 命令在表里");
+eq(vals("gm neigong 叶孤鸿 "), ["list", "learn"], "neigong 子动作");
+eq(vals("gm neigong 叶孤鸿 li"), ["list"]);
+r = res("gm neigong 叶孤鸿 learn ");
+assert.equal(r.items.length, 0, "learn 的书位是自由文本");
+assert.equal(r.hint.includes("gm ngbooks"), true, "书位提示：用 gm ngbooks 列出");
+eq(vals("gm neigong 叶孤鸿 learn ng_wd_001 "), ["max"], "learn 的层数位：max 枚举 + 数值提示");
+assert.equal(res("gm neigong 叶孤鸿 learn ng_wd_001 ").hint, "层数 ≥ 1");
+assert.equal(res("gm neigong 叶孤鸿 learn ng_wd_001 max ").open, true);
+assert.equal(res("gm neigong 叶孤鸿 learn ng_wd_001 max ").items.length, 0, "max 之后没有更多位");
+assert.equal(res("gm neigong 叶孤鸿 learn ng_wd_001 30 ").usage, "gm neigong <who> list | learn <configID|书名> [层数|max]", "用法行");
+assert.equal(res("gm neigong 叶孤鸿 list ").items.length, 0, "list 没有后续位");
 
 // anyOf：倍率位 = reset 枚举 + 数值提示
 eq(vals("gm ratio "), ["act", "livepoint", "faculty", "zhenqi", "respawn", "drop"], "ratio 无目标：第二位就是键");

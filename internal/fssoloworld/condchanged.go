@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/lizhanyin/9yin-server-go/internal/condrule"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 	"github.com/lizhanyin/9yin-server-go/internal/taskdata"
 )
 
@@ -48,7 +49,7 @@ const (
 
 // condChangedDelay 去抖窗口：窗口内的多次变更合成一次刷新（连着完成任务、连着
 // 学技能时每个变更点各报一次）。
-var condChangedDelay = 700 * time.Millisecond
+var condChangedDelay = rule.Duration("World", "CondChangedDelay", "MS", 700*time.Millisecond, "条件变更的去抖窗口：窗口内的多次变更合成一次刷新")
 
 func condSrcProp(name string) string { return "prop:" + name }
 func condSrcRec(table string) string { return "rec:" + table }

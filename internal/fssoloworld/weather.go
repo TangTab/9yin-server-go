@@ -13,7 +13,7 @@ package fssoloworld
 //	（weatherchange.ini，按 maplist 场景号查），到期＝本时段结束时刻（时辰界后 1 秒，
 //	FILETIME 毫秒）；到点服务端推两帧 0x13（先时段、后到期）换下一段。此前到期恒 0、
 //	时段写死，客户端就停在进场景那一刻。
-//	就绪簇另发 m496 [2, 年, 天气类型, 日, 时辰, 分, 时段TTID, 本时段剩余秒, ","]
+//	就绪簇另发 m496 [2, 年, 月, 日, 时辰, 分, 时段TTID, 本时段剩余秒, ","]
 //	（entergen.SceneTime）：切图重入必发，老号登录进普通场景也发，只有新建角色的第一次
 //	进场不发。游戏历（1 刻 50 秒、1 时辰 6 刻、1 天 12 时辰＝现实 1 小时、1601 纪元）
 //	见 internal/weatherdata/gametime.go。
@@ -211,7 +211,7 @@ func weatherPeriodFrames(w sceneWeather) ([][]byte, error) {
 	return [][]byte{first, second}, nil
 }
 
-// weatherSceneTime 就绪簇 m496 子令 2 的值：游戏历取 now，年 / 日 / 时辰 / 分按
+// weatherSceneTime 就绪簇 m496 子令 2 的值：游戏历取 now，年 / 月 / 日 / 时辰 / 分按
 // weatherdata 的历法，剩余秒＝到本时段到期还剩多少（官服样本：到期 − 当时，向下取整）。
 // 场景不在时段表里剩余秒为 0。
 func weatherSceneTime(w sceneWeather, rule weatherdata.TimeRule, now time.Time) entergen.SceneTime {
@@ -221,7 +221,7 @@ func weatherSceneTime(w sceneWeather, rule weatherdata.TimeRule, now time.Time) 
 		left = int32(d / time.Second)
 	}
 	return entergen.SceneTime{
-		Year: int32(game.Year), Type: int32(w.preset.Type), Day: int32(game.Day),
+		Year: int32(game.Year), Month: int32(game.Month), Day: int32(game.Day),
 		Hour: int32(game.Hour), Minute: int32(game.Minute), TTID: w.timeID, SecondsLeft: left,
 	}
 }

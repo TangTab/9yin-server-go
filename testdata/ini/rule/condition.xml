@@ -1,0 +1,136 @@
+<?xml version="1.0" encoding="gb2312"?>
+<Object>
+	<Property ID = "1" Type = "2" Name = "ToolBox" Para1 = "yaopin90001" min = "5" Desc = "判断容器中物件数量" />
+	<Property ID = "2" Type = "3" Name = "NeiGongContainer" Para1 = "ng_jh_001" Para2 = "Level" min = "25" Desc = "判断容器中某物件的属性" />
+	<Property ID = "4" Type = "1" Name = "HPRatio" Para1 = "<>" min = "0" max = "100" Desc = "hpratio<100%" />
+	<Property ID = "5" Type = "3" Name = "QingGongContainer" Para1 = "QG_SL_001" Para2 = "Level" min = "1" Desc = "判断容器中某物件的属性" />
+	<Property ID = "6" Type = "2" Name = "ToolBox" Para1 = "yaopin90001" min = "1" Desc = "需要 培元丹（1）" />
+	<Property ID = "7" Type = "7" Name = "RelationRec" Para1 = "4" Para2 = "player" min = "100" max = "200" Desc = "贫富值在100与200之间" />
+	<Property ID = "8" Type = "1" Name = "Sex" Para1 = "==" min = "1" Desc = "性别为女" />
+	<Property ID = "9" Type = "1" Name = "Ene" Para1 = "<>" min = "60" max = "100" Desc = "体力大于60" />
+	<Property ID = "10" Type = "1" Name = "HPRatio" Para1 = "<>" min = "50" max = "80" Desc = "血量在50%到80%" />
+	<Property ID = "11" Type = "1" Name = "HPRatio" Para1 = "==" min = "100" Desc = "满血" />
+	<Property ID = "12" Type = "1" Name = "HPRatio" Para1 = "<>" min = "90" max = "100" Desc = "血量大于90%" />
+	<Property ID = "13" Type = "1" Name = "HP" Para1 = "<>" min = "300" Desc = "血量大于300" />
+	<Property ID = "14" Type = "1" Name = "HPRatio" Para1 = "<>" min = "75" max = "100" Desc = "血量大于75%" />
+	<Property ID = "15" Type = "1" Name = "HPRatio" Para1 = "<>" min = "0" max = "75" Desc = "血量小于75%" />
+	<Property ID = "16" Type = "1" Name = "Ene" Para1 = "<>" min = "80" max = "100" Desc = "体力大于80" />
+	<Property ID = "17" Type = "1" Name = "MPRatio" Para1 = "<>" min = "0" max = "50" Desc = "MP<50%" />
+	<Property ID = "18" Type = "1" Name = "MPRatio" Para1 = "==" min = "100" Desc = "MP=100%" />
+	<Property ID = "19" Type = "1" Name = "MaxHP" Para1 = "<>" min = "300" Desc = "HP上限超过300" />
+	<Property ID = "20" Type = "1" Name = "HP" Para1 = "<>" min = "250" Desc = "HP>250" />
+	<Property ID = "21" Type = "1" Name = "MaxMP" Para1 = "<>" min = "150" Desc = "MP上限超过150" />
+	<Property ID = "22" Type = "1" Name = "Sat" Para1 = "<>" min = "70" Desc = "饱食度大于70" />
+	<Property ID = "23" Type = "1" Name = "Ene" Para1 = "<>" max = "50" Desc = "体力小于50" />
+	<Property ID = "24" Type = "1" Name = "CapitalType1" Para1 = "<>" min = "10000" Desc = "银子超过1锭" />
+	<Property ID = "25" Type = "3" Name = "NeiGongContainer" Para1 = "ng_jh_001" Para2 = "Level" min = "5" Desc = "坐忘功达到5级" />
+	<Property ID = "26" Type = "1" Name = "CapitalType1" Para1 = "<>" max = "50000" Desc = "银两小于5锭" />
+	<Property ID = "27" Type = "1" Name = "Act" Para1 = "<>" min = "80" Desc = "精力大于80" />
+	<Property ID = "28" Type = "1" Name = "Faculty" Para1 = "<>" min = "3000" Desc = "修为大于3000" />
+	<Property ID = "29" Type = "1" Name = "MPRatio" Para1 = "<>" min = "80" Desc = "MP>80%" />
+	<Property ID = "30" Type = "1" Name = "Sat" Para1 = "<>" min = "50" Desc = "饱食度大于50" />
+	<Property ID = "31" Type = "1" Name = "MP" Para1 = "<>" min = "125" Desc = "MP>125" />
+	<Property ID = "32" Type = "1" Name = "Faculty" Para1 = "<>" min = "2000" Desc = "修为大于2000" />
+	<Property ID = "33" Type = "1" Name = "MPRatio" Para1 = "<>" min = "50" max = "60" Desc = "50%<MP<60%" />
+	<Property ID = "34" Type = "1" Name = "PKValue" Para1 = "<>" min = "10" Desc = "PK值大于10" />
+	<Property ID = "35" Type = "1" Name = "CapitalType1" Para1 = "<>" min = "100" Desc = "银子超过100两" />
+	<Property ID = "36" Type = "1" Name = "HPRatio" Para1 = "==" min = "99" Desc = "HP=99%" />
+	<Property ID = "37" Type = "1" Name = "CapitalType1" Para1 = "<>" min = "400" Desc = "银两大于4两" />
+	<Property ID = "38" Type = "1" Name = "CapitalType1" Para1 = "<>" min = "200" Desc = "银两大于2两" />
+	<Property ID = "39" Type = "1" Name = "Sat" Para1 = "==" min = "100" Desc = "饱食度100" />
+	<Property ID = "40" Type = "1" Name = "Sat" Para1 = "==" min = "50" Desc = "饱食度50" />
+	<Property ID = "41" Type = "1" Name = "CapitalType1" Para1 = "<>" min = "500" Desc = "银两大于5两" />
+	<Property ID = "42" Type = "4" Name = "Repute_Record" Para1 = "1" Para2 = "repute_jianghu" min = "100" Desc = "江湖声望超过100" />
+	<Property ID = "43" Type = "1" Name = "Faculty" Para1 = "<>" min = "1000" Desc = "修为大于1000" />
+	<Property ID = "44" Type = "1" Name = "Faculty" Para1 = "<>" min = "10000" Desc = "修为大于10000" />
+	<Property ID = "45" Type = "4" Name = "job_rec" Para1 = "1" Para2 = "sh_kg" min = "20" Desc = "矿工等级超过20" />
+	<Property ID = "46" Type = "4" Name = "job_rec" Para1 = "1" Para2 = "sh_cf" min = "20" Desc = "裁缝等级超过20" />
+	<Property ID = "47" Type = "4" Name = "job_rec" Para1 = "1" Para2 = "sh_ys" min = "20" Desc = "药师等级超过20" />
+	<Property ID = "48" Type = "1" Name = "HPRatio" Para1 = "<>" min = "60" max = "70" Desc = "60%<HP<70%" />
+	<Property ID = "49" Type = "1" Name = "Faculty" Para1 = "<>" min = "5000" Desc = "修为大于5000" />
+	<Property ID = "50" Type = "1" Name = "HPRatio" Para1 = "<>" min = "30" max = "40" Desc = "30%<HP<40%" />
+	<Property ID = "51" Type = "1" Name = "CurState" Para1 = "==" min = "2" Desc = "进入战斗" />
+	<Property ID = "52" Type = "1" Name = "CapitalType0" Para1 = "<>" min = "200" Desc = "金子>200" />
+	<Property ID = "53" Type = "1" Name = "CapitalType0" Para1 = "<>" min = "300" Desc = "金子>300" />
+	<Property ID = "54" Type = "4" Name = "Repute_Record" Para1 = "1" Para2 = "repute_jianghu" min = "500" Desc = "江湖声望超过500" />
+	<Property ID = "55" Type = "3" Name = "NeiGongContainer" Para1 = "ng_jh_001" Para2 = "Level" min = "2" Desc = "坐忘功超过2级" />
+	<Property ID = "56" Type = "4" Name = "job_rec" Para1 = "1" Para2 = "sh_ys" min = "75" max = "80" Desc = "药师等级75-80" />
+	<Property ID = "57" Type = "1" Name = "MaxHP" Para1 = "<>" min = "700" max = "800" Desc = "700<MaxHP<800" />
+	<Property ID = "58" Type = "1" Name = "MaxMP" Para1 = "<>" min = "150" max = "170" Desc = "150<MaxMP<170" />
+	<Property ID = "59" Type = "1" Name = "MaxHP" Para1 = "<>" min = "600" max = "650" Desc = "600<MaxHP<650" />
+	<Property ID = "60" Type = "1" Name = "MaxMP" Para1 = "<>" min = "130" max = "150" Desc = "130<MaxMP<150" />
+	<Property ID = "61" Type = "4" Name = "job_rec" Para1 = "1" Para2 = "sh_kg" min = "22" max = "54" Desc = "矿工等级22——54" />
+	<Property ID = "62" Type = "3" Name = "SkillContainer" Para1 = "zs_base01_0h" Para2 = "Level" min = "3" max = "4" Desc = "踏步冲拳3——4" />
+	<Property ID = "63" Type = "1" Name = "MaxHP" Para1 = "<>" min = "650" max = "700" Desc = "650<MaxHP<700" />
+	<Property ID = "64" Type = "4" Name = "Repute_Record" Para1 = "1" Para2 = "repute_shaolin" min = "160" Desc = "少林声望达到160以上" />
+	<Property ID = "65" Type = "1" Name = "CurNeiGong" Para1 = "==" min = "ng_sl_001" Desc = "装备禅定功" />
+	<Property ID = "66" Type = "2" Name = "EquipBox" Para1 = "blade00256" Desc = "装备上文刀" />
+	<Property ID = "67" Type = "14" Name = "CurSkill" Para1 = "==" Para2 = "ConfigID" min = "zs_sl_01_01" Desc = "装备仙掌推云" />
+	<Property ID = "68" Type = "8" Name = "Origin_Completed" Para1 = "2" min = "1" Desc = "必须获得小沙弥身份" />
+	<Property ID = "69" Type = "3" Name = "SkillContainer" Para1 = "zs_em_01_01" Para2 = "Level" min = "1" Desc = "学习班姬赋诗" />
+	<Property ID = "70" Type = "3" Name = "SkillContainer" Para1 = "zs_tm_02_01" Para2 = "Level" min = "1" Desc = "学习暴风骤雨" />
+	<Property ID = "71" Type = "3" Name = "NeiGongContainer" Para1 = "ng_tm_001" Para2 = "Level" min = "7" Desc = "五毒经7级以上" />
+	<Property ID = "72" Type = "3" Name = "SkillContainer" Para1 = "zs_tm_05_05" Para2 = "Level" min = "5" Desc = "力劈华山5级" />
+	<Property ID = "73" Type = "3" Name = "NeiGongContainer" Para1 = "ng_sl_001" Para2 = "Level" min = "5" Desc = "禅定功5级以上" />
+	<Property ID = "74" Type = "3" Name = "NeiGongContainer" Para1 = "ng_sl_001" Para2 = "Level" min = "15" Desc = "禅定功15级以上" />
+	<Property ID = "75" Type = "3" Name = "NeiGongContainer" Para1 = "ng_sl_002" Para2 = "Level" min = "15" Desc = "罗汉功15级以上" />
+	<Property ID = "76" Type = "3" Name = "NeiGongContainer" Para1 = "ng_sl_003" Para2 = "Level" min = "15" Desc = "伏魔功15级以上" />
+	<Property ID = "77" Type = "4" Name = "job_rec" Para1 = "1" Para2 = "sh_ys" min = "100" Desc = "药师等级达到100级以上" />
+	<Property ID = "78" Type = "8" Name = "Origin_Completed" Para1 = "501" min = "1" Desc = "必须获得略有小成身份" />
+	<Property ID = "79" Type = "8" Name = "Origin_Completed" Para1 = "502" min = "1" Desc = "必须获得武林高手身份" />
+	<Property ID = "80" Type = "8" Name = "Origin_Completed" Para1 = "503" min = "1" Desc = "必须获得傲视群雄身份" />
+	<Property ID = "81" Type = "3" Name = "NeiGongContainer" Para1 = "ng_sl_001" Para2 = "Level" min = "20" Desc = "禅定功20级以上" />
+	<Property ID = "82" Type = "4" Name = "job_rec" Para1 = "1" Para2 = "sh_cs" min = "150" Desc = "厨师等级达到150级以上" />
+	<Property ID = "83" Type = "3" Name = "NeiGongContainer" Para1 = "ng_jysg" Para2 = "Level" min = "9" Desc = "九阳神功满级" />
+	<Property ID = "84" Type = "1" Name = "PKValue" Para1 = "<>" min = "8000" Desc = "PK值大于8000" />
+	<Property ID = "85" Type = "3" Name = "SkillContainer" Para1 = "zs_sl_05_08" Para2 = "Level" min = "5" Desc = "无上大力5级" />
+	<Property ID = "86" Type = "14" Name = "CurSkill" Para1 = "==" Para2 = "ConfigID" min = "zs_sl_01_04" Desc = "使用排山倒海" />
+	<Property ID = "89" Type = "9" Name = "NeiGongContainer" Para1 = "Level" Para2 = "1" min = "10" Desc = "任意1个内功达到10级以上" />
+	<Property ID = "90" Type = "9" Name = "SkillContainer" Para1 = "Level" Para2 = "30" min = "5" Desc = "任意30个招式达到5级" />
+	<Property ID = "91" Type = "4" Name = "job_rec" Para1 = "1" Para2 = "sh_jq" min = "80" Desc = "金匠等级达到80级以上" />
+	<Property ID = "92" Type = "4" Name = "job_rec" Para1 = "1" Para2 = "sh_cf" min = "80" Desc = "裁缝等级达到80级以上" />
+	<Property ID = "93" Type = "13" Name = "FormulaRec" min = "20" Desc = "学习任意配方20个以上" />
+	<Property ID = "94" Type = "9" Name = "NeiGongContainer" Para1 = "Level" Para2 = "5" min = "36" Desc = "任意5个内功达到36级以上" />
+	<Property ID = "95" Type = "1" Name = "KillCount" Para1 = "<>" min = "10" Desc = "杀人次数达到10次以上" />
+	<Property ID = "96" Type = "10" Name = "friend_rec" Para1 = "4" Para2 = "80" min = "300" Desc = "好友列表中有80个人的好友度达到300以上" />
+	<Property ID = "97" Type = "11" Name = "OpenMapRec" min = "13" Desc = "去过13个场景以上" />
+	<Property ID = "98" Type = "9" Name = "SkillContainer" Para1 = "Level" Para2 = "5" min = "5" Desc = "任意5个招式达到5级" />
+	<Property ID = "99" Type = "3" Name = "NeiGongContainer" Para1 = "ng_jh_405" Para2 = "Level" min = "3" Desc = "化功大法3级以上" />
+	<Property ID = "100" Type = "10" Name = "friend_rec" Para1 = "4" Para2 = "20" min = "300" Desc = "好友列表中有20个人的好友度达到300以上" />
+	<Property ID = "101" Type = "14" Name = "CurSkill" Para1 = "==" Para2 = "ConfigID" min = "zs_base01_0h" Desc = "使用踏步冲拳" />
+	<Property ID = "102" Type = "8" Name = "Origin_Completed" Para1 = "1" min = "1" Desc = "必须获得无名之辈身份" />
+	<Property ID = "103" Type = "13" Name = "FormulaRec" min = "50" Desc = "学习任意配方50个以上" />
+	<Property ID = "104" Type = "9" Name = "NeiGongContainer" Para1 = "Level" Para2 = "4" min = "15" Desc = "任意4个内功达到15级以上" />
+	<Property ID = "105" Type = "10" Name = "job_rec" Para1 = "1" Para2 = "1" min = "1" Desc = "学习任意1个生活技能" />
+	<Property ID = "106" Type = "4" Name = "Repute_Record" Para1 = "1" Para2 = "repute_jianghu" min = "500" Desc = "江湖声望达到500以上" />
+	<Property ID = "107" Type = "4" Name = "Repute_Record" Para1 = "1" Para2 = "repute_jianghu" min = "1000" Desc = "江湖声望达到1000以上" />
+	<Property ID = "109" Type = "13" Name = "QingGongContainer" min = "3" Desc = "学习3个以上轻功" />
+	<Property ID = "110" Type = "4" Name = "QingGongContainer" Para1 = "0" Para2 = "qinggong_2" min = "0" Desc = "学习踏波行" />
+	<Property ID = "111" Type = "13" Name = "QingGongRec" min = "3" Desc = "学习3个以上轻功" />
+	<Property ID = "112" Type = "4" Name = "QingGongRec" Para1 = "0" Para2 = "qinggong_2" min = "0" Desc = "学习踏波行" />
+	<Property ID = "114" Type = "4" Name = "Repute_Record" Para1 = "1" Para2 = "repute_jianghu" min = "800" Desc = "江湖声望超过800" />
+	<Property ID = "115" Type = "10" Name = "friend_rec" Para1 = "4" Para2 = "10" min = "300" Desc = "好友列表中有20个人的好友度达到300以上" />
+	<Property ID = "116" Type = "1" Name = "Ing" Para1 = "<>" min = "9" max = "15" Desc = "悟性在9-15之间" />
+	<Property ID = "117" Type = "2" Name = "EquipBox" Para1 = "lstuff01456" min = "1" Desc = "装备缘觉" />
+	<Property ID = "118" Type = "3" Name = "SkillContainer" Para1 = "zs_tm_04_08" Para2 = "Level" min = "5" Desc = "冰谷初虹5级" />
+	<Property ID = "119" Type = "3" Name = "SkillContainer" Para1 = "zs_wd_05_08" Para2 = "Level" min = "5" Desc = "贯日长虹5级" />
+	<Property ID = "120" Type = "8" Name = "Origin_Completed" Para1 = "16" min = "1" Desc = "必须获得达摩院首座身份" />
+	<Property ID = "121" Type = "1" Name = "MaxHP" Para1 = "<>" min = "200" max = "350" Desc = "200<MaxHP<350" />
+	<Property ID = "122" Type = "3" Name = "NeiGongContainer" Para1 = "ng_jh_001" Para2 = "Level" min = "3" Desc = "坐忘功超过3级" />
+	<Property ID = "123" Type = "1" Name = "KillCount" Para1 = "<>" min = "2" Desc = "杀人次数达到2次以上" />
+	<Property ID = "124" Type = "1" Name = "PKValue" Para1 = "<>" min = "1000" Desc = "是否是红名" />
+	<Property ID = "125" Type = "13" Name = "FormulaRec" min = "1" Desc = "学习任意配方1个以上" />
+	<Property ID = "126" Type = "13" Name = "friend_rec" min = "1" Desc = "至少有1个好友" />
+	<Property ID = "127" Type = "1" Name = "LogicState" Para1 = "==" min = "102" Desc = "是否是打坐状态" />
+	<Property ID = "128" Type = "1" Name = "LogicState" Para1 = "==" min = "108" Desc = "是否是修炼状态" />
+	<Property ID = "129" Type = "1" Name = "LogicState" Para1 = "==" min = "2" Desc = "是否是拔刀状态" />
+	<Property ID = "130" Type = "11" Name = "OpenMapRec" min = "2" Desc = "去过2个场景以上" />
+	<Property ID = "131" Type = "1" Name = "Mount" Para1 = "!=" Desc = "骑马状态" />
+	<Property ID = "132" Type = "13" Name = "QingGongRec" min = "5" Desc = "学习5个以上轻功" />
+	<Property ID = "133" Type = "13" Name = "friend_rec" min = "10" Desc = "至少有10个好友" />
+	<Property ID = "134" Type = "1" Name = "BeKillCount" Para1 = "<>" min = "2" Desc = "被杀次数达到2次以上" />
+	<Property ID = "135" Type = "8" Name = "QuestRewarded" Para1 = "10881" min = "0" Desc = "绿野侠踪承接条件" />
+	<Property ID = "136" Type = "16"Name = "SkillContainer" Para1 = "==" Para2 = "0" Para3 = "2" Para4 = "StaticData" Para5 = "5" min = "2" Desc = "学会5个虚招" />
+	<Property ID = "137" Type = "16"Name = "SkillContainer" Para1 = "==" Para2 = "0" Para3 = "2" Para4 = "StaticData" Para5 = "5" min = "3" Desc = "学会5个架招" />
+	<Property ID = "138" Type = "16"Name = "SkillContainer" Para1 = "==" Para2 = "StaticData" Para3 = "0" Para4 = "8" Para5 = "4" min = "tl_sl_01" Desc = "学会太祖长拳4个招式" />
+</Object>

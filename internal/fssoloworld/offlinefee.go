@@ -12,10 +12,11 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/offlinedata"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 )
 
 // offlineFeeCooldown 打赏冷却（A10：10 分钟）。
-const offlineFeeCooldown = 10 * time.Minute
+var offlineFeeCooldown = rule.Duration("Offline", "FeeCooldown", "MS", 10*time.Minute, "打赏回礼的冷却")
 
 // offlineOffer 打赏者会话上挂起的回礼待答复（817 兑现一次）。
 type offlineOffer struct {

@@ -29,6 +29,7 @@ import (
 	"strings"
 
 	"github.com/lizhanyin/9yin-server-go/internal/modifypack"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 	"github.com/lizhanyin/9yin-server-go/internal/sharedata"
 	"github.com/lizhanyin/9yin-server-go/internal/skilldata"
 )
@@ -47,7 +48,7 @@ var equipMoveKinds = []string{equipMoveShi, equipMoveXu, equipMoveNu}
 
 // equipTaoluSameChance 第 i 条沿用第一条套路的概率：第一条恒定；后两条 40% / 20%
 // （用户口径）。选了套路时三条都出自它，不走概率。
-var equipTaoluSameChance = []float64{1, 0.4, 0.2}
+var equipTaoluSameChance = rule.Floats("Equip", "TaoluSameChance", "Value", []float64{1, 0.4, 0.2}, "定制武器招式词条掷同套路的概率（按档）")
 
 var equipMoveKindName = map[string]string{
 	equipMoveShi: "实招", equipMoveXu: "虚招", equipMoveNu: "怒招", equipMoveOther: "招式",

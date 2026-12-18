@@ -107,7 +107,7 @@ func (s *Server) gmStateVitals(pl *Player, panel *entergen.PanelSnapshot) (hp, m
 		maxSP = int(s.playerPanel(pl)["MaxSP"]) // 与 ensureLiveLocked 取怒气上限同源
 	}
 	if maxSP <= 0 {
-		maxSP = 50
+		maxSP = maxSPBase
 	}
 	rage = gmVital{0, maxSP}
 

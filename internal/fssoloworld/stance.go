@@ -64,6 +64,7 @@ import (
 
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/mpq/res"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 	"github.com/lizhanyin/9yin-server-go/internal/script"
 	"github.com/lizhanyin/9yin-server-go/internal/sharedata"
 	"github.com/lizhanyin/9yin-server-go/internal/skilldata"
@@ -73,7 +74,7 @@ import (
 
 // stanceFallbackHit 招式表没有判定节拍的架招的判定时刻（官服缠身 Hits=500ms；skill.go
 // planSkillCast 用它兜底排一拍）。
-const stanceFallbackHit = 500 * time.Millisecond
+var stanceFallbackHit = rule.Duration("Skill", "FallbackHit", "MS", 500*time.Millisecond, "招式没有判定时刻时的命中时刻回落")
 
 // stanceIsSelf 自身架招（出招后进入架势、格挡成功触发后续效果）：EffectType=3 且不选目标、
 // 不是锁定技。EffectType=3 里另有一批格挡反击的打击技（要选目标 + 锁定技）：判定帧照常
@@ -332,6 +333,9 @@ func (s *Server) grantFollowUpBuffFor(sink *frameSink, target script.Handle, id 
 	lua := s.combatLua()
 	if lua.skills == nil {
 		return 0
+	}
+	if top := lua.skills.BuffTopLevel(id); top > 0 && level > top {
+		level = top // 状态只有几档、载体层数更高：按最高档挂（超了属性包取不到等级层那一份，见 skilldata.BuffTopLevel）
 	}
 	def, err := lua.skills.Buff(id, level)
 	if err != nil {

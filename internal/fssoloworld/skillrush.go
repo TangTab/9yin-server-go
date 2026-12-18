@@ -72,6 +72,7 @@ import (
 	"time"
 
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 	"github.com/lizhanyin/9yin-server-go/internal/skilldata"
 )
 
@@ -84,42 +85,6 @@ const (
 )
 
 const (
-	// rushBindDistance c61 落点距目标的贴身距离（官服各技恒 1.5：表值 1 的 mzjf03、1.6 的
-	// hsjf02 下发的都是 1.50）。
-	rushBindDistance = 1.5
-	// rushDestLift c61 落点相对目标的高度（全部样本含空中档都是 +1.0）。
-	rushDestLift = 1.0
-	// rushDirectBandExtraSix 6m 族（CastRange >= 5）直收带余量。
-	rushDirectBandExtraSix = 1.0
-	// rushAirborneHeight 人高于目标多少算空中档（米）。官服 72 次「最近一条地面态上报后
-	// 授予」：人不高于目标 +0.74 的全是地面档（41 例 dy=0，另有 0.6 / 0.74 / 0.2），高 1.45
-	// 起全是空中档（1.45 / 4.1 / 4.3 / 6.5，共 11 例）——站在高处打低处走空中冲锋。阈值取
-	// 落点抬升 rushDestLift（人高过落点），落在样本区间 (0.74, 1.45] 内，是推定值。
-	rushAirborneHeight = 1.0
-	// rushAirDirectExtra 离地直收的水平距离余量（官服界：出招距离 3 的技在水平
-	// [4.89, 5.31) 之间由直收转受理即授）。
-	rushAirDirectExtra = 2.0
-	// areaRushDirectDist 范围点地直收阈值（≤3.5 直接收，3.95 起受理即授）。
-	areaRushDirectDist = 3.5
-	// areaRushRangeExtra 范围点地最远点距 = CastRange + 此值（+ skillpack / 面板加成）：
-	// 官服 16.02 受理、16.99 起拒，CastRange=15；skill_static.RushRange=30 不是这道闸。
-	areaRushRangeExtra = 1.5
-
-	// rush_range.ini 缺席时的全局冲锋距离默认基值与加成（与 entergen appearance/playerdata 同源）。
-	defaultGroundRushBase = 5.0
-	defaultGroundRushAdd  = 1.5
-	defaultAirRushBase    = 8.0
-	defaultAirRushAdd     = 6.5
-	defaultWaterRushBase  = 8.0
-	defaultWaterRushAdd   = 6.5
-
-	// 冲锋档速缺省（LandRushSpeed / AirRushSpeed / WaterRushSpeed，m/s；登录面板同值）。
-	defaultGroundRushSpeed = 25.0
-	defaultAirRushSpeed    = 15.0
-	defaultWaterRushSpeed  = 25.0
-	// 范围点地冲锋的同步条目速度（官服 hyjf07 逐包：地面 35、空中 25）。
-	areaRushSpeedGround = 35.0
-	areaRushSpeedAir    = 25.0
 
 	// defaultRushAction / defaultAirRushAction / defaultWaterRushAction 缺省动作名。
 	defaultRushAction      = "qg_fastrun_0h_01"
@@ -138,12 +103,49 @@ const (
 	// rushAirGrantFollowCode 空中 c61 授予后 +60ms 随帧 m707[29]（官服 19/76 次授予带，
 	// 触发条件无从判定；沿用只对空中锁定冲锋发）。
 	rushAirGrantFollowCode = 29
-	// rushAirGrantFollowDelay 空中授予随帧延迟。
-	rushAirGrantFollowDelay = 60 * time.Millisecond
 	// rushQinggongReleaseFlags 空中冲刺结束/取消时的轻功终结符 0x21 标志。
 	rushQinggongReleaseFlags = uint32(0xA0000700)
+)
+
+var (
+	// rushBindDistance c61 落点距目标的贴身距离（官服各技恒 1.5：表值 1 的 mzjf03、1.6 的
+	// hsjf02 下发的都是 1.50）。
+	rushBindDistance = rule.Float("QingGong", "BindDistance", "Value", 1.5, "c61 落点距目标的贴身距离（官服各技恒 1.5：表值 1 的 mzjf03、1.6 的 hsjf02 下发的都是 1.50）")
+	// rushDestLift c61 落点相对目标的高度（全部样本含空中档都是 +1.0）。
+	rushDestLift = rule.Float("QingGong", "DestLift", "Value", 1.0, "c61 落点相对目标的高度（全部样本含空中档都是 +1.0）")
+	// rushDirectBandExtraSix 6m 族（CastRange >= 5）直收带余量。
+	rushDirectBandExtraSix = rule.Float("QingGong", "DirectBandExtraSix", "Value", 1.0, "6m 族（CastRange >= 5）直收带余量")
+	// rushAirborneHeight 人高于目标多少算空中档（米）。官服 72 次「最近一条地面态上报后
+	// 授予」：人不高于目标 +0.74 的全是地面档（41 例 dy=0，另有 0.6 / 0.74 / 0.2），高 1.45
+	// 起全是空中档（1.45 / 4.1 / 4.3 / 6.5，共 11 例）——站在高处打低处走空中冲锋。阈值取
+	// 落点抬升 rushDestLift（人高过落点），落在样本区间 (0.74, 1.45] 内，是推定值。
+	rushAirborneHeight = rule.Float("QingGong", "AirborneHeight", "Value", 1.0, "人高于目标多少算空中档（米）")
+	// rushAirDirectExtra 离地直收的水平距离余量（官服界：出招距离 3 的技在水平
+	// [4.89, 5.31) 之间由直收转受理即授）。
+	rushAirDirectExtra = rule.Float("QingGong", "AirDirectExtra", "Value", 2.0, "离地直收的水平距离余量（官服界：出招距离 3 的技在水平[4.89, 5.31) 之间由直收转受理即授）")
+	// areaRushDirectDist 范围点地直收阈值（≤3.5 直接收，3.95 起受理即授）。
+	areaRushDirectDist = rule.Float("QingGong", "AreaRushDirectDist", "Value", 3.5, "范围点地直收阈值（≤3.5 直接收，3.95 起受理即授）")
+	// areaRushRangeExtra 范围点地最远点距 = CastRange + 此值（+ skillpack / 面板加成）：
+	// 官服 16.02 受理、16.99 起拒，CastRange=15；skill_static.RushRange=30 不是这道闸。
+	areaRushRangeExtra = rule.Float("QingGong", "AreaRushRangeExtra", "Value", 1.5, "范围点地最远点距 = CastRange + 此值（+ skillpack / 面板加成）：官服 16.02 受理、16.99 起拒，CastRange=15；skill_static.RushRange=30 不是这道闸")
+	// rush_range.ini 缺席时的全局冲锋距离默认基值与加成（与 entergen appearance/playerdata 同源）。
+	defaultGroundRushBase = rule.Float("RoleSpeed", "GRushRange", "Value", 5.0, "rush_range.ini 缺席时的全局冲锋距离默认基值与加成（与 entergen appearance/playerdata 同源）")
+	defaultGroundRushAdd  = rule.Float("RoleSpeed", "GRushRangeAdd", "Value", 1.5, "GRushRangeAdd")
+	defaultAirRushBase    = rule.Float("RoleSpeed", "ARushRange", "Value", 8.0, "ARushRange")
+	defaultAirRushAdd     = rule.Float("RoleSpeed", "ARushRangeAdd", "Value", 6.5, "ARushRangeAdd")
+	defaultWaterRushBase  = rule.Float("RoleSpeed", "WRushRange", "Value", 8.0, "WRushRange")
+	defaultWaterRushAdd   = rule.Float("RoleSpeed", "WRushRangeAdd", "Value", 6.5, "WRushRangeAdd")
+	// 冲锋档速缺省（LandRushSpeed / AirRushSpeed / WaterRushSpeed，m/s；登录面板同值）。
+	defaultGroundRushSpeed = rule.Float("RoleSpeed", "LandRushSpeed", "Value", 25.0, "冲锋档速缺省（LandRushSpeed / AirRushSpeed / WaterRushSpeed，m/s；登录面板同值）")
+	defaultAirRushSpeed    = rule.Float("RoleSpeed", "AirRushSpeed", "Value", 15.0, "AirRushSpeed")
+	defaultWaterRushSpeed  = rule.Float("RoleSpeed", "WaterRushSpeed", "Value", 25.0, "WaterRushSpeed")
+	// 范围点地冲锋的同步条目速度（官服 hyjf07 逐包：地面 35、空中 25）。
+	areaRushSpeedGround = rule.Float("QingGong", "AreaRushSpeedGround", "Value", 35.0, "范围点地冲锋的同步条目速度：地面（米/秒）")
+	areaRushSpeedAir    = rule.Float("QingGong", "AreaRushSpeedAir", "Value", 25.0, "范围点地冲锋的同步条目速度：空中（米/秒）")
+	// rushAirGrantFollowDelay 空中授予随帧延迟。
+	rushAirGrantFollowDelay = rule.Duration("QingGong", "AirGrantFollowDelay", "MS", 60*time.Millisecond, "空中授予随帧延迟")
 	// rushLandingWatch 授予后等 m212 的兜底时长下限。
-	rushLandingWatch = 1500 * time.Millisecond
+	rushLandingWatch = rule.Duration("QingGong", "LandingWatch", "MS", 1500*time.Millisecond, "授予后等 m212 的兜底时长下限")
 )
 
 // rushSyncSpeeds 逐技冲刺同步条目速度（官服 0x21 同步条目逐包实测；任何表里都没有，登录面板
@@ -866,7 +868,7 @@ func (s *Server) planLockRushLocked(pl *Player, st *combatState, b *frameBuilder
 }
 
 // areaLeadTrustDist 领头位置对的取位信任半径：存档位离按压位超过它就不取存档位。
-const areaLeadTrustDist = 3.0
+var areaLeadTrustDist = rule.Float("QingGong", "AreaLeadTrustDist", "Value", 3.0, "范围点地冲锋：领步点可信的距离（米）")
 
 // areaLeadLocked 范围点地技受理簇领头的位置对：位置取服务端存档位（官服取它自己的位置，
 // 与按压位差在零点几米内；没有存档位、或存档位离按压位超过 areaLeadTrustDist——上报没被
@@ -1080,7 +1082,7 @@ func (s *Server) handleDashLanding(pl *Player, message entergen.CustomInbound) {
 	pl.rushHold = hold
 	s.absorbPlayerPosition(pl, pos64)
 	pl.rushHold = false
-	s.relayPlayerStop(pl, pos64) // 冲锋落位：看得到我的人收停止记录（presence.go）
+	s.relayPlayerRelocate(pl, pos64) // 冲锋落位：看得到我的人先收 0x1F 再收停止记录（presence.go）
 
 	nowMS := filetimeMS(combatNow())
 	st.mu.Lock()

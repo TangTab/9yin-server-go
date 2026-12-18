@@ -566,14 +566,14 @@ func TestCompanionFollowRules(t *testing.T) {
 	// 队长 4 米外：不足起跑距离 → 走（1.8）。
 	f.pl.roleState.Position = [4]float64{companionHome[0], companionHome[1], companionHome[2] + 4, 0}
 	f.tick(1)
-	if recs := companionRecs(t, f.take(), c.ident); len(recs) != 1 || recs[0].speed != companionWalkSpeed {
+	if recs := companionRecs(t, f.take(), c.ident); len(recs) != 1 || recs[0].speed != float32(companionWalkSpeed) {
 		t.Fatalf("4 米应走: %+v", recs)
 	}
 	// 队长跑远：够跑 → 改跑（4.5），目的地跟着挪。
 	f.pl.roleState.Position = [4]float64{companionHome[0], companionHome[1], companionHome[2] + 10, 0}
 	f.tick(1)
 	recs := companionRecs(t, f.take(), c.ident)
-	if len(recs) != 1 || recs[0].speed != companionRunSpeed {
+	if len(recs) != 1 || recs[0].speed != float32(companionRunSpeed) {
 		t.Fatalf("远到 10 米应改跑: %+v", recs)
 	}
 	if math.Abs(float64(recs[0].dest[2])-(companionHome[2]+10-1.5)) > 1e-4 {

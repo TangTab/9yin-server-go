@@ -560,10 +560,10 @@ var speedWhiteBoard = []struct {
 	name  string
 	value float32
 }{
-	{"JumpSpeed", 8.0}, {"MoveSpeed", 3.9}, {"WalkSpeed", 1.28}, {"RunSpeed", 3.9}, {"Gravity", 9.8},
-	{"DriftSpeed", 7.5}, {"DriftJumpSpeed", 6.0}, {"SndJumpSpeed", 6.0}, {"ThdJumpSpeed", 6.0},
-	{"AirRushSpeed", 15.0}, {"AirRushDist", 12.0}, {"LandRushSpeed", 25.0}, {"LandRushDist", 6.5},
-	{"ClimbSpeed", 7.5}, {"GRushRange", 5.0}, {"ARushRange", 8.0}, {"WRushRange", 8.0},
+	{"JumpSpeed", float32(jumpSpeed)}, {"MoveSpeed", float32(moveSpeed)}, {"WalkSpeed", float32(walkSpeed)}, {"RunSpeed", float32(runSpeed)}, {"Gravity", float32(gravity)},
+	{"DriftSpeed", float32(driftSpeed)}, {"DriftJumpSpeed", float32(driftJumpSpeed)}, {"SndJumpSpeed", float32(sndJumpSpeed)}, {"ThdJumpSpeed", float32(thdJumpSpeed)},
+	{"AirRushSpeed", float32(airRushSpeed)}, {"AirRushDist", float32(airRushDist)}, {"LandRushSpeed", float32(landRushSpeed)}, {"LandRushDist", float32(landRushDist)},
+	{"ClimbSpeed", float32(climbSpeed)}, {"GRushRange", float32(gRushRange)}, {"ARushRange", float32(aRushRange)}, {"WRushRange", float32(wRushRange)},
 }
 
 // ratioSlotNames 协议表里的倍率槽（*Mul 族，值是比例小数、1 = 100%）。

@@ -20,24 +20,28 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/itemdata"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 	"github.com/lizhanyin/9yin-server-go/internal/script"
 )
 
 // 道具 / 流程常量。
 const (
-	yufengFuncPackID        = 6168   // item_func_static.ini：interact035 读条动作
-	yufengItemType          = 2155   // ride_windrunner_* 的 ItemType
-	yufengReadMS            = 2000   // 读条 2s
-	yufengBodyLifeMS        = 600000 // 真身服务端生命期 10 分钟（m169 endTime=0）
-	yufengKeepAlivePeriod   = 10 * time.Second
-	yufengChargeTimeout     = 30 * time.Second // 蓄力 30s 没 249 → 取消（不是自动完成）
-	yufengDedupeMS          = 350              // 同格去重（客户端双击连发两帧 31）
-	yufengPowerBarID        = 6200             // m469 [1, 6200] 蓄力条（不是 HoldPowerTime×1000）
-	yufengTipRiding         = "11608"          // 骑乘操作时不可以使用御风道具
-	yufengTipFighting       = "11607"          // 战斗状态不可用（不消耗、不进冷却）
-	yufengDefaultCoolDownMS = 20000
+	yufengFuncPackID  = 6168    // item_func_static.ini：interact035 读条动作
+	yufengItemType    = 2155    // ride_windrunner_* 的 ItemType
+	yufengPowerBarID  = 6200    // m469 [1, 6200] 蓄力条（不是 HoldPowerTime×1000）
+	yufengTipRiding   = "11608" // 骑乘操作时不可以使用御风道具
+	yufengTipFighting = "11607" // 战斗状态不可用（不消耗、不进冷却）
 	// yufengGMCoolCategory gm 路径的冷却类别（ride_windrunner_001 的 24044）。
 	yufengGMCoolCategory = 24044
+)
+
+var (
+	yufengReadMS            = rule.Int32("Yufeng", "ReadTime", "MS", 2000, "读条 2s")                              // 读条 2s
+	yufengBodyLifeMS        = rule.Int("Yufeng", "BodyLifeTime", "MS", 600000, "真身服务端生命期 10 分钟（m169 endTime=0）") // 真身服务端生命期 10 分钟（m169 endTime=0）
+	yufengKeepAlivePeriod   = rule.Duration("Yufeng", "KeepAlivePeriod", "MS", 10*time.Second, "御风真身的保活周期")
+	yufengChargeTimeout     = rule.Duration("Yufeng", "ChargeTimeout", "MS", 30*time.Second, "蓄力 30s 没 249 → 取消（不是自动完成）") // 蓄力 30s 没 249 → 取消（不是自动完成）
+	yufengDedupeMS          = rule.Int("Yufeng", "DedupeWindow", "MS", 350, "同格去重（客户端双击连发两帧 31）")                         // 同格去重（客户端双击连发两帧 31）
+	yufengDefaultCoolDownMS = rule.Int("Yufeng", "CoolDown", "MS", 20000, "御风道具的冷却缺省")
 )
 
 // yufengItemSpec 一件御风道具的取值面。
@@ -97,7 +101,8 @@ type yufengFlow struct {
 
 // handleYufengItem msg 31 的御风道具分流（六道前置检查顺序本身有讲究：
 // 战斗判定必须早退——若放到冷却判定之后拦，会白白给玩家上一个 20 秒 CD）。
-// 六道全过才落定（有效期启动 / 使用绑定）；被拦下的使用不绑。
+// 六道全过才起读条；有效期启动 / 使用绑定在读条结束才落定（yufengReadDone），
+// 被拦下的、读条中途被打断的使用都不绑。
 func (s *Server) handleYufengItem(pl *Player, index int, view, slot int32, def *itemdata.Definition) {
 	spec := yufengItemOf(def)
 	st := &pl.roleState
@@ -115,7 +120,7 @@ func (s *Server) handleYufengItem(pl *Player, index int, view, slot int32, def *
 	// 3. 350ms 同格去重。
 	flow := &pl.yufeng
 	now := time.Now()
-	if flow.lastSlot == slot && now.Sub(flow.lastUseAt) < yufengDedupeMS*time.Millisecond {
+	if flow.lastSlot == slot && now.Sub(flow.lastUseAt) < time.Duration(yufengDedupeMS)*time.Millisecond {
 		return
 	}
 	flow.lastUseAt, flow.lastSlot = now, slot
@@ -126,7 +131,7 @@ func (s *Server) handleYufengItem(pl *Player, index int, view, slot int32, def *
 	// 4. 有效期已过 → 扣件、同步格子、拒绝。
 	if st.YufengValidUntil > 0 && now.UnixMilli() > st.YufengValidUntil {
 		s.consumeYufengItem(pl, index, view, slot)
-		s.trace("yufeng: %s 有效期已过，扣件拒绝 client=%d", def.ID, pl.Conn1)
+		s.trace("yufeng: %s 有效期已过，扣件拒绝 client=%d", def.ID(), pl.Conn1)
 		return
 	}
 	// 5. 冷却未到 → 提示（notifyUseItemCooling 同款 1290）。
@@ -138,23 +143,18 @@ func (s *Server) handleYufengItem(pl *Player, index int, view, slot int32, def *
 		s.yufengTip(pl, "1290")
 		return
 	}
-	// 6. 首次使用启动有效期（按天计时的件）；记录冷却时刻；此时不扣道具、
-	// 也不发冷却帧（冷却帧在 11610 之后才发——提前到使用瞬间下发，客户端
-	// 还没进入使用流程，格子冷却不会被激活）。
-	if st.YufengValidUntil == 0 && spec.validDays > 0 {
-		st.YufengValidUntil = now.Add(time.Duration(spec.validDays) * 24 * time.Hour).UnixMilli()
-		s.sendRoleSave(pl)
-	}
-	// 7. 使用绑定（逻辑包 BindType=3：御风道具 ride_windrunner_001 / 御风神水（永久）；
-	// itembind.go）：效果落定即绑。这件使用不扣，行同步帧要自己发，排在读条帧之前。
-	s.sendFrames(pl, s.bindUseCommitted(pl, index, view, slot))
-	s.yufengStartRead(pl, spec)
+	// 6. 读条。首次使用启动有效期（按天计时的件）与使用绑定（逻辑包 BindType=3：御风道具
+	// ride_windrunner_001 / 御风神水（永久）；itembind.go「效果落定即绑」）都挪到读条结束
+	//（yufengReadDone，2026-12-17）：读条中途走动 / 腾空会打断（interruptYufengRead），被打断
+	// 的使用不绑、不启有效期——受理时什么都还没落定，无物可回滚。
+	s.yufengStartRead(pl, spec, st.BagItems[index].Seq)
 }
 
 // yufengStartRead 读条（T＋0）：m25 [2000, "flow_prepare", "useitem_flow"] →
 // State="stand" →（30ms）State="interact035"（吃药同款动作，item_func_static
-// [6168]；必须走 State 属性帧驱动动作）。T＋2s 蓄力开始（官服 decode7 帧序）。
-func (s *Server) yufengStartRead(pl *Player, spec *yufengItemSpec) {
+// [6168]；必须走 State 属性帧驱动动作）。T＋2s 读条结束（yufengReadDone；官服 decode7 帧序）。
+// useSeq＝道具行的 Seq（道具路径：读条结束时按它重定位行、落使用绑定）；0＝gm 路径，不绑。
+func (s *Server) yufengStartRead(pl *Player, spec *yufengItemSpec, useSeq int64) {
 	flow := &pl.yufeng
 	flow.reading = true // 读条期间再来一帧 31（或 gm on）静默：不吃双读条
 	flow.seq++
@@ -174,22 +174,57 @@ func (s *Server) yufengStartRead(pl *Player, spec *yufengItemSpec) {
 			s.sendFrames(pl, b.frames)
 		})
 	})
-	combatAfterFunc(yufengReadMS*time.Millisecond, func() {
+	combatAfterFunc(time.Duration(yufengReadMS)*time.Millisecond, func() {
 		s.onEventLoop(func() {
 			if pl.yufeng.seq != seq {
-				return // 被新一轮顶替
+				return // 被新一轮顶替 / 被移动打断
 			}
 			pl.yufeng.reading = false // 不在线也要清，免得标记跨会话残留
 			if pl.State == PlOnline {
-				s.yufengChargeStart(pl, spec)
+				s.yufengReadDone(pl, spec, useSeq)
 			}
 		})
 	})
 	s.trace("yufeng: %s 读条 2s client=%d", spec.configID, pl.Conn1)
 }
 
-// yufengChargeStart 蓄力开始（T＋2s，官服 decode7 帧序）。
-func (s *Server) yufengChargeStart(pl *Player, spec *yufengItemSpec) {
+// yufengReadDone 读条结束（T＋2s）＝这次御风道具用成了：首次使用启动有效期（按天计时的件；
+// 此前在受理时启动，2026-12-17 挪到这里）、使用绑定（道具路径；行同步帧插在蓄力开始组的
+// 收态之后），再进蓄力开始。
+func (s *Server) yufengReadDone(pl *Player, spec *yufengItemSpec, useSeq int64) {
+	st := &pl.roleState
+	if st.YufengValidUntil == 0 && spec.validDays > 0 {
+		st.YufengValidUntil = time.Now().Add(time.Duration(spec.validDays) * 24 * time.Hour).UnixMilli()
+		s.trace("yufeng: %s 首次使用，启动 %d 天有效期 client=%d", spec.configID, spec.validDays, pl.Conn1)
+	}
+	s.yufengChargeStart(pl, spec, s.bindUseCommittedBySeq(pl, useSeq))
+	s.sendRoleSave(pl)
+}
+
+// interruptYufengRead 御风读条被打断（读条中途走动 / 腾空；itemuse.go itemReadInterruptOnMotion）：
+// 清读条态、读条结束定时器代次作废，收尾 m26 → State=""（收掉 interact035）。有效期 / 使用绑定
+// 都在读条结束才落定，被打断的使用什么都不发生。
+func (s *Server) interruptYufengRead(pl *Player) {
+	flow := &pl.yufeng
+	if !flow.reading {
+		return
+	}
+	flow.reading = false
+	flow.seq++
+	flow.lastUseAt = time.Time{} // 同格去重清零：被打断后立刻再右键是新的使用，不是客户端双击的重发
+	s.trace("yufeng: 读条被移动打断 client=%d", pl.Conn1)
+	if pl.State != PlOnline {
+		return
+	}
+	b := newFrameBuilder(pl)
+	b.custom(26)
+	b.prop("State", entergen.StringValue(""))
+	s.sendFrames(pl, b.frames)
+}
+
+// yufengChargeStart 蓄力开始（T＋2s，官服 decode7 帧序）。bindFrames＝使用绑定的行同步帧
+// （道具路径；gm 路径空），排在收态之后。
+func (s *Server) yufengChargeStart(pl *Player, spec *yufengItemSpec, bindFrames [][]byte) {
 	flow := &pl.yufeng
 	if flow.charging {
 		return
@@ -202,6 +237,7 @@ func (s *Server) yufengChargeStart(pl *Player, spec *yufengItemSpec) {
 	b := newFrameBuilder(pl)
 	b.custom(26)                                    // 1. m26 []
 	b.prop("State", entergen.StringValue("stand"))  // 2. 收掉使用动作（不收 interact035 会一直循环播放）
+	b.frames = append(b.frames, bindFrames...)      //    使用绑定的行同步帧（道具路径）
 	b.prop("RideWindState", entergen.Int32Value(1)) // 3. 准备
 	// 4+5. 准备 buff（等级段 0——写 1 客户端会去查 desc_..._1 显示 key 名）。
 	b.frames = append(b.frames, s.qgAddBuffFrames(pl, spec.readyBuff, readyBuffMS, 0)...)
@@ -343,7 +379,7 @@ func (s *Server) handleRemoveBuffCustom(pl *Player, message entergen.CustomInbou
 func (s *Server) yufengEnd(pl *Player, body string) {
 	pl.yufeng.keepAlive = false
 	link := qgLinkOf(pl)
-	link.yufengGraceAt = time.Now().Add(diveGraceMS * time.Millisecond)
+	link.yufengGraceAt = time.Now().Add(time.Duration(diveGraceMS) * time.Millisecond)
 	frames := s.yufengBodyRemoveFrames(pl, body)
 	if state := s.yufengStateFrame(pl, 0); state != nil {
 		frames = append(frames, state)
@@ -388,7 +424,7 @@ func (s *Server) yufengBodyAddFrames(pl *Player, id string) [][]byte {
 	}
 	buff := combatBuff{id: def.ID, level: 1, category: def.Category, lua: def.LuaScript,
 		caster: playerHandle(pl), casterName: pl.Name,
-		expireAt: combatNow().Add(yufengBodyLifeMS * time.Millisecond)}
+		expireAt: combatNow().Add(time.Duration(yufengBodyLifeMS) * time.Millisecond)}
 	buffStaticOf(&buff, def)
 	target := playerHandle(pl)
 	s.withBuffs(target, func(list *[]combatBuff) {
@@ -418,7 +454,7 @@ func (s *Server) yufengBodyAddFrames(pl *Player, id string) [][]byte {
 	}
 	// 服务端到期清理（10 分钟；只摘这一挂——重挂后旧定时器到点不动新挂的）。
 	body, expiry := buff.id, buff.expireAt
-	s.after(yufengBodyLifeMS*time.Millisecond, func() {
+	s.after(time.Duration(yufengBodyLifeMS)*time.Millisecond, func() {
 		if pl.State == PlOnline && s.yufengBodyIs(pl, body, expiry) {
 			s.yufengEnd(pl, body)
 		}
@@ -574,5 +610,5 @@ func (s *Server) gmYufengOn(pl *Player) {
 	}
 	spec := &yufengItemSpec{configID: "gm", readyBuff: buffYufengReady, bodyBuff: buffRideYufeng,
 		holdPowerMS: 6000, coolCategory: yufengGMCoolCategory, coolMS: yufengDefaultCoolDownMS}
-	s.yufengStartRead(pl, spec)
+	s.yufengStartRead(pl, spec, 0)
 }

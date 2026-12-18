@@ -90,9 +90,19 @@ func LoadObjectFile(path string) (*ObjectDoc, error) {
 	if err != nil {
 		return nil, err
 	}
+	doc, err := ParseObject(raw)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return doc, nil
+}
+
+// ParseObject 解析 Object/Property XML 的字节（UTF-8 或 GBK 自适应）：字节已经在手、
+// 不想再读一遍文件的调用方用（internal/rule）。
+func ParseObject(raw []byte) (*ObjectDoc, error) {
 	utf8, err := toUTF8(raw)
 	if err != nil {
-		return nil, fmt.Errorf("%s: GBK 转码失败: %w", path, err)
+		return nil, fmt.Errorf("GBK 转码失败: %w", err)
 	}
 	clean := stripComments(utf8)
 
@@ -105,7 +115,7 @@ func LoadObjectFile(path string) (*ObjectDoc, error) {
 	dec := xml.NewDecoder(bytes.NewReader(clean))
 	dec.CharsetReader = func(charset string, input io.Reader) (io.Reader, error) { return input, nil }
 	if err := dec.Decode(&xo); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, err
 	}
 
 	doc := &ObjectDoc{Rows: make([]Row, 0, len(xo.Property))}

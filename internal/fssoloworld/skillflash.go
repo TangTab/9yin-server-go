@@ -36,6 +36,7 @@ import (
 
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/modifypack"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 	"github.com/lizhanyin/9yin-server-go/internal/script"
 	"github.com/lizhanyin/9yin-server-go/internal/skilldata"
 )
@@ -47,14 +48,17 @@ const (
 	// zhaoshiEndSkillTranslate m914 类型 12：技能位移（闪击 / 冲锋）到达。计数位
 	// 是角色当时的 skill_lock_count（卷入的技能锁定关系数），服务端只读不用。
 	zhaoshiEndSkillTranslate = 12
-	// channelResetDelay 末波到收束的间隔（挑战包：+1013 / +1018ms）。
-	channelResetDelay = 1010 * time.Millisecond
 	// m914 回显（0x21 成对停帧）的回显槽与标志位：首条朝向折到 [0, 2π)、
 	// 标志 10；次条朝向原值、标志 1536。
 	flashEchoMotion2        = 5.5
 	flashEchoMotion3        = 9.8
 	flashEchoFlagNormalized = 10
 	flashEchoFlagRaw        = 1536
+)
+
+var (
+	// channelResetDelay 末波到收束的间隔（挑战包：+1013 / +1018ms）。
+	channelResetDelay = rule.Duration("Skill", "ChannelResetDelay", "MS", 1010*time.Millisecond, "末波到收束的间隔（挑战包：+1013 / +1018ms）")
 )
 
 // channelSpec 闪击通道技参数（挑战包实证值）。
@@ -589,7 +593,7 @@ func (s *Server) handleZhaoshiEnd(pl *Player, message entergen.CustomInbound) {
 		return
 	}
 	s.absorbPlayerPosition(pl, pos)
-	s.relayPlayerStop(pl, pos) // 闪击落位：看得到我的人收停止记录（presence.go）
+	s.relayPlayerRelocate(pl, pos) // 闪击落位：看得到我的人先收 0x1F 再收停止记录（presence.go）
 	kind, _ := values[5].ExactInt32()
 	if kind != zhaoshiEndSkillTranslate || pl.State != PlOnline {
 		return

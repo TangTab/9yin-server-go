@@ -24,6 +24,7 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/itemdata"
 	"github.com/lizhanyin/9yin-server-go/internal/mountdata"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 )
 
 // 骑乘常量。
@@ -38,20 +39,6 @@ const (
 	buffForbidRide     = "buff_forbid_ride"
 	// rideMountAction 上马动作（Flow [51367] HitAction；m20 第二值）。
 	rideMountAction = "CS_single_mz2"
-	// rideMountDelayMS 上马受理到帧组的延迟（官服四次样本 1.66~1.75s；事件包
-	// LockBuffTime=1900 与之差约 150ms 来源不明，取 1750 常量，A8）。
-	rideMountDelayMS = 1750
-	// rideForbidMS 禁骑 buff 时长（buff_new LifeTime=3000）。
-	rideForbidMS = 3000
-	// rideSpurtLifeMS spurt01 / spurt03 的 buff_new LifeTime=10000（A9：冲锋
-	// buff 观测 3 秒被摘的前因是一次跳跃，首版按表值到期）。
-	rideSpurtLifeMS = 10000
-	// rideChongfengStageMS 冲锋起手时长（Flow [1377] PrepareTime=1200＋锁态
-	// 收尾；官服样本 CurSkillID → m205 相隔 1.35s）。
-	rideChongfengStageMS = 1300
-	// rideBuffLifeMS 骑乘 buff 的服务端生命期（无到期方言——显式摘除驱动；
-	// 给一个远期值只作兜底）。
-	rideBuffLifeMS = 365 * 24 * time.Hour
 	// 文案键。
 	rideTipGained     = "new_ride_sys_info_005"
 	rideTipNoMount    = "sys_newride_condition003"
@@ -62,7 +49,24 @@ const (
 	rideResultRejected = 9032
 	// rideItemCoolCategory / MS 新式坐骑道具的冷却（tool_item 全员 24044/20s）。
 	rideItemCoolCategory = 24044
-	rideItemCoolMS       = 20000
+)
+
+var (
+	// rideMountDelayMS 上马受理到帧组的延迟（官服四次样本 1.66~1.75s；事件包
+	// LockBuffTime=1900 与之差约 150ms 来源不明，取 1750 常量，A8）。
+	rideMountDelayMS = rule.Int("Mount", "MountDelay", "MS", 1750, "上马受理到帧组的延迟（官服四次样本 1.66~1.75s；事件包 LockBuffTime=1900 与之差约 150ms 来源不明，取 1750 常量，A8）")
+	// rideForbidMS 禁骑 buff 时长（buff_new LifeTime=3000）。
+	rideForbidMS = rule.Int("Mount", "ForbidTime", "MS", 3000, "禁骑 buff 时长（buff_new LifeTime=3000）")
+	// rideSpurtLifeMS spurt01 / spurt03 的 buff_new LifeTime=10000（A9：冲锋
+	// buff 观测 3 秒被摘的前因是一次跳跃，首版按表值到期）。
+	rideSpurtLifeMS = rule.Int("Mount", "SpurtLifeTime", "MS", 10000, "spurt01 / spurt03 的 buff_new LifeTime=10000（A9：冲锋 buff 观测 3 秒被摘的前因是一次跳跃，首版按表值到期）")
+	// rideChongfengStageMS 冲锋起手时长（Flow [1377] PrepareTime=1200＋锁态
+	// 收尾；官服样本 CurSkillID → m205 相隔 1.35s）。
+	rideChongfengStageMS = rule.Int("Mount", "ChongfengStageTime", "MS", 1300, "冲锋起手时长（Flow [1377] PrepareTime=1200＋锁态收尾；官服样本 CurSkillID → m205 相隔 1.35s）")
+	// rideBuffLifeMS 骑乘 buff 的服务端生命期（无到期方言——显式摘除驱动；
+	// 给一个远期值只作兜底）。
+	rideBuffLifeMS = rule.Duration("Mount", "BuffLifeTime", "MS", 365*24*time.Hour, "骑乘 buff 的服务端生命期（无到期方言——显式摘除驱动；给一个远期值只作兜底）")
+	rideItemCoolMS = rule.Int("Mount", "ItemCoolDown", "MS", 20000, "坐骑道具的冷却")
 )
 
 // rideSession 骑乘会话态（Player.ride；连接生命周期，不落库——登录不上马，
@@ -538,7 +542,7 @@ func (s *Server) rideStartRequest(pl *Player) {
 		return
 	}
 	s.sendFrames(pl, b.frames)
-	combatAfterFunc(rideMountDelayMS*time.Millisecond, func() {
+	combatAfterFunc(time.Duration(rideMountDelayMS)*time.Millisecond, func() {
 		s.onEventLoop(func() {
 			st := &pl.combat
 			st.mu.Lock()
@@ -781,7 +785,7 @@ func (s *Server) rideReentryForbid(pl *Player) {
 		return
 	}
 	s.sendFrames(pl, b.frames)
-	combatAfterFunc(rideForbidMS*time.Millisecond, func() {
+	combatAfterFunc(time.Duration(rideForbidMS)*time.Millisecond, func() {
 		s.onEventLoop(func() {
 			pl.ride.forbidActive = false
 			if pl.State != PlOnline || !pl.ride.mounted {
@@ -916,7 +920,7 @@ func (s *Server) rideSkillUse(pl *Player, skill string) {
 	s.sendFrames(pl, b.frames)
 
 	if stage {
-		combatAfterFunc(rideChongfengStageMS*time.Millisecond, func() {
+		combatAfterFunc(time.Duration(rideChongfengStageMS)*time.Millisecond, func() {
 			s.onEventLoop(func() {
 				st := &pl.combat
 				st.mu.Lock()

@@ -601,8 +601,8 @@ func TestItemBoxWarnStillSendsLogicState(t *testing.T) {
 	}
 }
 
-// NINEYIN_BOX_OPEN=direct：回到整单直接入包的旧口径（受理即落账、读条结束入包帧 +
-// 扣件，不建视图）。
+// NINEYIN_BOX_OPEN=direct：回到整单直接入包的旧口径（不建视图；带读条的箱读完才入包——
+// 读条结束段入包帧 + 扣件）。
 func TestItemBoxDirectMode(t *testing.T) {
 	boxProduct(t) // boxProduct 里设的就是 direct
 	withBoxTable(t, boxTestTable)
@@ -611,11 +611,14 @@ func TestItemBoxDirectMode(t *testing.T) {
 	seedBag(st, "box_fixed", 0)
 	f.s.dispatchCustom(f.pl, useMsg(2, 3, 1))
 	assertOpcodes(t, f.take(), "1e1010")
-	if got := amounts(st); !reflect.DeepEqual(got, map[string]int{"gift_a": 2, "gift_b": 1}) || f.pl.openLoot != nil {
-		t.Fatalf("direct 口径应受理即整单入包: %v", got)
+	if got := amounts(st); !reflect.DeepEqual(got, map[string]int{"box_fixed": 1}) || f.pl.openLoot != nil || !f.busy() {
+		t.Fatalf("direct 口径带读条的箱受理时只起读条（读完才入包）: %v", got)
 	}
 	f.finish(t)
 	assertOpcodes(t, f.take(), "1e1010"+"191819"+"191819"+"1919")
+	if got := amounts(st); !reflect.DeepEqual(got, map[string]int{"gift_a": 2, "gift_b": 1}) || f.pl.openLoot != nil {
+		t.Fatalf("direct 口径读完应整单入包: %v", got)
+	}
 }
 
 // 关箱时续推队列里还没上视图的行也一并结算（不丢）：视图里的行与队列里的行都直接

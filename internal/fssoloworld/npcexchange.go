@@ -38,6 +38,7 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/npcfeed"
 	"github.com/lizhanyin/9yin-server-go/internal/npcshop"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 )
 
 const (
@@ -46,10 +47,12 @@ const (
 	clientCustomExchangeFromShop        int32 = 79  // CLIENT_CUSTOMMSG_EXCHANGE_FROM_SHOP
 	serverCustomOpenShopExchangeForm    int32 = 557 // on_open_shop_exchange_form
 	serverCustomConditionDetails        int32 = 508 // on_condition_details
+)
 
+var (
 	// shopExchangeMaxCount 单次兑换份数上限（兑换窗数量框夹在 View61 行的
 	// MaxAmount=99 内；服务端同闸）。
-	shopExchangeMaxCount int32 = 99
+	shopExchangeMaxCount = rule.Int32("Shop", "ExchangeMaxCount", "Value", 99, "单次兑换份数上限（兑换窗数量框夹在 View61 行的 MaxAmount=99 内；服务端同闸）")
 )
 
 // ---- 三币读写面（购销 / 兑换共用；字段口径见 currency.go） ----

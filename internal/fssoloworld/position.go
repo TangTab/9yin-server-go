@@ -148,31 +148,43 @@ func (s *Server) handleMovementUpload(pl *Player, message entergen.CustomInbound
 		s.absorbPlayerPosition(pl, pos)
 	}
 	if !pl.haveRoleState || pl.roleState.Position != pos {
-		return // 位置没被收编（越界 / 切图在途 / 任务影像在播）：不转发给旁观的客户端
+		// 位置没被收编（越界 / 切图在途 / 任务影像在播 / 被定在原地）：停步照记——不记的话之前
+		// 的走动中 / 空中态会卡到下一次走停，站着也用不了带读条的物品（67B 位移包同一口径，
+		// custom.go）；行走上报不记（切图在途的是旧场景的过期活动）。
+		if state == moveStateStop {
+			pl.move.noteMoveState(moveStateStop, false)
+		}
+		return // 位置没被收编：不转发给旁观的客户端
 	}
 	// 本人回显 + 位移镜像（moveecho.go）：官服对每条位移上报（静止心跳除外）都回一条 0x21 给上报者本人。
-	s.notePlayerMove(pl, values, pos)
-	// 玩家互见（presence.go）：只转两种上报——行走（state 7 长式：idx6/7 目的地、idx8 速度）转一条
-	// 行走记录，停步 / 原地转向（state 4）转一条停止记录。腾空各态（起跳 8 / 空中 6）官服另发带
-	// 跳跃 / 滑翔标志位的物理记录（群战包 §9.7），本仓不转；起跳上报带的（跳跃速度, 重力）只记
-	// 下来（idx9 / idx10，之后位移记录的 Motion2 / 3 带着）。state 7 的轻功布局（冲刺 / 滑翔）同属
-	// 腾空：按地面布局读它会把目标高度当目的地 z、水平坐标 tz 当速度转出去。
-	if state == 8 && len(values) >= 11 {
+	// 回显的那一条记录带出来：腾空各态转给旁观者的就是它。
+	entry, echoed := s.notePlayerMove(pl, values, pos)
+	s.itemReadInterruptOnMotion(pl) // 读条中途走动 / 腾空：打断（itemuse.go；位置没被收编的上报走不到这里）
+	// 玩家互见（presence.go）：行走（state 7 地面布局：idx6/7 目的地、idx8 速度）转一条行走记录，
+	// 停步 / 原地转向（state 4）转一条停止记录；起跳 8 / 腾空 6 / 轻功布局的 7（冲刺 / 滑翔）转本人
+	// 回显的那一条物理记录（官服旁观者收的就是带跳跃 / 滑翔标志位的它，群战包 §9.7；2026-12-18 补，
+	// 此前不转——旁观者眼里放轻功的人是走过去 / 站着不动的）。state 7 的轻功布局不能按地面布局读
+	// （目标高度会被当成目的地 z、水平坐标 tz 当成速度）。起跳上报带的（跳跃速度, 重力）另记下来
+	// （idx9 / idx10，之后地面记录的 Motion2 / 3 带着）。
+	if state == moveStateAir && len(values) >= 11 {
 		if jump, okJump := customFloat(values[9]); okJump {
 			if gravity, okGravity := customFloat(values[10]); okGravity {
 				s.presenceAirParams(pl, jump, gravity)
 			}
 		}
 	}
-	if state == 7 && len(values) >= 9 && !airLayout {
+	switch {
+	case state == moveStateStop:
+		s.presenceStop(pl, pos)
+	case state == moveStateMove && len(values) >= 9 && !airLayout:
 		speed, okSpeed := customFloat(values[8])
 		destX, okX := customFloat(values[6])
 		destZ, okZ := customFloat(values[7])
 		if okSpeed && okX && okZ {
 			s.presenceWalk(pl, pos[0], pos[1], pos[2], destX, destZ, speed)
 		}
-	} else if state == 4 {
-		s.presenceStop(pl, pos)
+	case echoed && (state == moveStateTakeoff || state == moveStateAir || airLayout):
+		s.presenceAir(pl, entry, pos, airLayout)
 	}
 }
 

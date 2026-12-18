@@ -8,6 +8,7 @@ package fssoloworld
 
 import (
 	"encoding/binary"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -96,6 +97,10 @@ const (
 	wtExpire1   = 1796735401 // time001 覆盖时辰 0–1，到 21:10
 	wtExpire2   = 1796735701 // time002 到 21:15
 	wtExpire3   = 1796736001 // time003 到 21:20
+
+	// wtEnter2FileTimeMs 2026-12-17 21:32:19.922（时间与马车跨场景 7074 线进 born02 那一刻的
+	// m2 值；同簇 m496 [2, 10372, 11, 26, 6, 2, "Born04_time005", 161, ","]）。
+	wtEnter2FileTimeMs = 13441987939922
 )
 
 // wtAt 某一秒刚过 0.2 秒（每秒的换段检查在整秒后跑）。
@@ -279,49 +284,69 @@ func TestWeatherPeriodLateResource(t *testing.T) {
 	}
 }
 
-// TestWeatherSceneTimeFrame m496 的值与线形对官服队伍包样本（7073 线 20:58:58：
-// [2, 10372, 4, 19, 11, 4, "Born04_time008", 62, ","]——本夹具是晴天，类型 0）；就绪簇里
-// 排在 m2 之前；表外场景剩余秒 0；登录时身在新手场景不发。
+// TestWeatherSceneTimeFrame m496 的值与线形对官服两份抓包的样本（队伍包 7073 线 2026-12-08
+// 20:58:58、时间与马车跨场景 7074 线 2026-12-17 21:32:19）——第 2 格是按历法算出来的月份
+// （4 → 11），不是天气类型（两份都是晴天 0，发上去就与官服差一格）；就绪簇里排在 m2 之前；
+// 表外场景剩余秒 0；登录时身在新手场景不发。
 func TestWeatherSceneTimeFrame(t *testing.T) {
 	s, alpha, gamma, _, _ := weatherFix(t)
 	weatherAutoOff(s)
 	t.Setenv("NINEYIN_DATA_ROOT", writeWeatherTimeTree(t))
 	alpha.setWeatherSceneForTest("born03")
 	gamma.setWeatherSceneForTest("nowhere")
-	enter := time.Unix(wtEnterUnix, 129000000)
-	st := s.weatherSceneTimeOf(alpha, enter)
-	if st == nil || *st != (entergen.SceneTime{Year: 10372, Day: 19, Hour: 11, Minute: 4, TTID: "Born04_time008", SecondsLeft: 62}) {
-		t.Fatalf("m496 的值 = %+v", st)
+	samples := []struct {
+		now  time.Time
+		want entergen.SceneTime
+	}{
+		{time.Unix(wtEnterUnix, 129000000), entergen.SceneTime{Year: 10372, Month: 4, Day: 19, Hour: 11, Minute: 4, TTID: "Born04_time008", SecondsLeft: 62}},
+		{time.UnixMilli(wtEnter2FileTimeMs - weatherdata.FileTimeEpochMs), entergen.SceneTime{Year: 10372, Month: 11, Day: 26, Hour: 6, Minute: 2, TTID: "Born04_time005", SecondsLeft: 161}},
 	}
-	frame, err := entergen.SceneTimeFrame(*st)
-	if err != nil {
-		t.Fatal(err)
-	}
-	vals, ok := decodeCustomFrame(frame)
-	var got []string
-	for _, v := range vals {
-		if v.kind == 6 {
-			got = append(got, v.text)
-		} else {
-			got = append(got, itoa(int(v.i32)))
+	var st *entergen.SceneTime
+	for _, tc := range samples {
+		st = s.weatherSceneTimeOf(alpha, tc.now)
+		if st == nil || *st != tc.want {
+			t.Fatalf("%s 的 m496 = %+v，want %+v", tc.now.Format(time.RFC3339), st, tc.want)
+		}
+		frame, err := entergen.SceneTimeFrame(*st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		vals, ok := decodeCustomFrame(frame)
+		var got []string
+		for _, v := range vals {
+			if v.kind == 6 {
+				got = append(got, v.text)
+			} else {
+				got = append(got, itoa(int(v.i32)))
+			}
+		}
+		want := fmt.Sprintf("496 2 %d %d %d %d %d %s %d ,", st.Year, st.Month, st.Day, st.Hour, st.Minute, st.TTID, st.SecondsLeft)
+		if !ok || strings.Join(got, " ") != want {
+			t.Fatalf("m496 线形 = %v（ok=%v），want %q", got, ok, want)
 		}
 	}
-	if !ok || strings.Join(got, " ") != "496 2 10372 0 19 11 4 Born04_time008 62 ," {
-		t.Fatalf("m496 线形 = %v（ok=%v）", got, ok)
-	}
-	// 就绪簇：m496 在 m2 / m607 / m52 / m586 之前；没给就不发。
-	with, err := entergen.ReadyInfoFrames(entergen.Context{SceneTime: st}, enter)
+	enter := time.Unix(wtEnterUnix, 129000000)
+	st = s.weatherSceneTimeOf(alpha, enter)
+	// 就绪簇（官服序）：登录 m496 → m586 → m52 → m2 → m607，切图重入不带 m607；没给就不发。
+	login, err := entergen.ReadyInfoFrames(entergen.Context{SceneTime: st}, enter, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(with) != 5 || customMessageIds(t, with) != "496 2 607 52 586" {
-		t.Fatalf("带 m496 的就绪簇 = %s", customMessageIds(t, with))
+	if len(login) != 5 || customMessageIds(t, login) != "496 586 52 2 607" {
+		t.Fatalf("带 m496 的登录就绪簇 = %s", customMessageIds(t, login))
 	}
-	without, err := entergen.ReadyInfoFrames(entergen.Context{}, enter)
+	reentry, err := entergen.ReadyInfoFrames(entergen.Context{SceneTime: st}, enter, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(without) != 4 || customMessageIds(t, without) != "2 607 52 586" {
+	if len(reentry) != 4 || customMessageIds(t, reentry) != "496 586 52 2" {
+		t.Fatalf("切图重入的就绪簇 = %s", customMessageIds(t, reentry))
+	}
+	without, err := entergen.ReadyInfoFrames(entergen.Context{}, enter, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(without) != 4 || customMessageIds(t, without) != "586 52 2 607" {
 		t.Fatalf("不带 m496 的就绪簇 = %s", customMessageIds(t, without))
 	}
 	// 表外场景：没有时段，剩余秒 0。
@@ -364,8 +389,23 @@ func weatherSkyOrder(frames [][]byte) (sky, asyn, count int) {
 	return sky, asyn, count
 }
 
-// TestWeatherSceneTimeWiring 接线：切图重入的就绪簇发一帧 m496（排在 m2 之前）；登录就绪簇
-// 老号发、身在新手场景的新号不发。
+// readyInfoOrder 一批帧里就绪信息簇那几个消息号（m496 / m586 / m52 / m2 / m607）的先后。
+func readyInfoOrder(frames [][]byte) string {
+	var out []string
+	for _, f := range frames {
+		if len(f) < 8 || f[0] != 0x1E || f[3] != 2 {
+			continue
+		}
+		switch id := int32(binary.LittleEndian.Uint32(f[4:])); id {
+		case entergen.MsgWeatherSky, entergen.MsgStatePushHead, entergen.MsgServerTime, entergen.MsgServerAsynTime, entergen.MsgAccountCard:
+			out = append(out, itoa(int(id)))
+		}
+	}
+	return strings.Join(out, " ")
+}
+
+// TestWeatherSceneTimeWiring 接线：切图重入的就绪簇发一帧 m496（排在 m2 之前）、按官服序
+// m496 → m586 → m52 → m2、不带 m607；登录就绪簇老号发、身在新手场景的新号不发。
 func TestWeatherSceneTimeWiring(t *testing.T) {
 	s, alpha, _, _, frames := weatherFix(t)
 	weatherAutoOff(s)
@@ -377,17 +417,26 @@ func TestWeatherSceneTimeWiring(t *testing.T) {
 	if sky, asyn, count := weatherSkyOrder((*frames)[mark:]); count != 1 || sky < 0 || asyn < sky {
 		t.Fatalf("切图重入的就绪簇：m496 %d 帧、首帧下标 %d，m2 下标 %d（共 %d 帧）", count, sky, asyn, len(*frames)-mark)
 	}
+	if got := readyInfoOrder((*frames)[mark:]); got != "496 586 52 2" {
+		t.Fatalf("切图重入的就绪簇序 = %q，want 496 586 52 2（官服重入簇没有 m607）", got)
+	}
 	// 登录就绪簇：老号发；身在新手场景（新建角色的第一次进场）不发——两趟都发了 m2。
 	mark = len(*frames)
 	s.clientReady(alpha)
 	if sky, asyn, count := weatherSkyOrder((*frames)[mark:]); count != 1 || sky < 0 || asyn < sky {
 		t.Fatalf("老号登录的就绪簇：m496 %d 帧、首帧下标 %d，m2 下标 %d（共 %d 帧）", count, sky, asyn, len(*frames)-mark)
 	}
+	if got := readyInfoOrder((*frames)[mark:]); got != "496 586 52 2 607" {
+		t.Fatalf("老号登录的就绪簇序 = %q，want 496 586 52 2 607", got)
+	}
 	alpha.setWeatherSceneForTest(guideScene)
 	mark = len(*frames)
 	s.clientReady(alpha)
 	if sky, asyn, count := weatherSkyOrder((*frames)[mark:]); count != 0 || asyn < 0 {
 		t.Fatalf("新手场景登录的就绪簇：m496 %d 帧（下标 %d），m2 下标 %d", count, sky, asyn)
+	}
+	if got := readyInfoOrder((*frames)[mark:]); got != "586 52 2 607" {
+		t.Fatalf("新手场景登录的就绪簇序 = %q，want 586 52 2 607", got)
 	}
 }
 
@@ -416,14 +465,14 @@ func TestWeatherSceneConfig(t *testing.T) {
 		return "3:s" + ttid + " 4:s" + p.TXID + " 5:I" + weatherFileTimeOf(expire) + " 6:w" + strconv.Itoa(int(p.Type))
 	}
 	// 20:58:58 进场：time008 配的是小雨——按配置挑中它（随机池的末位是大雪，掷了就不是小雨）；
-	// 不排轮换。m496 的类型 / 时段 / 剩余秒跟着这档走。
+	// 不排轮换。m496 的时段 / 剩余秒跟着这档走（第 2 格仍是月份，与天气无关）。
 	enter := time.Unix(wtEnterUnix, 129000000)
 	w := s.weatherOf(key, alpha.roleState.Resource, enter)
 	if w.preset.Key != "light_rain" || w.timeID != "Light_rain_001" || !w.configured || !w.next.IsZero() {
 		t.Fatalf("配置图进场 = %s 时段 %q configured=%v next=%v，want light_rain / Light_rain_001 / true / 不排期",
 			w.preset.Key, w.timeID, w.configured, w.next)
 	}
-	if st := s.weatherSceneTimeOf(alpha, enter); st.Type != 1 || st.TTID != "Light_rain_001" || st.SecondsLeft != 62 {
+	if st := s.weatherSceneTimeOf(alpha, enter); st.Month != 4 || st.TTID != "Light_rain_001" || st.SecondsLeft != 62 {
 		t.Fatalf("配置图的 m496 = %+v", *st)
 	}
 	if other := s.weatherOf(s.weatherKeyOf(gamma), gamma.roleState.Resource, enter); other.preset.Key != "heavy_snow" || other.configured || other.next.IsZero() {

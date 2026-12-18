@@ -21,18 +21,19 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/npcdata"
 	"github.com/lizhanyin/9yin-server-go/internal/npcfeed"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 	"github.com/lizhanyin/9yin-server-go/internal/sharedata"
 )
 
-const (
+var (
 	// patrolFirstBroadcastDelay 巡逻首拍延迟：物化落地窗口内不发 0x21，
 	// 防巡逻帧把刚物化的 NPC 拽回出生点（2433 定版 5s）。
-	patrolFirstBroadcastDelay = 5 * time.Second
+	patrolFirstBroadcastDelay = rule.Duration("Npc", "PatrolFirstBroadcastDelay", "MS", 5*time.Second, "巡逻首拍延迟：物化落地窗口内不发 0x21，防巡逻帧把刚物化的 NPC 拽回出生点（2433 定版 5s）")
 	// patrolBroadcastBatch 单帧 0x21 记录上限（官方抓包最多 5 条，留余量）。
-	patrolBroadcastBatch = 8
+	patrolBroadcastBatch = rule.Int("Npc", "PatrolBroadcastBatch", "Value", 8, "单帧 0x21 记录上限（官方抓包最多 5 条，留余量）")
 	// npcViewportHysteresis AOI 视口迟滞圈（米）：NINEYIN_NPC_RADIUS>0 时
 	// 出圈多留一圈防边缘抖动。
-	npcViewportHysteresis = 150.0
+	npcViewportHysteresis = rule.Float("Npc", "ViewportHysteresis", "Value", 150.0, "AOI 视口迟滞圈（米）：NINEYIN_NPC_RADIUS>0 时出圈多留一圈防边缘抖动")
 )
 
 // npcPushEnabled NINEYIN_NPC_PUSH=off 一键关停（方言演进期保护，

@@ -46,6 +46,7 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/lifedata"
 	"github.com/lizhanyin/9yin-server-go/internal/npcfeed"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 )
 
 // 消息号与时长。
@@ -53,19 +54,21 @@ const (
 	serverSpyMsg     int32 = 309 // on_spy_msg：挂件特效增删
 	serverBeginCurse int32 = 25  // custom_begin_curse：屏幕下方读条
 	serverEndCurse   int32 = 26  // custom_end_curse：关读条
+	// gatherGMNode gm life node 的缺省采集点：铁矿。
+	gatherGMNode = "kuangshi_1001npc01"
+)
 
+var (
 	// gatherVanishDelay 采集空的点从采空到消失（minenpc.txt「最大消失时间」1–3 秒）。
-	gatherVanishDelay = time.Second
+	gatherVanishDelay = rule.Duration("Life", "GatherVanishDelay", "MS", time.Second, "采集空的点从采空到消失（minenpc.txt「最大消失时间」1–3 秒）")
 	// gatherMoveCancelDist 采集读条中位置偏离起采点超过它即打断（米；参考服口径）。
-	gatherMoveCancelDist = 0.5
+	gatherMoveCancelDist = rule.Float("Life", "GatherMoveCancelDist", "Value", 0.5, "采集读条中位置偏离起采点超过它即打断（米；参考服口径）")
 	// gatherDefaultRange / gatherDefaultChannel / gatherNodeRefreshDefault 采集点行
 	// 没给范围 / 读条时长 / 刷新时间时的回落值（官表常值：矿与树 2.5 米、读条 5000
 	// 毫秒、刷新 20000 毫秒）。
-	gatherDefaultRange       = 2.5
-	gatherDefaultChannel     = 5 * time.Second
-	gatherNodeRefreshDefault = 20 * time.Second
-	// gatherGMNode gm life node 的缺省采集点：铁矿。
-	gatherGMNode = "kuangshi_1001npc01"
+	gatherDefaultRange       = rule.Float("Life", "GatherDefaultRange", "Value", 2.5, "采集点行没给范围时的回落半径（米；官表常值 2.5）")
+	gatherDefaultChannel     = rule.Duration("Life", "GatherDefaultChannel", "MS", 5*time.Second, "采集读条时长的缺省")
+	gatherNodeRefreshDefault = rule.Duration("Life", "GatherNodeRefreshDefault", "MS", 20*time.Second, "采集点刷新时间的缺省")
 )
 
 // 官服 systeminfo.idres 文案号。
@@ -105,7 +108,7 @@ var gatherFlavor = map[int32]string{
 }
 
 // lifeFlavorChance 采集成功后附带随机感叹的概率（百分比）。var 便于测试置 0。
-var lifeFlavorChance = 30
+var lifeFlavorChance = rule.Int("Life", "LifeFlavorChance", "Value", 30, "采集成功后附带随机感叹的概率（百分比）")
 
 // lifeRand 生活玩法的随机源（上钩时间 / 稀有掉落 / 感叹）。测试换成定种。
 var lifeRand = rand.New(rand.NewSource(time.Now().UnixNano()))

@@ -228,6 +228,22 @@ func TestLoadRealRootPeriods(t *testing.T) {
 			t.Fatalf("%s：时段 = %+v %v %v，want %+v", resource, p, end, ok, want)
 		}
 	}
+	// 「时间与马车跨场景」包（2026-12-17，7074 线）两次进场的 m496：born02 21:32:19 在 time005
+	// （剩 161 秒）、school03 21:46:43 在 time007（剩 198 秒）。
+	for _, tc := range []struct {
+		resource string
+		at       int64
+		want     Period
+		end      int64
+	}{
+		{"born02", 1797514339, Period{6, 6, "Born04_time005", ""}, 1797514500},
+		{"school03", 1797515203, Period{9, 9, "Born04_time007", ""}, 1797515400},
+	} {
+		p, end, ok := c.PeriodAt(tc.resource, time.Unix(tc.at, 0))
+		if !ok || p != tc.want || end.Unix() != tc.end {
+			t.Fatalf("%s：时段 = %+v %v %v，want %+v 到 %d", tc.resource, p, end, ok, tc.want, tc.end)
+		}
+	}
 	if len(c.periods) < 100 || len(c.sceneIDs) < 150 {
 		t.Fatalf("真实树：时段表 %d 节、maplist %d 个资源名", len(c.periods), len(c.sceneIDs))
 	}

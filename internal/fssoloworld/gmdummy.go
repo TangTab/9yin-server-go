@@ -30,6 +30,7 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/clientdata"
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/npcfeed"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 )
 
 const (
@@ -42,21 +43,24 @@ const (
 	// CantFight=1。客户端按 ConfigID 查它自己的表，不把这种对象当可攻击
 	// 目标，按攻击不会自动选中（2026-11-26 真机）。
 	dummyConfigID = "funnpcborn003043"
-	// dummyDefaultHP 缺省血量。
-	dummyDefaultHP = 100000
-	// dummySpawnMax 单次生成上限，也是单个玩家场上保有上限。
-	dummySpawnMax = 20
-	// dummyAhead 单只木桩离玩家的距离（米，面朝方向正前方）：普攻射程 2
-	// 米，留在射程内；木桩碰撞半径缩到 0.5，与玩家的 0.9 不重叠。
-	dummyAhead = 1.8
-	// dummyRingRadius 多只木桩环绕玩家的半径（米，给范围技用）。
-	dummyRingRadius = 3.0
 	// dynamicObjectBase 固定段方言的动态对象号起点：静态 NPC 自
 	// 0x0E000102 起按目录序连排（最大的场景不到 7 千条），动态段留出 6.5
 	// 万号。高字节 0x0E = 客户端交互管线路由的场景段（npcfeed/join.go）。
 	dynamicObjectBase uint32 = 0x0E010000
 	// dynamicObjectSpan 固定段动态对象号容量。
 	dynamicObjectSpan uint32 = 0x10000
+)
+
+var (
+	// dummyDefaultHP 缺省血量。
+	dummyDefaultHP = rule.Int("Gm", "DefaultHP", "Value", 100000, "缺省血量")
+	// dummySpawnMax 单次生成上限，也是单个玩家场上保有上限。
+	dummySpawnMax = rule.Int("Gm", "SpawnMax", "Value", 20, "单次生成上限，也是单个玩家场上保有上限")
+	// dummyAhead 单只木桩离玩家的距离（米，面朝方向正前方）：普攻射程 2
+	// 米，留在射程内；木桩碰撞半径缩到 0.5，与玩家的 0.9 不重叠。
+	dummyAhead = rule.Float("Gm", "Ahead", "Value", 1.8, "单只木桩离玩家的距离（米，面朝方向正前方）：普攻射程 2 米，留在射程内；木桩碰撞半径缩到 0.5，与玩家的 0.9 不重叠")
+	// dummyRingRadius 多只木桩环绕玩家的半径（米，给范围技用）。
+	dummyRingRadius = rule.Float("Gm", "RingRadius", "Value", 3.0, "多只木桩环绕玩家的半径（米，给范围技用）")
 )
 
 // dummyTemplateOverrides 木桩的模板列覆写：不还手（官方行本就 CantAttack=1，

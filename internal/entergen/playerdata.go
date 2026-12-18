@@ -164,7 +164,7 @@ func playerVitalBatchProps(ctx Context) []IndexedProperty {
 
 	// ---- motion 三件（物理流随后覆盖同名——官方同构）----
 	props = append(props,
-		ap("Gravity", Float32Value(9.8)),
+		ap("Gravity", Float32Value(float32(gravity))),
 		ap("GravityAdd", panelSlot("GravityAdd")),
 		ap("DropHeightPub", Float32Value(100000)),
 	)
@@ -172,18 +172,18 @@ func playerVitalBatchProps(ctx Context) []IndexedProperty {
 	// ---- 轻功/冲刺参数 28 条（qinggongMotionProperties 同值）----
 	props = append(props,
 		ap("RunSpeedAdd", panelSlot("RunSpeedAdd")), ap("JumpSpeedAdd", panelSlot("JumpSpeedAdd")),
-		ap("DriftSpeed", Float32Value(7.5)), ap("DriftSpeedAdd", panelSlot("DriftSpeedAdd")),
-		ap("DriftJumpSpeed", Float32Value(6.0)), ap("DriftJumpSpeedAdd", panelSlot("DriftJumpSpeedAdd")),
-		ap("SndJumpSpeed", Float32Value(6.0)), ap("SndJumpSpeedAdd", panelSlot("SndJumpSpeedAdd")),
-		ap("ThdJumpSpeed", Float32Value(6.0)), ap("ThdJumpSpeedAdd", panelSlot("ThdJumpSpeedAdd")),
-		ap("AirRushSpeed", Float32Value(15)), ap("AirRushSpeedAdd", panelSlot("AirRushSpeedAdd")),
-		ap("AirRushDist", Float32Value(12)), ap("AirRushDistAdd", panelSlot("AirRushDistAdd")),
-		ap("LandRushSpeed", Float32Value(25)), ap("LandRushSpeedAdd", panelSlot("LandRushSpeedAdd")),
-		ap("LandRushDist", Float32Value(6.5)), ap("LandRushDistAdd", panelSlot("LandRushDistAdd")),
-		ap("ClimbSpeed", Float32Value(7.5)), ap("ClimbSpeedAdd", panelSlot("ClimbSpeedAdd")),
-		ap("GRushRange", Float32Value(5.0)), ap("GRushRangeAdd", Float32Value(1.5+float32(panel.Snapshot().Slot("GRushRangeAdd")))),
-		ap("ARushRange", Float32Value(8.0)), ap("ARushRangeAdd", Float32Value(6.5+float32(panel.Snapshot().Slot("ARushRangeAdd")))),
-		ap("WRushRange", Float32Value(8.0)), ap("WRushRangeAdd", Float32Value(6.5+float32(panel.Snapshot().Slot("WRushRangeAdd")))),
+		ap("DriftSpeed", Float32Value(float32(driftSpeed))), ap("DriftSpeedAdd", panelSlot("DriftSpeedAdd")),
+		ap("DriftJumpSpeed", Float32Value(float32(driftJumpSpeed))), ap("DriftJumpSpeedAdd", panelSlot("DriftJumpSpeedAdd")),
+		ap("SndJumpSpeed", Float32Value(float32(sndJumpSpeed))), ap("SndJumpSpeedAdd", panelSlot("SndJumpSpeedAdd")),
+		ap("ThdJumpSpeed", Float32Value(float32(thdJumpSpeed))), ap("ThdJumpSpeedAdd", panelSlot("ThdJumpSpeedAdd")),
+		ap("AirRushSpeed", Float32Value(float32(airRushSpeed))), ap("AirRushSpeedAdd", panelSlot("AirRushSpeedAdd")),
+		ap("AirRushDist", Float32Value(float32(airRushDist))), ap("AirRushDistAdd", panelSlot("AirRushDistAdd")),
+		ap("LandRushSpeed", Float32Value(float32(landRushSpeed))), ap("LandRushSpeedAdd", panelSlot("LandRushSpeedAdd")),
+		ap("LandRushDist", Float32Value(float32(landRushDist))), ap("LandRushDistAdd", panelSlot("LandRushDistAdd")),
+		ap("ClimbSpeed", Float32Value(float32(climbSpeed))), ap("ClimbSpeedAdd", panelSlot("ClimbSpeedAdd")),
+		ap("GRushRange", Float32Value(float32(gRushRange))), ap("GRushRangeAdd", Float32Value(float32(gRushRangeAdd)+float32(panel.Snapshot().Slot("GRushRangeAdd")))),
+		ap("ARushRange", Float32Value(float32(aRushRange))), ap("ARushRangeAdd", Float32Value(float32(aRushRangeAdd)+float32(panel.Snapshot().Slot("ARushRangeAdd")))),
+		ap("WRushRange", Float32Value(float32(wRushRange))), ap("WRushRangeAdd", Float32Value(float32(wRushRangeAdd)+float32(panel.Snapshot().Slot("WRushRangeAdd")))),
 	)
 
 	// ---- progress：内功书域 + 历练/团练 + 五维 + 攻防面板 ----

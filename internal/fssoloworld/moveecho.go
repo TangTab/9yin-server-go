@@ -17,7 +17,10 @@ package fssoloworld
 //     每条记录都带着，直到下一次腾空上报改掉。
 //   - 冲锋在途（c61 已发、未落地）行进上报不回显；冲刺同步条目与下一条本人回显同帧下发
 //     （官服 91B 双条目 / 135B 三条目），其间没有回显时官服在 c61 后 0~234ms 单发——
-//     这里 rushSyncFlushDelay 兜底单发，落地（m212）先到就作废。
+//     这里 rushSyncFlushDelay 兜底单发，落地（m212）先到就作废。同步条目单发的那一条同时
+//     转给看得到他的人（2026-12-18；此前旁观者那头的副本不跟着冲，落位才挪过去）。
+//   - 腾空各态（起跳 6 / 腾空 8 / 轻功布局 7）的回显记录原样转给旁观者（presence.go
+//     presenceAir；本人没回显的上报也不转）。
 //   - 手动格挡期间整段静默（2433 真机：按住右键时的微小漂移被回显成行走记录，客户端
 //     移动机看到行走意图即撤架势）。
 //   - 67B 位移包（op0x0A 定长形态的停步上报）只记镜像、不回显——技能包里没有这种包，
@@ -25,7 +28,7 @@ package fssoloworld
 //   - 未做：官服走起步时的状态四连（586/645/646/750）——官服对每一拨行走上报都发，
 //     不只走停迁移；本仓手动行走不依赖它，只在大轻功链里发。
 //
-// 位移镜像（离地状态 / 朝向 / 跳跃参数）只在事件循环上读写，不加锁；冲锋在途与待发
+// 位移镜像（离地状态 / 走动中 / 朝向 / 跳跃参数）只在事件循环上读写，不加锁；冲锋在途与待发
 // 同步条目挂在会话锁下（冲锋定时器可能从定时器协程收尾）。
 
 import (
@@ -38,7 +41,7 @@ import (
 // 客户端 m15 位移上报的 state（第 3 值）。
 const (
 	moveStateStop    = 4 // 停步 / 原地转向：[15, id, 4, x, y, z, 朝向, 时钟]
-	moveStateIdle    = 5 // 静止心跳：[15, id, 5, x, y, z, 0, 校验串, 时钟]（空中也照发，不改镜像的空中态）
+	moveStateIdle    = 5 // 静止心跳：[15, id, 5, x, y, z, 0, 校验串, 时钟]（空中 / 连走时也照发，不改镜像的空中态与走动中）
 	moveStateTakeoff = 6 // 起跳：[15, id, 6, x, y, z, tx, tz, 速度, 时钟]
 	moveStateMove    = 7 // 行走：地面 [.., tx, tz, 速度, 朝向, 时钟] / 轻功 [.., tx, ty, tz, 速度, i32, 时钟]
 	moveStateAir     = 8 // 腾空：[15, id, 8, x, y, z, tx, tz, 水平速度, 跳跃速度, 重力, [i32], 时钟]
@@ -47,11 +50,20 @@ const (
 // rushSyncFlushDelay 冲刺同步条目的兜底单发时延（官服 c61 后 0~234ms 内必发）。
 const rushSyncFlushDelay = 100 * time.Millisecond
 
+// movingStaleWindow 走动中标志的时效：最近一条行走上报过去这么久还没等到停步上报，按已停
+// 处理。连走时两条行走上报的间隔不均匀（官服 完整引导-女 40 段连走 p50 0.23s / 最大 2.54s；
+// 本服真机抓包同形，最大 2.45s），窗口取最大间隔的两倍。兜的是上报被吞的情形——切图在途 /
+// 任务影像 / 定身时位移上报不收编、传送之后客户端不再补停步——不兜的话「走动中」会卡到下一次
+// 走停，站着也用不了带读条的物品。
+const movingStaleWindow = 5 * time.Second
+
 // moveEchoState 位移上报镜像（事件循环上读写，不加锁）。
 type moveEchoState struct {
-	known    bool    // 收到过可判定的位移上报
-	airborne bool    // 空中态：起跳 6 / 腾空 8 / 轻功布局 7 置位；停步 4 / 地面走 7 复位；静止心跳 5 不动
-	face     float64 // 服务端认定的玩家朝向：停步上报的朝向 / 地面走记录的行进方向 / 服务端自己给玩家下的位置帧朝向
+	known    bool      // 收到过可判定的位移上报
+	airborne bool      // 空中态：起跳 6 / 腾空 8 / 轻功布局 7 置位；停步 4 / 地面走 7 复位；静止心跳 5 不动
+	moving   bool      // 走动中：行走 7（含轻功布局）置位；停步 4 复位；起跳 / 腾空 / 静止心跳 5 不动
+	moveAt   time.Time // 最近一条行走上报的时刻：走动中标志的时效起点（movingStaleWindow）
+	face     float64   // 服务端认定的玩家朝向：停步上报的朝向 / 地面走记录的行进方向 / 服务端自己给玩家下的位置帧朝向
 	air      [2]float32
 }
 
@@ -59,6 +71,19 @@ type moveEchoState struct {
 // 上报按落地。
 func (s *Server) playerAirState(pl *Player) bool {
 	return pl.move.known && pl.move.airborne
+}
+
+// playerMoving 玩家是否走动中（地面走 / 轻功飞行）：最近一条可判定的位移上报是行走、其后
+// 没有停步上报，且那条行走上报还在时效内（movingStaleWindow）；没收到过上报按静止。起跳 /
+// 腾空不改它（那两态归 playerAirState 判）。连走时客户端每一拨上报都是「停步 → 行走」成对
+// 发（本服真机抓包），最后一拍落在行走上；真停下时只发一条停步。
+func (s *Server) playerMoving(pl *Player) bool {
+	return pl.move.known && pl.move.moving && time.Since(pl.move.moveAt) <= movingStaleWindow
+}
+
+// playerInMotion 玩家在动：走动中或空中态。带读条的物品移动中 / 空中不受理（itemuse.go）。
+func (s *Server) playerInMotion(pl *Player) bool {
+	return s.playerMoving(pl) || s.playerAirState(pl)
 }
 
 // playerAirborne 玩家的冲锋档位是否空中：空中态，或人比目标高出 rushAirborneHeight 以上
@@ -75,17 +100,18 @@ func (s *Server) notePlayerFacing(pl *Player, orient float64) {
 	pl.move.face = orient
 }
 
-// noteMoveState 位移镜像的空中态更新（m15 上报与 67B 位移包共用）。静止心跳（state 5）不改
-// 档位：客户端在空中也照发心跳（技能4 20.538 起跳后 y=7.45 处两条），官服 5 次心跳后按压
-// 仍判空中档。不认识的态不计入镜像。
+// noteMoveState 位移镜像的空中态 / 走动中更新（m15 上报与 67B 位移包共用）。静止心跳
+// （state 5）不改档位：客户端在空中、连走时也照发心跳（技能4 20.538 起跳后 y=7.45 处两条；
+// 官服 659.368 之前连走中夹着两条），官服 5 次心跳后按压仍判空中档。不认识的态不计入镜像。
 func (st *moveEchoState) noteMoveState(state int32, flight bool) bool {
 	switch state {
 	case moveStateTakeoff, moveStateAir:
 		st.airborne = true
 	case moveStateMove:
 		st.airborne = flight
+		st.moving, st.moveAt = true, time.Now()
 	case moveStateStop:
-		st.airborne = false
+		st.airborne, st.moving = false, false
 	case moveStateIdle:
 	default:
 		return false
@@ -105,20 +131,22 @@ func (s *Server) notePlayerMotion(pl *Player, state int32) {
 	pl.move.noteMoveState(state, false)
 }
 
-// notePlayerMove 位移上报镜像 + 本人回显（位置收编之后调；位置没被收编的上报不回显）。
-func (s *Server) notePlayerMove(pl *Player, values []entergen.CustomInboundValue, pos [4]float64) {
+// notePlayerMove 位移上报镜像 + 本人回显（位置收编之后调；位置没被收编的上报不回显）。返回
+// 回显的记录与有没有回显（静止心跳 / 格挡期间 / 冲锋在途的行进上报不回显）：腾空各态转给
+// 旁观者的就是这同一条（presenceAir，position.go）。
+func (s *Server) notePlayerMove(pl *Player, values []entergen.CustomInboundValue, pos [4]float64) (entergen.AllDestEntry, bool) {
 	if len(values) < 3 {
-		return
+		return entergen.AllDestEntry{}, false
 	}
 	state, ok := values[2].ExactInt32()
 	if !ok {
-		return
+		return entergen.AllDestEntry{}, false
 	}
 	moveID, _ := values[1].ExactInt32()
 	st := &pl.move
 	flight := state == moveStateMove && movementUploadQingGongLayout(values)
 	if !st.noteMoveState(state, flight) {
-		return
+		return entergen.AllDestEntry{}, false
 	}
 	if state == moveStateAir && len(values) >= 11 {
 		if jump, okJump := customFloat(values[9]); okJump {
@@ -128,20 +156,21 @@ func (s *Server) notePlayerMove(pl *Player, values []entergen.CustomInboundValue
 		}
 	}
 	if state == moveStateIdle {
-		return
+		return entergen.AllDestEntry{}, false
 	}
 	// 手动格挡期间整段静默。
 	pl.parryMu.Lock()
 	parrying := pl.parrying
 	pl.parryMu.Unlock()
 	if parrying {
-		return
+		return entergen.AllDestEntry{}, false
 	}
 	entry, moving := moveEchoEntry(st, uint32(moveID), state, flight, pos, values)
 	if moving && s.rushDashInFlight(pl) {
-		return // 冲锋在途：行进上报不回显
+		return entergen.AllDestEntry{}, false // 冲锋在途：行进上报不回显
 	}
 	s.sendMoveEcho(pl, entry)
+	return entry, true
 }
 
 // moveEchoEntry 一条位移上报对应的回显记录；moving＝行进记录（有方向且速度非零）。
@@ -205,6 +234,7 @@ func (s *Server) sendMoveEcho(pl *Player, entry entergen.AllDestEntry) {
 	if sync := s.takeRushSync(pl); sync != nil {
 		sync.ObjectID, sync.OwnerID = ident.objectID, ident.ownerID
 		entries = append(entries, *sync)
+		s.presenceSend(pl, entergen.ServerAllDestFrame([]entergen.AllDestEntry{*sync}))
 	}
 	entry.ObjectID, entry.OwnerID = ident.objectID, ident.ownerID
 	entries = append(entries, entry)
@@ -223,6 +253,7 @@ func (s *Server) flushRushSync(pl *Player, seq int) {
 	sync.ObjectID, sync.OwnerID = ident.objectID, ident.ownerID
 	if frame := entergen.ServerAllDestFrame([]entergen.AllDestEntry{*sync}); len(frame) > 0 {
 		s.sendToClient(pl, frame)
+		s.presenceSend(pl, frame) // 看得到他的人同样收这一条（旁观者那头的副本才会跟着冲）
 	}
 	s.trace("skill rush sync entry flushed seq=%d client=%d", seq, pl.Conn1)
 }

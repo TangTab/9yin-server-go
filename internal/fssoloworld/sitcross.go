@@ -33,11 +33,10 @@ package fssoloworld
 
 import (
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 )
 
 const (
-	// sitcrossFullRecoverySeconds 打坐回满节拍数：每跳回复 ceil(上限/10)。
-	sitcrossFullRecoverySeconds = 10
 	// sitcrossSkillID 原生打坐技能（starter 快捷栏条目；飘字来源位）。
 	sitcrossSkillID = "zs_default_01"
 	// sitcrossAction 打坐进出动作名（m24 c1=40 进 / 41 出）。
@@ -45,6 +44,11 @@ const (
 	// m24 子码：16 治疗飘字、18 回蓝飘字；40 进坐、41 出坐。
 	msg24HealHP, msg24HealMP                    = 16, 18
 	msg24SitcrossEnter, msg24SitcrossExit int32 = 40, 41
+)
+
+var (
+	// sitcrossFullRecoverySeconds 打坐回满节拍数：每跳回复 ceil(上限/10)。
+	sitcrossFullRecoverySeconds = rule.Int("FightAttribute", "SitcrossFullRecoverySeconds", "Value", 10, "打坐回满节拍数：每跳回复 ceil(上限 / 它)")
 )
 
 // sitting 玩家是否在打坐。
@@ -61,7 +65,8 @@ func sitRecoveryPerSecond(maximum int) int {
 	if maximum <= 0 {
 		return 0
 	}
-	return (maximum + sitcrossFullRecoverySeconds - 1) / sitcrossFullRecoverySeconds
+	n := max(sitcrossFullRecoverySeconds, 1) // 表里写了 0 / 负数按 1（它当除数用）
+	return (maximum + n - 1) / n
 }
 
 // handleSitcross C2S 240 原生打坐切换 [240, int startOrStop]（文件头）。

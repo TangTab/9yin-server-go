@@ -1,6 +1,8 @@
 package fssoloworld
 
 import (
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
+
 	"fmt"
 	"strings"
 	"time"
@@ -13,9 +15,9 @@ import (
 // 200ms 快间隔重播自宣（"没收到预期结果就一直广播"），缺口每 2s
 // 限频汇报；就绪打点退出，此后回落官方 1s 心跳自宣（永续，晚加入
 // 者仍可被发现，onBroadcast 不受就绪状态影响）。
-const (
-	discoveryFastEvery = 200 * time.Millisecond
-	discoveryReportGap = 2 * time.Second
+var (
+	discoveryFastEvery = rule.Duration("World", "FastEvery", "MS", 200*time.Millisecond, "发现（开图）快节拍的间隔")
+	discoveryReportGap = rule.Duration("World", "ReportGap", "MS", 2*time.Second, "发现上报的最小间隔")
 )
 
 // startDiscoveryWatch Start 尾部挂发现监督器（广播口未启用或

@@ -34,25 +34,26 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/companiondata"
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 )
 
 // 参数（参考服 internal/bot 的取值；标「推断」的是本仓自定）。
-const (
-	companionWalkSpeed  = 1.8                    // 步行 m/s
-	companionRunSpeed   = 4.5                    // 奔跑 m/s
-	companionStopDist   = 1.5                    // 目标点离队长多远
-	companionHaltDist   = 1.6                    // 离队长不超过它：停
-	companionGoDist     = 2.5                    // 超过它：走
-	companionRunDist    = 5.0                    // 超过它起跑
-	companionWalkDist   = 3.0                    // 不超过它改走（与起跑阈值留滞回）
-	companionLostDist   = 30.0                   // 超过它原地等
-	companionFoundDist  = 20.0                   // 不超过它接着跟
-	companionMaxRise    = 1.0                    // 队长与伙伴的高差上限：公共图里停跟随，私密本里传送
-	companionRiseGrace  = 2 * time.Second        // 公共图里高差超限要持续多久才停跟随（本仓加的）
-	companionRetarget   = 1.0                    // 目的地挪了超过它才改目的地（推断：免得队长每步都重发）
-	companionDropBehind = 2.0                    // 传送 / 换图落在队长身后几米
-	companionStep       = 250 * time.Millisecond // 位置推进节拍
-	companionSlowStep   = time.Second            // 队伍状态节拍
+var (
+	companionWalkSpeed  = rule.Float("Companion", "WalkSpeed", "Value", 1.8, "步行 m/s")
+	companionRunSpeed   = rule.Float("Companion", "RunSpeed", "Value", 4.5, "奔跑 m/s")
+	companionStopDist   = rule.Float("Companion", "StopDist", "Value", 1.5, "目标点离队长多远")
+	companionHaltDist   = rule.Float("Companion", "HaltDist", "Value", 1.6, "离队长不超过它：停")
+	companionGoDist     = rule.Float("Companion", "GoDist", "Value", 2.5, "超过它：走")
+	companionRunDist    = rule.Float("Companion", "RunDist", "Value", 5.0, "超过它起跑")
+	companionWalkDist   = rule.Float("Companion", "WalkDist", "Value", 3.0, "不超过它改走（与起跑阈值留滞回）")
+	companionLostDist   = rule.Float("Companion", "LostDist", "Value", 30.0, "超过它原地等")
+	companionFoundDist  = rule.Float("Companion", "FoundDist", "Value", 20.0, "不超过它接着跟")
+	companionMaxRise    = rule.Float("Companion", "MaxRise", "Value", 1.0, "队长与伙伴的高差上限：公共图里停跟随，私密本里传送")
+	companionRiseGrace  = rule.Duration("Companion", "RiseGrace", "MS", 2*time.Second, "公共图里高差超限要持续多久才停跟随（本仓加的）")
+	companionRetarget   = rule.Float("Companion", "Retarget", "Value", 1.0, "目的地挪了超过它才改目的地（推断：免得队长每步都重发）")
+	companionDropBehind = rule.Float("Companion", "DropBehind", "Value", 2.0, "传送 / 换图落在队长身后几米")
+	companionStep       = rule.Duration("Companion", "Step", "MS", 250*time.Millisecond, "位置推进节拍")
+	companionSlowStep   = rule.Duration("Companion", "SlowStep", "MS", time.Second, "队伍状态节拍")
 )
 
 // companionStatus 伙伴在干什么。

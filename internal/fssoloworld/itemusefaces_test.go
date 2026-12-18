@@ -829,8 +829,9 @@ func TestItemBuffIDs(t *testing.T) {
 
 // ---- 风物志卡牌道具 ----
 
-// 风物志卡牌道具右键：读条（官服书类同款 118＝1500ms life_ss_01）；受理即收进收集集并
-// 扣件，读条结束 CardRec 位图重建 → 扣件帧。已收集（持有即解锁）也受理——道具是激活凭证。
+// 风物志卡牌道具右键：读条（官服书类同款 118＝1500ms life_ss_01）；受理只起读条，读完才
+// 收进收集集并扣件：读条结束 CardRec 位图重建 → 扣件帧。已收集（持有即解锁）也受理——
+// 道具是激活凭证。
 func TestUseCardItemActivatesCard(t *testing.T) {
 	t.Run("类树", func(t *testing.T) { useFaceCardItemCase(t, false) })
 	t.Run("数据形态", func(t *testing.T) { useFaceCardItemCase(t, true) })
@@ -871,22 +872,19 @@ func useFaceCardItemCase(t *testing.T, dataShape bool) {
 	if got := useFaceText(t, take()); got != "m25(i:1500,s:flow_prepare,s:useitem_flow) | V2/3{LockStatus=1} | P[1/1]{State=stand} | P[1/1]{State=life_ss_01}" {
 		t.Fatalf("卡牌道具受理帧序:\n got: %s", got)
 	}
-	if len(st.Cards.Collected) != 1 || st.Cards.Collected[0] != 5 {
-		t.Fatalf("受理即应收进收集集: %+v", st.Cards.Collected)
-	}
-	// 扣件状态在受理时落定（与其它 Go 效果面同纪律），扣件帧在读条尾段。
-	if len(st.BagItems) != 0 {
-		t.Fatalf("受理即应扣件: %+v", st.BagItems)
+	// 受理只起读条：收集 / 扣件都还没落（读完才落定）。
+	if len(st.Cards.Collected) != 0 || len(st.BagItems) != 1 {
+		t.Fatalf("受理时不应落定: cards=%+v bag=%+v", st.Cards.Collected, st.BagItems)
 	}
 	useFaceFinish(t, s, pl)
 	if got := useFaceText(t, take()); got != "m26() | P[1/1]{State=} | V2/3{LockStatus=0} | rec+[1/1 "+cardRec+" 行0] | bag- | bag-" {
 		t.Fatalf("卡牌道具读条结束帧序:\n got: %s", got)
 	}
-	if len(st.BagItems) != 0 {
-		t.Fatalf("用完应删行: %+v", st.BagItems)
+	if len(st.Cards.Collected) != 1 || st.Cards.Collected[0] != 5 || len(st.BagItems) != 0 {
+		t.Fatalf("读完应收进收集集、扣件: cards=%+v bag=%+v", st.Cards.Collected, st.BagItems)
 	}
 
-	// 已收集的（持有即解锁）：照常受理、扣件；位图重建前先把客户端旧行删净。
+	// 已收集的（持有即解锁）：照常受理、读完扣件；位图重建前先把客户端旧行删净。
 	pl.cosmetic.rows.cardRec = 1
 	useFaceBag(pl, 3, "card_item_10005", 88, 1)
 	s.dispatchCustom(pl, useMsg(2, 3, 1))

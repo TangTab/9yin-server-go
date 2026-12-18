@@ -22,19 +22,22 @@ package fssoloworld
 //	效果帧（按模板行数据分派）
 //	0x19(view, slot)                                 扣 1 件；行有余量再推 0x18
 //
-// 拒绝方言：读条进行中/出招锁定中/冷却中/不可使用 → 零应答（官服 #11~#14
-// 移动中连点无任何下行）；打坐中 → m1[2,"9402"]（「正在打坐，不能执行该
-// 操作。」，sitcross.go 态机）；空中使用带读条的物品 → 零应答（瞬时物品与
-// 专属方言分支不受限）。
+// 拒绝方言：读条进行中/出招锁定中/冷却中/不可使用 → 零应答（官服 659.368
+// 走动中连点无任何下行）；打坐中 → m1[2,"9402"]（「正在打坐，不能执行该
+// 操作。」，sitcross.go 态机）；移动中 / 空中使用带读条的物品 → 零应答
+//（瞬时物品与不读条的专属方言分支不受限；御风道具 2026-12-17 起同受此限）；
+// 读条中途走动 / 腾空 → 打断：只补收尾三帧（m26 → State="" → 行解锁），效果不落。
 //
 // 读条：m25 的时长就是功能包的 PrepareTime，0＝瞬时、不读条（官服
 // 初始账号登陆-任务-入门 +1241.207：1w修为丹 m31 → 紧跟 m1[1,"1012",10000]，
 // 没有 m25）。礼包（BoxItem，功能包 103）500ms interact041，开出来的修为丹
 // （功能包 101）不读条。
 //
-// 状态变更在受理时同步落定（学会/入账/扣件/冷却行），读条定时器只补发
-// 尾段帧：roleState 的写只发生在收包协程，定时器不碰状态（与技能链
-// finishCast 同纪律）。效果面预检不通过则不读条、不扣件——无「白吃」。
+// 落定时机：瞬时使用在受理时同步落定（学会/入账/扣件/冷却行），效果帧即发；带读条的
+// **读完才落定**——受理时只发 m25 / 行锁 / State，效果 / 使用绑定 / 冷却 / 扣件全在
+// 读条结束段（finishItemUse，投回事件循环跑）。所以读条中途走动 / 腾空打断
+//（interruptItemUse）时整次作废、无物可回滚（2026-12-17 用户裁决「打断」）。效果面
+// 预检不通过则不读条、不扣件——无「白吃」。
 //
 // 效果面（internal/itemdata 取值面）：
 //
@@ -63,7 +66,7 @@ package fssoloworld
 //	名俊卡   PointItem（CardType 0/2/3）/ VipItem（VipAddDays）：江湖名俊续期 N 天
 //	         （vip_info_rec 改格 → VipStatus 属性位）；vip.go。
 //	buff 物品 行上带 AddBufferList / BufferID / Bufferid 的消耗品（菜肴 / 药丸 / 酒…）：
-//	         挂对应 buff（itembuff.go）；纯 buff 面带读条的在读条结束才挂。显式 buff 列是
+//	         挂对应 buff（itembuff.go）；带读条的在读条结束才挂。显式 buff 列是
 //	         叠加面：别的效果面已成立（礼盒开包）时并进那份计划（mergeItemBuffs）。
 //	其余     回血药等只带 UseSkillPack 的药品（技能的事件效果包不在客户端树里）、带
 //	         LuaScript 的官服物品脚本（脚本本体缺失）等效果面未接 → 拒 + trace。
@@ -114,14 +117,17 @@ type itemUseFlow struct {
 	configID string
 	view     int32 // 客户端上报的线缆视图号（回帧原样用）
 	slot     int32
-	done     [][]byte // 读条结束补发的尾段帧（受理时备好）
+	// done 读条收尾三帧：m26 → State="" → 行解锁。读条正常结束排在效果段之前；读条被打断
+	//（移动中 / 腾空，interruptItemUse）只发这三帧。
+	done [][]byte
 	// hintSeq 受理时发过帮助窗推进帧（m435 [9]）的话，当时的提示序号；0＝没发。
 	// 读条结束提示序号没变（没有别的提示顶过帮助窗）才再推进一格。
 	hintSeq uint64
-	// atFinish 读条结束段（读条定时器上不能碰状态，整段投回事件循环在 finishItemUse
-	// 里跑；nil＝受理时已落定）：脚本物品（itemuselua.go）的 on_use 效果帧 + 冷却 + 扣件；
-	// 带读条的 buff 物品（itembuff.go）的挂 buff + 冷却 + 扣件——酒 10 秒饮态＋酒劲 45 秒，
-	// 受理即挂会白掉读条那一段时长。
+	// atFinish 读条结束段：读条物品的全部落定都在这里（读完才落定）——受理时只发 m25 / 行锁 /
+	// State，效果 / 使用绑定 / 冷却 / 扣件 / 学会事件全挪到读条结束，在 finishItemUse 里跑
+	//（投回事件循环；nil＝瞬时使用、受理时已落定）。脚本物品见 itemuselua.go
+	// luaItemUseAtFinish，其余效果面见 itemUseAtFinish。读条被打断时这一段不跑：整次作废，
+	// 无物可回滚。
 	atFinish func() [][]byte
 	// chain 连续使用（C2S 31 的 count > 1；itemusebatch.go）：这一件之后还要连用几件、
 	// 受理时行的 Seq 与件数。读条结束这一件扣了件就接着用下一件（finishItemUse）。
@@ -174,7 +180,7 @@ func (s *Server) handleUseItem(pl *Player, message entergen.CustomInbound) {
 	})
 }
 
-// useItemOnce 一次右键的受理：gate（读条进行中 / 出招 / 打坐 / 冷却 / 空中带读条）→
+// useItemOnce 一次右键的受理：gate（读条进行中 / 出招 / 打坐 / 冷却 / 移动中或空中带读条）→
 // 专属分支 → 效果预检 → 受理。链 chain 记连续使用要用的几样（受理成立填 accepted，这一件
 // 办成填 done）；nil＝不关心。
 func (s *Server) useItemOnce(pl *Player, message entergen.CustomInbound, chain *useChain) {
@@ -288,11 +294,16 @@ func (s *Server) useItemOnce(pl *Player, message entergen.CustomInbound, chain *
 		s.trace("item use: %s 冷却中忽略 client=%d", item.ConfigID, pl.Conn1)
 		return
 	}
-	// 空中不能使用带读条的物品（m25 进度条起跑前拦下，效果 / 扣件都不落）：
-	// 瞬时物品（功能包无 PrepareTime）与专属方言分支（坐骑确认窗 / 扩容包 / VIP /
-	// 御风——空中激活正是御风的用法）不受限。静默零应答，与出招 / 冷却闸同方言。
-	if hasPack && funcPack.PrepareTimeMS > 0 && yufengItemOf(def) == nil && s.playerAirState(pl) {
-		s.trace("item use: %s 空中忽略 client=%d", item.ConfigID, pl.Conn1)
+	// 移动中 / 空中不能使用带读条的物品（m25 进度条起跑前拦下，效果 / 扣件 / 冷却都不落）。
+	// 官服 初始账号登陆-完整引导-女 659.368：地面走上报 1.3s 后右键 [2,7,1] 零应答，1.2s 后
+	// 又是一条走上报。走动中 / 空中态取位移镜像（moveecho.go playerInMotion）。瞬时物品（功能包
+	// 无 PrepareTime）与不读条的专属方言分支（坐骑确认窗 / 扩容包 / VIP）不受限。
+	// 御风道具同受此限：它的道具使用也是 2s 读条（yufeng.go；读条动作 interact035 是站姿，
+	// 之后靠移动蓄力）——此前按「空中激活正是御风的用法」豁免，那是推定、没有官服样本；
+	// 2026-12-17 用户口径「移动和在空中不能使用任何需要走进度的物品」。静默零应答，与出招 /
+	// 冷却闸同方言。排在骑乘下马之前：被拦下的使用不下马。
+	if (hasPack && funcPack.PrepareTimeMS > 0 || yufengItemOf(def) != nil) && s.playerInMotion(pl) {
+		s.trace("item use: %s 移动中 / 空中忽略 client=%d", item.ConfigID, pl.Conn1)
 		return
 	}
 	// 骑乘中使用道具：先发下马帧组再走受理（官服 716.764 m31 → 716.802 下马
@@ -319,7 +330,12 @@ func (s *Server) useItemOnce(pl *Player, message entergen.CustomInbound, chain *
 		return
 	}
 
-	// ---- 受理：效果/冷却/扣件同步落定，尾段帧备好 ----
+	// ---- 受理 ----
+	// 瞬时使用（功能包无 PrepareTime）：效果 / 使用绑定 / 冷却 / 扣件同步落定，效果帧即发。
+	// 带读条：**读完才落定**——受理时只发 m25 / 行锁 / State，以上全部挪到读条结束段
+	//（flow.atFinish，finishItemUse 里跑；2026-12-17 用户裁决「读条中途走动要打断」）。这样读条
+	// 中途走动 / 腾空打断（interruptItemUse）时整次作废、无物可回滚。脚本物品见 itemuselua.go
+	// luaItemUseAtFinish，其余效果面见 itemUseAtFinish。
 	if len(plan.boxRows) > 0 {
 		chain = nil // 礼盒两段式开箱只认 1 件：箱子在拾空 / 关箱才扣，连不上下一件（itemboxopen.go）
 	}
@@ -327,119 +343,54 @@ func (s *Server) useItemOnce(pl *Player, message entergen.CustomInbound, chain *
 		*chain = useChain{seq: item.Seq, remain: uses - 1, amount: item.Amount, accepted: true}
 	}
 	tail := newFrameBuilder(pl)
-	// 脚本物品带读条：on_use 在读条结束才跑（官服口径；回城一类会切场景，不能
-	// 在读条起跑时就动），效果帧 / 冷却 / 扣件都挪到读条结束那一段
-	// （itemuselua.go luaItemUseAtFinish；返回 nil＝不是这种情形）。
-	deferred := s.luaItemUseAtFinish(pl, item, &plan, hasPack && funcPack.PrepareTimeMS > 0, category, coolDownMS, nowMS)
-	// 纯 buff 面的物品带读条：挂 buff / 冷却 / 扣件整段挪到读条结束（酒 10 秒饮态＋酒劲
-	// 45 秒，受理即挂会白掉读条那一段时长；itembuff.go）。另有别的效果面的（礼盒开包另送
-	// buff）照常在受理时落定，buff 跟着在受理时挂——那些效果受理即落定，扣件不能等到
-	// 读条结束（流断了就成了白拿）。
-	// 礼盒两段式带读条（itemboxopen.go）：箱子是拾空 / 关箱才扣，特殊行 / buff 列就不能在
-	// 受理时落账——读条中途下线成了「东西白拿、箱子没扣」。整段挪到读条结束，和开箱帧
-	// 同一拍落账；读条中断＝整次没开。瞬时箱（无读条）照旧当场落账。
-	boxDeferred := deferred == nil && len(plan.boxRows) > 0 && hasPack && funcPack.PrepareTimeMS > 0
-	buffsDeferred := deferred == nil && hasPack && funcPack.PrepareTimeMS > 0 && plan.buffOnly()
-	buffCount := len(plan.buffs)
-	var deferredBuffs []itemBuff
-	if buffsDeferred {
-		deferredBuffs, plan.buffs = plan.buffs, nil
-	}
-	if deferred == nil && !boxDeferred {
-		s.applyItemUse(pl, item, def, &plan, tail)
-	}
-	if plan.skipUse {
-		return // 落锚失败已回滚：什么都不发、不扣件
-	}
-	if chain != nil {
-		chain.done = true // 这一件办成了：效果落定、会扣件（带读条的扣在读条结束）
-	}
-	// 礼盒两段式：道具行出成掉落箱，开箱帧（行 OpenBox=1 → 建视图 80 → 行）接在特殊行
-	// 之后；箱子在拾空 / 关箱才扣（itemboxopen.go）。带读条的箱在读条结束段里出。
+	readBar := hasPack && funcPack.PrepareTimeMS > 0
+	deferred := s.luaItemUseAtFinish(pl, item, &plan, readBar, category, coolDownMS, nowMS)
 	var flow *itemUseFlow
 	var boxOpen *npcLootBox
-	if !boxDeferred && len(plan.boxRows) > 0 {
-		boxOpen = s.newItemBoxSession(pl, item, view, plan.boxRows)
-		tail.frames = append(tail.frames, s.itemBoxOpenFrames(boxOpen)...)
+	if deferred == nil && readBar {
+		deferred = s.itemUseAtFinish(pl, item, def, &plan, view, category, coolDownMS, nowMS,
+			func(box *npcLootBox) { flow.itemBox = box })
 	}
-	// 使用绑定（逻辑包 BindType=3，itembind.go）：效果落定即绑。余量行的扣件帧自带
-	// BindStatus=1；行同步帧补在扣件帧之前（脚本自扣过件的余量行是在置位前发出的，
-	// 靠这张帧把客户端行刷到 1）——客户端 form_itembind_use 点「确定」后不再问。
-	tail.frames = append(tail.frames, s.bindUseCommitted(pl, index, view, slot)...)
-	// 两个分支互斥（buffsDeferred 成立时脚本闭包必为 nil）。
-	switch {
-	case buffsDeferred:
-		// 扣件也挪到读条结束，脚本物品同一纪律（itemuselua.go luaItemUseAtFinish）：读条中途
-		// 下线 / 流被清掉时读条结束段不跑，整次作废——不能让玩家白吃一件；受理处不扣件。
-		coolDown := category > 0 && coolDownMS > 0
-		deferred = func() [][]byte {
-			// 读条结束按 Seq 重定位行（读条期间行下标可能变了）；行已不在＝作废（不挂 buff）。
-			if bagRowBySeq(&pl.roleState, item.Seq) < 0 {
-				s.trace("item use: %s 读条结束扣件时行（seq=%d）已不在背包，本次使用作废（不挂 buff）client=%d",
-					item.ConfigID, item.Seq, pl.Conn1)
-				return nil
-			}
-			b := newFrameBuilder(pl)
-			s.applyItemBuffs(pl, item.ConfigID, deferredBuffs, b)
-			out := b.frames
-			if coolDown {
-				out = append(out, s.startItemCooldown(pl, category, coolDownMS, nowMS)...)
-			}
-			out = append(out, s.consumeItemBySeq(pl, item.Seq)...)
-			s.sendRoleSave(pl)
-			return out
+	if deferred == nil {
+		s.applyItemUse(pl, item, def, &plan, tail)
+		if plan.skipUse {
+			return // 落锚失败已回滚：什么都不发、不扣件
 		}
-	case boxDeferred:
-		if category > 0 && coolDownMS > 0 {
-			tail.frames = append(tail.frames, s.startItemCooldown(pl, category, coolDownMS, nowMS)...)
+		// 礼盒两段式：道具行出成掉落箱，开箱帧（行 OpenBox=1 → 建视图 80 → 行）接在特殊行
+		// 之后；箱子在拾空 / 关箱才扣（itemboxopen.go）。
+		if len(plan.boxRows) > 0 {
+			boxOpen = s.newItemBoxSession(pl, item, view, plan.boxRows)
+			tail.frames = append(tail.frames, s.itemBoxOpenFrames(boxOpen)...)
 		}
-		deferred = func() [][]byte {
-			// 读条结束按 Seq 重定位行（读条期间行下标可能变了；开箱帧要落在箱子现在的格上）；
-			// 行已不在＝作废（不落账、不开箱）。
-			cur := bagRowBySeq(&pl.roleState, item.Seq)
-			if cur < 0 {
-				s.trace("item use: %s 读条结束开箱时行（seq=%d）已不在，本次使用作废 client=%d",
-					item.ConfigID, item.Seq, pl.Conn1)
-				return nil
-			}
-			row := pl.roleState.BagItems[cur]
-			b := newFrameBuilder(pl)
-			// 修为 / 真气面是直发帧（sendFacultyState / jingMaiAccrue）：收进这一批，排在
-			// 读条收尾帧（m26 → 清态 → 解锁）之后。
-			frames := s.collectFrames(pl, func() { s.applyItemUse(pl, row, def, &plan, b) })
-			frames = append(frames, b.frames...)
-			if len(plan.boxRows) > 0 {
-				box := s.newItemBoxSession(pl, row, view, plan.boxRows)
-				frames = append(frames, s.itemBoxOpenFrames(box)...)
-				flow.itemBox = box // finishItemUse 发帧前据此挂箱
-			}
-			s.sendRoleSave(pl)
-			return frames
-		}
-	case deferred == nil:
+		// 使用绑定（逻辑包 BindType=3，itembind.go）：效果落定即绑。余量行的扣件帧自带
+		// BindStatus=1；行同步帧补在扣件帧之前（脚本自扣过件的余量行是在置位前发出的，
+		// 靠这张帧把客户端行刷到 1）——客户端 form_itembind_use 点「确定」后不再问。
+		tail.frames = append(tail.frames, s.bindUseCommitted(pl, index, view, slot)...)
 		if category > 0 && coolDownMS > 0 {
 			tail.frames = append(tail.frames, s.startItemCooldown(pl, category, coolDownMS, nowMS)...)
 		}
 		if !plan.luaConsumed && boxOpen == nil { // 物品脚本自己扣了件的不再扣（itemuselua.go）；开箱的扣在拾空 / 关箱
 			tail.frames = append(tail.frames, s.consumeItemFrame(pl, index, view, slot)...)
 		}
+		if kind, id, ok := plan.learnedWuXue(); ok {
+			// 学会一本武学书：发事件（顿悟等奖励挂在触发器上，trigger.go）。帧排在扣件之后
+			// ——官服顿悟帧在扣件 0x19 之后（建号-05-轻功 +114.663）。
+			tail.frames = append(tail.frames, s.collectFrames(pl, func() {
+				s.firePlayerEvent(pl, eventOnLearnWuXue, eventbus.VarList{kind, id})
+			})...)
+		}
+		s.sendRoleSave(pl)
 	}
-	if kind, id, ok := plan.learnedWuXue(); ok {
-		// 学会一本武学书：发事件（顿悟等奖励挂在触发器上，trigger.go）。帧并入
-		// 读条尾段、排在扣件之后——官服顿悟帧在扣件 0x19 之后（建号-05-轻功
-		// +114.663）。状态在受理时落定。
-		tail.frames = append(tail.frames, s.collectFrames(pl, func() {
-			s.firePlayerEvent(pl, eventOnLearnWuXue, eventbus.VarList{kind, id})
-		})...)
+	if chain != nil {
+		chain.done = true // 这一件办成了：效果落定（读条的在读条结束落定）、会扣件
 	}
-	s.sendRoleSave(pl)
 	prepareMS := 0
 	if hasPack {
 		prepareMS = funcPack.PrepareTimeMS
 	}
 	s.trace("item use: %s（%s）读条 %dms 学会 %d 件/招式抬上限 %d 行/内功 %d 本/轻功 %d 项/轻功抬上限 %d 行/入账 %d/开包 %d 件/穴位 %v/风物志卡 %d/名俊 %d 天/buff %d 个/连用申报 %d client=%d", item.ConfigID, def.Str("Name"),
 		prepareMS, len(plan.learn), len(plan.skillTicks), len(plan.books), len(plan.qinggong), len(plan.qgTicks), plan.capital, len(plan.grants)+len(plan.boxRows), xueWeiSummary(plan.xueWei),
-		plan.cardCollect, plan.vip.days, buffCount, count, pl.Conn1)
+		plan.cardCollect, plan.vip.days, len(plan.buffs), count, pl.Conn1)
 
 	// 帮助窗正指向这件物品（玩家照着「右键点击…」的提示用了它）：推进一格
 	// 关窗。现行客户端技能书右键走预览窗分支，开完窗不推进，书用掉后箭头
@@ -473,8 +424,8 @@ func (s *Server) useItemOnce(pl *Player, message entergen.CustomInbound, chain *
 		entergen.CustomString(prepareFlowName), entergen.CustomString(useItemFlowName))
 	lock, err := useItemLockFrame(view, slot, 1)
 	if err != nil {
+		// 读条起不来＝这次使用不办：效果都还没落定（读完才落定），什么都不用回滚。
 		s.trace("item use: 锁帧编码失败: %v", err)
-		s.sendFrames(pl, tail.frames)
 		return
 	}
 	b.frames = append(b.frames, lock)
@@ -493,7 +444,8 @@ func (s *Server) useItemOnce(pl *Player, message entergen.CustomInbound, chain *
 		chain.readBar = true
 		flow.chain = *chain
 	}
-	// 读条结束帧序（官服）：m26 → State="" → 行解锁 → 效果 → 冷却 → 扣件。
+	// 读条收尾三帧（官服读条结束帧序的开头）：m26 → State="" → 行解锁；效果 → 冷却 → 扣件
+	// 由读条结束段（flow.atFinish）接在这三帧之后。打断时只发这三帧。
 	done := newFrameBuilder(pl)
 	done.custom(26)
 	done.prop("State", entergen.StringValue(""))
@@ -501,15 +453,125 @@ func (s *Server) useItemOnce(pl *Player, message entergen.CustomInbound, chain *
 	if err == nil {
 		done.frames = append(done.frames, unlock)
 	}
-	flow.done = append(done.frames, tail.frames...)
+	flow.done = done.frames
 	pl.itemUseMu.Lock()
 	pl.itemUse = flow
 	pl.itemUseMu.Unlock()
-	// 定时器协程上不碰玩家状态（脚本物品的 on_use 更要回事件循环跑）：投回
+	// 定时器协程上不碰玩家状态（读条结束段落效果、脚本物品的 on_use 更要回事件循环跑）：投回
 	// 事件循环（serialize.go；事件循环没在跑时就地执行）。
 	s.afterReal(time.Duration(funcPack.PrepareTimeMS)*time.Millisecond, func() {
 		s.onEventLoop(func() { s.finishItemUse(pl, flow) })
 	})
+}
+
+// itemUseAtFinish 读条物品的读条结束段（脚本物品之外的全部效果面）：读完才落定。按 Seq 重定位
+// 行（读条期间行下标可能变了：任务奖励入包、GM 发物都会挪行），行已不在＝作废（不落效果、
+// 不起冷却、不扣件）。帧序同官服效果段：效果 → 礼盒开箱帧 → 行绑定同步 → 冷却 → 扣件 →
+// 学会武学的事件帧（官服顿悟帧在扣件 0x19 之后，建号-05-轻功 +114.663）。
+//
+// 修为 / 真气面是直发帧（sendFacultyState / jingMaiAccrue）：收进这一批，排在读条收尾帧
+// （m26 → 清态 → 解锁）之后。带读条的 buff 物品在这里才挂：酒 10 秒饮态＋酒劲 45 秒，受理即挂
+// 会白掉读条那一段时长（itembuff.go）。礼盒两段式：箱子是拾空 / 关箱才扣，特殊行 / buff 列在
+// 这里才落账，和开箱帧同一拍（itemboxopen.go）；开出来的箱经 setItemBox 交给 finishItemUse
+// 在发帧前挂到玩家身上。
+func (s *Server) itemUseAtFinish(pl *Player, item rolestate.BagItem, def *itemdata.Definition, plan *itemUsePlan,
+	view int32, category, coolDownMS int, nowMS int64, setItemBox func(*npcLootBox)) func() [][]byte {
+	coolDown := category > 0 && coolDownMS > 0
+	return func() [][]byte {
+		cur := bagRowBySeq(&pl.roleState, item.Seq)
+		if cur < 0 {
+			s.trace("item use: %s 读条结束时行（seq=%d）已不在背包，本次使用作废 client=%d",
+				item.ConfigID, item.Seq, pl.Conn1)
+			return nil
+		}
+		row := pl.roleState.BagItems[cur]
+		if !s.boxGrantsStillFit(pl, plan.grants) {
+			// 带读条的箱：受理时整单容量预检过了，读条期间背包可能被别的东西占满——落定前按此刻的
+			// 背包再过一遍，放不下＝作废（不部分发放、不扣箱；itembox.go 的容量纪律）。
+			s.trace("item use: %s 读条结束时背包放不下开出物，本次使用作废（不扣箱）client=%d",
+				item.ConfigID, pl.Conn1)
+			return nil
+		}
+		b := newFrameBuilder(pl)
+		frames := s.collectFrames(pl, func() { s.applyItemUse(pl, row, def, plan, b) })
+		if plan.skipUse {
+			s.trace("item use: %s 读条结束时效果没落定，本次使用作废（不扣件）client=%d", item.ConfigID, pl.Conn1)
+			return nil
+		}
+		frames = append(frames, b.frames...)
+		var box *npcLootBox
+		if len(plan.boxRows) > 0 {
+			box = s.newItemBoxSession(pl, row, view, plan.boxRows)
+			frames = append(frames, s.itemBoxOpenFrames(box)...)
+			setItemBox(box)
+		}
+		frames = append(frames, s.bindUseCommittedBySeq(pl, item.Seq)...)
+		if coolDown {
+			frames = append(frames, s.startItemCooldown(pl, category, coolDownMS, nowMS)...)
+		}
+		if !plan.luaConsumed && box == nil { // 开箱的扣在拾空 / 关箱
+			frames = append(frames, s.consumeItemBySeq(pl, item.Seq)...)
+		}
+		if kind, id, ok := plan.learnedWuXue(); ok {
+			frames = append(frames, s.collectFrames(pl, func() {
+				s.firePlayerEvent(pl, eventOnLearnWuXue, eventbus.VarList{kind, id})
+			})...)
+		}
+		s.sendRoleSave(pl)
+		return frames
+	}
+}
+
+// boxGrantsStillFit 带读条的箱落定前的容量复核（boxGrantsFit 纯读，itembox.go）：受理时整单预检
+// 过了，读条期间背包可能被别的东西占满。只看道具行——特殊行（名俊 / 修为 / 真气 / 碎银）不占
+// 包位；两段式开箱的道具行出到掉落箱视图、拾取时逐格判容量，不在 plan.grants 里。
+func (s *Server) boxGrantsStillFit(pl *Player, grants []itembox.Grant) bool {
+	var items []itembox.Grant
+	for _, grant := range grants {
+		if grant.Kind == "" {
+			items = append(items, grant)
+		}
+	}
+	return len(items) == 0 || boxGrantsFit(&pl.roleState, s.itemCatalogOf(), items)
+}
+
+// interruptItemUse 使用读条被打断（读条中途走动 / 腾空，itemReadInterruptOnMotion）：清读条态、
+// 只补发收尾三帧（m26 → State="" → 行解锁），读条结束段不跑——效果 / 使用绑定 / 冷却 / 扣件
+// 都还没落定（读完才落定），整次作废、无物可回滚；连用的后几件随之不作，用物步不记进度。
+// 官服没有读条被打断的样本（8032 线三份包 34 条读条中途都没有位移），收尾帧按正常结束同形。
+// 流已被清掉 / 替换（定时器先到、测试直接驱动过）则空转。
+func (s *Server) interruptItemUse(pl *Player, flow *itemUseFlow) {
+	pl.itemUseMu.Lock()
+	if pl.itemUse != flow {
+		pl.itemUseMu.Unlock()
+		return
+	}
+	pl.itemUse = nil
+	pl.itemUseMu.Unlock()
+	s.trace("item use: %s 读条被移动打断，本次使用作废 client=%d", flow.configID, pl.Conn1)
+	if pl.State != PlOnline {
+		return
+	}
+	s.sendFrames(pl, flow.done)
+}
+
+// itemReadInterruptOnMotion 位移镜像更新之后调（m15 上报与 67B 位移包两条入口）：人在走动 /
+// 腾空，而读条进行中——通用的物品使用（useItemOnce）与御风（yufeng.go）各读各的条——打断。
+// 停步 / 静止心跳 / 位置没被收编的上报（定身 / 切图在途 / 剧情在播）调到这里时镜像不在动，
+// 什么都不做。
+func (s *Server) itemReadInterruptOnMotion(pl *Player) {
+	if !s.playerInMotion(pl) {
+		return
+	}
+	pl.itemUseMu.Lock()
+	flow := pl.itemUse
+	pl.itemUseMu.Unlock()
+	if flow != nil {
+		s.interruptItemUse(pl, flow)
+	}
+	if pl.yufeng.reading {
+		s.interruptYufengRead(pl)
+	}
 }
 
 // itemUseDenyFrames 预检不过的提示帧：m1[1, 文案键]，denyArgs 接在文案键后面（穴位
@@ -521,8 +583,9 @@ func (s *Server) itemUseDenyFrames(pl *Player, plan *itemUsePlan) [][]byte {
 	return b.frames
 }
 
-// finishItemUse 读条结束：清读条态并补发尾段帧。流已被清掉/替换（测试
-// 直接驱动过、或会话重入）则空转——真实时钟的定时器晚到也无害。
+// finishItemUse 读条结束：清读条态，发收尾三帧 + 读条结束段（效果 / 使用绑定 / 冷却 / 扣件
+// 在这一段落定）。流已被清掉 / 替换（被移动打断过、测试直接驱动过、或会话重入）则空转——
+// 真实时钟的定时器晚到也无害。
 func (s *Server) finishItemUse(pl *Player, flow *itemUseFlow) {
 	pl.itemUseMu.Lock()
 	if pl.itemUse != flow {
@@ -532,7 +595,7 @@ func (s *Server) finishItemUse(pl *Player, flow *itemUseFlow) {
 	pl.itemUse = nil
 	pl.itemUseMu.Unlock()
 	if pl.State != PlOnline {
-		return // 离线：帧经 entry 丢弃；状态已在受理时落定并存档
+		return // 离线：帧经 entry 丢弃，读条结束段也不跑（读完才落定：什么都没落，无物可回滚）
 	}
 	frames := flow.done
 	if flow.hintSeq != 0 && s.hintSeqOf(pl) == flow.hintSeq {
@@ -574,15 +637,6 @@ func (p *itemUsePlan) learnedWuXue() (kind, id string, ok bool) {
 		return "QingGong", p.qinggong[0].configID, true
 	}
 	return "", "", false
-}
-
-// buffOnly 这次的全部效果只有显式 buff 列。只有这种面带读条时才把挂 buff 整段挪到
-// 读条结束（那时扣件也一起挪过去）；另有开包 / 入账 / 学会等效果的面，那些效果受理
-// 即落定，buff 跟着在受理时挂。
-func (p *itemUsePlan) buffOnly() bool {
-	return p.lua == "" && len(p.buffs) > 0 && len(p.learn) == 0 && len(p.skillTicks) == 0 && len(p.qgTicks) == 0 &&
-		len(p.books) == 0 && len(p.qinggong) == 0 && p.bagExpand == 0 && p.capital == 0 &&
-		len(p.grants) == 0 && len(p.boxRows) == 0 && p.xueWei == nil && p.cardCollect == 0 && p.vip.days == 0
 }
 
 // bagRowBySeq 背包里 Seq 为 seq 的行下标（没有 -1）。读条结束段按 Seq 重定位行用：
@@ -857,10 +911,10 @@ func (s *Server) applyItemUse(pl *Player, item rolestate.BagItem, def *itemdata.
 	if plan.bagExpand > 0 {
 		// 扩容包落锚（可行性已在预检 bagAnchorFeasible 把关：扩展格满不受理
 		// 不扣件；每个包各占一个空格，不叠加）。applyBagAnchor 只改内存态，
-		// 存档由 handleUseItem 在扣件之后统一做。
+		// 存档随受理 / 读条结束段（itemUseAtFinish）统一做。
 		frames, ok := s.applyBagAnchor(pl, item, def, plan.bagExpand, 0)
 		if !ok {
-			plan.skipUse = true // 效果没落定：受理处据此作废，不扣件
+			plan.skipUse = true // 效果没落定：调用处据此作废，不扣件
 			return
 		}
 		b.frames = append(b.frames, frames...)
@@ -879,12 +933,13 @@ func (s *Server) applyItemUse(pl *Player, item rolestate.BagItem, def *itemdata.
 		}
 	}
 	if len(plan.buffs) > 0 {
-		// 瞬时使用的 buff 物品（带读条的挪到了读条结束段）：属性位 → 槽串 → m169。
+		// buff 物品挂 buff（属性位 → 槽串 → m169）：带读条的到读条结束段才挂——受理即挂
+		// 会白掉读条那一段时长（itembuff.go）。
 		s.applyItemBuffs(pl, item.ConfigID, plan.buffs, b)
 	}
 	if len(plan.books) > 0 {
-		// 新书的 varprop 点数改三才等级/实力点数（并可能满足开穴规则）：状态
-		// 在受理时落定，帧并入本批——排在书行/学会提示之后，不早于读条起跑。
+		// 新书的 varprop 点数改三才等级/实力点数（并可能满足开穴规则）：状态在这一段
+		// 落定（瞬时＝受理时；带读条＝读条结束段），帧并入本批——排在书行/学会提示之后。
 		// 新学的书随后发 player:OnLearnNeiGong / 点数变了发
 		// OnNeiGongPointsChanged（触发器管线挂在总线上，events.go）。
 		var learned []string

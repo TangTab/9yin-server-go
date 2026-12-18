@@ -156,8 +156,8 @@ func assertOpcodes(t *testing.T, frames [][]byte, want string) {
 	}
 }
 
-// 固定清单箱：全发、不掷点；受理 = 读条流 + 行锁；结束 = m26 → 清态 →
-// 解锁 → 入包行帧 → 扣件对。状态在受理时落定。
+// 固定清单箱：全发、不掷点；受理 = 读条流 + 行锁（读完才落定：入包在读条结束段）；结束
+// = m26 → 清态 → 解锁 → 入包行帧 → 扣件对。
 func TestUseItemBoxFixedContents(t *testing.T) {
 	boxProduct(t)
 	withBoxTable(t, boxTestTable)
@@ -171,8 +171,8 @@ func TestUseItemBoxFixedContents(t *testing.T) {
 	if !f.busy() {
 		t.Fatal("读条箱应进入读条态")
 	}
-	if got := amounts(st); got["gift_a"] != 2 || got["gift_b"] != 1 || got["box_fixed"] != 0 {
-		t.Fatalf("开包落账异常（状态应已落定）: %v", got)
+	if got := amounts(st); got["box_fixed"] != 1 || len(got) != 1 {
+		t.Fatalf("受理时不应落定（读完才落定）: %v", got)
 	}
 	f.finish(t)
 	frames := f.take()
@@ -210,8 +210,43 @@ func TestUseItemBoxContentsBeatsDropPack(t *testing.T) {
 	}
 }
 
+// 带读条的箱读完才入包：读条期间背包被别的东西占满 → 读条结束时复核容量，放不下＝作废
+// （只有收尾三帧，不部分发放、不扣箱）。
+func TestUseItemBoxReadBarCapacityRecheck(t *testing.T) {
+	boxProduct(t)
+	withBoxTable(t, boxTestTable)
+	f := newItemUseFixture(t)
+	st := &f.pl.roleState
+	seedBag(st, "box_fixed", 86) // 87 行，箱的开出物占 2 格：受理时放得下
+	f.s.dispatchCustom(f.pl, useMsg(2, 3, 1))
+	assertOpcodes(t, f.take(), "1e1010")
+	if !f.busy() {
+		t.Fatal("读条箱应进入读条态")
+	}
+	// 读条期间别的物品进了包（拾取 / 任务奖励）：只剩 1 个空位。
+	for _, slot := range []int{88, 89} {
+		st.BagItems = append(st.BagItems, rolestate.BagItem{Slot: slot, ConfigID: "filler", ItemType: 1200, ViewID: 1,
+			Amount: 1, MaxAmount: 1, Seq: int64(slot)})
+	}
+	f.finish(t)
+	assertOpcodes(t, f.take(), "1e1010")
+	if got := amounts(st); got["box_fixed"] != 1 || got["gift_a"] != 0 || got["gift_b"] != 0 || got["filler"] != 88 || f.busy() {
+		t.Fatalf("读条期间放不下了应作废（不开包、不扣箱）: %v busy=%t", got, f.busy())
+	}
+	// 腾出格子后重新右键：照常读完入包。
+	st.BagItems = st.BagItems[:len(st.BagItems)-2]
+	f.s.dispatchCustom(f.pl, useMsg(2, 3, 1))
+	assertOpcodes(t, f.take(), "1e1010")
+	f.finish(t)
+	assertOpcodes(t, f.take(), "1e1010"+"191819"+"191819"+"1919")
+	if got := amounts(st); got["box_fixed"] != 0 || got["gift_a"] != 2 || got["gift_b"] != 1 || f.busy() {
+		t.Fatalf("腾出格子后应正常开包扣箱: %v busy=%t", got, f.busy())
+	}
+}
+
 // 权重包：第 1 掷选条目、第 2 掷定数量（pack_a：gift_a 1..1 w1 / gift_b 2..3
-// w3）。瞬时箱（功能包无 PrepareTime）无读条流，入包帧 + 扣件对即发。
+// w3）。掷点在预检（受理）时就定了；带读条的箱读完才入包（入包帧在读条结束段）；瞬时箱
+// （功能包无 PrepareTime）无读条流，入包帧 + 扣件对即发。
 func TestUseItemBoxWeightedPack(t *testing.T) {
 	boxProduct(t)
 	withBoxTable(t, boxTestTable)
@@ -221,11 +256,14 @@ func TestUseItemBoxWeightedPack(t *testing.T) {
 	seedBag(st, "box_pack", 0)
 	f.s.dispatchCustom(f.pl, useMsg(2, 3, 1))
 	assertOpcodes(t, f.take(), "1e1010")
-	if got := amounts(st); got["gift_a"] != 1 || len(got) != 1 {
-		t.Fatalf("r=0 应抽到 gift_a×1: %v", got)
+	if got := amounts(st); got["box_pack"] != 1 || len(got) != 1 || *rolls != 1 {
+		t.Fatalf("受理时只掷点定内容、不应入包: %v rolls=%d", got, *rolls)
 	}
 	f.finish(t)
 	assertOpcodes(t, f.take(), "1e1010"+"191819"+"1919")
+	if got := amounts(st); got["gift_a"] != 1 || len(got) != 1 {
+		t.Fatalf("r=0 应抽到 gift_a×1: %v", got)
+	}
 
 	seedBag(st, "box_pack_nowait", 0)
 	f.s.dispatchCustom(f.pl, useMsg(2, 3, 1))

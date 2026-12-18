@@ -110,7 +110,7 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		return
 	}
 	if len(fields) < 2 {
-		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|bag|equiptmpl|build|treasure|mail|dummy|bot|scene|guide|rage|move|livepoint|faculty|holdfaculty|livespeed|place|actratio|five|pk|jingmai|title|origin|ngpoint|binglu|trigger|vip|relive|weather|chat|shop|body|chest|life|jyz|wuji|companion|tiguan|task|school|save> <who> [args]\r>gm ratio [key [倍率|reset]] / gm loot [normal|always|off|reset] / gm items <query> [viewID] [limit] / gm taolu <type> / gm ngbooks / gm switch list|open|close <号> / gm bot taolus：无目标玩家\r>end\r")
+		fmt.Fprint(nc, ">usage: gm <state|set|money|tp|msg|view|flush|item|bag|equiptmpl|build|treasure|mail|dummy|bot|scene|guide|rage|move|livepoint|faculty|holdfaculty|livespeed|place|actratio|five|pk|jingmai|title|origin|ngpoint|neigong|binglu|trigger|vip|relive|weather|chat|shop|body|chest|life|jyz|wuji|companion|tiguan|task|school|save> <who> [args]\r>gm ratio [key [倍率|reset]] / gm loot [normal|always|off|reset] / gm items <query> [viewID] [limit] / gm taolu <type> / gm ngbooks / gm switch list|open|close <号> / gm bot taolus：无目标玩家\r>end\r")
 		return
 	}
 	sub, who := fields[0], fields[1]
@@ -257,7 +257,7 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		pl.roleState.Position = v
 		pl.portalArmed = true // 传送门迟滞不拦 GM：tp 到触发圆里当场能触发（portals.go）
 		s.sendToClient(pl, entergen.LocationFrame(1, 1, float32(v[0]), float32(v[1]), float32(v[2]), float32(v[3])))
-		s.presenceStop(pl, v) // 看得到他的人收落位处的停止记录（presence.go）
+		s.presenceRelocate(pl, v) // 看得到他的人先收 0x1F 再收落位处的停止记录（presence.go）
 		fmt.Fprintf(nc, ">gm tp %s → %.3f,%.3f,%.3f,%.3f sent (0x1F)\r", who, v[0], v[1], v[2], v[3])
 	case "msg":
 		if len(fields) < 4 {
@@ -492,6 +492,10 @@ func (e *EchoConsole) gmCommand(nc net.Conn, fields []string) {
 		// gm ngpoint <who> [configID [level]]：内功点数计算器（逐书＋总
 		// 点数＋分阵营聚合；单门可查未学书，neigonguse.go）。
 		s.gmNeiGongPointCommand(nc, pl, who, fields)
+	case "neigong":
+		// gm neigong <who> <list | learn <configID|书名> [层数|max]>：已学内功
+		// 读数与赋予内功（gmneigong.go）。
+		s.gmNeiGongCommand(nc, pl, who, fields)
 	case "binglu":
 		// gm binglu <who> <list|set <行|名> <等级> <进度> [上限]|max [行|名]>：
 		// 兵录读数与测试设置（binglu.go）。

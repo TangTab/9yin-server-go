@@ -117,6 +117,45 @@ func (c *Catalog) BuffExists(id string) bool {
 	return err == nil
 }
 
+// BuffTopLevel buff 的逐级行一共几档：行上写了 Level 的取最大的，没写的按行数（等级 k 对第 k 行）；
+// 没有逐级行的 0。挂状态的层别超出去——超了 Buff 回落第一档，属性包按（buff, 层）取不到等级层那一份
+// （buffdata.Packs），状态只剩图标。
+func (c *Catalog) BuffTopLevel(id string) int {
+	c.buffsMu.Lock()
+	if c.buffTop == nil {
+		c.buffTop = map[string]int{}
+	}
+	top, cached := c.buffTop[id]
+	c.buffsMu.Unlock()
+	if cached {
+		return top
+	}
+	if def, err := c.Buff(id, 1); err == nil {
+		if static, ok := c.table(fileBuffStatic).lookup(strconv.Itoa(def.StaticData)); ok {
+			minNo, maxNo := static.int("MinVarPropNo", 0), static.int("MaxVarPropNo", 0)
+			numbered, count := 0, 0
+			for no := minNo; no <= maxNo && no < minNo+varPropSpanLimit; no++ {
+				varRow, ok := c.table(fileBuffVar).lookup(strconv.Itoa(no))
+				if !ok {
+					continue
+				}
+				count++
+				if varRow.has("Level") {
+					numbered++
+					top = max(top, varRow.int("Level", 1))
+				}
+			}
+			if numbered == 0 {
+				top = count
+			}
+		}
+	}
+	c.buffsMu.Lock()
+	c.buffTop[id] = top
+	c.buffsMu.Unlock()
+	return top
+}
+
 // BuffIDsWithPrefix Buff_New 对象行里 ID 以 prefix 开头的 buff ConfigID（字典序）。
 // 「架招 buff 的族内后续 buff」按它找（fssoloworld/stance.go）。整个对象行表的 ID 索引
 // 每份目录只建一次。

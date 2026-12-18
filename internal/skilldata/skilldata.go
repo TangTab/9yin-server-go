@@ -213,6 +213,7 @@ type Catalog struct {
 	defs     map[defKey]defEntry
 	buffsMu  sync.Mutex
 	buffs    map[buffKey]buffEntry
+	buffTop  map[string]int // BuffTopLevel 的缓存（首次用时建，buffsMu 护）
 	// buffIDs / stanceIDs 懒建的全量索引（BuffIDsWithPrefix / StanceSkillIDs）。
 	buffIndexOnce sync.Once
 	buffIDs       []string

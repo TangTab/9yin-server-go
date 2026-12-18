@@ -15,10 +15,11 @@ import (
 
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 )
 
 // abductSaleRange 贩卖判定距离（米）。
-const abductSaleRange = 10.0
+var abductSaleRange = rule.Float("Offline", "AbductSaleRange", "Value", 10.0, "贩卖判定距离（米）")
 
 // miyaoTier 迷药档（offitem_miyao03 → 3；非迷药 0）。
 func miyaoTier(configID string) int {

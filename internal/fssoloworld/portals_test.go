@@ -4,6 +4,7 @@ package fssoloworld
 // 触发执行器/冷却/摆放的 Door NPC 路线/迟滞防弹跳。
 
 import (
+	"bytes"
 	"os"
 	"strings"
 	"testing"
@@ -106,9 +107,9 @@ func TestCheckPortalTriggersTransfer(t *testing.T) {
 	}
 }
 
-// TestPlacedPortalRoutes 摆放的 Door NPC → 路线：MoveTarget 非零用 MoveTarget、
-// 全零用门自己的摆放坐标；半径取模板 SpringRange（没配 / 离谱取 8）；关门
-// （IsClose=1）与没有传送包的门不触发；非 Door 类不看。
+// TestPlacedPortalRoutes 摆放的 Door NPC → 路线：圆心是门自己的摆放坐标
+//（与门重叠即传，不看 MoveTarget）；半径取模板 SpringRange、封顶 doorOverlapRange
+//（没配 / 离谱取 8）；关门（IsClose=1）与没有传送包的门不触发；非 Door 类不看。
 func TestPlacedPortalRoutes(t *testing.T) {
 	templates := map[string]npcfeed.TemplateRow{
 		"DoorMoveTarget": {Script: "Door", Attrs: map[string]string{"DoorPackageID": "4", "SpringRange": "3", "IsClose": "0"}},
@@ -141,24 +142,21 @@ func TestPlacedPortalRoutes(t *testing.T) {
 	withMove, withoutMove := byID["4"], byID["2198"]
 	pkg4, _ := doordata.PackageOf("4")
 	pkg2198, _ := doordata.PackageOf("2198")
-	// 包 4（烟雨庄 → 苏州）：圆心 = MoveTarget（门外侧过门点，离门模型 10 米），不是门坐标。
+	// 包 4（烟雨庄 → 苏州）：圆心 = 门自己的摆放坐标，不是门外 10 米的
+	// MoveTarget；SpringRange 3 比 7 小，照模板。
 	if withMove.id != "4" || withMove.target != pkg4 || withMove.radius != 3 ||
-		withMove.triggerX != pkg4.TriggerX || withMove.triggerY != pkg4.TriggerY || withMove.triggerZ != pkg4.TriggerZ {
-		t.Fatalf("MoveTarget route = %+v", withMove)
+		withMove.triggerX != 882.5 || withMove.triggerY != 56.7 || withMove.triggerZ != 717.3 {
+		t.Fatalf("placement route = %+v", withMove)
 	}
-	// 包 2198（恶人谷 → 昆仑派）：MoveTarget 全零 → 圆心 = 门自己的摆放坐标。
-	if withoutMove.id != "2198" || withoutMove.target != pkg2198 || withoutMove.radius != 8 ||
+	// 包 2198（恶人谷 → 昆仑派）：SpringRange 离谱取 8，封顶到 doorOverlapRange。
+	if withoutMove.id != "2198" || withoutMove.target != pkg2198 || withoutMove.radius != doorOverlapRange ||
 		withoutMove.triggerX != 454.2 || withoutMove.triggerY != 15.4 || withoutMove.triggerZ != 306.9 {
 		t.Fatalf("placement route = %+v", withoutMove)
 	}
-	// 门模型在圆外（部署根实测：门离 MoveTarget 约 10 米）——走到门跟前不触发，
-	// 要走过门到外侧的 MoveTarget。
-	if portalHit(882.5, 717.3, withMove.triggerX, withMove.triggerZ, withMove.radius) {
-		t.Fatal("door model must be outside its own circle (the trigger is the MoveTarget beyond the gate)")
-	}
-	if !portalHit(454.2+7.9, 306.9, withoutMove.triggerX, withoutMove.triggerZ, withoutMove.radius) ||
-		portalHit(454.2+8.1, 306.9, withoutMove.triggerX, withoutMove.triggerZ, withoutMove.radius) {
-		t.Fatal("placement circle boundary wrong")
+	// 与门重叠即传：站在门模型处命中，出圆不命中。
+	if !portalHit(882.5, 717.3, withMove.triggerX, withMove.triggerZ, withMove.radius) ||
+		portalHit(882.5+withMove.radius+0.1, 717.3, withMove.triggerX, withMove.triggerZ, withMove.radius) {
+		t.Fatal("door model must be inside its own circle")
 	}
 	if portalRadius("") != 8 || portalRadius("0") != 8 || portalRadius("-3") != 8 || portalRadius("100") != 100 || portalRadius(" 2 ") != 2 {
 		t.Fatal("portalRadius fallbacks wrong")
@@ -272,9 +270,10 @@ func TestCheckPortalHysteresisNoBounce(t *testing.T) {
 	}
 }
 
-// TestClickDoorTransfers 点击门对象（op0x07）：有传送包就传送、不登记对话
-// 菜单；关门只选中（不开菜单、不传送）。门按摆放点种进场景目录——真机
-// 2026-12-17：人就站在门模型处，触发圆心在 10 米外，只有点击这条路能用。
+// TestClickDoorTransfers 点击门对象（op0x07）：站在门边点有传送包的门就传送、
+// 不登记对话菜单；离门远了只回「我需要再靠近点」；关门只选中（不开菜单、
+// 不传送）。门按摆放点种进场景目录——真机 2026-12-17：人就站在门模型处，
+// 触发圆心在 10 米外，只有点击这条路能用。
 func TestClickDoorTransfers(t *testing.T) {
 	f := withCompanion(t)
 	s, pl := f.s, f.pl
@@ -290,15 +289,30 @@ func TestClickDoorTransfers(t *testing.T) {
 	npcCatalogMu.Lock()
 	npcCatalogCache["born03"] = &npcCatalog{dir: "born03", spawns: []npcfeed.Spawn{open, closed}}
 	npcCatalogMu.Unlock()
+	at := func(dx float64) [4]float64 { // 离门 dx 米
+		return [4]float64{float64(open.X) + dx, float64(open.Y), float64(open.Z), 0}
+	}
 
+	pl.roleState.Position = at(1)
 	s.handleNPCObjectRequest(pl, npcObjectRequest{ObjectID: closed.ObjectID, OwnerID: closed.OwnerID})
 	if pl.roleState.Resource != "born03" || s.sceneSwitchInFlight(pl) {
 		t.Fatalf("closed door transferred: resource=%s switching=%v", pl.roleState.Resource, s.sceneSwitchInFlight(pl))
 	}
 
+	// 离门 30 米：不传、不开菜单，只回 m1[1,"8932"]。
+	pl.roleState.Position = at(30)
+	f.take()
+	s.handleNPCObjectRequest(pl, npcObjectRequest{ObjectID: open.ObjectID, OwnerID: open.OwnerID})
+	sent := f.take()
+	if pl.roleState.Resource != "born03" || s.sceneSwitchInFlight(pl) ||
+		!(len(sent) == 1 && customID(sent[0]) == 1 && bytes.Contains(sent[0], []byte("8932"))) {
+		t.Fatalf("远距点击门应只回 8932：resource=%s switching=%v frames=%x", pl.roleState.Resource, s.sceneSwitchInFlight(pl), opOf(sent))
+	}
+
 	prevGap := sceneSwitchGap
 	sceneSwitchGap = time.Millisecond
 	t.Cleanup(func() { sceneSwitchGap = prevGap })
+	pl.roleState.Position = at(2.2) // 真机站在门边点门的距离
 	s.handleNPCObjectRequest(pl, npcObjectRequest{ObjectID: open.ObjectID, OwnerID: open.OwnerID})
 	npcMenuMu.Lock()
 	menu := npcMenuState[pl.Conn1]
@@ -314,10 +328,10 @@ func TestClickDoorTransfers(t *testing.T) {
 }
 
 // TestPortalRoutesRealRoot 真数据根对拍（NINEYIN_PORTAL_ROOT 指部署根 Res；未设
-// skip）：场景目录装载时摆放在场景里的 Door NPC 出走近路线。恶人谷 → 昆仑派
-//（2198，MoveTarget 全零）的圆心是门自己的摆放坐标、半径取模板 SpringRange；
-// 燕京三个关门（27 / 28 / 29，传送门开关 IsClose=1）不出路线。点击烟雨庄
-//「前往苏州」门（DoorNpc00004，模板包号 4）即传送。
+// skip）：场景目录装载时摆放在场景里的 Door NPC 出走近路线，圆心是门自己的
+// 摆放坐标（与门重叠即传），半径取模板 SpringRange 封顶 doorOverlapRange；燕京
+// 三个关门（27 / 28 / 29，传送门开关 IsClose=1）不出路线。点击烟雨庄「前往
+// 苏州」门（DoorNpc00004，模板包号 4）即传送。
 func TestPortalRoutesRealRoot(t *testing.T) {
 	root := strings.TrimSpace(os.Getenv("NINEYIN_PORTAL_ROOT"))
 	if root == "" {
@@ -354,9 +368,9 @@ func TestPortalRoutesRealRoot(t *testing.T) {
 	for _, p := range placements {
 		if tpl, ok := templates[p.ID]; ok && strings.TrimSpace(tpl.Attrs["DoorPackageID"]) == "2198" {
 			placed++
-			if door.triggerX != p.X || door.triggerY != p.Y || door.triggerZ != p.Z || door.radius != 8 {
-				t.Fatalf("2198 圆心应为门自己的摆放坐标 (%.3f,%.3f,%.3f) 半径 8，实得 (%.3f,%.3f,%.3f) 半径 %.0f",
-					p.X, p.Y, p.Z, door.triggerX, door.triggerY, door.triggerZ, door.radius)
+			if door.triggerX != p.X || door.triggerY != p.Y || door.triggerZ != p.Z || door.radius != doorOverlapRange {
+				t.Fatalf("2198 圆心应为门自己的摆放坐标 (%.3f,%.3f,%.3f) 半径 %v，实得 (%.3f,%.3f,%.3f) 半径 %.1f",
+					p.X, p.Y, p.Z, doorOverlapRange, door.triggerX, door.triggerY, door.triggerZ, door.radius)
 			}
 		}
 	}
@@ -383,13 +397,19 @@ func TestPortalRoutesRealRoot(t *testing.T) {
 			t.Errorf("燕京缺走近路线 %s；有：%v", id, yanjing)
 		}
 	}
-	// 金陵 → 燕京（47）的落点在燕京回金陵门（30）的触发圆里：迟滞存在的依据。
-	back, ok := yanjing["30"]
-	if !ok {
-		t.Fatal("燕京缺 30（→ 金陵）")
+	// 金陵 → 燕京（47）的落点在燕京回金陵门（30）的过门点圆（基线路线）里：
+	// 迟滞存在的依据（摆放圆压着门模型，套不到落点）。
+	var back doordata.Route
+	for _, r := range doordata.RoutesForScene("city01") { // 基线按 resource 短名归组
+		if r.ID == "30" {
+			back = r
+		}
 	}
-	if r, ok := byID("city03_jinling")["47"]; !ok || !portalHit(r.target.TargetX, r.target.TargetZ, back.triggerX, back.triggerZ, back.radius) {
-		t.Fatalf("金陵 → 燕京 47 的落点应落在燕京回金陵门 30 的触发圆里：47=%+v ok=%v 30=%+v", r, ok, back)
+	if back.ID == "" {
+		t.Fatal("燕京基线缺 30（→ 金陵）")
+	}
+	if r, ok := byID("city03_jinling")["47"]; !ok || !portalHit(r.target.TargetX, r.target.TargetZ, back.TriggerX, back.TriggerZ, back.Radius) {
+		t.Fatalf("金陵 → 燕京 47 的落点应落在燕京回金陵门 30 的过门点圆里：47=%+v ok=%v 30=%+v", r, ok, back)
 	}
 
 	// 点击烟雨庄「前往苏州」门（DoorNpc00004，模板包号 4）即传送。
@@ -403,9 +423,17 @@ func TestPortalRoutesRealRoot(t *testing.T) {
 	if doorSpawn.ObjectID == 0 {
 		t.Fatal("烟雨庄目录里没有 DoorNpc00004")
 	}
+	// 它的走近圆压着门模型（不是门外 10 米的 MoveTarget）：与门重叠即传——
+	// 进门 7 米内命中、不用点击，7 米外不命中。
+	if r, ok := byID("born03_yanyuzhuang")["4"]; !ok || r.radius != doorOverlapRange ||
+		!portalHit(float64(doorSpawn.X)+doorOverlapRange-0.1, float64(doorSpawn.Z), r.triggerX, r.triggerZ, r.radius) ||
+		portalHit(float64(doorSpawn.X)+doorOverlapRange+0.1, float64(doorSpawn.Z), r.triggerX, r.triggerZ, r.radius) {
+		t.Fatalf("烟雨庄 4 号门的走近圆应以门为中心、%v 米：route=%+v door=(%.1f,%.1f)", doorOverlapRange, r, doorSpawn.X, doorSpawn.Z)
+	}
 	prevGap := sceneSwitchGap
 	sceneSwitchGap = time.Millisecond
 	t.Cleanup(func() { sceneSwitchGap = prevGap })
+	pl.roleState.Position = [4]float64{float64(doorSpawn.X), float64(doorSpawn.Y), float64(doorSpawn.Z), 0} // 站到门边
 	s.handleNPCObjectRequest(pl, npcObjectRequest{ObjectID: doorSpawn.ObjectID, OwnerID: doorSpawn.OwnerID})
 	if pl.roleState.Resource != "city02" || !s.sceneSwitchInFlight(pl) {
 		t.Fatalf("点击 DoorNpc00004 没有传去苏州：resource=%s switching=%v", pl.roleState.Resource, s.sceneSwitchInFlight(pl))

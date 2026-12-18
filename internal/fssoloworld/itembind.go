@@ -116,6 +116,17 @@ func (s *Server) bindUseCommitted(pl *Player, index int, view, slot int32) [][]b
 	return [][]byte{frame}
 }
 
+// bindUseCommittedBySeq 读条结束段用的使用绑定：按 Seq 重定位行再绑（受理时记的下标不能用到
+// 读条结束——任务奖励入包、GM 发物都会挪行），同步帧落在行现在的格上。行已不在＝不动、返回空。
+func (s *Server) bindUseCommittedBySeq(pl *Player, seq int64) [][]byte {
+	i := bagRowBySeq(&pl.roleState, seq)
+	if i < 0 {
+		return nil
+	}
+	row := pl.roleState.BagItems[i]
+	return s.bindUseCommitted(pl, i, int32(entergen.BagViewOf(row.ViewID)), int32(row.Slot))
+}
+
 // useItemBindFrame 行同步帧：0x10 视图对象帧（isViewObject=1，obj=线缆视图号，
 // own=行号）BindStatus=1——使用中的行上锁帧（useItemLockFrame）同形，不重建行对象。
 func useItemBindFrame(view, slot int32) ([]byte, error) {

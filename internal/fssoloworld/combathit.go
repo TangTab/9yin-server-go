@@ -25,6 +25,7 @@ import (
 
 	"github.com/lizhanyin/9yin-server-go/internal/bufftrigger"
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 	"github.com/lizhanyin/9yin-server-go/internal/skilldata"
 
 	"github.com/lizhanyin/9yin-server-go/internal/script"
@@ -640,7 +641,7 @@ func (s *Server) hitNPC(pl *Player, def skilldata.Definition, f *npcFighter, hur
 		if spec.deathMark {
 			sink.pubCustom(24, sink.npcValue(f), entergen.CustomInt(13))
 		}
-	// 兵录：击杀按手持武器行记一次进度（升级即 0x13 原位写，binglu.go）。
+		// 兵录：击杀按手持武器行记一次进度（升级即 0x13 原位写，binglu.go）。
 		s.bingluKillProgress(pl, sink)
 		s.afterNpcDeath(f, pl)
 		s.taskKillProgress(pl, f, sink) // 任务杀怪步记进度（taskobjective.go）
@@ -773,7 +774,7 @@ var damageSchools = [...]damageSchool{
 }
 
 // armorPiercePerPoint 1 点破防忽视多少点防御（攻略 §九：1:10——100 破防忽视 1000 外防）。
-const armorPiercePerPoint = 10
+var armorPiercePerPoint = rule.Float("FightAttribute", "ArmorPiercePerPoint", "Value", 10, "1 点破防忽视多少点外防（攻略 1:10）")
 
 // panelTotal 面板上某属性的总量：X 位＋XAdd 位（面板 map 的键是位名；没有加成位的
 // 名字只有它自己）。

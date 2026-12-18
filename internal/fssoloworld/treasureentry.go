@@ -32,6 +32,7 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/fskit"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 	"github.com/lizhanyin/9yin-server-go/internal/sharedata"
 )
 
@@ -565,7 +566,7 @@ func (s *Server) treasureItemName(configID string) string {
 
 // treasureExchangeCap 单次 111 兑换的 dst 件数上限（比例表若被手改成大数，不让它
 // 一次生成天量堆）。
-const treasureExchangeCap = 999999
+var treasureExchangeCap = rule.Int32("Shop", "TreasureExchangeCap", "Value", 999999, "单次兑换的份数上限")
 
 // handleItemExchange C2S 111 [111, src_id, src_num, dest_id]（form_huohuan_duihuan →
 // custom_item_exchange）：item_exchange.ini [src] dest=rate——比例「1：rate」，扣

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Control.xml 由 tools/rulegen 按代码登记生成：改取值直接改、重启生效；只补缺的键、不改已有取值。
+     一行一个参数：Value＝数值，MS＝时长（毫秒）。代码缺省见登记处（internal/rule 的调用点）。 -->
+<Object>
+	<Property ID="LandGrace" MS="200" desc="击飞落地后到服务端落定的余量"/>
+	<Property ID="AdoptSlack" Value="3" desc="受控位移认客户端上报落点的余量：本段长度再加 3 米"/>
+	<Property ID="AdoptMin" Value="6" desc="受控位移认客户端上报落点的最小范围（米）"/>
+	<Property ID="AdoptGrace" MS="1500" desc="受控位移到点后再等多久，其内的头一次上报才算落点"/>
+</Object>

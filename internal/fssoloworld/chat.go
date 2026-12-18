@@ -38,6 +38,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 )
 
 const (
@@ -51,15 +52,17 @@ const (
 
 	chatChannelMin int32 = chatChannelNear // 频道号合法区间 [Min, Max]（chat_define.lua）
 	chatChannelMax int32 = 90              // CHATTYPE_MAX
+)
 
-	chatTextLimit      = 200         // 一条聊天的字数上限（超长截断）
-	chatMinInterval    = time.Second // 两条聊天的最小间隔（刷屏闸）
-	chatMuteMaxMinutes = 24 * 60     // 禁言时长上限（分钟）
+var (
+	chatTextLimit      = rule.Int("chat", "Limit", "TextLimit", 200, "一条聊天的字数上限（超长截断）")
+	chatMinInterval    = rule.Duration("chat", "Limit", "MinIntervalMS", time.Second, "两条聊天的最小间隔（刷屏闸）")
+	chatMuteMaxMinutes = rule.Int("chat", "Limit", "MuteMaxMinutes", 24*60, "禁言时长上限（分钟）")
 )
 
 // chatVisualRange 附近频道的可视半径（米，平面距离）。官服口径未取证：按场景
 // 可视距离量级取值，gm chat range 可调。
-var chatVisualRange float64 = 50
+var chatVisualRange = float64(rule.Float("chat", "Limit", "VisualRange", 50, "附近频道的可视范围（米）"))
 
 // chatSession 聊天会话态（Player.chat；事件循环上读写，不落库）。
 type chatSession struct {

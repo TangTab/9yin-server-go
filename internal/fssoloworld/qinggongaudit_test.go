@@ -352,7 +352,7 @@ func TestYufengCooldownKeepsDynamicRows(t *testing.T) {
 	if got[0] != foreign(11111) || got[36] != foreign(22222) {
 		t.Fatalf("行 0 / 行 36 的别类在期冷却被改写: %+v / %+v", got[0], got[36])
 	}
-	if yufeng := got[37]; yufeng.category != yufengGMCoolCategory || yufeng.end-yufeng.start != yufengDefaultCoolDownMS {
+	if yufeng := got[37]; yufeng.category != yufengGMCoolCategory || yufeng.end-yufeng.start != int64(yufengDefaultCoolDownMS) {
 		t.Fatalf("御风冷却行 = %+v", yufeng)
 	}
 }
@@ -542,7 +542,7 @@ func TestQingGongPoolStepCap(t *testing.T) {
 	if got := qgPoolOf(pl); got != 50+qgRegenMaxSteps {
 		t.Fatalf("60 秒静默后池 = %d, want %d（封顶 100 步）", got, 50+qgRegenMaxSteps)
 	}
-	*clock = clock.Add(qgRegenStepMS * time.Millisecond)
+	*clock = clock.Add(time.Duration(qgRegenStepMS) * time.Millisecond)
 	qgCapture(t, pl, func() { s.CombatPump() })
 	if got := qgPoolOf(pl); got != 50+qgRegenMaxSteps+1 {
 		t.Fatalf("积压丢弃后下一拍只结算一步，池 = %d", got)
@@ -559,7 +559,7 @@ func TestQingGongPoolFirstStepNotified(t *testing.T) {
 	pl.combat.qgNotified, pl.combat.qgRegenNextAt = nil, time.Time{}
 	pl.combat.mu.Unlock()
 	qgCapture(t, pl, func() { s.CombatPump() }) // 首拍：播种（水位 149）
-	*clock = clock.Add(qgRegenStepMS * time.Millisecond)
+	*clock = clock.Add(time.Duration(qgRegenStepMS) * time.Millisecond)
 	frames := qgCapture(t, pl, func() { s.CombatPump() })
 	if _, value, ok := qgaProp(t, frames, "GJQingGongPoint"); !ok || value != "150" {
 		t.Fatalf("149→150 的第一步应发点数帧（got %q ok=%t）: %s", value, ok, qgFrameOps(frames))

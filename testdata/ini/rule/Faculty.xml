@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Faculty.xml 由 tools/rulegen 按代码登记生成：改取值直接改、重启生效；只补缺的键、不改已有取值。
+     一行一个参数：Value＝数值，MS＝时长（毫秒）。代码缺省见登记处（internal/rule 的调用点）。 -->
+<Object>
+	<Property ID="NormalFacultyFillPerMinute" Value="200" desc="曲线缺行时的回退内修速度（每分钟修炼度）"/>
+	<Property ID="FacultyNaturalTotalStep" Value="200" desc="曲线缺行时每级 +200 自然曲线"/>
+	<Property ID="LivepointPriceDefault" Value="500" desc="潜能赎回价缺省：N 黄金 → N×500 潜能转修为"/>
+	<Property ID="LivepointStepSeconds" Value="100" desc="历练转化一步的秒数（在线与离线化身同用）"/>
+	<Property ID="LivepointAccrueMillis" Value="1000" desc="历练槽每次累积的量"/>
+	<Property ID="BookBasePower" Value="120" desc="新书的内力基线"/>
+	<Property ID="BookNaturalTotalBase" Value="700" desc="新书首层修炼度基线（曲线缺行时回落）"/>
+</Object>

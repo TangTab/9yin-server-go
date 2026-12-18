@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Npc.xml 由 tools/rulegen 按代码登记生成：改取值直接改、重启生效；只补缺的键、不改已有取值。
+     一行一个参数：Value＝数值，MS＝时长（毫秒）。代码缺省见登记处（internal/rule 的调用点）。 -->
+<Object>
+	<Property ID="CalmDelay" MS="2000" desc="NPC 脱战；也是关系行删除到对手归位、玩家进警戒态的间隔"/>
+	<Property ID="CorpseKeep" MS="5000" desc="尸体停留时长"/>
+	<Property ID="RespawnDelay" MS="15000" desc="怪死亡到重生之间的间隔（摆放 RefreshTime 缺席时的缺省；吃 gm ratio respawn 倍率）"/>
+	<Property ID="ReactDelay" MS="600" desc="NPC 被击 / 发现目标后的反应延迟"/>
+	<Property ID="AttackRange" Value="3" desc="NPC 近身攻击距离（米）"/>
+	<Property ID="AttackPeriod" MS="2200" desc="NPC 近身攻击的起手周期"/>
+	<Property ID="ChaseStep" MS="500" desc="追击/回归位置推进节拍"/>
+	<Property ID="PatrolFirstBroadcastDelay" MS="5000" desc="巡逻首拍延迟：物化落地窗口内不发 0x21，防巡逻帧把刚物化的 NPC 拽回出生点（2433 定版 5s）"/>
+	<Property ID="PatrolBroadcastBatch" Value="8" desc="单帧 0x21 记录上限（官方抓包最多 5 条，留余量）"/>
+	<Property ID="ViewportHysteresis" Value="150" desc="AOI 视口迟滞圈（米）：NINEYIN_NPC_RADIUS&gt;0 时出圈多留一圈防边缘抖动"/>
+	<Property ID="ParryAfter" Value="2" desc="不还手的受击方连续挨满几击抬架（官服样本：第 1 击掉血、第 2 击抬架且仍掉血、第 3 击被架住）"/>
+	<Property ID="ParryCost" Value="20" desc="被破架时扣的架值（百分比；官服破架后 ParryRatio=80）"/>
+	<Property ID="CantParry" MS="3000" desc="破架后不能再架的时长（buf_CantParry：官服约 3 秒后清槽串）"/>
+	<Property ID="CowerLead" MS="170" desc="破架的生存值帧到技能包应战起手之间（官服 #3720 → #3726）"/>
+	<Property ID="CowerHit" MS="140" desc="技能包应战的 m205 离起手的间隔（官服 #3728 → #3750）"/>
+	<Property ID="DefaultHit" MS="1000" desc="招式表与流程包都没有命中时刻时的命中时刻"/>
+	<Property ID="TravelArrive" Value="0.5" desc="脚本移动的到位半径（米）"/>
+	<Property ID="DuelReactDelay" MS="1570" desc="对手是 NPC 时的反应延迟：官服 1341 那一场打手 196.265 秒被指去打村民（村民进战斗态、打手做发现特效），197.839 秒才转身去追"/>
+	<Property ID="TravelStep" MS="100" desc="脚本移动的推进节拍（比追击的 npcChaseStep 密）：客户端按移动记录自己走，服务端每拍推进一步、落后最多一步的量"/>
+	<Property ID="DamagePercent" Value="8" desc="NPC 打 NPC 每击掉受击方血量上限的百分之几"/>
+	<Property ID="SelectWatchdog" MS="5000" desc="NPC 交互里等选中结果的看门狗超时"/>
+	<Property ID="FaceEpsilon" Value="0.05" desc="朝向变化小于这个弧度不算转身"/>
+	<Property ID="SpeedUnit" Value="4" desc="战斗行 RunSpeed / WalkSpeed 的单位（四分之一米每秒）"/>
+</Object>

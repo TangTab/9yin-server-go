@@ -175,8 +175,8 @@ func ReadyFrames(ctx Context, now time.Time) ([][]byte, error) {
 	}
 	frames = append(frames, autoTrace)
 
-	// m607/m52/m586。
-	info, err := ReadyInfoFrames(ctx, now)
+	// 就绪信息簇 m586/m52/m2/m607（官服登录簇序；m607 只有登录簇发）。
+	info, err := ReadyInfoFrames(ctx, now, true)
 	if err != nil {
 		return nil, err
 	}

@@ -142,8 +142,9 @@ func TestSetPKModePeers(t *testing.T) {
 	if toB = cardCapture(t, b, func() { s.dispatchCustom(a, customMsg(291, customInt(2))) }); len(toB) != 0 {
 		t.Fatalf("模式没变不该再推旁观者：%x", toB)
 	}
-	// 之后进视口的人：甲的建档里 PKMode=2，不带保护项。
-	c := presenceJoin(s, 11, "Gamma", presenceIDC, [4]float64{50, 0, 60, 3})
+	// 之后进视口的人：甲的建档里 PKMode=2，不带保护项。（丙放在甲的视口内：缺省 50 米，原
+	// (50, 0, 60) 离甲 56.6 米——2026-12-18 互见加视口后不再建档。）
+	c := presenceJoin(s, 11, "Gamma", presenceIDC, [4]float64{40, 0, 50, 3})
 	toC := cardCapture(t, c, func() { s.presenceEnter(c) })
 	builds := presenceBuildsOf(toC, presenceIDA)
 	if len(builds) != 1 {

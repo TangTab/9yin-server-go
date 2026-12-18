@@ -21,6 +21,7 @@ type fakeBuff struct {
 	visible bool
 	event   int
 	overlay int // 叠加上限
+	harm    bool // IsDamage：状态栏当负面显示的
 }
 
 // fixture 一个小的状态世界：上清无极功式的族（载体 + 两个效果状态 + 两个冷却状态）。
@@ -53,7 +54,7 @@ func fixture(t *testing.T) (*gen, map[string]fakeBuff) {
 		if d.lives != nil { // 逐级有时长的（冷却状态）
 			life = d.lives[level]
 		}
-		return skilldata.BuffDefinition{Visible: d.visible, LifeTimeMS: life, EventProcess: d.event, OverlayCount: d.overlay}, true
+		return skilldata.BuffDefinition{Visible: d.visible, LifeTimeMS: life, EventProcess: d.event, OverlayCount: d.overlay, IsDamage: d.harm}, true
 	}
 	g.eventful = func(id string, levels int) bool { return defs[id].event != 0 }
 	g.config = func(yield func(string, int, []configRow)) {}
@@ -303,7 +304,8 @@ func TestCondStateCountAndDmg(t *testing.T) {
 	}
 }
 
-// 配置来的招式行：伤害行点名的开着；各等级相同的落一行；同名状态关着写明原因。
+// 配置来的招式行：伤害行点名的开着（缺省：命中、挂给受击者、几率 100）；同名状态行带着自己的对象 /
+// 事件 / 条件 / 几率与依据原文；各等级相同的落一行。
 func TestConfigSkillRows(t *testing.T) {
 	g, _ := fixture(t)
 	g.config = func(yield func(string, int, []configRow)) {
@@ -311,7 +313,8 @@ func TestConfigSkillRows(t *testing.T) {
 			yield("CS_t_x", level, []configRow{{add: "buf_CS_t_x01", addLevel: 6, source: "config"}})
 		}
 		yield("CS_t_y", 1, []configRow{{add: "buf_shared_01", addLevel: 2, source: "config"},
-			{add: "buf_CS_t_x01", why: sameNameWhy, source: "config-name"}})
+			{add: "buf_CS_t_x01", source: "config-name", target: skilldesc.TargetSelf, event: tables.EventCast,
+				chance: 30, cond: tables.CondCrit, word: "同名", clause: "依据"}})
 	}
 	rows, stats := g.build()
 	x := rowsOf(rows, "CS_t_x")
@@ -322,10 +325,11 @@ func TestConfigSkillRows(t *testing.T) {
 	if len(y) != 2 || y[0].Add != "buf_shared_01" || y[0].AddLevel != 2 || !y[0].Enabled || y[0].Level != 0 {
 		t.Fatalf("伤害行: %+v", y)
 	}
-	if y[1].Enabled || y[1].Why != sameNameWhy || y[1].Source != "config-name" {
-		t.Fatalf("同名状态关着、写明原因: %+v", y[1])
+	if z := y[1]; !z.Enabled || z.Source != "config-name" || z.Target != "self" || z.Event != "cast" || z.Chance != 30 || z.Cond != "crit" || z.Why != "" ||
+		z.Word != "同名" || z.Clause != "依据" {
+		t.Fatalf("同名状态行带着自己的对象 / 事件 / 条件 / 几率与依据: %+v", z)
 	}
-	if stats.skillRows != 5 || stats.why["关："+sameNameWhy] != 1 {
+	if stats.skillRows != 5 || len(stats.why) != 0 {
 		t.Errorf("统计: %+v", stats)
 	}
 }

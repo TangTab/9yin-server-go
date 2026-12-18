@@ -19,10 +19,14 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/entergen"
 	"github.com/lizhanyin/9yin-server-go/internal/mpq/res"
 	"github.com/lizhanyin/9yin-server-go/internal/npcfeed"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 	"github.com/lizhanyin/9yin-server-go/internal/skilldata"
 
 	"github.com/lizhanyin/9yin-server-go/internal/script"
 )
+
+// maxSPBase 怒气上限基值（规则表 FightAttribute.xml）：面板 MaxSP ≤ 0 时的回落，gmstate.go 的读数同用。
+var maxSPBase = rule.Int("FightAttribute", "MaxSPBase", "Value", 50, "怒气上限基值（面板 MaxSP ≤ 0 时的回落）")
 
 // combatLua 战斗用的 Lua 宿主与数据目录（每 Server 一份，首次用到时建）。
 type combatLua struct {
@@ -133,7 +137,7 @@ func (s *Server) initLiveLocked(st *combatState, pl *Player) {
 	}
 	maxSP := int(s.playerPanel(pl)["MaxSP"])
 	if maxSP <= 0 {
-		maxSP = 50
+		maxSP = maxSPBase
 	}
 	st.live.ready, st.live.hp, st.live.maxHP, st.live.maxSP = true, hp, maxHP, maxSP
 	st.live.parry, st.live.logic, st.live.hitHP = int(s.parryValueTotal(pl)), logicNormal, maxHP

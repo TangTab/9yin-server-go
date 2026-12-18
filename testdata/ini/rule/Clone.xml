@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Clone.xml 由 tools/rulegen 按代码登记生成：改取值直接改、重启生效；只补缺的键、不改已有取值。
+     一行一个参数：Value＝数值，MS＝时长（毫秒）。代码缺省见登记处（internal/rule 的调用点）。 -->
+<Object>
+	<Property ID="FlowDuration" MS="3000" desc="进本读条时长（官服实测约 3 秒）"/>
+	<Property ID="UseTimeInterval" MS="120000" desc="CloneUseTime 心跳周期（官服 120 秒一条）"/>
+	<Property ID="DailyLimit" Value="3" desc="副本每日新开上限（数据面无此表）"/>
+	<Property ID="MaxResetCount" Value="7" desc="副本重置次数上限"/>
+</Object>

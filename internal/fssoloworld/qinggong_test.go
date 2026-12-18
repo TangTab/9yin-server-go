@@ -1100,18 +1100,18 @@ func TestQingGongPoolRegen(t *testing.T) {
 		clock = clock.Add(d)
 		s.CombatPump()
 	}
-	step(qgRegenStepMS * time.Millisecond) // +1
+	step(time.Duration(qgRegenStepMS) * time.Millisecond) // +1
 	if got := qgPoolOf(pl); got != 101 {
 		t.Fatalf("一步 +1，池 = %d", got)
 	}
-	step(3 * qgRegenStepMS * time.Millisecond) // +3
+	step(3 * time.Duration(qgRegenStepMS) * time.Millisecond) // +3
 	if got := qgPoolOf(pl); got != 104 {
 		t.Fatalf("三步 +3，池 = %d", got)
 	}
 	// 滑翔在身：净 −5/秒（1 点/步）。
 	s.sendFrames(pl, s.qgAddBuffFrames(pl, buffQGGliding, glidingBuffMS, 1))
 	before := qgPoolOf(pl)
-	step(4 * qgRegenStepMS * time.Millisecond)
+	step(4 * time.Duration(qgRegenStepMS) * time.Millisecond)
 	if got := qgPoolOf(pl); got != before-4 {
 		t.Fatalf("滑翔期净 −1/步：before=%d after=%d", before, got)
 	}
@@ -1121,7 +1121,7 @@ func TestQingGongPoolRegen(t *testing.T) {
 	pl.combat.mu.Lock()
 	pl.combat.qgRegenNextAt = clock
 	pl.combat.mu.Unlock()
-	step(10 * qgRegenStepMS * time.Millisecond)
+	step(10 * time.Duration(qgRegenStepMS) * time.Millisecond)
 	if got := qgPoolOf(pl); got != 170 {
 		t.Fatalf("回复钳上限：池 = %d, want 170", got)
 	}
@@ -1138,7 +1138,7 @@ func TestQingGongNormalPoolRegenOfficial(t *testing.T) {
 	t.Cleanup(func() { combatNow = prev })
 	s.CombatPump() // 建生存态（ensureVitals：池置满、节拍首排）
 	step := func(n int) {
-		clock = clock.Add(time.Duration(n) * qgRegenStepMS * time.Millisecond)
+		clock = clock.Add(time.Duration(n) * time.Duration(qgRegenStepMS) * time.Millisecond)
 		s.CombatPump()
 	}
 	for _, tc := range []struct{ from, want int }{{97, 102}, {104, 114}, {48, 51}, {146, 150}} {
@@ -1211,7 +1211,7 @@ func TestQingGongSecretSkillEffects(t *testing.T) {
 		pl.combat.qgRegenNextAt, pl.combat.qgSitNextAt = clock, clock
 		pl.combat.live.ready, pl.combat.live.logic = true, logicSitcross
 		pl.combat.mu.Unlock()
-		clock = clock.Add(10 * qgRegenStepMS * time.Millisecond)
+		clock = clock.Add(10 * time.Duration(qgRegenStepMS) * time.Millisecond)
 		s.CombatPump()
 		if got := qgPoolOf(pl); got != tc.wantGJ {
 			t.Fatalf("%d 层打坐 2 秒后高阶池 = %d，要 %d", tc.level, got, tc.wantGJ)

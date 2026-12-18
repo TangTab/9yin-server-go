@@ -31,20 +31,24 @@ import (
 	"github.com/lizhanyin/9yin-server-go/internal/fskit"
 	"github.com/lizhanyin/9yin-server-go/internal/itemdata"
 	"github.com/lizhanyin/9yin-server-go/internal/rolestate"
+	"github.com/lizhanyin/9yin-server-go/internal/rule"
 	"github.com/lizhanyin/9yin-server-go/internal/sharedata"
 )
 
 const (
-	// attireCopyMaxNum 拓印页数量框上限（form_attire_copy refresh_prize 夹到 1..30）。
-	attireCopyMaxNum = 30
 	// attireCopyCapital 官银（CapitalType2，界面「消耗官银」）。
 	attireCopyCapital int32 = 2
 	// attireCopyTicketItem 拓印凭证（form_attire_copy HasBuchangeItem("item_attire_ty", num)）。
 	attireCopyTicketItem = "item_attire_ty"
-	// attireCopyCostDefault 规则表没写价钱（≤0）时按客户端写死的每张 10000（refresh_prize）。
-	attireCopyCostDefault int64 = 10000
 	// attireCopySuccessTextID systeminfo「拓印成功！扣除{@0:$锭两文}！」。
 	attireCopySuccessTextID = "16597"
+)
+
+var (
+	// attireCopyMaxNum 拓印页数量框上限（form_attire_copy refresh_prize 夹到 1..30）。
+	attireCopyMaxNum = rule.Int32("Player", "CopyMaxNum", "Value", 30, "拓印页数量框上限（form_attire_copy refresh_prize 夹到 1..30）")
+	// attireCopyCostDefault 规则表没写价钱（≤0）时按客户端写死的每张 10000（refresh_prize）。
+	attireCopyCostDefault = int64(rule.Int("Player", "CopyCostDefault", "Value", 10000, "规则表没写价钱（≤0）时按客户端写死的每张 10000（refresh_prize）"))
 )
 
 // ---- 拓印规则表 ----

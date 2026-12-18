@@ -601,8 +601,9 @@ func TestTriggerProductLoads(t *testing.T) {
 	if len(seen) < 10 {
 		t.Fatalf("载体只有 %d 个，产物不像全量", len(seen))
 	}
-	// 生效的行要落在几百条这一档（内功回复 / 招架叠层这类描述明确的）；载体里要有武当的内功。
-	if enabled < 300 || enabled > 1500 {
+	// 生效的行要落在千多条这一档（内功回复 / 招架叠层这类描述明确的几百条，加 2026-12-18 按裁决开的
+	// 同名状态行七百多条）；载体里要有武当的内功。
+	if enabled < 300 || enabled > 3000 {
 		t.Fatalf("生效行 %d 不在预期范围", enabled)
 	}
 	for _, id := range []string{"buf_ng_wd_002", "buf_ng_wd_003", "buf_ng_th_001", "CS_jh_hyjf08"} {
